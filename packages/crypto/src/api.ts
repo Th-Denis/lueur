@@ -1,0 +1,126 @@
+/**
+ * API publique de `@lueur/crypto`, liée à une implémentation de libsodium.
+ *
+ * Rôle : offrir aux applications un objet unique, obtenu une fois au
+ * démarrage (`loadLueurCrypto`), dont toutes les fonctions sont synchrones.
+ * La même API peut être construite sur n'importe quelle implémentation
+ * (`createLueurCrypto`) : c'est ce qui permet d'exécuter exactement la même
+ * suite de conformité dans Node, dans un navigateur et dans l'app mobile.
+ *
+ * Volontairement absent : les fonctions élémentaires (chiffrer un média,
+ * ouvrir une clé enveloppée, vérifier une signature). Les applications ne
+ * disposent que de `sealItem` et `openItemMedia`, qui imposent l'ordre des
+ * vérifications (relecture de sécurité, N2).
+ */
+import { computeKeyFingerprint, computeSafetyNumber } from './fingerprint';
+import { openItemMedia, sealItem } from './item';
+import { generateUserKeyPairs, getPublicKeys } from './keys';
+import {
+  createKeyBackup,
+  generateRecoveryPhrase,
+  normalizeRecoveryPhrase,
+  restoreKeyBackup,
+} from './recovery';
+import { loadSodiumBackend } from './sodium/backend';
+import type { SodiumBackend } from './sodium/sodium-backend';
+
+/**
+ * Retire le premier paramètre (l'implémentation libsodium) d'une fonction.
+ * Pourquoi : les fonctions du domaine reçoivent l'implémentation en paramètre
+ * pour être testables ; l'API l'a déjà, l'appelant n'a pas à la fournir.
+ */
+type Bound<F> = F extends (sodium: SodiumBackend, ...rest: infer A) => infer R
+  ? (...args: A) => R
+  : never;
+
+/**
+ * Opérations cryptographiques de Lueur, prêtes à l'emploi.
+ *
+ * Chaque méthode est la fonction du domaine du même nom, déjà liée à
+ * l'implémentation libsodium : paramètres, valeur de retour et erreurs
+ * (`@throws`) sont documentés sur cette fonction (item.ts, keys.ts,
+ * fingerprint.ts, recovery.ts). Les erreurs documentées sont des `CryptoError`.
+ */
+export interface LueurCrypto {
+  /** Nom de l'implémentation libsodium utilisée (rapports de conformité). */
+  readonly backendName: SodiumBackend['name'];
+  /** Génère les paires de clés d'un nouvel utilisateur. */
+  readonly generateUserKeyPairs: Bound<typeof generateUserKeyPairs>;
+  /** Extrait les clés publiques à publier. */
+  readonly getPublicKeys: typeof getPublicKeys;
+  /** Chiffre, enveloppe et signe un item pour tous ses destinataires. */
+  readonly sealItem: Bound<typeof sealItem>;
+  /** Vérifie puis déchiffre la photo ou la miniature d'un item. */
+  readonly openItemMedia: Bound<typeof openItemMedia>;
+  /** Empreinte de sécurité d'un utilisateur. */
+  readonly computeKeyFingerprint: Bound<typeof computeKeyFingerprint>;
+  /** Numéro de sécurité d'un couple d'utilisateurs. */
+  readonly computeSafetyNumber: Bound<typeof computeSafetyNumber>;
+  /** Génère une phrase de récupération de 12 mots. */
+  readonly generateRecoveryPhrase: Bound<typeof generateRecoveryPhrase>;
+  /** Valide et normalise une phrase saisie. */
+  readonly normalizeRecoveryPhrase: typeof normalizeRecoveryPhrase;
+  /** Chiffre les clés privées pour la sauvegarde sur le serveur. */
+  readonly createKeyBackup: Bound<typeof createKeyBackup>;
+  /** Restaure les clés privées depuis la sauvegarde. */
+  readonly restoreKeyBackup: Bound<typeof restoreKeyBackup>;
+  /** Efface au mieux un tampon contenant un secret. */
+  readonly wipe: (buffer: Uint8Array) => void;
+}
+
+/**
+ * Construit l'API sur une implémentation de libsodium donnée.
+ *
+ * Pourquoi `Object.freeze` : l'objet est partagé par toute l'application ;
+ * personne ne doit pouvoir remplacer une de ses méthodes après coup.
+ *
+ * @param sodium - Implémentation déjà initialisée.
+ * @returns L'API cryptographique de Lueur, figée.
+ * @example
+ * ```ts
+ * // Suite de conformité : même API sur une implémentation choisie.
+ * const crypto = createLueurCrypto(await loadSodiumBackend());
+ * ```
+ */
+export function createLueurCrypto(sodium: SodiumBackend): LueurCrypto {
+  return Object.freeze({
+    backendName: sodium.name,
+    generateUserKeyPairs: () => generateUserKeyPairs(sodium),
+    getPublicKeys,
+    sealItem: (...args) => sealItem(sodium, ...args),
+    openItemMedia: (...args) => openItemMedia(sodium, ...args),
+    computeKeyFingerprint: (...args) => computeKeyFingerprint(sodium, ...args),
+    computeSafetyNumber: (...args) => computeSafetyNumber(sodium, ...args),
+    generateRecoveryPhrase: () => generateRecoveryPhrase(sodium),
+    normalizeRecoveryPhrase,
+    createKeyBackup: (...args) => createKeyBackup(sodium, ...args),
+    restoreKeyBackup: (...args) => restoreKeyBackup(sodium, ...args),
+    wipe: (buffer) => {
+      sodium.wipe(buffer);
+    },
+  } satisfies LueurCrypto);
+}
+
+/** API partagée : libsodium n'est initialisé qu'une fois par processus. */
+let cryptoPromise: Promise<LueurCrypto> | undefined;
+
+/**
+ * Charge libsodium pour la plateforme courante (WebAssembly sur le web,
+ * natif sur iOS et Android) et renvoie l'API.
+ *
+ * Appels multiples sans coût : la même promesse est renvoyée à chaque appel.
+ *
+ * @returns L'API cryptographique de Lueur.
+ * @throws La promesse est rejetée, avec l'erreur d'origine de la
+ *   bibliothèque, si libsodium ne peut pas être initialisé (WebAssembly
+ *   indisponible, par exemple). Ce n'est pas une `CryptoError`.
+ * @example
+ * ```ts
+ * const crypto = await loadLueurCrypto();
+ * const keys = crypto.generateUserKeyPairs();
+ * ```
+ */
+export function loadLueurCrypto(): Promise<LueurCrypto> {
+  cryptoPromise ??= loadSodiumBackend().then(createLueurCrypto);
+  return cryptoPromise;
+}

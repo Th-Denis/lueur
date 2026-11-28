@@ -14,7 +14,7 @@
       "package": "app.lueur.mobile",
       "allowBackup": false
     },
-    "plugins": ["expo-router"],
+    "plugins": ["expo-router", ["react-native-libsodium", {}]],
     "experiments": {
       "typedRoutes": true
     }

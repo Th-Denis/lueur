@@ -1,0 +1,166 @@
+# @lueur/crypto
+
+Toute la cryptographie de Lueur, et uniquement ici (règle 2 du [CLAUDE.md](../../CLAUDE.md),
+vérifiée par ESLint). Toutes les opérations passent par libsodium ; aucune primitive n'est écrite
+à la main. Décisions et format : [ADR 0007](../../docs/adr/0007-format-cryptographique-v1.md).
+
+> Toute modification de ce paquet doit être signalée explicitement dans la description de la PR
+> (règle 6) et relue par le sous-agent `security-reviewer`.
+
+## Bibliothèques
+
+| Plateforme   | Bibliothèque                                          | Fichier                        |
+| ------------ | ----------------------------------------------------- | ------------------------------ |
+| Web, Node    | `libsodium-wrappers-sumo` 0.8.4 (WebAssembly)         | `src/sodium/backend.ts`        |
+| iOS, Android | `react-native-libsodium` 1.7.0 (libsodium natif, JSI) | `src/sodium/backend.native.ts` |
+
+Metro choisit `backend.native.ts` sur mobile grâce à l'extension `.native.ts`. Les deux
+implémentent l'interface `SodiumBackend` (`src/sodium/sodium-backend.ts`), limitée aux fonctions
+présentes **dans les deux** : une fonction absente du mobile ne peut pas être utilisée par erreur
+sur le web.
+
+Exception documentée : le nonce CSP du site (`@lueur/crypto/csp-nonce`) utilise
+`crypto.getRandomValues` ([ADR 0004](../../docs/adr/0004-nonce-csp-web-crypto.md)).
+
+## Points d'entrée
+
+| Import                      | Contenu                                                      |
+| --------------------------- | ------------------------------------------------------------ |
+| `@lueur/crypto`             | API publique (`loadLueurCrypto`), types, `CryptoError`       |
+| `@lueur/crypto/conformance` | Suite de conformité (`runConformanceSuite`), tests seulement |
+| `@lueur/crypto/csp-nonce`   | `generateCspNonce`, pour le proxy Next.js                    |
+
+## API publique
+
+```ts
+import { loadLueurCrypto, CryptoError } from '@lueur/crypto';
+
+// Une fois au démarrage : charge libsodium (WebAssembly ou natif). Ensuite, tout est synchrone.
+const crypto = await loadLueurCrypto();
+```
+
+| Méthode                             | Rôle                                                                        |
+| ----------------------------------- | --------------------------------------------------------------------------- |
+| `generateUserKeyPairs()`            | Paires X25519 (chiffrement) et Ed25519 (signature) d'un nouvel utilisateur  |
+| `getPublicKeys(keys)`               | Clés publiques à publier dans `user_keys`                                   |
+| `sealItem(input)`                   | Chiffre la photo et la miniature, enveloppe la clé, signe par destinataire  |
+| `openItemMedia(input)`              | Vérifie puis déchiffre la photo ou la miniature                             |
+| `computeKeyFingerprint(identity)`   | Empreinte de sécurité : 6 groupes de 5 chiffres                             |
+| `computeSafetyNumber(mine, theirs)` | Numéro de sécurité d'un couple, identique sur les deux appareils            |
+| `generateRecoveryPhrase()`          | 12 mots de la liste française BIP39, générés par l'application              |
+| `normalizeRecoveryPhrase(phrase)`   | Valide une phrase saisie (accents et majuscules tolérés)                    |
+| `createKeyBackup(input)`            | Chiffre les clés privées pour le serveur (Argon2id puis XChaCha20-Poly1305) |
+| `restoreKeyBackup(input)`           | Restaure les clés privées à partir de la sauvegarde et de la phrase         |
+| `wipe(buffer)`                      | Efface au mieux un tampon contenant un secret                               |
+
+### `sealItem` et `openItemMedia`
+
+Ce sont les **deux seules** voies offertes aux applications pour chiffrer et déchiffrer un
+contenu. Les fonctions élémentaires (`media.ts`, `key-wrapping.ts`, `signature.ts`) restent
+internes : il est impossible de déchiffrer un fichier non vérifié par oubli.
+
+`sealItem` reçoit l'item (identifiant, révision, calendrier, expéditeur, `revealLocal`, type), la
+photo et la miniature **déjà nettoyées des EXIF et redimensionnées**, les destinataires
+(expéditeur compris, pour qu'il puisse relire sa photo) et la clé privée de signature. Il
+renvoie :
+
+- `fields` : champs à stocker dans `items` (dont `revision`, `photoHash`, `thumbnailHash`) ;
+- `photoEnvelope`, `thumbnailEnvelope` : fichiers chiffrés à déposer dans le Storage ;
+- `grants` : une ligne `item_keys` par destinataire (`wrappedKey`, `signature`).
+
+Une clé de contenu neuve est tirée à chaque appel ; elle est effacée avant le retour.
+
+`openItemMedia` impose l'ordre des vérifications :
+
+1. les paramètres sont bien formés et le fichier ne dépasse pas la taille maximale ;
+2. l'accès reçu est bien celui de l'utilisateur (`recipientId`) ;
+3. la signature de l'expéditeur couvre l'item **et** cette clé enveloppée ;
+4. l'item signé est celui de la case affichée (`expected` : `itemId`, `calendarId`, `senderId`,
+   obligatoire) ;
+5. la révision n'est pas plus ancienne que `minimumRevision` (obligatoire : dernière révision vue
+   sur l'appareil, à conserver par l'application, ou 1) ;
+6. le fichier téléchargé a l'empreinte signée ;
+7. ouverture de la clé, déchiffrement, effacement de la clé.
+
+### Erreurs
+
+Toute erreur documentée est une `CryptoError` dont `code` est stable :
+
+| Code                         | Signification                                                             |
+| ---------------------------- | ------------------------------------------------------------------------- |
+| `INVALID_INPUT`              | Paramètre mal formé, détecté avant toute opération                        |
+| `INVALID_SIGNATURE`          | Signature invalide, accès d'un autre, item inattendu ou fichier différent |
+| `STALE_REVISION`             | Version plus ancienne qu'une version déjà vue (rejeu)                     |
+| `DECRYPTION_FAILED`          | Déchiffrement impossible ; volontairement indistinct (pas d'oracle)       |
+| `UNSUPPORTED_FORMAT_VERSION` | Fichier ou sauvegarde d'un format inconnu                                 |
+| `INVALID_RECOVERY_PHRASE`    | Phrase mal formée (nombre de mots, mot hors liste)                        |
+| `WEAK_KDF_PARAMETERS`        | Paramètres Argon2id sous les minimums ou au-delà des plafonds             |
+| `RANDOM_SOURCE_UNAVAILABLE`  | Générateur aléatoire sécurisé indisponible : ne pas réessayer             |
+| `OPERATION_FAILED`           | Échec inattendu de libsodium (mémoire insuffisante, par exemple)          |
+| `RANDOM_SOURCE_UNAVAILABLE`  | Aucun générateur aléatoire sécurisé (nonce CSP)                           |
+
+Les messages ne contiennent jamais de clé, de donnée en clair ni d'aléa, et l'erreur d'origine de
+libsodium n'est jamais relayée (règle 5). Ne journalisez que le `code`.
+
+## Commandes
+
+À lancer depuis la racine du dépôt :
+
+| Commande                                       | Rôle                                                                                           |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `pnpm --filter @lueur/crypto test`             | Tests unitaires dans Node, avec seuils de couverture à 100 %                                   |
+| `pnpm --filter @lueur/crypto test:browser`     | Suite de conformité, vecteurs officiels et constantes dans Chromium (Playwright)               |
+| `pnpm --filter @lueur/crypto vectors:generate` | Régénère `src/conformance/interop-vectors.ts` (uniquement pour une nouvelle version de format) |
+| `pnpm --filter @lueur/crypto lint`             | ESLint                                                                                         |
+| `pnpm --filter @lueur/crypto typecheck`        | Vérification des types                                                                         |
+
+`test:browser` demande Chromium : `pnpm --filter @lueur/web exec playwright install chromium`
+(même version de Playwright que les tests e2e).
+
+## Suite de conformité
+
+Objectif (plan de développement, étape 2) : prouver que le web et le mobile produisent et lisent
+**exactement les mêmes octets**.
+
+- `src/conformance/interop-inputs.ts` : entrées fixes et fictives (graines de clés, texte tenant
+  lieu de photo, phrase de démonstration). Jamais utilisées pour un vrai compte.
+- `src/conformance/interop-vectors.ts` : **fichier généré**, à ne pas modifier à la main. Item
+  scellé, sauvegarde de clés, empreintes et clés produits par l'implémentation web.
+- `src/conformance/conformance-suite.ts` : vérifications sans framework de test (vecteurs RFC 8032
+  et RFC 7693, clés déterministes, empreinte, Argon2id, ouverture de l'item et de la sauvegarde
+  du web, scellement complet, refus des altérations et du rejeu). Chaque échec ne rapporte qu'un
+  code d'erreur, jamais une donnée.
+
+La même suite s'exécute à trois endroits :
+
+| Environnement    | Lancement                                                                                          | En CI          |
+| ---------------- | -------------------------------------------------------------------------------------------------- | -------------- |
+| Node             | `conformance-suite.test.ts`, dans `test`                                                           | Oui            |
+| Chromium         | `test:browser`                                                                                     | Oui            |
+| Android (et iOS) | Écran `lueur://conformance` d'un build de développement, `pnpm --filter @lueur/mobile e2e:maestro` | Non (étape 10) |
+
+L'écran mobile n'existe que si `__DEV__` est vrai : il est retiré du bundle de production.
+
+Les vecteurs officiels complets (Ed25519 RFC 8032, X25519 RFC 7748, BLAKE2b RFC 7693,
+XChaCha20-Poly1305, Argon2id comparé à `@noble/hashes`) sont dans `src/vectors.test.ts`.
+`@noble/hashes` n'y sert que d'oracle de test : il n'est jamais utilisé par le code livré.
+
+## Organisation
+
+| Fichier               | Rôle                                                        |
+| --------------------- | ----------------------------------------------------------- |
+| `src/index.ts`        | Exports publics                                             |
+| `src/api.ts`          | `LueurCrypto`, `loadLueurCrypto`, `createLueurCrypto`       |
+| `src/item.ts`         | `sealItem`, `openItemMedia`                                 |
+| `src/media.ts`        | Chiffrement des fichiers (XChaCha20-Poly1305, format v1)    |
+| `src/key-wrapping.ts` | Enveloppement de la clé de contenu (`crypto_box_seal`)      |
+| `src/signature.ts`    | Message canonique signé et signature Ed25519                |
+| `src/keys.ts`         | Paires de clés de l'utilisateur                             |
+| `src/fingerprint.ts`  | Empreintes et numéro de sécurité                            |
+| `src/recovery.ts`     | Phrase de récupération et sauvegarde chiffrée des clés      |
+| `src/constants.ts`    | Tailles, versions de format, contextes, paramètres Argon2id |
+| `src/bytes.ts`        | Encodages et vérifications d'octets (aucune cryptographie)  |
+| `src/errors.ts`       | `CryptoError`, `guardSodium`                                |
+| `src/csp-nonce.ts`    | Nonce CSP du site web                                       |
+| `src/sodium/`         | Interface `SodiumBackend` et ses deux implémentations       |
+| `src/conformance/`    | Suite de conformité et vecteurs d'interopérabilité          |

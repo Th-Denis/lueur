@@ -1,0 +1,153 @@
+/**
+ * Tests de l'API publique (api.ts) : chaque fonction est liée à
+ * l'implémentation libsodium et l'initialisation n'a lieu qu'une fois.
+ */
+import { describe, expect, it } from 'vitest';
+
+import { createLueurCrypto, loadLueurCrypto } from './api';
+import { utf8 } from './bytes';
+import * as packageEntry from './index';
+import { loadTestBackend } from './test-support';
+
+const ITEM_ID = '0190f8f6-2c3a-7b1e-9a2b-3c4d5e6f7a8b';
+const USER_ID = '0190f8f6-0000-7000-8000-0000000000aa';
+
+describe('loadLueurCrypto', () => {
+  it('charge l’implémentation web une seule fois', async () => {
+    const first = await loadLueurCrypto();
+    expect(first.backendName).toBe('libsodium-wrappers-sumo');
+    expect(await loadLueurCrypto()).toBe(first);
+    expect(Object.isFrozen(first)).toBe(true);
+  });
+});
+
+describe('createLueurCrypto', () => {
+  it('enchaîne un envoi complet : clés, scellement, ouverture, empreintes, sauvegarde', async () => {
+    // Arrange
+    const crypto = createLueurCrypto(await loadTestBackend());
+    const sender = crypto.generateUserKeyPairs();
+    const recipient = crypto.generateUserKeyPairs();
+    const recipientId = '0190f8f6-0000-7000-8000-0000000000bb';
+
+    // Act : côté expéditeur, un seul appel chiffre, enveloppe et signe.
+    const sealed = crypto.sealItem({
+      itemId: ITEM_ID,
+      revision: 1,
+      calendarId: '0190f8f6-0000-7000-8000-000000000001',
+      senderId: USER_ID,
+      revealLocal: '2026-12-24T00:00:00',
+      mediaType: 'photo',
+      photo: utf8('photo'),
+      thumbnail: utf8('mini'),
+      recipients: [{ recipientId, encryptionPublicKey: recipient.encryption.publicKey }],
+      senderSigningPrivateKey: sender.signing.privateKey,
+    });
+
+    // Assert : côté destinataire, ouverture vérifiée de la photo.
+    const [grant] = sealed.grants;
+    if (grant === undefined) {
+      throw new Error('aucun accès scellé');
+    }
+    const photo = crypto.openItemMedia({
+      fields: sealed.fields,
+      grant,
+      part: 'photo',
+      envelope: sealed.photoEnvelope,
+      recipientId,
+      recipientEncryptionKeyPair: recipient.encryption,
+      senderSigningPublicKey: sender.signing.publicKey,
+      expected: { itemId: ITEM_ID, calendarId: sealed.fields.calendarId, senderId: USER_ID },
+      minimumRevision: 1,
+    });
+    expect(photo).toEqual(utf8('photo'));
+    crypto.wipe(photo);
+    expect(photo.every((byte) => byte === 0)).toBe(true);
+
+    // Empreintes et numéro de sécurité
+    const mine = { userId: USER_ID, publicKeys: crypto.getPublicKeys(sender) };
+    const theirs = { userId: recipientId, publicKeys: crypto.getPublicKeys(recipient) };
+    expect(crypto.computeKeyFingerprint(theirs).groups).toHaveLength(6);
+    expect(crypto.computeSafetyNumber(mine, theirs)).toEqual(
+      crypto.computeSafetyNumber(theirs, mine),
+    );
+
+    // Phrase et sauvegarde
+    const phrase = crypto.generateRecoveryPhrase().join(' ');
+    const backup = crypto.createKeyBackup({
+      keys: sender,
+      recoveryPhrase: phrase,
+      userId: USER_ID,
+    });
+    expect(
+      crypto.restoreKeyBackup({
+        backup,
+        recoveryPhrase: crypto.normalizeRecoveryPhrase(phrase),
+        userId: USER_ID,
+      }),
+    ).toEqual(sender);
+  });
+
+  it('n’expose aucune fonction élémentaire qui permettrait de déchiffrer sans vérifier', async () => {
+    // Relecture de sécurité (N2) : seules sealItem et openItemMedia imposent
+    // l'ordre signature → révision → empreinte → déchiffrement.
+    const crypto = createLueurCrypto(await loadTestBackend());
+    for (const name of [
+      'encryptMedia',
+      'decryptMedia',
+      'generateContentKey',
+      'wrapContentKey',
+      'unwrapContentKey',
+      'signItem',
+      'verifyItem',
+      'signItemForRecipient',
+      'verifyItemForRecipient',
+    ]) {
+      expect(crypto).not.toHaveProperty(name);
+    }
+    expect(Object.keys(crypto).sort()).toEqual(
+      [
+        'backendName',
+        'computeKeyFingerprint',
+        'computeSafetyNumber',
+        'createKeyBackup',
+        'generateRecoveryPhrase',
+        'generateUserKeyPairs',
+        'getPublicKeys',
+        'normalizeRecoveryPhrase',
+        'openItemMedia',
+        'restoreKeyBackup',
+        'sealItem',
+        'wipe',
+      ].sort(),
+    );
+  });
+
+  it('le point d’entrée du paquet n’exporte aucune fonction élémentaire', () => {
+    for (const name of [
+      'encryptMedia',
+      'decryptMedia',
+      'generateContentKey',
+      'hashMediaEnvelope',
+      'wrapContentKey',
+      'unwrapContentKey',
+      'signItemForRecipient',
+      'verifyItemForRecipient',
+      'encodeItemForSignature',
+      'sealItem',
+      'openItemMedia',
+    ]) {
+      expect(packageEntry).not.toHaveProperty(name);
+    }
+  });
+
+  it('refuse de publier des clés mal formées', async () => {
+    const crypto = createLueurCrypto(await loadTestBackend());
+    const keys = crypto.generateUserKeyPairs();
+    expect(() =>
+      crypto.getPublicKeys({
+        ...keys,
+        signing: { ...keys.signing, privateKey: new Uint8Array(32) },
+      }),
+    ).toThrow(expect.objectContaining({ code: 'INVALID_INPUT' }));
+  });
+});

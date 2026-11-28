@@ -86,17 +86,20 @@ libsodium (`libsodium-wrappers-sumo` sur le web, `react-native-libsodium` sur mo
 - À l'inscription, chaque utilisateur génère sur son appareil une paire de clés X25519 (chiffrement) et une paire Ed25519 (signature).
 - Les clés publiques sont publiées sur le serveur.
 - La clé privée est stockée dans le stockage sécurisé de l'appareil (Keychain iOS, Keystore Android, IndexedDB non exportable sur le web).
-- Sauvegarde et multi-appareils : la clé privée est chiffrée avec une clé dérivée d'une phrase de récupération choisie par l'utilisateur (Argon2id), puis stockée sur le serveur. Sans cette phrase, le serveur ne peut rien en faire.
+- Sauvegarde et multi-appareils : la clé privée est chiffrée avec une clé dérivée d'une phrase de récupération **générée par l'application** (12 mots d'une liste française de 2 048 mots, 132 bits), par Argon2id (3 passes, 64 Mio, paramètres stockés par utilisateur), puis stockée sur le serveur. Sans cette phrase, le serveur ne peut rien en faire. Une phrase choisie par l'utilisateur serait trop faible face à un serveur qui tenterait de la deviner ([ADR 0007](adr/0007-format-cryptographique-v1.md)).
 - Perte de la phrase et de tous les appareils : les anciennes photos sont perdues. Ce comportement est assumé et expliqué clairement à l'utilisateur.
 
 ### Chiffrement d'une photo
 
 1. L'appareil supprime les métadonnées EXIF (localisation notamment) et redimensionne l'image.
-2. Une clé symétrique aléatoire unique est générée pour la photo.
-3. La photo est chiffrée avec XChaCha20-Poly1305 (mode secretstream pour les gros fichiers).
+2. Une clé symétrique aléatoire unique est générée pour chaque révision de la photo (1 à la création, +1 à chaque remplacement).
+3. La photo et sa miniature sont chiffrées chacune en un seul bloc avec XChaCha20-Poly1305 (25 Mio au plus), liées à l'item, à sa révision et à leur rôle (photo ou miniature). Le mode secretstream viendra avec la vidéo, dans un nouveau format versionné : il est absent de `react-native-libsodium`.
 4. La clé de la photo est « enveloppée » pour chaque destinataire avec sa clé publique (sealed box), ainsi que pour l'expéditeur.
-5. L'expéditeur signe l'ensemble avec sa clé Ed25519 pour garantir l'authenticité.
-6. Le fichier chiffré est envoyé dans le Storage ; les clés enveloppées sont stockées en base.
+5. L'expéditeur signe, **pour chaque destinataire**, l'item, sa révision, sa date de révélation, les empreintes des deux fichiers chiffrés et la clé enveloppée de ce destinataire (Ed25519). Un destinataire n'a ainsi besoin que de sa propre ligne d'`item_keys`.
+6. Les fichiers chiffrés sont envoyés dans le Storage ; les clés enveloppées et leurs signatures sont stockées en base.
+7. À l'ouverture, une fonction unique vérifie l'accès, la signature, que l'item signé est bien celui de la case affichée (item, calendrier, expéditeur), la révision (refus du rejeu d'une révision déjà remplacée) et l'empreinte du fichier, **avant** tout déchiffrement.
+
+Format détaillé et décisions : [ADR 0007](adr/0007-format-cryptographique-v1.md).
 
 ### Vérification des clés
 
@@ -130,7 +133,7 @@ L'utilisateur ne gère jamais de fuseau : une case s'ouvre à l'heure locale du 
 
 - L'expéditeur peut remplacer ou retirer une photo tant que sa case n'est ouverte pour aucun destinataire. Une fois ouverte, elle est figée.
 - « Ouverte » s'évalue avec le fuseau effectif le plus en avance parmi les destinataires.
-- Un remplacement crée un nouveau fichier chiffré avec une nouvelle clé ; l'ancien fichier et ses clés enveloppées sont purgés du Storage et de la base.
+- Un remplacement crée une nouvelle révision (`items.revision` + 1) : nouveau fichier chiffré avec une nouvelle clé ; l'ancien fichier et ses clés enveloppées sont purgés du Storage et de la base. L'appareil retient la plus haute révision vue pour refuser qu'un serveur resserve l'ancienne.
 - Règle imposée côté serveur (RLS et fonction dédiée), pas seulement dans l'interface, et couverte par des tests.
 - Chaque remplacement ou retrait est journalisé dans `audit_log`.
 
@@ -139,7 +142,7 @@ L'utilisateur ne gère jamais de fuseau : une case s'ouvre à l'heure locale du 
 - V1 : photos uniquement, en JPEG, PNG et HEIC.
 - Traitement sur l'appareil avant chiffrement : conversion en JPEG (ou WebP), suppression des métadonnées EXIF, redimensionnement (2 048 px sur le plus grand côté) et miniature chiffrée séparément.
 - Le type réel du fichier est vérifié (signature binaire), pas seulement son extension. Taille maximale avant traitement : 25 Mo.
-- Anticipation : colonne `media_type` (enum, valeur unique `photo` en V1) pour ajouter vidéo et message vocal plus tard sans migration lourde. Le chiffrement en flux (secretstream) supporte déjà les gros fichiers.
+- Anticipation : colonne `media_type` (enum, valeur unique `photo` en V1) pour ajouter vidéo et message vocal plus tard sans migration lourde. Les gros fichiers passeront par le chiffrement en flux (secretstream) dans un format v2 (ADR 0007).
 
 ## 6. Modèle de données (Postgres)
 
@@ -151,11 +154,12 @@ L'utilisateur ne gère jamais de fuseau : une case s'ouvre à l'heure locale du 
 | contacts | Relations entre utilisateurs | owner_id, contact_id, status, verified_fingerprint |
 | calendars | Un calendrier offert | id, owner_id, titre_chiffré, visibility (private / public, public réservé à plus tard) |
 | calendar_recipients | Destinataires d'un calendrier | calendar_id, recipient_id |
-| items | Une photo programmée | id, calendar_id, reveal_local, media_type, audience_type, storage_path, signature, created_at |
-| item_keys | Clé de photo enveloppée par destinataire | item_id, recipient_id, wrapped_key |
+| items | Une photo programmée | id, calendar_id, sender_id, revision, reveal_local, media_type, audience_type, storage_path, photo_hash, thumbnail_hash, created_at |
+| item_keys | Clé de photo enveloppée et signée par destinataire | item_id, recipient_id, wrapped_key, signature |
 | audit_log | Journal de sécurité | actor_id, action, target, ip_hash, created_at |
 
-- Les titres et légendes sont aussi chiffrés : le serveur ne connaît que les dates et les identifiants.
+- Les titres et légendes sont aussi chiffrés : le serveur ne connaît que les dates et les identifiants. Leur format (contexte de domaine propre) sera ajouté à `packages/crypto` avec l'étape qui les introduit.
+- La signature d'un item est stockée dans `item_keys` (une par destinataire), et non dans `items` : voir l'ADR 0007 et [DATA_MODEL.md](DATA_MODEL.md).
 - Le champ `visibility` et une future table `followers` permettront les publications publiques sans migration lourde.
 - Toutes les migrations sont versionnées (Supabase CLI) et revues.
 

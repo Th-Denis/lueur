@@ -3,8 +3,9 @@
 Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffrées de bout en bout :
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
-> Projet en cours de construction (étape 1 du plan de développement : fondations). Les
-> spécifications complètes sont dans [docs/SPECS.md](docs/SPECS.md).
+> Projet en cours de construction (étape 2 du plan de développement : bibliothèque
+> cryptographique ; étape 1, fondations, terminée). Les spécifications complètes sont dans
+> [docs/SPECS.md](docs/SPECS.md).
 
 ## Prérequis
 
@@ -39,6 +40,14 @@ local sont visibles sur http://127.0.0.1:54324.
 
 Nouvelle migration : `pnpm exec supabase migration new <nom>`, plus son retour arrière dans
 `supabase/rollbacks/` (voir [DATA_MODEL.md](docs/DATA_MODEL.md)).
+
+Cryptographie (détail dans [packages/crypto/README.md](packages/crypto/README.md)) :
+
+| Commande                                       | Rôle                                                           |
+| ---------------------------------------------- | -------------------------------------------------------------- |
+| `pnpm --filter @lueur/crypto test:browser`     | Suite de conformité et vecteurs officiels dans Chromium        |
+| `pnpm --filter @lueur/mobile e2e:maestro`      | Suite de conformité sur émulateur (build de développement)     |
+| `pnpm --filter @lueur/crypto vectors:generate` | Régénère les vecteurs d'interopérabilité (nouveau format seul) |
 
 ## Organisation
 

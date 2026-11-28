@@ -1,0 +1,17 @@
+# Test e2e mobile : la suite de conformité cryptographique réussit avec
+# libsodium natif (étape 2 du plan : preuve de compatibilité web / mobile).
+#
+# Prérequis : build de développement installé sur un émulateur ou un appareil
+# (`pnpm --filter @lueur/mobile android`). L'écran n'existe qu'en développement.
+# Exécution : `pnpm --filter @lueur/mobile e2e:maestro`.
+appId: app.lueur.mobile
+---
+- launchApp:
+    clearState: true
+- openLink: lueur://conformance
+# Argon2id (64 Mio, 3 passes) est exécuté trois fois : jusqu'à 60 s sur un
+# émulateur lent.
+- extendedWaitUntil:
+    visible: 'CONFORMITÉ OK.*'
+    timeout: 60000
+- assertNotVisible: 'CONFORMITÉ ÉCHEC.*'

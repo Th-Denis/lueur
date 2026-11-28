@@ -68,6 +68,40 @@ RLS : un utilisateur anonyme pourrait vider une table. La migration de base rév
 | ---------------- | -------------- | --------------------------------------------------------------------------------------------- |
 | `20261126131836` | `base_schemas` | Schémas `private` et `audit`, révocation des droits par défaut, UUID v7, trigger d'horodatage |
 
+## Contraintes du format cryptographique sur les tables futures
+
+Décidées à l'étape 2 ([ADR 0007](adr/0007-format-cryptographique-v1.md)), à intégrer lors de la
+création des tables (étapes 3 à 5). Elles s'écartent du tableau de la section 6 des specs :
+
+| Table       | Colonne                        | Rôle                                                                                                |
+| ----------- | ------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `items`     | `revision`                     | Entier ≥ 1, incrémenté à chaque remplacement ; signé et lié au chiffré                              |
+| `items`     | `photo_hash`, `thumbnail_hash` | Empreintes BLAKE2b-256 (32 octets) des fichiers chiffrés, signées                                   |
+| `item_keys` | `wrapped_key`                  | Clé de contenu enveloppée pour ce destinataire (80 octets)                                          |
+| `item_keys` | `signature`                    | Signature Ed25519 de l'expéditeur **pour ce destinataire** (64 octets) ; remplace `items.signature` |
+| `user_keys` | `kdf_params`                   | Paramètres Argon2id et sel de la sauvegarde                                                         |
+
+Les RLS de `item_keys` peuvent ainsi limiter chaque destinataire à sa propre ligne : la
+vérification de la signature n'a besoin d'aucune autre ligne.
+
+Contraintes à traduire en `CHECK` lors de la création des tables, pour que la base refuse ce que
+`@lueur/crypto` refuserait de toute façon :
+
+| Colonne                                  | Contrainte imposée par le format v1                                                                                                                                                                                     |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `items.revision`                         | Entier de 1 à 4 294 967 295 (encodé sur 4 octets dans le message signé)                                                                                                                                                 |
+| `items.photo_hash`, `thumbnail_hash`     | `bytea` de 32 octets exactement                                                                                                                                                                                         |
+| `items.reveal_local`                     | Signé sous la forme canonique `AAAA-MM-JJTHH:MM:SS` (seconde entière, sans fuseau ni fraction) : la colonne doit refuser les fractions de seconde, et le client doit reconstruire exactement cette chaîne pour vérifier |
+| `item_keys.wrapped_key`                  | `bytea` de 80 octets exactement                                                                                                                                                                                         |
+| `item_keys.signature`                    | `bytea` de 64 octets exactement                                                                                                                                                                                         |
+| `user_keys.encrypted_private_key_backup` | `bytea` de 169 octets exactement (version, nonce de 24 octets, 128 octets de clés, étiquette de 16 octets)                                                                                                              |
+| `user_keys.kdf_params`                   | Algorithme `argon2id13`, passes de 3 à 10, mémoire de 64 à 256 Mio, sel de 16 octets                                                                                                                                    |
+| `items.media_type`                       | V1 : `photo` uniquement (valeur signée)                                                                                                                                                                                 |
+
+Les identifiants (`item_id`, `calendar_id`, `sender_id`, `recipient_id`, `user_id`) entrent dans
+les données signées et authentifiées sous leur forme canonique (UUID en minuscules, avec tirets),
+qui est celle que renvoie Postgres.
+
 ## Évolutions anticipées
 
 Préparées dans le modèle cible (specs, section 8 ter), sans créer les tables futures :

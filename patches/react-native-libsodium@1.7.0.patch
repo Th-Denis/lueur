@@ -1,0 +1,15 @@
+diff --git a/android/build.gradle b/android/build.gradle
+index 49282df744daa7ba04f3ae97d14731818a47e772..44aeb4593859bce904f96c9e8ac2996b5520ae96 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -38,7 +38,9 @@ static def findNodeModules(baseDir) {
+     def nodeModulesPath = Paths.get(basePath.toString(), "node_modules")
+     def reactNativePath = Paths.get(nodeModulesPath.toString(), "react-native")
+     if (nodeModulesPath.toFile().exists() && reactNativePath.toFile().exists()) {
+-      return nodeModulesPath.toString()
++      // Lueur : barres obliques, sinon CMake lit les antislashs d'un chemin
++      // Windows comme des séquences d'échappement (sans effet ailleurs).
++      return nodeModulesPath.toString().replace('\\', '/')
+     }
+     basePath = basePath.getParent()
+   }

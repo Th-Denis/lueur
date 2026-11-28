@@ -8,22 +8,40 @@ packages:
 
 catalog:
   '@eslint/js': 9.39.5
+  # Tests de packages/crypto uniquement : implémentation indépendante (auditée)
+  # servant d'oracle pour vérifier BLAKE2b et Argon2id de libsodium. Jamais
+  # utilisée dans le code livré (règle 2 : toute la crypto passe par libsodium).
+  '@noble/hashes': 2.4.0
+  # Liste de 2 048 mots français (BIP39) de la phrase de récupération : seule
+  # la liste est importée, aucune fonction cryptographique de ce paquet.
+  '@scure/bip39': 2.4.0
   '@playwright/test': 1.65.1
   '@types/node': 26.6.6
   '@types/react': 19.3.0
   '@types/react-dom': 19.3.0
+  '@vitest/browser': 5.1.1
+  '@vitest/browser-playwright': 5.1.1
   '@vitest/coverage-v8': 5.1.1
   # ESLint 9 et non 10 : les plugins de eslint-config-next (react, import,
   # jsx-a11y) ne prennent pas encore en charge ESLint 10.
   eslint: 9.39.5
   eslint-config-next: 16.4.6
   globals: 17.14.0
+  # libsodium (ADR 0007) : version « sumo » pour le web, seule à fournir
+  # Argon2id (crypto_pwhash). Toute la cryptographie passe par packages/crypto.
+  libsodium-wrappers-sumo: 0.8.4
   next: 16.4.6
+  # Même version que @playwright/test : pilote Chromium pour les tests de
+  # packages/crypto en mode navigateur (Vitest).
+  playwright: 1.65.1
   prettier: 3.10.1
   # React est aligné sur la version imposée par Expo SDK 58 (bundledNativeModules),
   # pour n'avoir qu'une seule copie de React dans le monorepo.
   react: 19.3.0
   react-dom: 19.3.0
+  # libsodium natif pour React Native (iOS, Android), même API que
+  # libsodium-wrappers pour le sous-ensemble utilisé (ADR 0007).
+  react-native-libsodium: 1.7.0
   # CLI Supabase : base locale (Docker), migrations, tests pgTAP. Version figée
   # pour que tous les postes et la CI utilisent les mêmes images Postgres.
   supabase: 3.2.0
@@ -56,6 +74,14 @@ blockExoticSubdeps: true
 # avaient) : signe classique d'un compte de mainteneur compromis.
 trustPolicy: no-downgrade
 
+# Scripts d'installation autorisés, un par un (pnpm les bloque tous par défaut).
+allowBuilds:
+  # postinstall : `tar -xzf libsodium/build.tgz` extrait les bibliothèques
+  # libsodium précompilées livrées dans le paquet, nécessaires aux builds
+  # natifs iOS et Android. Aucun téléchargement, aucun autre effet (vérifié
+  # dans le package.json publié de la version 1.7.0).
+  react-native-libsodium: true
+
 # Correctifs de sécurité de dépendances indirectes. Chaque entrée est justifiée
 # et à retirer dès que le paquet parent embarque lui-même la version corrigée.
 overrides:
@@ -63,3 +89,6 @@ overrides:
   # dépend de minimatch ^10.2.6, vulnérable ; la 11.0.9 est corrigée et garde
   # la même API. Outil de build uniquement, jamais livré dans l'app.
   '@expo/fingerprint>minimatch': 11.0.9
+
+patchedDependencies:
+  react-native-libsodium@1.7.0: patches/react-native-libsodium@1.7.0.patch
