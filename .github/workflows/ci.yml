@@ -104,6 +104,12 @@ jobs:
       - name: Tests end-to-end (build de production)
         run: pnpm test:e2e
 
+      # Étape 2 du plan : la suite de conformité de @lueur/crypto et les
+      # vecteurs officiels s'exécutent dans un vrai navigateur (libsodium en
+      # WebAssembly), avec le même Chromium que les tests e2e.
+      - name: Conformité cryptographique dans Chromium
+        run: pnpm --filter @lueur/crypto test:browser
+
       - name: Conserver le rapport Playwright en cas d'échec
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

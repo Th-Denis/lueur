@@ -44,3 +44,8 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Projets natifs générés par `expo prebuild` (Continuous Native Generation) :
+# jamais versionnés, régénérés à partir de app.json.
+apps/mobile/android/
+apps/mobile/ios/

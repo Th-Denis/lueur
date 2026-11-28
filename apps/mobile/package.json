@@ -8,7 +8,8 @@
     "dev": "expo start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "e2e:maestro": "maestro test .maestro"
+    "e2e:maestro": "maestro test .maestro",
+    "android": "expo run:android"
   },
   "dependencies": {
     "@lueur/core": "workspace:*",
@@ -20,6 +21,7 @@
     "expo-status-bar": "58.0.5",
     "react": "catalog:",
     "react-native": "0.88.1",
+    "react-native-libsodium": "catalog:",
     "react-native-safe-area-context": "5.11.1",
     "react-native-screens": "4.30.1"
   },

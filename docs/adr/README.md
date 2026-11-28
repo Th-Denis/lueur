@@ -11,6 +11,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0004](0004-nonce-csp-web-crypto.md)                 | Nonce CSP généré avec Web Crypto plutôt que libsodium          | Accepté |
 | [0005](0005-outils-securite-ci.md)                   | Outils de sécurité de la CI                                    | Accepté |
 | [0006](0006-droits-par-defaut-et-retours-arriere.md) | Aucun droit par défaut en base et retours arrière vérifiés     | Accepté |
+| [0007](0007-format-cryptographique-v1.md)            | Format cryptographique v1 et bibliothèques libsodium           | Accepté |
 
 ## Modèle
 

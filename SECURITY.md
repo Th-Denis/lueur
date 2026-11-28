@@ -4,9 +4,10 @@ Ce document décrit ce que Lueur protège, contre qui, comment, et les limites a
 de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la section 7 bis des
 [spécifications](docs/SPECS.md), qui fait foi.
 
-> **Statut** : projet en construction (étape 1, fondations). Aucune donnée réelle n'est encore
-> traitée. Ce modèle de menace décrit la cible ; chaque protection est marquée comme **en place**
-> ou **prévue** avec l'étape du plan de développement qui la livre.
+> **Statut** : projet en construction (étape 2, bibliothèque cryptographique ; étape 1,
+> fondations, terminée). Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la
+> cible ; chaque protection est marquée comme **en place** ou **prévue** avec l'étape du plan de
+> développement qui la livre.
 
 ## Signaler une vulnérabilité
 
@@ -45,15 +46,31 @@ informations ; un test de la CI échoue 30 jours avant son expiration pour rappe
 
 ## Comment
 
-**Chiffrement de bout en bout** (prévu, étapes 2 à 5) — libsodium uniquement, dans
-`packages/crypto` :
+**Chiffrement de bout en bout** — bibliothèque en place (étape 2), branchée sur l'application aux
+étapes 3 à 5. libsodium uniquement, dans `packages/crypto`
+([ADR 0007](docs/adr/0007-format-cryptographique-v1.md)) :
 
 - clés X25519 (chiffrement) et Ed25519 (signature) générées sur l'appareil ;
-- chaque photo chiffrée avec une clé aléatoire unique (XChaCha20-Poly1305, `secretstream`),
-  enveloppée pour chaque destinataire (`sealed box`) et signée par l'expéditeur ;
-- sauvegarde de la clé privée chiffrée avec une clé dérivée de la phrase de récupération
-  (Argon2id) ;
-- empreintes de sécurité comparables en personne, alerte si la clé d'un contact change.
+- chaque item chiffré avec une clé aléatoire unique par révision (XChaCha20-Poly1305, un bloc
+  par fichier, nonce aléatoire de 192 bits), lié à son identifiant, à sa révision et à son rôle
+  (photo ou miniature) : un serveur ne peut pas échanger les fichiers de deux cases ;
+- clé de l'item enveloppée pour chaque destinataire et pour l'expéditeur (`sealed box`) ;
+- signature Ed25519 de l'expéditeur **pour chaque destinataire**, sur l'item, sa révision, sa
+  date de révélation, les empreintes de ses fichiers chiffrés et la clé enveloppée de ce
+  destinataire : personne ne voit la liste des autres destinataires, et le serveur ne peut
+  substituer ni fichier ni clé ;
+- ouverture par une fonction unique qui vérifie l'accès, la signature, que l'item signé est
+  bien celui de la case affichée (item, calendrier, expéditeur), la révision (refus du rejeu
+  d'une version remplacée, voir les limites) et l'empreinte du fichier **avant** tout
+  déchiffrement ;
+- phrase de récupération **générée** (12 mots, 132 bits), clé dérivée par Argon2id (3 passes,
+  64 Mio), sauvegarde liée au compte ; paramètres trop faibles ou démesurés refusés ;
+- empreintes de sécurité (≈ 99 bits) et numéro de sécurité identique sur les deux appareils ;
+- erreurs typées (`CryptoError`) dont les messages ne contiennent jamais de clé, de donnée en
+  clair ni d'aléa ; échec de déchiffrement volontairement indistinct (pas d'oracle) ;
+- vecteurs officiels (RFC 8032, 7748, 7693, XChaCha20-Poly1305) et suite de conformité commune
+  au web et au mobile, couverture des tests à 100 % ; l'écran de conformité mobile n'existe que
+  dans les builds de développement.
 
 **Verrouillage temporel côté serveur** (prévu, étape 6) — bucket privé ; fichier livré uniquement
 par l'Edge Function de révélation, après `can_access_item`, avec l'horloge du serveur dans le
@@ -100,6 +117,19 @@ relecture de sécurité en lecture seule ([.claude/README.md](.claude/README.md)
 - **Perte de la phrase de récupération et de tous les appareils** : les photos sont définitivement
   perdues. C'est la contrepartie du chiffrement de bout en bout.
 - **Appareil compromis** : un appareil déverrouillé ou infecté expose les photos déjà révélées.
+- **Effacement de la mémoire** : les secrets sont effacés après usage (`sodium_memzero` sur le
+  web, remplissage de zéros sur mobile), mais aucun moteur JavaScript ne garantit l'absence de
+  copies en mémoire.
+- **Binaires libsodium précompilés sur mobile** : `react-native-libsodium` livre libsodium déjà
+  compilé ; la confiance repose sur ce paquet (version figée, empreinte du lockfile). À réévaluer
+  avant la publication sur les stores.
+- **Longueur des fichiers** : un fichier chiffré révèle la taille approximative de la photo.
+- **Rejeu d'une version remplacée** : il n'est refusé que si l'appareil a déjà vu une révision
+  plus récente de l'item (révision retenue localement). Un appareil neuf, ou dont les données
+  locales ont été effacées, peut se voir servir une ancienne version correctement signée.
+- **Phrase de récupération sans somme de contrôle** : une faute de frappe produisant un autre mot
+  de la liste n'est détectée qu'à l'ouverture de la sauvegarde (échec de déchiffrement), après une
+  dérivation Argon2id complète ([ADR 0007](docs/adr/0007-format-cryptographique-v1.md)).
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
   accidents mais ne résiste pas à un contournement volontaire.
 

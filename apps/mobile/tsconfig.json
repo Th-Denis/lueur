@@ -5,6 +5,15 @@
   "compilerOptions": {
     "jsx": "react-native"
   },
-  "include": ["app/**/*.ts", "app/**/*.tsx", "app-env.d.ts", ".expo/types/**/*.ts"],
+  "include": [
+    "app/**/*.ts",
+    "app/**/*.tsx",
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "app-env.d.ts",
+    ".expo/types/**/*.ts",
+    // Généré par `expo start` (types d'Expo Router) ; ignoré par git.
+    "expo-env.d.ts"
+  ],
   "exclude": ["node_modules"]
 }

@@ -7,17 +7,37 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./conformance": "./src/conformance/conformance-suite.ts",
     "./csp-nonce": "./src/csp-nonce.ts"
   },
   "scripts": {
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --coverage"
+    "test": "vitest run --coverage",
+    "vectors:generate": "vitest run src/conformance/generate-interop-vectors.test.ts",
+    "test:browser": "vitest run --config vitest.browser.config.ts"
+  },
+  "dependencies": {
+    "@scure/bip39": "catalog:",
+    "libsodium-wrappers-sumo": "catalog:"
+  },
+  "peerDependencies": {
+    "react-native-libsodium": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "react-native-libsodium": {
+      "optional": true
+    }
   },
   "devDependencies": {
+    "@noble/hashes": "catalog:",
     "@types/node": "catalog:",
+    "@vitest/browser": "catalog:",
+    "@vitest/browser-playwright": "catalog:",
     "@vitest/coverage-v8": "catalog:",
     "eslint": "catalog:",
+    "playwright": "catalog:",
+    "react-native-libsodium": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

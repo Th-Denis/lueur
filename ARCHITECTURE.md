@@ -4,8 +4,9 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **étape 1** (fondations). Les sections marquées « prévu » décrivent la cible des
-> [spécifications](docs/SPECS.md) et seront complétées au fil des étapes.
+> État : **étape 2** (bibliothèque cryptographique), après l'étape 1 (fondations). Les sections
+> marquées « prévu » décrivent la cible des [spécifications](docs/SPECS.md) et seront complétées
+> au fil des étapes.
 
 ## Vue d'ensemble
 
@@ -62,12 +63,40 @@ Paquets prévus par les specs : `packages/design-tokens`, `packages/ui-web`, `pa
 flowchart TD
   web["@lueur/web"] --> core["@lueur/core"]
   web --> crypto["@lueur/crypto"]
-  mobile["@lueur/mobile"] -.-> core
-  mobile -.-> crypto
+  mobile["@lueur/mobile"] --> core
+  mobile --> crypto
 ```
 
 Les paquets partagés sont consommés directement en TypeScript (sans étape de build) et ne
-dépendent d'aucune API propre à une plateforme.
+dépendent d'aucune API propre à une plateforme. Seule exception assumée : `@lueur/crypto` a deux
+implémentations de libsodium, choisies à la compilation (voir ci-dessous).
+
+## Paquet `@lueur/crypto` (étape 2)
+
+Détail et commandes : [packages/crypto/README.md](packages/crypto/README.md) ; décisions :
+[ADR 0007](docs/adr/0007-format-cryptographique-v1.md).
+
+```mermaid
+flowchart TD
+  App["Applications<br/>loadLueurCrypto()"] --> API["api.ts<br/>LueurCrypto"]
+  API --> Item["item.ts<br/>sealItem · openItemMedia"]
+  API --> Keys["keys.ts · fingerprint.ts · recovery.ts"]
+  Item --> Media["media.ts<br/>XChaCha20-Poly1305"]
+  Item --> Wrap["key-wrapping.ts<br/>crypto_box_seal"]
+  Item --> Sig["signature.ts<br/>Ed25519"]
+  Media & Wrap & Sig & Keys --> Backend["SodiumBackend<br/>(intersection web / mobile)"]
+  Backend --> WebLib["backend.ts<br/>libsodium-wrappers-sumo (WebAssembly)"]
+  Backend --> NativeLib["backend.native.ts<br/>react-native-libsodium (JSI)"]
+```
+
+- Les applications n'ont accès qu'à `sealItem` et `openItemMedia` pour les contenus : les
+  fonctions élémentaires restent internes, pour qu'aucun déchiffrement ne puisse précéder la
+  vérification de la signature, de la révision et de l'empreinte du fichier.
+- Metro choisit `backend.native.ts` sur iOS et Android (extension `.native.ts`) ; le web, Node et
+  les tests utilisent `backend.ts`. L'interface `SodiumBackend` n'expose que les fonctions
+  présentes dans les deux.
+- Une suite de conformité unique (`@lueur/crypto/conformance`) s'exécute dans Node, dans
+  Chromium et dans l'app Expo (écran de développement `lueur://conformance`, flow Maestro).
 
 ## Couches
 
@@ -92,15 +121,19 @@ Le domaine et l'application vivent dans `packages/` pour être partagés par le 
 
 ## Flux principaux (prévus)
 
+La cryptographie de ces flux est en place (étape 2, `sealItem` et `openItemMedia`) ; leur
+branchement sur le serveur viendra aux étapes indiquées.
+
 **Envoi d'une photo** (étape 5) : suppression des EXIF et redimensionnement sur l'appareil →
-clé aléatoire → chiffrement XChaCha20-Poly1305 → clé enveloppée pour chaque destinataire et pour
-l'expéditeur → signature Ed25519 → fichier chiffré dans le Storage
-(`{calendar_id}/{item_id}.bin`), clés enveloppées en base.
+`sealItem` : clé aléatoire par révision → chiffrement XChaCha20-Poly1305 de la photo et de la
+miniature → clé enveloppée pour chaque destinataire et pour l'expéditeur → signature Ed25519
+**par destinataire** → fichiers chiffrés dans le Storage, champs de l'item (révision, empreintes)
+dans `items`, clés enveloppées et signatures dans `item_keys`.
 
 **Révélation** (étape 6) : le client appelle l'Edge Function → authentification, destinataire,
 `now()` du serveur dans le fuseau effectif du destinataire ≥ `reveal_local`, via
-`can_access_item` → URL signée de 60 s → téléchargement → vérification de la signature →
-déchiffrement sur l'appareil.
+`can_access_item` → URL signée de 60 s → téléchargement → `openItemMedia` : accès, signature,
+révision, empreinte du fichier, puis seulement déchiffrement sur l'appareil.
 
 ## Environnements et hébergement
 
@@ -114,11 +147,11 @@ Aucune fonctionnalité propre au cloud Supabase ; infrastructure décrite en Ter
 
 ## Qualité et CI
 
-| Workflow       | Contrôles                                                                                                   |
-| -------------- | ----------------------------------------------------------------------------------------------------------- |
-| `ci.yml`       | Format, lint, typecheck, tests unitaires, `pnpm audit`, e2e Playwright, base (lint, pgTAP, retours arrière) |
-| `security.yml` | gitleaks, Semgrep, actionlint, zizmor, revue des dépendances                                                |
-| `codeql.yml`   | CodeQL `security-extended` (TypeScript et workflows)                                                        |
+| Workflow       | Contrôles                                                                                                                                    |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci.yml`       | Format, lint, typecheck, tests unitaires, `pnpm audit`, e2e Playwright, conformité crypto dans Chromium, base (lint, pgTAP, retours arrière) |
+| `security.yml` | gitleaks, Semgrep, actionlint, zizmor, revue des dépendances                                                                                 |
+| `codeql.yml`   | CodeQL `security-extended` (TypeScript et workflows)                                                                                         |
 
 En local, les hooks Claude Code formatent, lintent et typent chaque fichier modifié et lancent les
 tests concernés avant la fin d'une tâche ([.claude/README.md](.claude/README.md)).
