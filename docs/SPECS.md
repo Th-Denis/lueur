@@ -124,7 +124,7 @@ L'utilisateur ne gère jamais de fuseau : une case s'ouvre à l'heure locale du 
 - **Date de révélation « flottante »** : `items.reveal_local` en `timestamp without time zone` (ex. 2026-12-01 00:00), sans fuseau.
 - **Fuseau par utilisateur** : `profiles.timezone` (identifiant IANA, ex. Europe/Paris), détecté automatiquement depuis l'appareil, validé contre la liste IANA.
 - **Décision d'accès** : `can_access_item` vérifie `(now() AT TIME ZONE fuseau_effectif_du_destinataire) >= reveal_local`, toujours avec l'horloge du serveur.
-- **Anti-triche** : un changement de fuseau ne prend effet qu'après 24 heures. Champs `timezone_pending` et `timezone_effective_at` ; tant que le délai court, l'ancien fuseau s'applique. Chaque changement est journalisé dans `audit_log`.
+- **Anti-triche** : un changement de fuseau ne prend effet qu'après 24 heures. Champs `timezone_pending` et `timezone_effective_at` ; tant que le délai court, l'ancien fuseau s'applique. Chaque changement est journalisé dans `audit_log`. Au plus une nouvelle demande par heure, annuler restant libre ; la date de la dernière demande (`timezone_requested_at`) survit à l'annulation (ADR 0008).
 - **Notifications** : planifiées par destinataire selon son fuseau effectif.
 - **Publications publiques futures** : chaque abonné voit la case s'ouvrir à minuit chez lui, par la même règle.
 - **Tests obligatoires** : fuseaux extrêmes (UTC+14, UTC−12), passage heure d'été / heure d'hiver, changement de fuseau avant et après le délai de 24 heures.
@@ -148,16 +148,26 @@ L'utilisateur ne gère jamais de fuseau : une case s'ouvre à l'heure locale du 
 
 | Table | Rôle | Champs principaux |
 | --- | --- | --- |
-| profiles | Profil public minimal | id, pseudo, avatar_chiffré, timezone, timezone_pending, timezone_effective_at, account_type (personnel par défaut), created_at |
-| user_keys | Clés publiques et sauvegarde chiffrée | user_id, enc_public_key, sign_public_key, encrypted_private_key_backup, kdf_params |
-| devices | Appareils et jetons push | id, user_id, push_token, last_seen |
+| profiles | Profil public minimal | user_id (clé primaire, ADR 0008), pseudo (NULL jusqu'au choix, ADR 0008), timezone, timezone_pending, timezone_effective_at, timezone_requested_at (ADR 0008), account_type (personnel par défaut), created_at ; avatar_chiffré reporté (ADR 0008) |
+| user_keys | Clés publiques (ADR 0008 : un jeu par ligne, un seul actif) | id, user_id, enc_public_key, sign_public_key, published_by_device_id, created_at, superseded_at |
+| user_key_backups | Sauvegarde chiffrée des clés privées, propriétaire seul (ADR 0008) | user_key_id, encrypted_private_key_backup, kdf_params |
+| devices | Appareils et jetons push | id, user_id, name, platform, session_id, push_token, last_seen_at, verified_at, revoked_at (ADR 0008) |
 | contacts | Relations entre utilisateurs | owner_id, contact_id, status, verified_fingerprint |
 | calendars | Un calendrier offert | id, owner_id, titre_chiffré, visibility (private / public, public réservé à plus tard) |
 | calendar_recipients | Destinataires d'un calendrier | calendar_id, recipient_id |
 | items | Une photo programmée | id, calendar_id, sender_id, revision, reveal_local, media_type, audience_type, storage_path, photo_hash, thumbnail_hash, created_at |
 | item_keys | Clé de photo enveloppée et signée par destinataire | item_id, recipient_id, wrapped_key, signature |
-| audit_log | Journal de sécurité | actor_id, action, target, ip_hash, created_at |
+| audit_log | Journal de sécurité | actor_id, action, target_id (UUID, ADR 0008), ip_hash, created_at |
+| released_pseudos | Pseudos libérés, gelés 30 jours au profit de leur ancien titulaire (schéma `private`, ADR 0008) | pseudo, released_by, released_at |
+| auth_attempts | Compteurs du verrouillage progressif et de la limitation de débit (schéma `private`, ADR 0008) | action, subject_kind, subject_hash, attempt_count, locked_until |
 
+- Écarts actés par l'[ADR 0008](adr/0008-schema-comptes-cles-appareils.md) (étape 3a), détaillés dans [DATA_MODEL.md](DATA_MODEL.md) :
+  - `profiles` a pour clé `user_id`, attribué par Supabase Auth, et non `id` ;
+  - deux tables de clés : `user_keys` (clés publiques, lisibles par les contacts à l'étape 4) et `user_key_backups` (sauvegarde chiffrée, lisible par son seul propriétaire), car la RLS filtre des lignes et non des colonnes ;
+  - `audit_log.target_id` est un UUID et non un texte libre, qui pourrait recevoir une donnée sensible ;
+  - l'avatar chiffré est reporté : ni son format, ni ses destinataires, ni son stockage ne sont définis ;
+  - le pseudo reste NULL jusqu'à son choix ; il n'est jamais écrit par le client, mais par une action serveur (`set_pseudo`) qui applique un gel de 30 jours de l'ancien pseudo (`released_pseudos`) et une limite de 5 changements par 24 h ; changer un pseudo déjà choisi exige un appareil vérifié ;
+  - `timezone_requested_at` limite les demandes de changement de fuseau à une par heure, y compris après une annulation.
 - Les titres et légendes sont aussi chiffrés : le serveur ne connaît que les dates et les identifiants. Leur format (contexte de domaine propre) sera ajouté à `packages/crypto` avec l'étape qui les introduit.
 - La signature d'un item est stockée dans `item_keys` (une par destinataire), et non dans `items` : voir l'ADR 0007 et [DATA_MODEL.md](DATA_MODEL.md).
 - Le champ `visibility` et une future table `followers` permettront les publications publiques sans migration lourde.
@@ -209,6 +219,8 @@ Un code généré par IA a les mêmes failles qu'un code humain, en plus nombreu
 - Changement d'email, de mot de passe ou ajout d'appareil : confirmation par email et notification sur les autres appareils.
 - Ajout d'un nouvel appareil : validation depuis un appareil existant ou via la phrase de récupération.
 - Verrouillage progressif après échecs de connexion.
+- Appareil vérifié (ADR 0008) : l'accès aux données passe par une session liée à un appareil, et seul un appareil **vérifié** (il a signé un défi du serveur avec la clé de signature active du compte) accède aux données sensibles ; un nouvel appareil reçoit la sauvegarde chiffrée uniquement par une action serveur, limitée et journalisée. Seule exception : l'amorçage de l'inscription, borné à l'heure qui suit la confirmation de l'email.
+- Révocation renforcée (ADR 0008) : révoquer un appareil supprime sa session immédiatement ; révoquer un **autre** appareil exige un appareil vérifié, une authentification de premier facteur de moins de 10 minutes et, si la MFA est active, `aal2` en plus. Révoquer son propre appareil reste toujours possible.
 
 ### Infrastructure
 

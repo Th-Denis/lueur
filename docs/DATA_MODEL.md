@@ -4,8 +4,10 @@ Dictionnaire de données de la base Postgres (Supabase). Il est tenu à jour dan
 chaque migration (CLAUDE.md, section « Données »). Les commentaires `COMMENT ON` en base font foi ;
 ce document les rassemble et explique les conventions.
 
-> État actuel : **fondations uniquement** (étape 1). Aucune table métier n'existe encore. Le modèle
-> cible est décrit dans [SPECS.md](SPECS.md), section 6.
+> État actuel : **comptes, clés et appareils** (étape 3a,
+> [ADR 0008](adr/0008-schema-comptes-cles-appareils.md)). Les tables des étapes 4 à 6 (contacts,
+> calendriers, items) n'existent pas encore. Le modèle cible est décrit dans [SPECS.md](SPECS.md),
+> section 6.
 
 ## Schémas
 
@@ -15,12 +17,405 @@ ce document les rassemble et explique les conventions.
 | `private` | Fonctions et données internes                                       | Non              | `USAGE` pour `authenticated` et `service_role`, `EXECUTE` au cas par cas |
 | `audit`   | Journal de sécurité, en ajout seul, écrit par des fonctions serveur | Non              | `USAGE` pour `service_role` uniquement                                   |
 
+## Écarts avec la section 6 des specs
+
+Décidés à l'étape 3a ([ADR 0008](adr/0008-schema-comptes-cles-appareils.md)) :
+
+| Specs                              | Schéma réel                                       | Raison                                                                                              |
+| ---------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `profiles.id`                      | `profiles.user_id`                                | Identifiant attribué par Supabase Auth (UUID v4), pas par `uuid_generate_v7()`                      |
+| `profiles.pseudo` (obligatoire)    | `profiles.pseudo` NULL jusqu'au choix             | Écrit uniquement par `public.set_pseudo` (action serveur), après la création du profil              |
+| (aucun champ prévu)                | `profiles.timezone_requested_at`                  | Limite d'une demande de fuseau par heure, qui doit survivre à une annulation                        |
+| `profiles.avatar_chiffré`          | Reporté                                           | Aucun format chiffré ni destinataire défini pour un avatar ; ajout additif plus tard                |
+| `user_keys` (une table)            | `user_keys` (clés publiques) + `user_key_backups` | Lecteurs différents : contacts pour les clés publiques, propriétaire seul pour la sauvegarde        |
+| `user_keys` : une ligne par compte | `user_keys.id`, un seul jeu actif par compte      | Historique des jeux remplacés : les signatures déjà émises restent vérifiables                      |
+| `audit_log.target`                 | `audit_log.target_id` (UUID)                      | Un texte libre pourrait recevoir une donnée sensible                                                |
+| (aucune table prévue)              | `private.auth_attempts`                           | Verrouillage progressif et limitation de débit implémentés par Lueur (7 bis)                        |
+| (aucune table prévue)              | `private.released_pseudos`                        | Gel de 30 jours d'un pseudo libéré, contre l'usurpation d'un pseudo connu des proches (invitations) |
+
+## Session liée à un appareil actif et vérifié (B1, N7)
+
+Une session Supabase Auth ne suffit pas pour accéder aux données sensibles : la session de la
+requête doit être liée à un appareil actif **et vérifié**. La règle est écrite à un seul endroit,
+`private.current_session_is_active_device()`, vraie si la session du JWT (claim `session_id`) :
+
+1. existe dans `auth.sessions` et appartient à `auth.uid()` ;
+2. n'a pas dépassé sa fin de vie (`auth.sessions.not_after`) ;
+3. est liée à une ligne de `public.devices` non révoquée du même compte ;
+4. dont `verified_at` est renseigné : l'appareil a prouvé détenir la clé de signature active du
+   compte (signature Ed25519 d'un défi serveur, vérifiée par l'action serveur avec
+   `packages/crypto`, puis `public.mark_device_verified`).
+
+Limite (N4) : en GoTrue v2.198, `not_after` ne reflète que les sessions SSO ; la durée maximale
+(timebox) et l'inactivité des sessions, évaluées par GoTrue au renouvellement, ne sont pas
+reproduites. L'accès est de toute façon coupé à l'expiration du JWT (15 min) ; à revoir si Lueur
+active ces réglages.
+
+Conséquences : un appareil révoqué perd l'accès **immédiatement**, même si son jeton d'accès n'a
+pas expiré (sa session est supprimée) ; une session ouverte mais non enregistrée comme appareil
+(par exemple un mot de passe volé utilisé depuis un script) ne lit rien tant qu'elle n'a pas créé
+d'appareil, ce qui est journalisé et limité à 10 par 24 h.
+
+Elle est exigée par la RLS de `user_key_backups` (lecture, écriture), de `devices` (lecture,
+modification), de l'écriture de `user_keys` et de la modification de `profiles` (N3). **Les
+tables de photos des étapes 5 et 6 (`items`, `item_keys`, `calendars`…) devront l'exiger
+aussi**, à côté de `can_access_item`.
+
+**Amorçage à l'inscription** (`private.current_session_may_bootstrap_keys(p_max_key_sets)`) :
+depuis un appareil enregistré mais non vérifié, seuls le premier jeu de clés (le compte n'en a
+aucun) et sa sauvegarde sont acceptés, tant que le compte n'a aucun appareil vérifié (même révoqué
+depuis) ni aucune sauvegarde. L'amorçage est borné :
+
+- dans le temps : pendant l'heure qui suit l'ouverture de la fenêtre du **compte**
+  (`profiles.key_bootstrap_opened_at`), ancrée par trigger sur la confirmation de l'email,
+  `coalesce(email_confirmed_at, created_at)` de `auth.users`, et non sur la création du profil ;
+  et pendant l'heure qui suit l'enregistrement de l'appareil de la session. Un appareil neuf ou un
+  profil tardif sur un compte ancien ne rouvre rien ;
+- à une session après une réinitialisation : seule la session désignée par
+  `profiles.key_bootstrap_session_id` peut amorcer (NULL à la création : toute session du compte) ;
+- à un appareil pour la sauvegarde : seul l'appareil qui a publié le premier jeu
+  (`user_keys.published_by_device_id`) peut la déposer.
+
+Deux sessions non vérifiées qui publient chacune un « premier » jeu : l'index unique du jeu actif
+fait échouer la seconde (23505). La publication prend le verrou du compte (`FOR NO KEY UPDATE` sur
+le profil) et revérifie l'amorçage sous verrou, comme `mark_device_verified` et
+`reset_abandoned_signup` prennent ce même verrou avant tout contrôle.
+
+**Inscription abandonnée** : `public.reset_abandoned_signup(p_user_id, p_session_id)` exige, en
+base, une preuve par email récente sur la session (`auth.mfa_amr_claims` : méthode `otp` ou
+`magiclink`, moins de 10 minutes), une fenêtre d'amorçage échue et aucun appareil jamais vérifié.
+Elle supprime clés et sauvegarde, révoque tous les appareils, supprime les autres sessions sans
+appareil et rouvre la fenêtre (`key_bootstrap_opened_at = now()`), réservée à la session qui a
+prouvé l'email (`key_bootstrap_session_id`) : une autre session du compte ne peut pas en profiter.
+
+**Ordre réel** (3c) :
+
+- inscription : profil (fuseau), appareil (lié à la session de la requête, non vérifié), premier
+  jeu de clés et sauvegarde (amorçage), défi serveur signé avec la nouvelle clé de signature,
+  `mark_device_verified` ;
+- ajout d'un appareil : enregistrement (non vérifié), remise de la sauvegarde par l'action serveur
+  (`public.deliver_key_backup` ; la RLS ne la donne qu'à un appareil vérifié), restauration par la
+  phrase, signature du défi, `mark_device_verified`.
+
+L'insertion d'un appareil n'exige que la session de la requête (sinon le premier appareil ne
+pourrait jamais être enregistré). Un appareil non vérifié ne voit que sa propre ligne et ne peut
+que se révoquer lui-même (`private.request_device_id()` sert la politique de lecture pour cette
+révocation).
+
+## Tables
+
+### `public.profiles`
+
+Profil minimal, 1-1 avec `auth.users`, créé par l'utilisateur à la fin de son inscription (pas de
+trigger sur `auth.users` : voir l'ADR 0008), sans pseudo.
+
+| Colonne                    | Type                   | Contraintes                                                                       | Rôle                                                                                     |
+| -------------------------- | ---------------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `user_id`                  | `uuid`                 | PK ; FK `auth.users(id)` `ON DELETE CASCADE`                                      | Identifiant du compte                                                                    |
+| `pseudo`                   | `public.pseudo`        | `UNIQUE` ; NULL tant qu'il n'est pas choisi                                       | Identifiant d'invitation (étape 4), écrit par `public.set_pseudo` seul                   |
+| `timezone`                 | `public.iana_timezone` | `NOT NULL`                                                                        | Fuseau en vigueur ; jamais écrit directement après la création                           |
+| `timezone_pending`         | `public.iana_timezone` | différent de `timezone`                                                           | Fuseau demandé, en attente                                                               |
+| `timezone_effective_at`    | `timestamptz`          | NULL si et seulement si `timezone_pending` est NULL                               | Demande + 24 h (heure du serveur), calculé par trigger                                   |
+| `timezone_requested_at`    | `timestamptz`          | pendant une demande : `timezone_effective_at` = cette date + 24 h                 | Dernière nouvelle demande, conservée après annulation (limite horaire)                   |
+| `key_bootstrap_opened_at`  | `timestamptz`          | `NOT NULL` ; confirmation de l'email à la création (trigger) ; aucun droit client | Ouverture de la fenêtre d'amorçage des clés (1 h), rouverte par `reset_abandoned_signup` |
+| `key_bootstrap_session_id` | `uuid`                 | NULL à la création ; sans FK ; aucun droit client                                 | Session à laquelle l'amorçage est réservé après une réinitialisation                     |
+| `account_type`             | `public.account_type`  | `NOT NULL DEFAULT 'personal'`                                                     | Type de compte (specs 8 ter), non modifiable par l'utilisateur                           |
+| `created_at`               | `timestamptz`          | `NOT NULL DEFAULT now()`                                                          | Création                                                                                 |
+| `updated_at`               | `timestamptz`          | `NOT NULL DEFAULT now()`, trigger `set_updated_at`                                | Dernière modification                                                                    |
+
+- **Dénormalisation assumée** : `timezone_requested_at` répète, pendant une demande, une
+  information déductible de `timezone_effective_at` (− 24 h). Elle est nécessaire parce que la date
+  de la dernière demande doit survivre à une annulation (sinon annuler puis redemander contournerait
+  la limite) ; la cohérence est imposée par la contrainte
+  `profiles_timezone_effective_at_requested_at_check`.
+- **Droits** (`authenticated`) : `SELECT` ; `INSERT (user_id, timezone)` ;
+  `UPDATE (timezone_pending)`. Aucun droit sur `pseudo`. Pas de `DELETE` : la suppression du compte
+  passe par Supabase Auth, en cascade.
+- **RLS** : `profiles_select_own`, `profiles_insert_own` (propriétaire seul),
+  `profiles_update_own` (propriétaire, **depuis un appareil vérifié**, N3).
+- **Trigger** `apply_timezone_rules` : premier fuseau appliqué tout de suite ; ensuite, une
+  nouvelle demande fixe l'échéance à `now() + 24 h`, au plus une par heure (23514 au-delà ;
+  annuler, revenir au fuseau en vigueur ou redemander la même valeur restent libres), et est
+  journalisée (`timezone_change_requested`, `timezone_change_cancelled`) ; un changement échu est
+  intégré à `timezone` à la modification suivante. Le fuseau effectif se lit avec
+  `private.effective_timezone(timezone, timezone_pending, timezone_effective_at)`.
+- **Trigger** `release_pseudo` (`AFTER DELETE`) : le pseudo d'un compte supprimé est gelé 30 jours
+  dans `private.released_pseudos`.
+
+### `public.user_keys`
+
+Jeux de clés publiques (X25519 et Ed25519). Un seul jeu actif par compte ; immuables.
+
+| Colonne                  | Type          | Contraintes                                                            | Rôle                                                                                           |
+| ------------------------ | ------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `id`                     | `uuid`        | PK, `uuid_generate_v7()`                                               | Identifiant du jeu de clés                                                                     |
+| `user_id`                | `uuid`        | FK `profiles(user_id)` `ON DELETE CASCADE`                             | Propriétaire                                                                                   |
+| `enc_public_key`         | `bytea`       | 32 octets ; `UNIQUE`                                                   | Clé publique X25519 (`crypto_box_seal`)                                                        |
+| `sign_public_key`        | `bytea`       | 32 octets ; `UNIQUE`                                                   | Clé publique Ed25519                                                                           |
+| `created_at`             | `timestamptz` | `NOT NULL DEFAULT now()`                                               | Publication (pas d'`updated_at` : immuable)                                                    |
+| `superseded_at`          | `timestamptz` | ≥ `created_at` ; un seul jeu à NULL par compte (index unique)          | Mise à la retraite lors d'une rotation                                                         |
+| `published_by_device_id` | `uuid`        | FK `devices(id)` `ON DELETE NO ACTION` ; imposé par trigger ; immuable | Appareil publieur (amorçage : seul lui dépose la sauvegarde) ; NULL hors requête d'utilisateur |
+
+- **Droits** (`authenticated`) : `SELECT` ; `INSERT (user_id, enc_public_key, sign_public_key)`.
+  Ni `UPDATE` ni `DELETE`.
+- **RLS** : `user_keys_select_own` (propriétaire, sans condition d'appareil : clés non secrètes),
+  `user_keys_insert_own` (propriétaire, **depuis un appareil vérifié**, ou premier jeu par
+  amorçage). La lecture par les contacts sera une politique ajoutée à l'étape 4.
+- **`ON DELETE NO ACTION`** sur `published_by_device_id` : un appareil n'est supprimé que par la
+  cascade de la suppression du compte, qui supprime aussi les clés ; NO ACTION n'est vérifié qu'en
+  fin d'instruction (SET NULL serait refusé par l'immuabilité, RESTRICT dépendrait de l'ordre des
+  cascades). Index `user_keys_published_by_device_id_idx`.
+- **Triggers** : `set_publisher` (`BEFORE INSERT`, `SECURITY DEFINER`) impose
+  `published_by_device_id` (appareil de la session) et `created_at = now()` ;
+  `prevent_changes` refuse toute modification (même du propriétaire de la base),
+  sauf `superseded_at` de NULL à une date ; `audit_insert` journalise `user_keys_published`.
+- **Rotation** : non ouverte en 3a ; elle passera par une fonction dédiée et journalisée.
+
+### `public.user_key_backups`
+
+Sauvegarde chiffrée des clés privées d'un jeu de clés (format v1, ADR 0007).
+
+| Colonne                        | Type                         | Contraintes                                        | Rôle                                       |
+| ------------------------------ | ---------------------------- | -------------------------------------------------- | ------------------------------------------ |
+| `user_key_id`                  | `uuid`                       | PK ; FK `user_keys(id)` `ON DELETE CASCADE`        | Jeu sauvegardé (propriétaire déduit : 3NF) |
+| `encrypted_private_key_backup` | `bytea`                      | 169 octets, premier octet = 1 (version)            | Enveloppe v1                               |
+| `kdf_params`                   | `public.argon2id_kdf_params` | `NOT NULL`                                         | Paramètres Argon2id et sel (hexadécimal)   |
+| `created_at`                   | `timestamptz`                | `NOT NULL DEFAULT now()`                           | Création                                   |
+| `updated_at`                   | `timestamptz`                | `NOT NULL DEFAULT now()`, trigger `set_updated_at` | Prépare le changement de phrase            |
+
+- **Droits** (`authenticated`) : `SELECT` ;
+  `INSERT (user_key_id, encrypted_private_key_backup, kdf_params)`. Ni `UPDATE` ni `DELETE` : une
+  session volée ne peut pas écraser la sauvegarde.
+- **RLS** : `user_key_backups_select_own` (jeux de clés du propriétaire),
+  `user_key_backups_insert_own` (jeu de clés actif du propriétaire) ; les deux **depuis un appareil
+  vérifié**, sauf la sauvegarde du premier jeu par amorçage.
+- **Trigger** `audit_insert` : journalise `key_backup_stored`.
+
+### `public.devices`
+
+Appareils d'un compte, chacun lié à vie à la session Supabase Auth qui l'a enregistré.
+
+| Colonne        | Type                     | Contraintes                                            | Rôle                                                          |
+| -------------- | ------------------------ | ------------------------------------------------------ | ------------------------------------------------------------- |
+| `id`           | `uuid`                   | PK, `uuid_generate_v7()`                               | Identifiant                                                   |
+| `user_id`      | `uuid`                   | FK `profiles(user_id)` `ON DELETE CASCADE`             | Propriétaire                                                  |
+| `name`         | `text`                   | 1 à 64 caractères, sans espace en bordure ni contrôle  | Nom lisible                                                   |
+| `platform`     | `public.device_platform` | `NOT NULL`                                             | `web`, `ios`, `android`                                       |
+| `session_id`   | `uuid`                   | `UNIQUE` ; FK `auth.sessions(id)` `ON DELETE SET NULL` | Session de l'appareil ; immuable ; NULL si déconnecté/révoqué |
+| `push_token`   | `text`                   | 1 à 4 096 caractères ; NULL si révoqué                 | Jeton push (étape 10), non écrivable en 3a                    |
+| `last_seen_at` | `timestamptz`            | `NOT NULL DEFAULT now()`                               | Dernière activité, toujours l'heure du serveur                |
+| `verified_at`  | `timestamptz`            | ≥ `created_at` ; NULL à l'insertion ; immuable ensuite | Preuve de possession des clés (`mark_device_verified` seule)  |
+| `revoked_at`   | `timestamptz`            | ≥ `created_at` ; si renseigné, `session_id` est NULL   | Révocation, définitive                                        |
+| `created_at`   | `timestamptz`            | `NOT NULL DEFAULT now()`, imposé à l'insertion         | Ajout ; sert la limite de 10 nouveaux appareils par 24 h      |
+| `updated_at`   | `timestamptz`            | `NOT NULL DEFAULT now()`, trigger `set_updated_at`     | Dernière modification                                         |
+
+- **Droits** (`authenticated`) : `SELECT` ; `INSERT (user_id, name, platform, session_id)` ;
+  `UPDATE (name, last_seen_at, revoked_at)`. Aucun droit `UPDATE` sur `session_id`. Pas de
+  `DELETE` (historique).
+- **RLS** : `devices_select_own` (appareils du propriétaire depuis un appareil vérifié, ou la
+  ligne de l'appareil de la session, pour le `RETURNING` et la révocation de soi),
+  `devices_insert_own` (propriétaire, session égale à celle du JWT), `devices_update_own`
+  (appareils non révoqués du propriétaire, depuis un appareil vérifié, ou sa propre ligne).
+- **Trigger** `apply_rules` (`SECURITY DEFINER`) :
+  - insertion : session obligatoire, égale à celle du JWT, existante et appartenant au compte ;
+    heure du serveur pour `created_at` et `last_seen_at` ; verrou du profil
+    (`FOR NO KEY UPDATE`) puis au plus 20 appareils actifs (non révoqués et liés à une session)
+    et 10 nouveaux par 24 h glissantes, révoqués et détachés compris (23514 au-delà) ;
+  - `verified_at` : NULL à l'insertion ; ne passe à `now()` que par `mark_device_verified`
+    (paramètre de transaction `lueur.verifying_device_id`), puis immuable, pour tous les rôles ;
+  - toute modification par un utilisateur exige un appareil vérifié, sauf la révocation de son
+    propre appareil ;
+  - modification : session immuable (seuls l'action `ON DELETE SET NULL` de GoTrue, reconnue à ce
+    que la session n'existe plus, et la révocation la remettent à NULL) ; propriétaire immuable ;
+    appareil révoqué immuable ; révocation **d'un autre appareil** que celui de la session
+    courante : appareil courant vérifié, authentification de **premier facteur** de moins de 10
+    minutes (claim `amr`, méthodes `password`, `otp`, `magiclink`, `oauth`, `sso/saml`
+    seulement ; `totp` et toute autre méthode sont ignorés) et, si le compte a un facteur MFA
+    vérifié (`auth.mfa_factors`), `aal2` en plus ; refus en 42501, message sans détail.
+- **Trigger** `revoke_session` : à la révocation, suppression de la session dans `auth.sessions`
+  (donc de ses refresh tokens, en cascade) et journal `device_revoked`. `audit_insert` :
+  `device_registered`.
+- **Index** `devices_user_id_created_at_idx` : clé étrangère, liste, plafond et limite sur 24 h.
+- **Reconnexion** : une nouvelle session enregistre un nouvel appareil (la session d'un appareil ne
+  change jamais). Un appareil détaché (déconnecté) ne peut plus servir et ne compte pas dans le
+  plafond des 20 actifs : sinon, après 20 déconnexions, l'utilisateur ne pourrait plus enregistrer
+  d'appareil, ni (faute d'appareil actif) révoquer les anciens.
+- **Limite** : le jeton d'accès déjà émis pour une session supprimée reste valable jusqu'à son
+  expiration (`jwt_expiry`), mais ne donne plus accès aux données sensibles (B1).
+
+### `audit.audit_log`
+
+Journal de sécurité en ajout seul. Aucun droit pour `anon`, `authenticated` ni `service_role` ;
+RLS activée sans politique.
+
+| Colonne      | Type                 | Contraintes                              | Rôle                                                        |
+| ------------ | -------------------- | ---------------------------------------- | ----------------------------------------------------------- |
+| `id`         | `uuid`               | PK, `uuid_generate_v7()`                 | Identifiant de l'événement                                  |
+| `actor_id`   | `uuid`               | sans FK                                  | Auteur (NULL : système ou visiteur non identifié)           |
+| `action`     | `audit.audit_action` | `NOT NULL`                               | Nature de l'événement                                       |
+| `target_id`  | `uuid`               | sans FK                                  | Objet concerné, selon `action`                              |
+| `ip_hash`    | `bytea`              | 32 octets                                | Empreinte à clé secrète de l'IP ; NULL si écrit par trigger |
+| `created_at` | `timestamptz`        | `NOT NULL`, imposé à `now()` par trigger | Date (pas d'`updated_at` : immuable)                        |
+
+- **Sans clé étrangère** : le journal survit à la suppression du compte, et reste conservé jusqu'à
+  sa purge, 1 an après chaque événement.
+- **Aucun texte libre** : ni email, ni IP, ni pseudo ; `pseudo_changed` ne porte que le compte.
+- **Immuabilité** : triggers refusant `UPDATE`, `TRUNCATE` et `DELETE`, y compris pour le
+  propriétaire, sauf `DELETE` d'une ligne plus ancienne que `private.audit_retention()` (1 an).
+- **Date imposée** : trigger `set_created_at` (`BEFORE INSERT`), `created_at = now()` quel que
+  soit l'auteur, propriétaire compris (une ligne antidatée pourrait sinon être purgée aussitôt).
+- **Index** `audit_log_created_at_idx` : purge par ancienneté.
+
+### `private.auth_attempts`
+
+Compteurs de tentatives d'authentification, pour le verrouillage progressif et la limitation de
+débit. Jamais exposé ; aucun droit pour les rôles de l'API ; RLS activée sans politique.
+
+| Colonne             | Type                           | Contraintes                       | Rôle                                                                                               |
+| ------------------- | ------------------------------ | --------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `action`            | `private.auth_attempt_action`  | PK (1/3)                          | Opération limitée                                                                                  |
+| `subject_kind`      | `private.auth_attempt_subject` | PK (2/3)                          | `identifier` ou `ip`                                                                               |
+| `subject_hash`      | `bytea`                        | PK (3/3) ; 32 octets              | Empreinte à clé de l'email ou de l'IP ; SHA-256 du compte (`pseudo_change`, `key_backup_delivery`) |
+| `attempt_count`     | `integer`                      | ≥ 0                               | Tentatives dans la fenêtre                                                                         |
+| `window_started_at` | `timestamptz`                  | `NOT NULL`                        | Début de la fenêtre                                                                                |
+| `lockout_count`     | `integer`                      | ≥ 0                               | Verrouillages subis (chacun double le suivant)                                                     |
+| `locked_until`      | `timestamptz`                  |                                   | Fin du verrouillage en cours                                                                       |
+| `last_attempt_at`   | `timestamptz`                  | `NOT NULL`                        | Dernière tentative                                                                                 |
+| `created_at`        | `timestamptz`                  | `NOT NULL DEFAULT now()`          | Création                                                                                           |
+| `updated_at`        | `timestamptz`                  | `NOT NULL DEFAULT now()`, trigger | Dernière modification                                                                              |
+
+Règles (`private.auth_attempt_policy`, valeurs fixées à l'étape 3a, ajustables après la bêta) :
+
+| Opération               | Identifiant                               | IP                                          |
+| ----------------------- | ----------------------------------------- | ------------------------------------------- |
+| `sign_in`, `mfa_verify` | 5 par 15 min ; 1 min, doublé, plafond 1 h | 30 par 15 min ; 15 min, doublé, plafond 1 h |
+| `sign_up`               | 3 par heure ; 1 h, doublé, plafond 24 h   | 10 par heure ; 1 h, doublé, plafond 24 h    |
+| `magic_link`            | 3 par heure ; 1 h, plafond 1 h            | 10 par heure ; 1 h, doublé, plafond 24 h    |
+| `password_reset`        | 3 par heure ; 1 h, plafond 1 h            | 10 par heure ; 1 h, plafond 1 h             |
+| `pseudo_change`         | 5 par 24 h (compte) ; verrou de 24 h      | 20 par 24 h ; verrou de 24 h                |
+| `key_backup_delivery`   | 5 par 24 h (compte) ; verrou de 24 h      | 20 par 24 h ; verrou de 24 h                |
+
+Plafond de 1 h par identifiant pour `password_reset` et `magic_link` : un tiers qui connaît
+l'email d'un compte peut retarder sa réinitialisation ou sa connexion par lien d'au plus 1 h.
+
+- **Oubli** : un compteur est remis à zéro (et purgeable) seulement quand
+  `greatest(last_attempt_at, locked_until) <= now() - 24 h` (`private.auth_attempt_is_forgotten`).
+  Avec la seule dernière tentative, un verrou de 24 h se terminerait au moment de l'oubli et la
+  récidive repartirait d'1 h.
+- **Index** `auth_attempts_forget_at_idx` (expression `greatest(last_attempt_at, locked_until)`) :
+  purge.
+- Un sujet est compté qu'un compte existe ou non (aucune énumération). Usage prévu : avant
+  l'opération, `auth_attempt_retry_after` ; pour l'IP, `record_auth_attempt` à chaque tentative ;
+  pour l'identifiant, à chaque échec, puis `clear_auth_attempts` après un succès. `pseudo_change`
+  par compte est compté par `public.set_pseudo` elle-même (changements réussis seulement), et
+  `key_backup_delivery` par compte par `public.deliver_key_backup` ; le comptage par IP de ces
+  deux opérations revient à l'action serveur.
+
+### `private.released_pseudos`
+
+Pseudos libérés (changement de pseudo ou suppression du compte), réservés 30 jours à leur ancien
+titulaire. Jamais exposé ; aucun droit pour les rôles de l'API ; RLS activée sans politique.
+
+| Colonne       | Type            | Contraintes                                        | Rôle                                              |
+| ------------- | --------------- | -------------------------------------------------- | ------------------------------------------------- |
+| `pseudo`      | `public.pseudo` | PK                                                 | Pseudo libéré                                     |
+| `released_by` | `uuid`          | `NOT NULL`, sans FK                                | Ancien titulaire, seul à pouvoir le reprendre     |
+| `released_at` | `timestamptz`   | `NOT NULL DEFAULT now()`                           | Début du gel (`private.pseudo_freeze_duration()`) |
+| `created_at`  | `timestamptz`   | `NOT NULL DEFAULT now()`                           | Création                                          |
+| `updated_at`  | `timestamptz`   | `NOT NULL DEFAULT now()`, trigger `set_updated_at` | Dernière modification (nouvelle libération)       |
+
+- **Sans clé étrangère** : le pseudo d'un compte supprimé reste gelé.
+- **Index** `released_pseudos_released_at_idx` : purge des réservations échues.
+
+## Types et domaines
+
+| Type                           | Définition                                                                                                                         |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `public.account_type`          | Enum `personal`, `creator` (8 ter ; `creator` non utilisable en V1)                                                                |
+| `public.device_platform`       | Enum `web`, `ios`, `android`                                                                                                       |
+| `public.iana_timezone`         | Domaine `text` : nom présent dans `pg_timezone_names`, casse exacte, hors `posix/`, `right/` et pseudo-fuseaux                     |
+| `public.pseudo`                | Domaine `text` : `^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$` (ASCII minuscule, 3 à 30 caractères, sans sosie Unicode)                     |
+| `public.argon2id_kdf_params`   | Domaine `jsonb` : exactement `algorithm` (`argon2id13`), `opsLimit` (3 à 10), `memLimitBytes` (64 à 256 Mio), `salt` (32 hex min.) |
+| `audit.audit_action`           | Enum des événements journalisés (liste ci-dessous)                                                                                 |
+| `private.auth_attempt_action`  | Enum `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `pseudo_change`, `key_backup_delivery`                    |
+| `private.auth_attempt_subject` | Enum `identifier`, `ip`                                                                                                            |
+
+Valeurs de `audit.audit_action` (cible `target_id` entre parenthèses quand elle est fixée) :
+
+| Famille          | Valeurs                                                                                                                                                                                                  | Écrites par                                                    |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Authentification | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_enrolled`, `mfa_factor_removed` | Actions serveur (`private.record_audit_event`), à partir de 3b |
+| Appareils        | `device_registered` (appareil), `device_revoked` (appareil), `device_verified` (appareil)                                                                                                                | Triggers de `devices`, `mark_device_verified`                  |
+| Clés             | `user_keys_published` (jeu de clés), `key_backup_stored` (jeu de clés), `key_backup_delivered` (appareil), `signup_reset` (compte)                                                                       | Triggers, `deliver_key_backup`, `reset_abandoned_signup`       |
+| Profil           | `timezone_change_requested` (compte), `timezone_change_cancelled` (compte), `pseudo_changed` (compte, sans le pseudo)                                                                                    | Trigger de `profiles`, `set_pseudo`                            |
+
+Toutes les valeurs d'enum de l'étape 3 sont créées d'emblée : une valeur ajoutée par
+`ALTER TYPE ... ADD VALUE` ne peut pas être retirée par un retour arrière.
+
 ## Fonctions
 
-| Fonction                     | Rôle                                                                                        | Droits                                      |
-| ---------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `private.uuid_generate_v7()` | UUID v7 (RFC 9562) : 48 bits d'horodatage en ms, 74 bits aléatoires. Défaut de chaque `id`. | `EXECUTE` : `authenticated`, `service_role` |
-| `private.set_updated_at()`   | Trigger `BEFORE UPDATE` : `updated_at := now()`, `created_at` immuable.                     | Aucun `EXECUTE` (inutile pour un trigger)   |
+Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUTE` pour `PUBLIC` ni
+`anon`. Les fonctions de trigger n'ont besoin d'aucun `EXECUTE`.
+
+| Fonction                                              | Rôle                                                                                                                   | `EXECUTE`                       |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `private.uuid_generate_v7()`                          | UUID v7 (RFC 9562) : 48 bits d'horodatage en ms, 74 bits aléatoires. Défaut de chaque `id`.                            | `authenticated`, `service_role` |
+| `private.set_updated_at()`                            | Trigger `BEFORE UPDATE` : `updated_at := now()`, `created_at` immuable.                                                | Aucun (trigger)                 |
+| `private.is_iana_timezone(text)`                      | Validation du domaine `iana_timezone` (`STABLE`, `STRICT`)                                                             | `authenticated`, `service_role` |
+| `private.effective_timezone(text, text, timestamptz)` | Fuseau effectif à `now()` : la règle des 24 h, à un seul endroit                                                       | `authenticated`, `service_role` |
+| `private.profiles_apply_timezone_rules()`             | Trigger de `profiles` (`SECURITY DEFINER` : écrit le journal) ; délai de 24 h, 1 demande/heure                         | Aucun (trigger)                 |
+| `private.request_session_id()`                        | Session du JWT (claim `session_id`), ou NULL si absente ou mal formée                                                  | Aucun (interne)                 |
+| `private.current_session_is_active_device()`          | B1 : session existante, du compte, non échue, liée à un appareil actif et vérifié (`SECURITY DEFINER`)                 | `authenticated` (RLS)           |
+| `private.request_device_id()`                         | Appareil de la session de la requête (vérifié ou non), pour la révocation de soi (`SECURITY DEFINER`)                  | `authenticated` (RLS)           |
+| `private.current_session_may_bootstrap_keys(integer)` | Amorçage : premier jeu de clés et sa sauvegarde depuis un appareil non vérifié (`SECURITY DEFINER`)                    | `authenticated` (RLS)           |
+| `public.deliver_key_backup(uuid, uuid)`               | Remise de la sauvegarde à l'appareil de la session `p_session_id` (3c) ; 5 par 24 h ; journalisée (`SECURITY DEFINER`) | `service_role`                  |
+| `public.reset_abandoned_signup(uuid, uuid)`           | Inscription abandonnée, preuve par email sur la session, fenêtre échue, jamais vérifié (`SECURITY DEFINER`)            | `service_role`                  |
+| `private.user_keys_set_publisher()`                   | Trigger `BEFORE INSERT` de `user_keys` : appareil publieur et date imposés (`SECURITY DEFINER`)                        | Aucun (trigger)                 |
+| `public.mark_device_verified(uuid, uuid)`             | Seul point d'écriture de `verified_at`, appareil résolu par `p_session_id` ; P0002 ; idempotente (`SECURITY DEFINER`)  | `service_role`                  |
+| `private.request_is_recently_authenticated()`         | Premier facteur (`password`, `otp`, `magiclink`, `oauth`, `sso/saml`) de moins de 10 min, et `aal2` si MFA vérifiée    | Aucun (interne)                 |
+| `private.devices_apply_rules()`                       | Trigger de `devices` (`SECURITY DEFINER`) : session, limites, révocation, heure du serveur                             | Aucun (trigger)                 |
+| `private.devices_revoke_session()`                    | Trigger de révocation (`SECURITY DEFINER` : supprime la session, écrit le journal)                                     | Aucun (trigger)                 |
+| `private.user_keys_prevent_changes()`                 | Trigger d'immuabilité de `user_keys`                                                                                   | Aucun (trigger)                 |
+| `private.audit_inserted_row()`                        | Trigger générique `AFTER INSERT` de journalisation (`SECURITY DEFINER`)                                                | Aucun (trigger)                 |
+| `private.audit_log_prevent_changes()`                 | Trigger d'ajout seul de `audit.audit_log`                                                                              | Aucun (trigger)                 |
+| `private.audit_log_set_created_at()`                  | Trigger `BEFORE INSERT` de `audit.audit_log` : `created_at := now()`                                                   | Aucun (trigger)                 |
+| `private.audit_retention()`                           | Durée de conservation du journal (1 an)                                                                                | Aucun (interne)                 |
+| `private.record_audit_event(...)`                     | Seul point d'écriture du journal (`SECURITY DEFINER`)                                                                  | `service_role`                  |
+| `private.purge_audit_log()`                           | Purge des événements échus ; renvoie leur nombre                                                                       | `service_role`                  |
+| `private.auth_attempt_policy(...)`                    | Règles de limitation (`IMMUTABLE`)                                                                                     | Aucun (interne)                 |
+| `private.auth_attempt_is_forgotten(...)`              | Seuil d'oubli d'un compteur : `greatest(dernière tentative, fin du verrou) <= now() - 24 h`                            | Aucun (interne)                 |
+| `private.auth_attempt_retry_after(...)`               | Fin du verrouillage en cours, ou NULL (`SECURITY DEFINER`, `STABLE`)                                                   | `service_role`                  |
+| `private.record_auth_attempt(...)`                    | Compte une tentative ; renvoie la fin du verrouillage déclenché (`SECURITY DEFINER`)                                   | `service_role`                  |
+| `private.clear_auth_attempts(...)`                    | Efface un compteur après un succès (`SECURITY DEFINER`)                                                                | `service_role`                  |
+| `private.purge_auth_attempts()`                       | Purge des compteurs oubliables (`SECURITY DEFINER`)                                                                    | `service_role`                  |
+| `private.pseudo_freeze_duration()`                    | Durée du gel d'un pseudo libéré (30 jours)                                                                             | Aucun (interne)                 |
+| `private.lock_pseudos(text[])`                        | N1 : verrous consultatifs de transaction sur des pseudos, dans l'ordre trié                                            | Aucun (interne)                 |
+| `private.profiles_release_pseudo()`                   | Trigger `AFTER DELETE` de `profiles` : gel du pseudo d'un compte supprimé (`SECURITY DEFINER`)                         | Aucun (trigger)                 |
+| `public.set_pseudo(uuid, text, uuid)`                 | Seul point d'écriture du pseudo : validation, gel, débit, journal ; changement : appareil vérifié (`SECURITY DEFINER`) | `service_role`                  |
+| `private.purge_released_pseudos()`                    | Purge des réservations de pseudo échues (`SECURITY DEFINER`)                                                           | `service_role`                  |
+
+Changer un pseudo déjà choisi exige `p_session_id`, session existante du compte liée à un appareil
+non révoqué et vérifié (42501 générique sinon) ; le premier choix ne l'exige pas. Comme
+`mark_device_verified` et `deliver_key_backup`, la fonction résout l'appareil en base à partir de
+la session (N3) : l'action serveur tire `user_id` et `session_id` du JWT vérifié, jamais du corps
+de la requête.
+
+Erreurs de `public.set_pseudo` (aucune ne dit si un pseudo est pris ou gelé, ni par qui) :
+`22023` argument NULL ; `23514` pseudo hors du domaine ou limite de 5 changements par 24 h ;
+`23505` pseudo indisponible (pris ou gelé : même message « pseudo indisponible », sans DETAIL,
+l'erreur d'unicité étant interceptée et relevée à l'identique) ; `P0002` compte sans profil ;
+`42501` changement d'un pseudo déjà choisi sans appareil vérifié (message générique).
+Le gel et la reprise d'un même pseudo sont sérialisés par `private.lock_pseudos` (N1), pris avant
+tout contrôle sur l'ancien et le nouveau pseudo.
+
+Erreurs des autres fonctions réservées à `service_role` (même principe : aucune ne dit pourquoi
+un appareil ou une session est refusé) :
+
+| Fonction                                          | `22023`       | `P0002`                                                                                 | Autres                                                                                                  |
+| ------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `mark_device_verified(p_user_id, p_session_id)`   | argument NULL | appareil introuvable : session inconnue, d'un autre compte, appareil révoqué ou détaché | Idempotente (appareil déjà vérifié : aucun effet, aucun événement)                                      |
+| `deliver_key_backup(p_user_id, p_session_id)`     | argument NULL | appareil introuvable (mêmes cas), ou aucune sauvegarde du jeu actif                     | `23514` : 5 remises par 24 h et par compte atteintes                                                    |
+| `reset_abandoned_signup(p_user_id, p_session_id)` | argument NULL | aucun profil                                                                            | `42501` générique : preuve par email absente ou trop ancienne, fenêtre encore ouverte, appareil vérifié |
 
 ## Conventions (vérifiées automatiquement)
 
@@ -40,6 +435,15 @@ migration qui en oublie une fait échouer la CI.
 | Aucune fonction exécutable par `PUBLIC` ou `anon`                                              | Moindre privilège      |
 | Aucun droit par défaut pour `anon`, `authenticated`, `service_role` sur les objets de `public` | Moindre privilège      |
 
+Le même fichier vérifie aussi le **contrat avec GoTrue** (Supabase Auth), pour détecter une
+évolution de ses tables à une mise à jour : colonnes `auth.sessions.id`, `user_id`, `not_after`,
+`auth.mfa_factors.user_id` et la valeur `verified` de son statut, `auth.mfa_amr_claims`
+(`session_id`, `authentication_method`, `updated_at`, unique par session et méthode, supprimée avec
+sa session), `auth.users.email_confirmed_at` et `created_at` (ancres de la fenêtre d'amorçage),
+clé étrangère `auth.refresh_tokens.session_id` en `ON DELETE CASCADE`, et `devices.session_id`
+en `ON DELETE SET NULL`. `008_anon_access` tient la liste blanche des fonctions internes exécutables
+par `authenticated`.
+
 Autres conventions (relues par l'agent `data-architect`) :
 
 - **Nommage** : tables au pluriel en `snake_case`, contraintes `<table>_<colonnes>_<type>`
@@ -48,6 +452,7 @@ Autres conventions (relues par l'agent `data-architect`) :
 - **Clés étrangères** : `ON DELETE` toujours explicite, index sur chaque clé étrangère.
 - **Index** : chacun justifié en commentaire par la requête qu'il sert.
 - **Statuts** : enums Postgres ; valeurs contraintes : domaines (`CHECK`).
+- **Limites métier** (plafonds, fréquences) : erreur `23514` (`check_violation`).
 - **Montants** (futur) : entiers en centimes avec code devise ISO 4217.
 
 ## Droits par défaut de Supabase (constat)
@@ -64,39 +469,41 @@ RLS : un utilisateur anonyme pourrait vider une table. La migration de base rév
 - `pnpm db:check-rollbacks` vérifie que chaque retour arrière remet la base **exactement** dans
   l'état d'avant sa migration (comparaison `pg_dump --schema-only`).
 
-| Version          | Nom            | Contenu                                                                                       |
-| ---------------- | -------------- | --------------------------------------------------------------------------------------------- |
-| `20261126131836` | `base_schemas` | Schémas `private` et `audit`, révocation des droits par défaut, UUID v7, trigger d'horodatage |
+| Version          | Nom                           | Contenu                                                                                                                                   |
+| ---------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `20261126131836` | `base_schemas`                | Schémas `private` et `audit`, révocation des droits par défaut, UUID v7, trigger d'horodatage                                             |
+| `20261128214349` | `accounts_keys_devices_audit` | `profiles`, `devices`, `user_keys`, `user_key_backups`, `audit.audit_log`, `private.auth_attempts`, `private.released_pseudos` (étape 3a) |
 
 ## Contraintes du format cryptographique sur les tables futures
 
 Décidées à l'étape 2 ([ADR 0007](adr/0007-format-cryptographique-v1.md)), à intégrer lors de la
 création des tables (étapes 3 à 5). Elles s'écartent du tableau de la section 6 des specs :
 
-| Table       | Colonne                        | Rôle                                                                                                |
-| ----------- | ------------------------------ | --------------------------------------------------------------------------------------------------- |
-| `items`     | `revision`                     | Entier ≥ 1, incrémenté à chaque remplacement ; signé et lié au chiffré                              |
-| `items`     | `photo_hash`, `thumbnail_hash` | Empreintes BLAKE2b-256 (32 octets) des fichiers chiffrés, signées                                   |
-| `item_keys` | `wrapped_key`                  | Clé de contenu enveloppée pour ce destinataire (80 octets)                                          |
-| `item_keys` | `signature`                    | Signature Ed25519 de l'expéditeur **pour ce destinataire** (64 octets) ; remplace `items.signature` |
-| `user_keys` | `kdf_params`                   | Paramètres Argon2id et sel de la sauvegarde                                                         |
+| Table              | Colonne                        | Rôle                                                                                                |
+| ------------------ | ------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `items`            | `revision`                     | Entier ≥ 1, incrémenté à chaque remplacement ; signé et lié au chiffré                              |
+| `items`            | `photo_hash`, `thumbnail_hash` | Empreintes BLAKE2b-256 (32 octets) des fichiers chiffrés, signées                                   |
+| `item_keys`        | `wrapped_key`                  | Clé de contenu enveloppée pour ce destinataire (80 octets)                                          |
+| `item_keys`        | `signature`                    | Signature Ed25519 de l'expéditeur **pour ce destinataire** (64 octets) ; remplace `items.signature` |
+| `user_key_backups` | `kdf_params`                   | Paramètres Argon2id et sel de la sauvegarde (étape 3a, table séparée de `user_keys`)                |
 
 Les RLS de `item_keys` peuvent ainsi limiter chaque destinataire à sa propre ligne : la
-vérification de la signature n'a besoin d'aucune autre ligne.
+vérification de la signature n'a besoin d'aucune autre ligne. Elles exigeront aussi
+`private.current_session_is_active_device()` (B1).
 
 Contraintes à traduire en `CHECK` lors de la création des tables, pour que la base refuse ce que
 `@lueur/crypto` refuserait de toute façon :
 
-| Colonne                                  | Contrainte imposée par le format v1                                                                                                                                                                                     |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `items.revision`                         | Entier de 1 à 4 294 967 295 (encodé sur 4 octets dans le message signé)                                                                                                                                                 |
-| `items.photo_hash`, `thumbnail_hash`     | `bytea` de 32 octets exactement                                                                                                                                                                                         |
-| `items.reveal_local`                     | Signé sous la forme canonique `AAAA-MM-JJTHH:MM:SS` (seconde entière, sans fuseau ni fraction) : la colonne doit refuser les fractions de seconde, et le client doit reconstruire exactement cette chaîne pour vérifier |
-| `item_keys.wrapped_key`                  | `bytea` de 80 octets exactement                                                                                                                                                                                         |
-| `item_keys.signature`                    | `bytea` de 64 octets exactement                                                                                                                                                                                         |
-| `user_keys.encrypted_private_key_backup` | `bytea` de 169 octets exactement (version, nonce de 24 octets, 128 octets de clés, étiquette de 16 octets)                                                                                                              |
-| `user_keys.kdf_params`                   | Algorithme `argon2id13`, passes de 3 à 10, mémoire de 64 à 256 Mio, sel de 16 octets                                                                                                                                    |
-| `items.media_type`                       | V1 : `photo` uniquement (valeur signée)                                                                                                                                                                                 |
+| Colonne                                                    | Contrainte imposée par le format v1                                                                                                                                                                                     |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `items.revision`                                           | Entier de 1 à 4 294 967 295 (encodé sur 4 octets dans le message signé)                                                                                                                                                 |
+| `items.photo_hash`, `thumbnail_hash`                       | `bytea` de 32 octets exactement                                                                                                                                                                                         |
+| `items.reveal_local`                                       | Signé sous la forme canonique `AAAA-MM-JJTHH:MM:SS` (seconde entière, sans fuseau ni fraction) : la colonne doit refuser les fractions de seconde, et le client doit reconstruire exactement cette chaîne pour vérifier |
+| `item_keys.wrapped_key`                                    | `bytea` de 80 octets exactement                                                                                                                                                                                         |
+| `item_keys.signature`                                      | `bytea` de 64 octets exactement                                                                                                                                                                                         |
+| `user_key_backups.encrypted_private_key_backup` (fait, 3a) | `bytea` de 169 octets exactement (version, nonce de 24 octets, 128 octets de clés, étiquette de 16 octets)                                                                                                              |
+| `user_key_backups.kdf_params` (fait, 3a)                   | Algorithme `argon2id13`, passes de 3 à 10, mémoire de 64 à 256 Mio, sel de 16 octets                                                                                                                                    |
+| `items.media_type`                                         | V1 : `photo` uniquement (valeur signée)                                                                                                                                                                                 |
 
 Les identifiants (`item_id`, `calendar_id`, `sender_id`, `recipient_id`, `user_id`) entrent dans
 les données signées et authentifiées sous leur forme canonique (UUID en minuscules, avec tirets),
@@ -105,5 +512,6 @@ qui est celle que renvoie Postgres.
 ## Évolutions anticipées
 
 Préparées dans le modèle cible (specs, section 8 ter), sans créer les tables futures :
-`items.audience_type`, `items.media_type`, `calendars.visibility`, `profiles.account_type`, et
-l'accès centralisé par `can_access_item`.
+`items.audience_type`, `items.media_type`, `calendars.visibility`, `profiles.account_type` (créé à
+l'étape 3a), et l'accès centralisé par `can_access_item`, qui lira le fuseau effectif par
+`private.effective_timezone`.

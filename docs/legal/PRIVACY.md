@@ -37,7 +37,7 @@ Toutes les données sont hébergées dans l'Union européenne par nos sous-trait
 
 ## Vos droits
 
-Vous pouvez à tout moment accéder à vos données, les rectifier, les exporter, vous opposer à certains traitements ou supprimer votre compte, directement dans l'application ou en écrivant à [adresse email]. La suppression du compte efface définitivement vos données et vos photos chiffrées sous 30 jours, sauvegardes comprises. Vous pouvez aussi saisir la CNIL (cnil.fr).
+Vous pouvez à tout moment accéder à vos données, les rectifier, les exporter, vous opposer à certains traitements ou supprimer votre compte, directement dans l'application ou en écrivant à [adresse email]. La suppression du compte efface définitivement vos données et vos photos chiffrées sous 30 jours, sauvegardes comprises. Seuls les journaux de sécurité sont conservés jusqu'à 12 mois après leur création, y compris après la suppression du compte, pour protéger les comptes et enquêter sur un abus (intérêt légitime) ; ils ne contiennent ni email, ni pseudo, ni contenu. Un pseudo libéré reste réservé 30 jours, pour éviter qu'un tiers ne se fasse passer pour vous auprès de vos proches. Vous pouvez aussi saisir la CNIL (cnil.fr).
 
 ## Perte de vos clés
 
