@@ -4,7 +4,15 @@
  * Rôle : seul paquet du monorepo autorisé à faire de la cryptographie (règle 2
  * du CLAUDE.md, vérifiée par ESLint). Toutes les opérations passent par
  * libsodium : `libsodium-wrappers-sumo` sur le web, `react-native-libsodium`
- * sur mobile (ADR 0007). Seule exception, le nonce CSP (ADR 0004).
+ * sur mobile (ADR 0007). Exceptions étroites, toutes dans ce paquet : le nonce
+ * CSP (ADR 0004), le SHA-1 de Have I Been Pwned (`@lueur/crypto/server`,
+ * ADR 0009) et l'AES-GCM de WebCrypto du coffre local (`@lueur/crypto/web`,
+ * ADR 0011).
+ *
+ * Ce point d'entrée est commun au navigateur, au serveur et au mobile. Les
+ * fonctions propres à un environnement ont leur point d'entrée séparé
+ * (`@lueur/crypto/server`, `@lueur/crypto/web`), pour qu'aucun secret du
+ * serveur ni aucune API du navigateur ne se retrouve dans le mauvais bundle.
  *
  * Toute modification de ce paquet doit être signalée explicitement dans la
  * description de la PR (règle 6 du CLAUDE.md).
@@ -17,7 +25,12 @@ export {
   RECOVERY_PHRASE_WORD_COUNT,
 } from './constants';
 export { CSP_NONCE_BYTE_LENGTH, generateCspNonce } from './csp-nonce';
+// Défi de vérification d'un appareil (3c-1) : seuls la taille et le type sont
+// publics ici ; la signature passe par `LueurCrypto.signDeviceChallenge`, le
+// tirage et la vérification par `@lueur/crypto/server`.
+export { DEVICE_CHALLENGE_BYTES, type DeviceChallenge } from './device-challenge';
 export { CryptoError, type CryptoErrorCode } from './errors';
+export { RECOVERY_PHRASE_CHECK_COUNT } from './recovery';
 export type { KeyFingerprint, UserIdentity } from './fingerprint';
 export type {
   ItemRecipient,

@@ -6,7 +6,8 @@
  * libsodium compilé en WebAssembly s'y comporte exactement comme dans Node
  * et sur mobile.
  *
- * Seuls les fichiers sans API propre à Node (Buffer, fs) sont inclus.
+ * Seuls les fichiers sans API propre à Node (Buffer, fs) sont inclus, plus
+ * les tests propres au navigateur (`*.browser-test.ts` : IndexedDB).
  * Lancement : `pnpm --filter @lueur/crypto test:browser` (Chromium installé
  * par `playwright install chromium`).
  */
@@ -19,6 +20,8 @@ export default defineConfig({
       'src/conformance/conformance-suite.test.ts',
       'src/vectors.test.ts',
       'src/constants.test.ts',
+      // Coffre local des clés (IndexedDB, WebCrypto) : navigateur uniquement.
+      'src/web/*.browser-test.ts',
     ],
     testTimeout: 60_000,
     browser: {

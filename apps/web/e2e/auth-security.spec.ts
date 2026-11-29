@@ -12,7 +12,8 @@
  *   client ET côté serveur ;
  * - attributs des cookies d'appareil et de session ;
  * - CSP sans violation sur les pages d'authentification ;
- * - une ligne `devices` par session, visible seulement par sa session (RLS) ;
+ * - une ligne `devices` par session ; un appareil non vérifié ne voit que la
+ *   sienne, un appareil vérifié voit celles de son compte (RLS) ;
  * - durées plancher des réponses (1 s pour un refus de connexion, 2,5 s pour
  *   une demande par email), identiques que le compte existe ou non ;
  * - `PUT /auth/v1/user` refusé sans le mot de passe actuel pour une session
@@ -403,16 +404,21 @@ test.describe('appareils', () => {
       headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}` },
     });
 
-    // Assert : une seule ligne, celle de la session, pour chaque appareil non vérifié.
+    // Assert : le premier appareil est VÉRIFIÉ (clés créées, étape 3c-1) : il
+    // voit les appareils de son compte, y compris celui de la seconde session
+    // et l'historique détaché (ADR 0008). Le second, non vérifié, ne voit que
+    // la ligne de sa propre session.
     expect(firstIdentity.sessionId).not.toBe(secondIdentity.sessionId);
-    expect(fromFirst).toEqual([
-      {
-        user_id: firstIdentity.userId,
-        session_id: firstIdentity.sessionId,
-        platform: 'web',
-        name: expect.stringMatching(/^Chrome/) as unknown as string,
-      },
-    ]);
+    expect(fromFirst.every((device) => device.user_id === firstIdentity.userId)).toBe(true);
+    expect(fromFirst.map((device) => device.session_id)).toEqual(
+      expect.arrayContaining([firstIdentity.sessionId, secondIdentity.sessionId]),
+    );
+    expect(fromFirst.find((device) => device.session_id === firstIdentity.sessionId)).toEqual({
+      user_id: firstIdentity.userId,
+      session_id: firstIdentity.sessionId,
+      platform: 'web',
+      name: expect.stringMatching(/^Chrome/) as unknown as string,
+    });
     expect(fromSecond).toHaveLength(1);
     expect(fromSecond[0]?.session_id).toBe(secondIdentity.sessionId);
     // Assert : ni un autre compte ni un anonyme ne voient ces appareils.

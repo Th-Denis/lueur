@@ -4,8 +4,8 @@ Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffr
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
 > Projet en cours de construction (étape 3 du plan de développement : authentification et
-> appareils ; schéma de la base, authentification web et MFA TOTP en place ; étapes 1 et 2
-> terminées). Les
+> appareils ; schéma de la base, authentification web, MFA TOTP, et clés générées dans le
+> navigateur avec vérification de l'appareil en place ; étapes 1 et 2 terminées). Les
 > spécifications complètes sont dans [docs/SPECS.md](docs/SPECS.md).
 
 ## Prérequis
@@ -29,8 +29,16 @@ Supabase ouvre ce port sur toutes les interfaces (`0.0.0.0`) : évitez de lancer
 sur un réseau partagé non fiable.
 
 Pages principales du site en local : `/inscription`, `/connexion`, `/connexion/verification`
-(étape de validation en deux étapes), `/espace` et `/reglages/securite` (validation en deux
-étapes, codes de secours, mot de passe, déconnexion de tous les appareils).
+(étape de validation en deux étapes), `/bienvenue` (choix du pseudo), `/bienvenue/cles`
+(création des clés, phrase de récupération, vérification de l'appareil), `/espace` et
+`/reglages/securite` (validation en deux étapes, codes de secours, mot de passe, déconnexion de
+tous les appareils).
+
+Parcours d'une inscription : `/inscription` → lien de confirmation reçu par email (dans Mailpit)
+→ `/bienvenue` (pseudo) → `/bienvenue/cles` (12 mots à noter, 3 à ressaisir) → `/espace`. Les
+clés privées restent dans le navigateur (IndexedDB) ; dans un autre navigateur, la restauration
+par la phrase arrive à l'étape 3c-2. La génération des clés utilise Argon2id (64 Mio) et prend
+quelques secondes.
 
 Le site web s'ouvre sur **http://127.0.0.1:3000** (et non `localhost`) : les cookies sont propres
 à un nom d'hôte, et un lien reçu par email ne s'ouvre que dans le navigateur, et sur l'adresse,
@@ -82,9 +90,16 @@ Cryptographie (détail dans [packages/crypto/README.md](packages/crypto/README.m
 | `supabase`        | Configuration locale, migrations, retours arrière, tests     |
 
 Dans `apps/web/src` : pages dans `app/`, authentification en couches dans
-`features/auth/{application,infrastructure,interface}`, services du serveur dans
-`server/{config,security,supabase,notifications,observability}` (détail dans
-[ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-1-et-3b-2)).
+`features/auth/{application,infrastructure,interface}`, clés et vérification de l'appareil dans
+`features/keys/{application,infrastructure,interface}` (dont le Web Worker de génération),
+services du serveur dans `server/{config,security,supabase,notifications,observability}` (détail
+dans [ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-et-3c-1)).
+
+Points d'entrée de `packages/crypto` : `@lueur/crypto` (partout), `@lueur/crypto/server`
+(serveur seulement), `@lueur/crypto/web` (navigateur seulement : coffre local des clés),
+`@lueur/crypto/csp-nonce` et `@lueur/crypto/conformance`. Dans `packages/core` : schémas Zod de
+l'authentification (`auth/schemas.ts`) et des échanges de clés (`keys/schemas.ts`), encodage
+base64url et hexadécimal strict (`encoding/bytes.ts`).
 
 ## Documentation
 

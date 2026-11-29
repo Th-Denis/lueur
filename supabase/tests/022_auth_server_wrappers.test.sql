@@ -209,6 +209,7 @@ select set_eq(
             ('password_reset', 'identifier'), ('password_reset', 'ip'),
             ('magic_link', 'identifier'), ('magic_link', 'ip'),
             ('mfa_verify', 'identifier'), ('mfa_verify', 'ip'),
+            ('device_verification', 'identifier'), ('device_verification', 'ip'),
             ('pseudo_change', 'ip'), ('key_backup_delivery', 'ip') $$,
   'auth_attempt_retry_after accepte exactement les couples prévus (pseudo_change et key_backup_delivery : IP seulement)'
 );
@@ -227,6 +228,7 @@ select set_eq(
             ('password_reset', 'identifier'), ('password_reset', 'ip'),
             ('magic_link', 'identifier'), ('magic_link', 'ip'),
             ('mfa_verify', 'identifier'), ('mfa_verify', 'ip'),
+            ('device_verification', 'identifier'), ('device_verification', 'ip'),
             ('pseudo_change', 'ip'), ('key_backup_delivery', 'ip') $$,
   'record_auth_attempt accepte exactement les couples prévus (pseudo_change et key_backup_delivery : IP seulement)'
 );
@@ -245,6 +247,7 @@ select set_eq(
             ('password_reset', 'identifier'), ('password_reset', 'ip'),
             ('magic_link', 'identifier'), ('magic_link', 'ip'),
             ('mfa_verify', 'identifier'), ('mfa_verify', 'ip'),
+            ('device_verification', 'identifier'), ('device_verification', 'ip'),
             ('pseudo_change', 'ip'), ('key_backup_delivery', 'ip') $$,
   'consume_auth_attempt accepte exactement les couples de record_auth_attempt'
 );
@@ -260,8 +263,9 @@ select set_eq(
   $$ select action, kind from attempt_pairs
      where pg_temp.attempt_outcome('clear_auth_attempts', action, kind, subject_hash) = 'ok' $$,
   $$ values ('sign_in', 'identifier'), ('mfa_verify', 'identifier'),
-            ('password_reset', 'identifier'), ('magic_link', 'identifier') $$,
-  'clear_auth_attempts accepte exactement sign_in, mfa_verify, password_reset et magic_link par identifiant'
+            ('password_reset', 'identifier'), ('magic_link', 'identifier'),
+            ('device_verification', 'identifier') $$,
+  'clear_auth_attempts accepte exactement sign_in, mfa_verify, password_reset, magic_link et device_verification par identifiant'
 );
 select is(
   (select array_agg(distinct pg_temp.attempt_outcome('clear_auth_attempts', action, kind, subject_hash))

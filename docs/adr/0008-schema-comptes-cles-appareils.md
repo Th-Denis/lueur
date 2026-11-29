@@ -413,13 +413,31 @@ Reste, avec l'auto-hébergement (avant l'application mobile, étape 10, et toute
 
 ## À faire en 3c
 
-- **Identité de la requête** (N3) : l'action serveur tire `user_id` et `session_id` du JWT vérifié
-  côté serveur (signature et expiration contrôlées), jamais du corps de la requête ni d'un
-  paramètre du client, avant d'appeler `set_pseudo`, `mark_device_verified`,
-  `deliver_key_backup` et `reset_abandoned_signup`. Aucune de ces fonctions ne reçoit
-  d'identifiant d'appareil.
-- **Défi signé** : défi aléatoire, à usage unique, lié au compte et à l'appareil, vérifié avec
-  `packages/crypto` par la clé de signature active avant `mark_device_verified`.
+État au 2026-11-29 : l'étape 3c est découpée en deux PR (décision de Thibaut). 3c-1
+(inscription) est livrée, décisions dans
+l'[ADR 0011](0011-cles-web-coffre-local-et-defi-signe.md) ; 3c-2 (nouvel appareil par la phrase,
+inscription abandonnée, premier jeu usurpé) reste à faire.
+
+Fait en 3c-1 (détail et raisons : [ADR 0011](0011-cles-web-coffre-local-et-defi-signe.md)) :
+
+- **Identité de la requête** (N3), pour `set_pseudo` (depuis 3b-1) et `mark_device_verified` :
+  l'action serveur tire `user_id` et `session_id` du JWT vérifié côté serveur, jamais du corps de
+  la requête ; aucune fonction ne reçoit d'identifiant d'appareil. Le défi signé est vérifié avec
+  ce même compte et cette même session.
+- **Défi signé** : table `private.device_challenges` et enveloppes `service_role`
+  (`issue_device_challenge`, `consume_device_challenge`, migration `20261129193216`). Défi de
+  32 octets tiré par libsodium côté serveur, lié au compte **et à la session** (donc à l'appareil
+  de la session), valable 5 minutes, à usage unique, consommé avant la vérification Ed25519 par la
+  clé de signature active, puis `mark_device_verified`. Compteur `device_verification` par IP et
+  par compte.
+- **Premier jeu usurpé, partie interface** : si un **autre** jeu de clés est déjà publié, le
+  parcours s'arrête (`key_set_exists`) et un message alerte le titulaire. L'email d'alerte reste
+  pour 3c-2.
+
+Reste pour 3c-2 :
+
+- **Identité de la requête** (N3), pour `deliver_key_backup` et `reset_abandoned_signup` : même
+  règle que ci-dessus.
 - **Preuve par email** : les tests e2e de 3b-1 confirment que GoTrue écrit `magiclink` pour une
   connexion par lien magique et `recovery` pour un lien de réinitialisation du mot de passe ; ils
   confirment aussi que le claim `amr` ne rajeunit pas au renouvellement du jeton. Conséquences
@@ -437,8 +455,11 @@ Reste, avec l'auto-hébergement (avant l'application mobile, étape 10, et toute
   (`record_auth_attempt('key_backup_delivery', 'ip', …)`).
 - **Inscription abandonnée** (`reset_abandoned_signup`) : email sans contenu au titulaire après la
   réinitialisation.
-- **Premier jeu usurpé** : si la publication du premier jeu échoue parce qu'un jeu existe déjà,
-  arrêter le parcours et alerter le titulaire.
+- **Premier jeu usurpé** : l'arrêt du parcours et le message sont en place (3c-1) ; reste
+  l'email d'alerte au titulaire et le moyen de reprendre le compte.
+- **Email « nouvel appareil »** (ADR 0011) : envoyé à la remise de la sauvegarde par la phrase ;
+  la vérification automatique d'une nouvelle session par le coffre local du même navigateur
+  n'est que journalisée (`device_verified`).
 
 ## À faire en 3d
 

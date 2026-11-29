@@ -112,14 +112,40 @@ export async function submitPseudo(page: Page, pseudo: string): Promise<void> {
 }
 
 /**
- * Choisit un pseudo et attend l'arrivée dans l'espace.
+ * Crée les clés du compte sur /bienvenue/cles (étape 3c-1) : génération,
+ * lecture de la phrase, ressaisie des 3 mots demandés, puis vérification de
+ * l'appareil ; attend l'arrivée dans l'espace.
+ *
+ * @param page - Page Playwright (sur /bienvenue/cles).
+ * @returns Les 12 mots de la phrase de récupération.
+ */
+export async function setUpKeys(page: Page): Promise<string[]> {
+  await expect(page).toHaveURL(/\/bienvenue\/cles$/);
+  await page.getByRole('button', { name: 'Créer mes clés' }).click();
+  // Argon2id (64 Mio) dans un Web Worker : quelques secondes.
+  const words = page.locator('.recovery-phrase li');
+  await expect(words).toHaveCount(12, { timeout: 30_000 });
+  const phrase = await words.allTextContents();
+  await page.getByRole('button', { name: 'J’ai noté ma phrase' }).click();
+  for (const field of await page.getByLabel(/^Mot n° \d+$/).all()) {
+    const label = (await field.getAttribute('name')) ?? '';
+    const position = Number(label.replace('word-', ''));
+    await field.fill(phrase[position] ?? '');
+  }
+  await page.getByRole('button', { name: 'Valider' }).click();
+  await expect(page).toHaveURL(/\/espace$/, { timeout: 30_000 });
+  return phrase;
+}
+
+/**
+ * Choisit un pseudo, crée les clés et attend l'arrivée dans l'espace.
  *
  * @param page - Page Playwright (sur /bienvenue).
  * @param pseudo - Pseudo libre.
  */
 export async function choosePseudo(page: Page, pseudo: string): Promise<void> {
   await submitPseudo(page, pseudo);
-  await expect(page).toHaveURL(/\/espace$/);
+  await setUpKeys(page);
 }
 
 /**
@@ -168,9 +194,13 @@ export async function attemptSignIn(
   await page.getByLabel('Mot de passe').fill(password);
   await page.getByRole('button', { name: 'Se connecter' }).click();
   const alert = page.getByRole('main').getByRole('alert');
+  // Connexion réussie : l'espace, le choix du pseudo, ou, sur un autre
+  // appareil sans clés dans son coffre, l'écran de restauration (étape 3c-2).
   await expect(
-    alert.or(page.getByRole('heading', { level: 1, name: /Bonjour|Bienvenue/ })),
-  ).toBeVisible();
+    alert
+      .or(page.getByRole('heading', { level: 1, name: /Bonjour|Bienvenue/ }))
+      .or(page.getByText('La restauration avec votre phrase de récupération arrive bientôt')),
+  ).toBeVisible({ timeout: 15_000 });
   return (await alert.count()) > 0 ? ((await alert.textContent()) ?? '') : null;
 }
 

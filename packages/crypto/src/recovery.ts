@@ -78,7 +78,7 @@ const NORMALIZED_WORDLIST: readonly string[] = FRENCH_BIP39_WORDLIST.map(normali
 /** Index de chaque mot normalisé, pour la validation de la saisie. */
 const NORMALIZED_WORD_SET: ReadonlySet<string> = new Set(NORMALIZED_WORDLIST);
 
-/** Paramètres de dérivation stockés avec la sauvegarde (`user_keys.kdf_params`). */
+/** Paramètres de dérivation stockés avec la sauvegarde (`user_key_backups.kdf_params`, ADR 0008). */
 export interface KeyBackupKdfParams {
   /** Algorithme : Argon2id version 1.3. */
   readonly algorithm: 'argon2id13';
@@ -135,6 +135,54 @@ export function generateRecoveryPhrase(sodium: SodiumBackend): readonly string[]
   // L'aléa n'est plus utile : effacé au mieux.
   sodium.wipe(random);
   return words;
+}
+
+/**
+ * Nombre de mots redemandés pour confirmer la phrase (décision de Thibaut du
+ * 2026-11-29, étape 3c-1, ADR 0011). Pourquoi 3 : assez pour vérifier que la
+ * phrase a été notée, sans faire ressaisir les 12 mots.
+ */
+export const RECOVERY_PHRASE_CHECK_COUNT = 3;
+
+/**
+ * Tire les positions des mots que l'utilisateur doit ressaisir pour prouver
+ * qu'il a noté sa phrase (décision de Thibaut du 2026-11-29, étape 3c).
+ *
+ * Tirage sans biais par rejet : un octet n'est retenu que s'il tombe dans
+ * [0, 252[ (252 = 21 × 12), puis réduit modulo 12 ; positions distinctes.
+ * Pourquoi pas `byte % 12` directement : 256 n'est pas un multiple de 12, et
+ * les positions 0 à 3 sortiraient un peu plus souvent que les autres.
+ *
+ * Ces positions ne sont pas un secret (elles s'affichent à l'écran) ; seul
+ * le tirage par libsodium (`randombytes_buf`,
+ * https://doc.libsodium.org/generating_random_data) garantit qu'elles ne sont
+ * pas prévisibles avant l'affichage de la phrase.
+ *
+ * @param sodium - Implémentation libsodium de la plateforme.
+ * @returns 3 positions distinctes entre 0 et 11, triées.
+ * @throws {CryptoError} `RANDOM_SOURCE_UNAVAILABLE` si le générateur échoue.
+ * @example
+ * ```ts
+ * const positions = crypto.pickRecoveryPhraseCheck(); // [1, 6, 10]
+ * ```
+ */
+export function pickRecoveryPhraseCheck(sodium: SodiumBackend): readonly number[] {
+  // Plus grand multiple de 12 qui tient dans un octet : 252.
+  const limit = 256 - (256 % RECOVERY_PHRASE_WORD_COUNT);
+  // Ensemble : une position déjà tirée est ignorée, jusqu'à en avoir 3
+  // distinctes (chaque tirage reste uniforme parmi les 12).
+  const positions = new Set<number>();
+  while (positions.size < RECOVERY_PHRASE_CHECK_COUNT) {
+    // randombytes_buf : un octet à la fois ; rejet au-delà de la limite.
+    // Valeur par défaut `limit` : un tableau vide (impossible) serait rejeté,
+    // jamais lu comme la position 0.
+    const [byte = limit] = guardRandom(() => sodium.randomBytes(1));
+    if (byte < limit) {
+      positions.add(byte % RECOVERY_PHRASE_WORD_COUNT);
+    }
+  }
+  // Triées : l'écran demande les mots dans l'ordre de la phrase.
+  return [...positions].sort((left, right) => left - right);
 }
 
 /** Masque des 11 bits d'un index de mot (2 047). */
@@ -313,7 +361,7 @@ export interface CreateKeyBackupInput {
  *   recoveryPhrase: words.join(' '),
  *   userId: myUserId,
  * });
- * // backup.envelope et backup.kdfParams → `user_keys`.
+ * // backup.envelope et backup.kdfParams → `user_key_backups`.
  * ```
  */
 export function createKeyBackup(sodium: SodiumBackend, input: CreateKeyBackupInput): KeyBackup {
@@ -381,7 +429,7 @@ export interface RestoreKeyBackupInput {
  * @example
  * ```ts
  * const keys = crypto.restoreKeyBackup({
- *   backup,                   // lu dans `user_keys`
+ *   backup,                   // remis par le serveur (`user_key_backups`)
  *   recoveryPhrase: typedPhrase, // accents et majuscules tolérés
  *   userId: myUserId,
  * });

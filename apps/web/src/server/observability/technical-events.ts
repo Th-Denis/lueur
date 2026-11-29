@@ -30,6 +30,8 @@ export type TechnicalEvent =
   | 'security_mail_unavailable'
   /** Le registre des facteurs MFA (codes de secours) n'a pas répondu. */
   | 'mfa_registry_unavailable'
+  /** Les clés ou les défis de vérification d'appareil n'ont pas pu être lus ou écrits. */
+  | 'key_store_unavailable'
   /** La configuration du serveur est invalide. */
   | 'server_configuration_invalid';
 

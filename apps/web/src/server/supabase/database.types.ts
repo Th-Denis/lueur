@@ -191,6 +191,7 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      active_key_backup_exists: { Args: { p_user_id: string }; Returns: boolean };
       auth_attempt_retry_after: {
         Args: { p_action: string; p_subject_hash: string; p_subject_kind: string };
         Returns: string;
@@ -207,6 +208,10 @@ export type Database = {
           locked_until: string;
         }[];
       };
+      consume_device_challenge: {
+        Args: { p_challenge: string; p_session_id: string; p_user_id: string };
+        Returns: boolean;
+      };
       consume_mfa_recovery_code: {
         Args: { p_code_hash: string; p_user_id: string };
         Returns: string;
@@ -218,6 +223,10 @@ export type Database = {
           kdf_params: Json;
           user_key_id: string;
         }[];
+      };
+      issue_device_challenge: {
+        Args: { p_challenge: string; p_session_id: string; p_user_id: string };
+        Returns: undefined;
       };
       mark_device_verified: {
         Args: { p_session_id: string; p_user_id: string };

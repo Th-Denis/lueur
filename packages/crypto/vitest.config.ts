@@ -9,6 +9,9 @@
  * - `backend.native.ts` : ne s'exécute que sous React Native ; il est vérifié
  *   par la suite de conformité lancée dans l'app mobile (flow Maestro) ;
  * - `test-support.ts` : outils de test, jamais livrés ;
+ * - `web/indexeddb-storage.ts` : ne s'exécute que dans un navigateur
+ *   (IndexedDB) ; il est vérifié par la suite en mode navigateur
+ *   (vitest.browser.config.ts, `*.browser-test.ts`, lancée en CI) ;
  * - `interop-vectors.ts`, `interop-inputs.ts` : données, sans logique.
  */
 import { defineConfig } from 'vitest/config';
@@ -25,6 +28,8 @@ export default defineConfig({
         'src/**/*.test.ts',
         'src/sodium/backend.native.ts',
         'src/test-support.ts',
+        'src/web/indexeddb-storage.ts',
+        'src/**/*.browser-test.ts',
         'src/conformance/interop-vectors.ts',
         'src/conformance/interop-inputs.ts',
       ],

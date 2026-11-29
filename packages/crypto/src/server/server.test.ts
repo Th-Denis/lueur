@@ -23,6 +23,7 @@ import {
   MFA_RECOVERY_CODE_COUNT,
   normalizeMfaRecoveryCode,
 } from './mfa-recovery-codes';
+import { createLueurCrypto } from '../api';
 import { createServerCrypto, loadServerCrypto } from './index';
 import { hashAttemptSubject, hashAuditIp } from './pseudonymization';
 import { deriveServerKeys, parseServerSecret } from './server-keys';
@@ -595,6 +596,32 @@ describe('empreinte des codes TOTP (anti-rejeu)', () => {
     expect(errorCode(() => hashTotpCode(sodium, new Uint8Array(8), USER_ID, '123456'))).toBe(
       'INVALID_INPUT',
     );
+  });
+});
+
+describe('défi de vérification d’appareil (serveur)', () => {
+  it('tire un défi de 32 octets et vérifie la signature de l’appareil', async () => {
+    const sodium = await loadTestBackend();
+    const serverCrypto = await loadServerCrypto(SECRET_BASE64);
+    const device = createLueurCrypto(sodium);
+    const signingKeys = sodium.signKeyPair();
+    const challenge = {
+      userId: USER_ID,
+      sessionId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a6c',
+      challenge: serverCrypto.generateDeviceChallenge(),
+    };
+    expect(challenge.challenge).toHaveLength(32);
+    const signature = device.signDeviceChallenge(challenge, signingKeys.privateKey);
+    expect(serverCrypto.verifyDeviceChallenge(challenge, signature, signingKeys.publicKey)).toBe(
+      true,
+    );
+    expect(
+      serverCrypto.verifyDeviceChallenge(
+        { ...challenge, challenge: serverCrypto.generateDeviceChallenge() },
+        signature,
+        signingKeys.publicKey,
+      ),
+    ).toBe(false);
   });
 });
 

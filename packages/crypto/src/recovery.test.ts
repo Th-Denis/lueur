@@ -14,6 +14,7 @@ import {
 } from './constants';
 import { generateUserKeyPairs } from './keys';
 import {
+  pickRecoveryPhraseCheck,
   createKeyBackup,
   generateRecoveryPhrase,
   normalizeRecoveryPhrase,
@@ -102,6 +103,33 @@ describe('generateRecoveryPhrase', () => {
     }
     expect(counts.size).toBeGreaterThan(2000);
     expect(Math.max(...counts.values())).toBeLessThan(25);
+  });
+});
+
+describe('pickRecoveryPhraseCheck', () => {
+  it('tire 3 positions distinctes entre 0 et 11, triées', async () => {
+    const sodium = await loadTestBackend();
+    for (let round = 0; round < 50; round += 1) {
+      const positions = pickRecoveryPhraseCheck(sodium);
+      expect(positions).toHaveLength(3);
+      expect(new Set(positions).size).toBe(3);
+      expect([...positions].sort((left, right) => left - right)).toEqual(positions);
+      for (const position of positions) {
+        expect(position).toBeGreaterThanOrEqual(0);
+        expect(position).toBeLessThan(12);
+      }
+    }
+  });
+
+  it('rejette les octets au-delà de 252 (sans biais) et les doublons', async () => {
+    const sodium = await loadTestBackend();
+    // 255 et 252 rejetés ; 13 → 1 ; 1 → 1 (doublon) ; 26 → 2 ; 251 → 11.
+    const script = [255, 252, 13, 1, 26, 251];
+    const scripted: SodiumBackend = {
+      ...sodium,
+      randomBytes: (length: number) => Uint8Array.from({ length }, () => script.shift() ?? 0),
+    };
+    expect(pickRecoveryPhraseCheck(scripted)).toEqual([1, 2, 11]);
   });
 });
 
