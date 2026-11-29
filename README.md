@@ -4,8 +4,8 @@ Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffr
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
 > Projet en cours de construction (étape 3 du plan de développement : authentification et
-> appareils, schéma de la base en place ; étapes 1 et 2 terminées). Les spécifications complètes
-> sont dans [docs/SPECS.md](docs/SPECS.md).
+> appareils ; schéma de la base et authentification web en place ; étapes 1 et 2 terminées). Les
+> spécifications complètes sont dans [docs/SPECS.md](docs/SPECS.md).
 
 ## Prérequis
 
@@ -18,25 +18,36 @@ ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
 ```sh
 pnpm install
-pnpm dev          # Supabase local, puis web (http://localhost:3000) et mobile (Expo)
+pnpm dev          # Supabase local, puis web (http://127.0.0.1:3000) et mobile (Expo)
 ```
 
 Studio Supabase (interface de la base locale) : http://127.0.0.1:54323. Les emails envoyés en
 local sont visibles sur http://127.0.0.1:54324.
 
+Le site web s'ouvre sur **http://127.0.0.1:3000** (et non `localhost`) : les cookies sont propres
+à un nom d'hôte, et un lien reçu par email ne s'ouvre que dans le navigateur, et sur l'adresse,
+qui l'a demandé.
+
+Configuration du serveur web, sans aucun fichier de secrets : `pnpm dev` lance
+`apps/web/scripts/local-supabase-config.mjs`, qui lit `supabase status` (URL et clés de
+développement de la pile locale) et fournit un secret de serveur de développement fixe et public,
+réservé au local. La liste des variables d'environnement du serveur, et le rôle de chacune, est
+dans [apps/web/src/server/config/environment.ts](apps/web/src/server/config/environment.ts) ; en
+bêta et en production, l'hébergeur les fournit.
+
 ## Commandes
 
-| Commande                      | Rôle                                                            |
-| ----------------------------- | --------------------------------------------------------------- |
-| `pnpm test`                   | Tests unitaires (Vitest) des paquets, des hooks et des scripts  |
-| `pnpm test:e2e`               | Tests end-to-end web (Playwright, sur un build de production)   |
-| `pnpm lint && pnpm typecheck` | Lint et vérification des types                                  |
-| `pnpm format`                 | Formatage (Prettier)                                            |
-| `pnpm db:start` / `db:stop`   | Démarrer ou arrêter Supabase local                              |
-| `pnpm db:reset`               | Recréer la base locale depuis les migrations                    |
-| `pnpm db:test`                | Tests de la base (pgTAP) : garde-fous de schéma, RLS, fonctions |
-| `pnpm db:lint`                | Lint du schéma (`public`, `private`, `audit`)                   |
-| `pnpm db:check-rollbacks`     | Vérifie que chaque migration a un retour arrière exact          |
+| Commande                      | Rôle                                                                                                                    |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `pnpm test`                   | Tests unitaires (Vitest) des paquets, des hooks et des scripts                                                          |
+| `pnpm test:e2e`               | Tests end-to-end web (Playwright, sur un build de production, contre la pile Supabase locale : `pnpm db:start` d'abord) |
+| `pnpm lint && pnpm typecheck` | Lint et vérification des types                                                                                          |
+| `pnpm format`                 | Formatage (Prettier)                                                                                                    |
+| `pnpm db:start` / `db:stop`   | Démarrer ou arrêter Supabase local                                                                                      |
+| `pnpm db:reset`               | Recréer la base locale depuis les migrations                                                                            |
+| `pnpm db:test`                | Tests de la base (pgTAP) : garde-fous de schéma, RLS, fonctions                                                         |
+| `pnpm db:lint`                | Lint du schéma (`public`, `private`, `audit`)                                                                           |
+| `pnpm db:check-rollbacks`     | Vérifie que chaque migration a un retour arrière exact                                                                  |
 
 Nouvelle migration : `pnpm exec supabase migration new <nom>`, plus son retour arrière dans
 `supabase/rollbacks/` (voir [DATA_MODEL.md](docs/DATA_MODEL.md)).
@@ -58,6 +69,11 @@ Cryptographie (détail dans [packages/crypto/README.md](packages/crypto/README.m
 | `packages/crypto` | Toute la cryptographie, et uniquement là                     |
 | `packages/core`   | Types, schémas de validation, erreurs métier, client API     |
 | `supabase`        | Configuration locale, migrations, retours arrière, tests     |
+
+Dans `apps/web/src` : pages dans `app/`, authentification en couches dans
+`features/auth/{application,infrastructure,interface}`, services du serveur dans
+`server/{config,security,supabase,observability}` (détail dans
+[ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étape-3b-1)).
 
 ## Documentation
 

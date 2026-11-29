@@ -5,9 +5,10 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 [spécifications](docs/SPECS.md), qui fait foi.
 
 > **Statut** : projet en construction (étape 3, authentification et appareils : schéma de la base
-> en place, étape 3a ; étapes 1 et 2 terminées). Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la
-> cible ; chaque protection est marquée comme **en place** ou **prévue** avec l'étape du plan de
-> développement qui la livre.
+> en place, étape 3a ; authentification web en place, étape 3b-1 ; étapes 1 et 2 terminées).
+> Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
+> protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
+> qui la livre.
 
 ## Signaler une vulnérabilité
 
@@ -90,9 +91,11 @@ fuseau effectif du destinataire, via une URL signée de 60 secondes jamais journ
 `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy` restrictive, aucune
 ressource tierce, pas de source map en production.
 
-**Authentification** (configurée en local, parcours livrés aux étapes 3b à 3d) — jetons d'accès de 15 minutes
-avec rotation des refresh tokens, mots de passe de 12 caractères minimum, email confirmé, MFA
-TOTP, réponses identiques que le compte existe ou non ; vérification Have I Been Pwned (prévue).
+**Authentification** (web en place, étape 3b-1 ; MFA en 3b-2, appareils en 3c et 3d) — jetons
+d'accès de 15 minutes avec rotation des refresh tokens, mots de passe de 12 caractères minimum,
+email confirmé, réponses identiques que le compte existe ou non, vérification Have I Been Pwned ;
+MFA TOTP et codes de secours (prévus, 3b-2). Détail : section
+[Authentification web](#authentification-web) ci-dessous.
 
 **Chaîne d'approvisionnement et CI** (en place) — versions figées, aucune version de moins de
 7 jours, sources exotiques interdites, actions épinglées par SHA, CodeQL, Semgrep, gitleaks,
@@ -102,6 +105,85 @@ zizmor, `pnpm audit`, dependency-review ([ADR 0002](docs/adr/0002-versions-et-ch
 **Développement agentique** (en place) — hooks Claude Code qui refusent l'accès aux fichiers de
 secrets et demandent une confirmation humaine avant toute commande destructrice ; sous-agent de
 relecture de sécurité en lecture seule ([.claude/README.md](.claude/README.md)).
+
+## Authentification web
+
+En place à l'étape 3b-1 (inscription, connexion, lien magique, réinitialisation du mot de passe,
+pseudo, déconnexion). Décisions et raisons :
+[ADR 0009](docs/adr/0009-authentification-web-serveur.md).
+
+**Tout passe par le serveur** : actions serveur Next.js et route `/auth/callback`, aucun client
+Supabase dans le navigateur. L'identité vient toujours du JWT vérifié côté serveur (signature et
+expiration), jamais d'un champ de formulaire. Les modules qui lisent la configuration du serveur,
+manipulent un secret ou créent un client Supabase importent `server-only` : le build échoue si
+l'un d'eux est importé par un composant client.
+
+**Cookies** :
+
+- session dans des cookies `__Host-lueur-session` **httpOnly, Secure, SameSite=Lax, Path=/**, sans
+  `Domain` : illisibles par le JavaScript de la page (un script injecté ne peut pas exfiltrer le
+  refresh token), et impossibles à déposer depuis un sous-domaine voisin grâce au préfixe
+  `__Host-` ;
+- SameSite=Lax parce qu'un lien reçu par email ouvre une navigation de premier niveau ; les
+  actions serveur restent protégées du CSRF par le contrôle d'origine de Next.js ;
+- **cookie d'appareil connu** `__Host-lueur-device` (httpOnly, Secure, SameSite=Strict, 90 jours),
+  posé après une connexion réussie : authentifié par BLAKE2b à clé, lié à l'empreinte de l'email
+  du compte, comparé à temps constant (`timingSafeEqual`). Il exempte cet appareil du verrou par
+  identifiant de ce compte, ce qui empêche un tiers de bloquer le titulaire ; mais chaque cookie a
+  **son propre compteur**, et le verrou par IP s'applique toujours : un cookie volé n'ouvre pas
+  d'essais illimités.
+
+**Liens reçus par email (PKCE)** : le lien ne s'ouvre que dans le navigateur qui l'a demandé, le
+vérificateur étant dans un cookie de ce navigateur. Un lien intercepté (boîte mail compromise,
+journal d'un proxy) ne s'ouvre pas ailleurs. La destination après le lien est prise dans une liste
+fermée : aucune redirection ouverte.
+
+**Verrouillage progressif** :
+
+- chaque tentative est **réservée de façon atomique avant** l'appel à Supabase Auth
+  (`public.consume_auth_attempt`, sous verrou de ligne) : des requêtes parallèles ne peuvent pas
+  passer toutes le contrôle pendant le calcul bcrypt ;
+- verrou par IP puis par identifiant (email normalisé, ou cookie d'appareil), comptés que le
+  compte existe ou non ; si le compteur est indisponible, la demande est refusée (refus fermé) ;
+- **inscription** : comptée par IP et par email, sans effacement après un succès ; le verrou
+  ciblé d'un email peut atteindre **24 h** ;
+- le déclenchement d'un verrou est journalisé (`sign_in_throttled`), pas chaque refus, pour que le
+  journal ne puisse pas être inondé.
+
+**Adresse IP du client** : `X-Forwarded-For` n'est lu que derrière un proxy de confiance
+(`LUEUR_TRUST_PROXY=true`, obligatoire en production), à la position fixée par
+`LUEUR_TRUSTED_PROXY_HOPS` en partant de la fin ; les valeurs ajoutées par le client sont
+ignorées. Une IPv6 est comptée par préfixe **/64**, qu'un attaquant détient en général en entier.
+Les IP ne sont jamais envoyées en clair à la base : empreintes BLAKE2b à clé, avec des clés
+distinctes pour les compteurs et pour le journal.
+
+**Énumération de comptes** : mêmes messages pour un email inconnu, un mauvais mot de passe ou un
+email non confirmé, et **durées plancher** contre la mesure du temps de réponse : au moins
+**2,5 s** pour l'inscription, le lien magique et la réinitialisation, au moins **1 s** pour tout
+refus de connexion. La limite d'envoi par email de Supabase Auth, qui ne frappe que les comptes
+existants, est traitée comme un succès apparent.
+
+**Have I Been Pwned** (k-anonymité) : seuls 5 caractères hexadécimaux du SHA-1 quittent le
+serveur, avec `Add-Padding` ; rien n'est journalisé ; https obligatoire en production.
+
+- **Refus ouvert** (décision de Thibaut) : si le service ne répond pas en 2 s, le mot de passe est
+  accepté (minimum de 12 caractères toujours imposé) et un événement technique anonyme est émis.
+- **Exception étroite à la règle 2** : SHA-1, imposé par l'API et absent de libsodium, est calculé
+  par `node:crypto` dans `packages/crypto/src/server/hibp.ts`. Il n'y sert que de clé de
+  recherche : il ne protège, ne signe et n'authentifie rien.
+
+**Mot de passe** :
+
+- nouveau mot de passe après réinitialisation seulement si la session a été ouverte par un lien de
+  réinitialisation il y a moins de 10 minutes ; toutes les autres sessions sont ensuite fermées,
+  et l'utilisateur est averti si Supabase Auth ne le confirme pas ;
+- `require_current_password` et `secure_password_change` activés dans Supabase Auth : une session
+  volée qui appelle directement `PUT /user` doit fournir le mot de passe actuel (sauf exception
+  ci-dessous, dans les limites assumées).
+
+**Configuration** : les variables du serveur sont validées par Zod à leur première lecture ;
+une erreur cite le nom de la variable, jamais sa valeur. La clé `service_role` et le secret du
+serveur ne sont jamais exposés au navigateur (aucun préfixe `NEXT_PUBLIC_`).
 
 ## Comptes, appareils et journal de sécurité
 
@@ -158,7 +240,7 @@ journalisée. La sauvegarde reste inutilisable sans la phrase de récupération 
 - purges planifiées du journal, des compteurs de tentatives et des pseudos gelés : prévues à
   l'étape 8.
 
-**Limites de débit** (en place en base, appelées par les actions serveur à partir de 3b) :
+**Limites de débit** (en place en base, appelées par les actions serveur depuis 3b-1) :
 verrouillage progressif par identifiant haché et par IP hachée, comptés que le compte existe ou
 non (aucune énumération) ; au plus 20 appareils actifs et 10 nouveaux appareils par 24 h et par
 compte ; une demande de changement de fuseau par heure ; 5 changements de pseudo par 24 h, avec
@@ -209,8 +291,33 @@ vaudrait preuve par email. **À reprendre à l'identique sur Supabase Cloud** (�
 - **Déconnexions globales par GoTrue** : une session volée peut, en appelant directement Supabase
   Auth, supprimer les autres sessions du compte (déconnexion globale, changement de mot de passe)
   et pousser la victime à se reconnecter jusqu'à épuiser la limite précédente ; la base ne voit
-  pas ces appels. Parades prévues en 3b (mot de passe actuel exigé, email à chaque déconnexion
-  globale, filtrage étudié).
+  pas ces appels. Le mot de passe actuel est exigé pour le changer depuis 3b-1 (voir l'exception
+  ci-dessous) ; email à chaque déconnexion globale et filtrage de ces routes prévus en 3b-2.
+- **Mot de passe actuel non exigé après un lien email** : `require_current_password` ne
+  s'applique pas à une session ouverte par lien magique ou par réinitialisation (règle de Supabase
+  Auth) ; l'accès à la boîte mail est alors supposé suffire.
+- **Liens email liés au navigateur (PKCE)** : un lien reçu par email ne s'ouvre que dans le
+  navigateur qui l'a demandé ; ouvert ailleurs (autre navigateur, application de messagerie), il
+  échoue et doit être redemandé.
+- **Mesure du temps de réponse** : le temps de bcrypt est masqué par le plancher de 1 s, et l'envoi
+  d'un email par celui de 2,5 s. Un envoi SMTP plus lent que le plancher redevient mesurable et
+  peut alors trahir l'existence d'un compte.
+- **Limites par IP de Supabase Auth** : Supabase Auth voit l'adresse du serveur web, pas celle du
+  client. Ses limites par IP agissent donc comme des **plafonds globaux** pour tout le site (un
+  afflux légitime ou une attaque peut les épuiser pour tous), à relever ou adapter à l'étape 9.
+  Ce sont les verrous de Lueur, par IP réelle et par identifiant, qui protègent chaque compte. Un
+  dépassement à l'inscription est muet (même réponse qu'un succès) ; à la connexion, il donne
+  « service indisponible ».
+- **Cookies d'appareil après un changement de mot de passe** : ils ne sont pas révoqués et restent
+  valables jusqu'à 90 jours. Ils ne donnent qu'une exemption du verrou par identifiant, avec leur
+  propre compteur, jamais une session ni un accès.
+- **Topologie des proxys de l'hébergeur** : le nombre de proxys qui complètent `X-Forwarded-For`
+  sur Scaleway reste à confirmer (étape 9). Mal réglé, le verrou par IP compterait l'adresse d'un
+  proxy (verrou commun à tous) ou une adresse choisie par le client.
+- **Have I Been Pwned en refus ouvert** : pendant une panne du service, un mot de passe connu des
+  fuites peut être accepté.
+- **Verrou ciblé de l'inscription** : un tiers qui connaît une adresse email peut en bloquer
+  l'inscription jusqu'à 24 h.
 - **Premier jeu de clés usurpé** : un tiers qui détient le mot de passe pendant l'inscription,
   avant la publication des clés du titulaire, pourrait publier les siennes ; le titulaire le
   constate (échec de sa propre publication) et l'interface l'alertera (3c).

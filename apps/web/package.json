@@ -5,7 +5,7 @@
   "description": "Site web responsive (Next.js, App Router).",
   "type": "module",
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/local-supabase-config.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
@@ -16,9 +16,13 @@
   "dependencies": {
     "@lueur/core": "workspace:*",
     "@lueur/crypto": "workspace:*",
+    "@supabase/ssr": "catalog:",
+    "@supabase/supabase-js": "catalog:",
     "next": "catalog:",
     "react": "catalog:",
-    "react-dom": "catalog:"
+    "react-dom": "catalog:",
+    "server-only": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@playwright/test": "catalog:",

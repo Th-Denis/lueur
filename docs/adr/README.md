@@ -13,6 +13,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0006](0006-droits-par-defaut-et-retours-arriere.md) | Aucun droit par défaut en base et retours arrière vérifiés     | Accepté |
 | [0007](0007-format-cryptographique-v1.md)            | Format cryptographique v1 et bibliothèques libsodium           | Accepté |
 | [0008](0008-schema-comptes-cles-appareils.md)        | Schéma des comptes, des clés et des appareils                  | Accepté |
+| [0009](0009-authentification-web-serveur.md)         | Authentification web côté serveur et cryptographie du serveur  | Accepté |
 
 ## Modèle
 

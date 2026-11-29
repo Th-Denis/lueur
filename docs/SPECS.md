@@ -215,7 +215,7 @@ Un code généré par IA a les mêmes failles qu'un code humain, en plus nombreu
 
 ### Comptes et récupération
 
-- Mots de passe vérifiés contre les fuites connues (Have I Been Pwned, mode k-anonymité).
+- Mots de passe vérifiés contre les fuites connues (Have I Been Pwned, mode k-anonymité). Refus ouvert (ADR 0009) : si le service ne répond pas en 2 s, le mot de passe est accepté (12 caractères minimum toujours imposés) et l'indisponibilité est signalée par un événement technique anonyme.
 - Changement d'email, de mot de passe ou ajout d'appareil : confirmation par email et notification sur les autres appareils.
 - Ajout d'un nouvel appareil : validation depuis un appareil existant ou via la phrase de récupération.
 - Verrouillage progressif après échecs de connexion.

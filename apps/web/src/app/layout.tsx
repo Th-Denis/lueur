@@ -11,6 +11,9 @@ import type { Metadata } from 'next';
 import { connection } from 'next/server';
 import type { ReactNode } from 'react';
 
+import './globals.css';
+
+/** Métadonnées communes à toutes les pages (titre par défaut, indexation). */
 export const metadata: Metadata = {
   title: 'Lueur',
   description: 'Des photos à ouvrir chaque jour, chiffrées de bout en bout.',

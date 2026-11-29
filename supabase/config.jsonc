@@ -204,7 +204,11 @@
     // The public URL that Auth serves on. Defaults to the API external URL with `/auth/v1` appended.
     // "external_url": "",
     // A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
-    "additional_redirect_urls": ["https://127.0.0.1:3000"],
+    // Lueur : URL de retour du serveur des tests e2e (Playwright, build de
+    // production sur le port 3100), validée par Thibaut le 2026-11-29. Le
+    // suffixe « ** » couvre le paramètre `next` (liste fermée côté serveur).
+    // Local uniquement : la production aura sa propre liste (étape 9).
+    "additional_redirect_urls": ["https://127.0.0.1:3000", "http://127.0.0.1:3100/auth/callback**"],
     // How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
     // Lueur : 15 minutes. Jetons d'accès courts avec rotation des refresh tokens (specs, section 7).
     "jwt_expiry": 900,
@@ -287,7 +291,11 @@
       "secure_password_change": true,
       // If enabled, users will need to provide their current password to change their password, unless
       // they signed in with a one-time password, magic link, or recovery link.
-      // "require_current_password": true,
+      // Lueur : activé (validé par Thibaut le 2026-11-29, relecture 3b, N1) : une
+      // session volée ne peut plus changer le mot de passe par PUT /auth/v1/user
+      // sans l'ancien. Exception de GoTrue : session ouverte par lien magique,
+      // code ou lien de réinitialisation (qui supposent l'accès à la boîte mail).
+      "require_current_password": true,
       // Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
       // Lueur : 60 s, comme en production, pour que les tests reflètent le comportement réel.
       "max_frequency": "60s",

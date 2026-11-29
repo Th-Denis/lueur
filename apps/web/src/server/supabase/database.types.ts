@@ -1,0 +1,356 @@
+/**
+ * Types TypeScript du schéma public de la base, GÉNÉRÉS par la CLI Supabase :
+ * ne pas modifier à la main.
+ *
+ * Régénérer après chaque migration (base locale démarrée) :
+ *   pnpm exec supabase gen types typescript --schema public > apps/web/src/server/supabase/database.types.ts
+ * puis reformater avec Prettier et remettre cet en-tête.
+ */
+/* eslint-disable @typescript-eslint/consistent-type-definitions, @typescript-eslint/consistent-indexed-object-style, @typescript-eslint/no-redundant-type-constituents -- fichier généré : règles de style seulement, aucune règle de sécurité désactivée. */
+
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+
+export type Database = {
+  public: {
+    Tables: {
+      devices: {
+        Row: {
+          created_at: string;
+          id: string;
+          last_seen_at: string;
+          name: string;
+          platform: Database['public']['Enums']['device_platform'];
+          push_token: string | null;
+          revoked_at: string | null;
+          session_id: string | null;
+          updated_at: string;
+          user_id: string;
+          verified_at: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          id?: string;
+          last_seen_at?: string;
+          name: string;
+          platform: Database['public']['Enums']['device_platform'];
+          push_token?: string | null;
+          revoked_at?: string | null;
+          session_id?: string | null;
+          updated_at?: string;
+          user_id: string;
+          verified_at?: string | null;
+        };
+        Update: {
+          created_at?: string;
+          id?: string;
+          last_seen_at?: string;
+          name?: string;
+          platform?: Database['public']['Enums']['device_platform'];
+          push_token?: string | null;
+          revoked_at?: string | null;
+          session_id?: string | null;
+          updated_at?: string;
+          user_id?: string;
+          verified_at?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'devices_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['user_id'];
+          },
+        ];
+      };
+      profiles: {
+        Row: {
+          account_type: Database['public']['Enums']['account_type'];
+          created_at: string;
+          key_bootstrap_opened_at: string;
+          key_bootstrap_session_id: string | null;
+          pseudo: string | null;
+          timezone: string;
+          timezone_effective_at: string | null;
+          timezone_pending: string | null;
+          timezone_requested_at: string | null;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          account_type?: Database['public']['Enums']['account_type'];
+          created_at?: string;
+          key_bootstrap_opened_at?: string;
+          key_bootstrap_session_id?: string | null;
+          pseudo?: string | null;
+          timezone: string;
+          timezone_effective_at?: string | null;
+          timezone_pending?: string | null;
+          timezone_requested_at?: string | null;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          account_type?: Database['public']['Enums']['account_type'];
+          created_at?: string;
+          key_bootstrap_opened_at?: string;
+          key_bootstrap_session_id?: string | null;
+          pseudo?: string | null;
+          timezone?: string;
+          timezone_effective_at?: string | null;
+          timezone_pending?: string | null;
+          timezone_requested_at?: string | null;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
+      user_key_backups: {
+        Row: {
+          created_at: string;
+          encrypted_private_key_backup: string;
+          kdf_params: NonNullable<Json>;
+          updated_at: string;
+          user_key_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          encrypted_private_key_backup: string;
+          kdf_params: NonNullable<Json>;
+          updated_at?: string;
+          user_key_id: string;
+        };
+        Update: {
+          created_at?: string;
+          encrypted_private_key_backup?: string;
+          kdf_params?: NonNullable<Json>;
+          updated_at?: string;
+          user_key_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'user_key_backups_user_key_id_fkey';
+            columns: ['user_key_id'];
+            isOneToOne: true;
+            referencedRelation: 'user_keys';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      user_keys: {
+        Row: {
+          created_at: string;
+          enc_public_key: string;
+          id: string;
+          published_by_device_id: string | null;
+          sign_public_key: string;
+          superseded_at: string | null;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          enc_public_key: string;
+          id?: string;
+          published_by_device_id?: string | null;
+          sign_public_key: string;
+          superseded_at?: string | null;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          enc_public_key?: string;
+          id?: string;
+          published_by_device_id?: string | null;
+          sign_public_key?: string;
+          superseded_at?: string | null;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'user_keys_published_by_device_id_fkey';
+            columns: ['published_by_device_id'];
+            isOneToOne: false;
+            referencedRelation: 'devices';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'user_keys_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['user_id'];
+          },
+        ];
+      };
+    };
+    Views: {
+      [_ in never]: never;
+    };
+    Functions: {
+      auth_attempt_retry_after: {
+        Args: { p_action: string; p_subject_hash: string; p_subject_kind: string };
+        Returns: string;
+      };
+      clear_auth_attempts: {
+        Args: { p_action: string; p_subject_hash: string; p_subject_kind: string };
+        Returns: undefined;
+      };
+      consume_auth_attempt: {
+        Args: { p_action: string; p_subject_hash: string; p_subject_kind: string };
+        Returns: {
+          allowed: boolean;
+          locked_until: string;
+        }[];
+      };
+      deliver_key_backup: {
+        Args: { p_session_id: string; p_user_id: string };
+        Returns: {
+          encrypted_private_key_backup: string;
+          kdf_params: Json;
+          user_key_id: string;
+        }[];
+      };
+      mark_device_verified: {
+        Args: { p_session_id: string; p_user_id: string };
+        Returns: undefined;
+      };
+      record_auth_attempt: {
+        Args: { p_action: string; p_subject_hash: string; p_subject_kind: string };
+        Returns: string;
+      };
+      record_auth_event: {
+        Args: { p_action: string; p_actor_id: string; p_ip_hash?: string; p_target_id: string };
+        Returns: string;
+      };
+      reset_abandoned_signup: {
+        Args: { p_session_id: string; p_user_id: string };
+        Returns: undefined;
+      };
+      set_pseudo: {
+        Args: { p_pseudo: string; p_session_id?: string; p_user_id: string };
+        Returns: undefined;
+      };
+    };
+    Enums: {
+      account_type: 'personal' | 'creator';
+      device_platform: 'web' | 'ios' | 'android';
+    };
+    CompositeTypes: {
+      [_ in never]: never;
+    };
+  };
+};
+
+type DatabaseWithoutInternals = Omit<Database, '__InternalSupabase'>;
+
+type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, 'public'>];
+
+export type Tables<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof (DefaultSchema['Tables'] & DefaultSchema['Views'])
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals;
+  }
+    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables'] &
+        DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Views'])
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
+  ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables'] &
+      DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Views'])[TableName] extends {
+      Row: infer R;
+    }
+    ? R
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema['Tables'] & DefaultSchema['Views'])
+    ? (DefaultSchema['Tables'] & DefaultSchema['Views'])[DefaultSchemaTableNameOrOptions] extends {
+        Row: infer R;
+      }
+      ? R
+      : never
+    : never;
+
+export type TablesInsert<
+  DefaultSchemaTableNameOrOptions extends
+    keyof DefaultSchema['Tables'] | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals;
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables']
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables'][TableName] extends {
+      Insert: infer I;
+    }
+    ? I
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema['Tables']
+    ? DefaultSchema['Tables'][DefaultSchemaTableNameOrOptions] extends {
+        Insert: infer I;
+      }
+      ? I
+      : never
+    : never;
+
+export type TablesUpdate<
+  DefaultSchemaTableNameOrOptions extends
+    keyof DefaultSchema['Tables'] | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals;
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables']
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables'][TableName] extends {
+      Update: infer U;
+    }
+    ? U
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema['Tables']
+    ? DefaultSchema['Tables'][DefaultSchemaTableNameOrOptions] extends {
+        Update: infer U;
+      }
+      ? U
+      : never
+    : never;
+
+export type Enums<
+  DefaultSchemaEnumNameOrOptions extends
+    keyof DefaultSchema['Enums'] | { schema: keyof DatabaseWithoutInternals },
+  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals;
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions['schema']]['Enums']
+    : never) = never,
+> = DefaultSchemaEnumNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
+  ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions['schema']]['Enums'][EnumName]
+  : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema['Enums']
+    ? DefaultSchema['Enums'][DefaultSchemaEnumNameOrOptions]
+    : never;
+
+export type CompositeTypes<
+  PublicCompositeTypeNameOrOptions extends
+    keyof DefaultSchema['CompositeTypes'] | { schema: keyof DatabaseWithoutInternals },
+  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals;
+  }
+    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions['schema']]['CompositeTypes']
+    : never) = never,
+> = PublicCompositeTypeNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
+  ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions['schema']]['CompositeTypes'][CompositeTypeName]
+  : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema['CompositeTypes']
+    ? DefaultSchema['CompositeTypes'][PublicCompositeTypeNameOrOptions]
+    : never;
+
+export const Constants = {
+  public: {
+    Enums: {
+      account_type: ['personal', 'creator'],
+      device_platform: ['web', 'ios', 'android'],
+    },
+  },
+} as const;

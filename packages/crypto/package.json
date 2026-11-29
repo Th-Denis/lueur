@@ -8,7 +8,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./conformance": "./src/conformance/conformance-suite.ts",
-    "./csp-nonce": "./src/csp-nonce.ts"
+    "./csp-nonce": "./src/csp-nonce.ts",
+    "./server": "./src/server/index.ts"
   },
   "scripts": {
     "lint": "eslint .",

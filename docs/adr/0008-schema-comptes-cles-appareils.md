@@ -237,9 +237,9 @@ et session réservée (application de la décision « amorçage borné à 1 h »
   Méthodes relevées dans le binaire GoTrue v2.198 et exclues : `totp`, `mfa/phone`,
   `mfa/webauthn`, `recovery`, `invite`, `email/signup`, `email_change`, `token_refresh`,
   `anonymous`, `web3`, `oauth_provider/authorization_code`, et toute méthode inconnue.
-- Structure des claims vérifiée sur le GoTrue local (v2.198.0). Hypothèse à confirmer par un test
-  e2e en 3b : GoTrue recalcule `amr` à chaque renouvellement depuis `auth.mfa_amr_claims`, si bien
-  qu'un jeton renouvelé ne rajeunit pas l'authentification.
+- Structure des claims vérifiée sur le GoTrue local (v2.198.0). Hypothèse confirmée par les tests
+  e2e de 3b-1 : GoTrue recalcule `amr` à chaque renouvellement depuis `auth.mfa_amr_claims`, si
+  bien qu'un jeton renouvelé ne rajeunit pas l'authentification.
 - **Limites** (N4) : au plus 20 appareils actifs (non révoqués et liés à une session) et 10
   nouveaux par 24 h glissantes (révoqués et détachés compris, sinon révoquer et recréer en boucle
   contournerait le plafond), comptés sous verrou du profil (`FOR NO KEY UPDATE`) contre deux
@@ -317,15 +317,18 @@ et session réservée (application de la décision « amorçage borné à 1 h »
 
 ## Conséquences
 
-- Les actions serveur atteindront les fonctions `private` (tentatives, journal) par une voie à
-  choisir en 3b : PostgREST n'expose que `public` (`set_pseudo`, `mark_device_verified`,
-  `deliver_key_backup` et `reset_abandoned_signup`, elles, sont dans `public`).
+- Les actions serveur atteignent les fonctions `private` (tentatives, journal) par des
+  **enveloppes `public` réservées à `service_role`** (voie choisie en 3b-1 par Thibaut le
+  2026-11-29, [ADR 0009](0009-authentification-web-serveur.md), migration 20261129135755) :
+  PostgREST n'expose que `public` (`set_pseudo`, `mark_device_verified`, `deliver_key_backup` et
+  `reset_abandoned_signup`, elles, y sont déjà).
 - Le jeton d'accès d'une session révoquée reste valable jusqu'à son expiration, mais ne donne plus
   accès aux données sensibles (B1).
 - Le verrouillage par identifiant permet à un tiers de bloquer temporairement un compte : la
   connexion, **la réinitialisation du mot de passe** (N2) et **la connexion par lien magique**,
   chacune au plus 1 h ; c'est le prix de l'absence d'énumération. L'exemption par cookie
-  d'appareil (un appareil déjà connu échappe au verrou par identifiant) viendra en 3b.
+  d'appareil (un appareil déjà connu échappe au verrou par identifiant) est en place depuis 3b-1
+  pour la connexion par mot de passe (ADR 0009).
 - `set_pseudo` ne compte que les changements réussis (une erreur annule la transaction, compteur
   compris).
 - Une reconnexion crée un nouvel appareil ; les lignes détachées s'accumulent (au plus 10 par
@@ -338,7 +341,8 @@ et session réservée (application de la décision « amorçage borné à 1 h »
   directement, supprimer les autres sessions du compte (déconnexion `scope=others` ou `global`,
   changement de mot de passe sans le mot de passe actuel) et pousser ainsi la victime à se
   reconnecter jusqu'à épuiser la limite de 10 nouveaux appareils par 24 h. La base ne voit pas ces
-  appels. À traiter en 3b.
+  appels. Atténué en 3b-1 par `require_current_password` (mot de passe actuel exigé, sauf session
+  ouverte par lien magique ou réinitialisation) ; le reste est à traiter en 3b-2.
 - **Révoquer un autre appareil, parcours réel** (N4) : depuis un appareil vérifié, il faut une
   authentification de premier facteur de moins de 10 minutes. Un utilisateur dont la session est
   ancienne se reconnecte donc : la reconnexion crée une nouvelle session, donc un nouvel appareil
@@ -361,24 +365,37 @@ et session réservée (application de la décision « amorçage borné à 1 h »
 
 ## À faire en 3b
 
-- **Pseudo, comptage par IP et validation** : `set_pseudo` ne compte que les changements réussis ;
-  l'action serveur doit compter chaque tentative par IP
-  (`private.record_auth_attempt('pseudo_change', 'ip', …)`) dans sa propre transaction, avant
-  l'appel, contre l'exploration des pseudos. Elle doit aussi valider le pseudo par Zod avant
-  l'appel : `23514` couvre à la fois un format invalide et la limite de changements atteinte.
-- **Renouvellement et `amr`** : confirmer par un test e2e sur GoTrue que le claim `amr` d'un jeton
-  renouvelé garde la date de la dernière authentification réelle (recalcul depuis
-  `auth.mfa_amr_claims`), faute de quoi un simple renouvellement « rajeunirait » l'authentification
-  exigée pour révoquer un autre appareil.
-- **Cookie d'appareil** : exemption du verrou par identifiant pour un appareil déjà connu.
-- **Routes de GoTrue détournables par une session volée** (Q1) : changement de mot de passe
-  sécurisé (mot de passe actuel exigé), email sans contenu à chaque déconnexion globale, étude d'un
-  filtrage de ces routes (`logout` avec `scope=others` ou `global`, `PUT /user`).
+État au 2026-11-29 : 3b-1 (authentification web) livrée, décisions dans
+l'[ADR 0009](0009-authentification-web-serveur.md) ; le reste vient en 3b-2.
+
+Fait en 3b-1 :
+
+- **Accès aux fonctions `private`** depuis les actions serveur : enveloppes `public` réservées à
+  `service_role` (voir les conséquences et l'ADR 0009).
+- **Pseudo, comptage par IP et validation** : l'action serveur valide le pseudo par Zod, puis
+  réserve une tentative par IP (`public.consume_auth_attempt('pseudo_change', 'ip', …)`) dans sa
+  propre transaction, avant l'appel à `set_pseudo`, contre l'exploration des pseudos (`23514`
+  couvre à la fois un format invalide et la limite de changements atteinte).
+- **Cookie d'appareil** : exemption du verrou par identifiant pour un appareil déjà connu, avec
+  un compteur propre à chaque cookie.
+- **Routes de GoTrue, première parade** (Q1) : `require_current_password` activé (le mot de passe
+  actuel est exigé pour `PUT /user`, sauf session ouverte par lien magique ou réinitialisation).
+- **Renouvellement et `amr`** : confirmé par les tests e2e de 3b-1, le claim `amr` d'un jeton
+  renouvelé garde la date de la dernière authentification réelle ; un simple renouvellement ne
+  « rajeunit » donc pas l'authentification exigée pour révoquer un autre appareil (voir « À faire
+  en 3c »).
+
+Reste pour 3b-2 :
+
 - **MFA** (Q2) : l'enrôlement ET le retrait d'un facteur exigent une authentification de premier
-  facteur de moins de 10 minutes ; email sans contenu à chaque enrôlement ; codes de secours à
-  concevoir.
-- **Accès aux fonctions `private`** depuis les actions serveur : voie à choisir (voir les
-  conséquences).
+  facteur de moins de 10 minutes ; email sans contenu à chaque enrôlement.
+- **Codes de secours MFA** (décision de Thibaut du 2026-11-29), hachés avec la clé
+  `mfa-recovery-code` du serveur (ADR 0009).
+- **Changement de mot de passe depuis les réglages**, avec le mot de passe actuel.
+- **Emails de notification** sans contenu (règle 10) : changement de mot de passe, déconnexion
+  globale, enrôlement MFA.
+- **Filtrage des routes de GoTrue détournables par une session volée** (Q1) : étude d'un filtrage
+  de `logout` avec `scope=others` ou `global` et de `PUT /user`.
 
 ## À faire en 3c
 
@@ -389,12 +406,17 @@ et session réservée (application de la décision « amorçage borné à 1 h »
   d'identifiant d'appareil.
 - **Défi signé** : défi aléatoire, à usage unique, lié au compte et à l'appareil, vérifié avec
   `packages/crypto` par la clé de signature active avant `mark_device_verified`.
-- **Preuve par email** : confirmer par un test e2e que GoTrue écrit bien `otp` ou `magiclink` dans
-  `auth.mfa_amr_claims` (avec `updated_at` rafraîchi) pour une connexion par code ou lien email ;
-  seule l'écriture de `password` a été observée en local. L'action serveur de réinitialisation doit
-  faire passer le titulaire par une connexion par email juste avant. Test e2e attendu : « session
-  ouverte par lien magique, renouvelée après 10 minutes : réinitialisation refusée » (le
-  renouvellement ne doit pas rafraîchir `auth.mfa_amr_claims.updated_at`).
+- **Preuve par email** : les tests e2e de 3b-1 confirment que GoTrue écrit `magiclink` pour une
+  connexion par lien magique et `recovery` pour un lien de réinitialisation du mot de passe ; ils
+  confirment aussi que le claim `amr` ne rajeunit pas au renouvellement du jeton. Conséquences
+  pour 3c :
+  - `reset_abandoned_signup` accepte `otp` ou `magiclink`, pas `recovery` : l'action serveur de
+    réinitialisation d'une inscription abandonnée doit faire passer le titulaire par une
+    connexion par **lien magique** (ou par code) juste avant, et non par un lien de
+    réinitialisation du mot de passe ;
+  - test e2e attendu : « session ouverte par lien magique, renouvelée après 10 minutes :
+    réinitialisation refusée » (le renouvellement ne doit pas rafraîchir
+    `auth.mfa_amr_claims.updated_at`).
 - **Remise de la sauvegarde** (`deliver_key_backup`) : email sans contenu au titulaire avant ou à
   chaque remise ; jamais de log, de Sentry ni de message d'erreur contenant la sauvegarde ou son
   contenu (CLAUDE.md, règle 5) ; comptage par IP dans l'action serveur
@@ -426,3 +448,15 @@ et session réservée (application de la décision « amorçage borné à 1 h »
   `SECURITY DEFINER`, a `REFERENCES` et `DELETE` sur `auth.sessions` et `SELECT` sur
   `auth.mfa_factors` et `auth.mfa_amr_claims` (clé étrangère des appareils, révocation,
   authentification récente, preuve par email).
+- Ajouts de 3b-1 ([ADR 0009](0009-authentification-web-serveur.md)) :
+  - **limites par IP de GoTrue** : GoTrue voit l'IP du serveur Next.js ; ses limites par IP
+    (`sign_in_sign_ups`, `token_verifications`…) agissent comme des plafonds globaux, à relever ou
+    à adapter ;
+  - **topologie des proxys de Scaleway** (Q2) : confirmer combien de proxys complètent
+    `X-Forwarded-For` et fixer `LUEUR_TRUSTED_PROXY_HOPS` en conséquence ;
+  - **`require_current_password`** (et `secure_password_change`) à reprendre à l'identique sur
+    Supabase Cloud, comme les URL de retour autorisées de production ;
+  - **variables d'environnement du serveur** à fournir par l'hébergeur, sans fichier de secrets :
+    `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `LUEUR_SERVER_SECRET`,
+    `LUEUR_SITE_URL`, `LUEUR_TRUST_PROXY`, `LUEUR_TRUSTED_PROXY_HOPS` et, au besoin,
+    `LUEUR_HIBP_API_URL`.

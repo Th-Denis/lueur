@@ -15,6 +15,10 @@ catalog:
   # Liste de 2 048 mots français (BIP39) de la phrase de récupération : seule
   # la liste est importée, aucune fonction cryptographique de ce paquet.
   '@scure/bip39': 2.4.0
+  # Client Supabase (Auth GoTrue, PostgREST) utilisé uniquement côté serveur Next.js
+  # (actions serveur) : la clé service_role et les jetons ne quittent jamais le serveur.
+  '@supabase/ssr': 0.12.7
+  '@supabase/supabase-js': 2.119.2
   '@playwright/test': 1.65.1
   '@types/node': 26.6.6
   '@types/react': 19.3.0
@@ -44,12 +48,18 @@ catalog:
   react-native-libsodium: 1.7.0
   # CLI Supabase : base locale (Docker), migrations, tests pgTAP. Version figée
   # pour que tous les postes et la CI utilisent les mêmes images Postgres.
+  # Garde-fou de Next.js : un module serveur qui l'importe fait échouer le build
+  # s'il est importé par un composant client (clé service_role, secrets).
+  server-only: 0.0.1
   supabase: 3.2.0
   turbo: 2.11.13
   # TypeScript 6 et non 7 : typescript-eslint 8 exige typescript < 6.1.
   typescript: 6.0.3
   typescript-eslint: 8.73.0
   vitest: 5.1.1
+  # Validation des entrées côté client et serveur (règle 13), schémas partagés
+  # dans packages/core.
+  zod: 4.6.7
 
 # Versions exactes lors d'un ajout de dépendance (règle 9 du CLAUDE.md).
 savePrefix: ''

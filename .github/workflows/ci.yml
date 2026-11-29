@@ -101,6 +101,15 @@ jobs:
       - name: Installer Chromium pour Playwright
         run: pnpm --filter @lueur/web exec playwright install --with-deps chromium
 
+      # Étape 3b (validé par Thibaut le 2026-11-29) : les tests
+      # d'authentification parlent à la pile Supabase locale (Postgres, GoTrue,
+      # PostgREST, Kong, Mailpit pour lire les emails). Les services inutiles
+      # aux tests sont exclus pour gagner du temps. Aucun secret réel : la
+      # configuration Playwright lit les clés de développement par
+      # `supabase status`.
+      - name: Démarrer la pile Supabase locale (Auth, API, emails)
+        run: pnpm exec supabase start -x studio,imgproxy,logflare,vector,supavisor,edge-runtime,realtime,storage-api,postgres-meta
+
       - name: Tests end-to-end (build de production)
         run: pnpm test:e2e
 

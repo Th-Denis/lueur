@@ -1,0 +1,154 @@
+/**
+ * Configuration du serveur web, lue une seule fois depuis les variables
+ * d'environnement et validée par Zod.
+ *
+ * Rôle : centraliser les secrets et adresses dont ont besoin les actions
+ * serveur (Supabase, secret du serveur, Have I Been Pwned), et refuser de
+ * démarrer une action si l'un d'eux manque ou est mal formé, plutôt que de
+ * fonctionner en mode dégradé silencieux.
+ *
+ * Règles de sécurité :
+ * - ce module ne doit jamais être importé par un composant client : aucune de
+ *   ces variables n'a le préfixe `NEXT_PUBLIC_`, Next.js ne les envoie donc
+ *   jamais au navigateur (règle 4 : jamais de clé service_role côté client) ;
+ * - les messages d'erreur citent le NOM d'une variable invalide, jamais sa
+ *   valeur (règle 5).
+ *
+ * Pourquoi aucun fichier de configuration local : les secrets viennent de
+ * l'environnement du processus (CI, hébergeur, ou script de lancement local
+ * qui interroge `supabase status`), jamais du dépôt.
+ */
+// Fait échouer le build si ce module est importé côté client (relecture 3b, N5).
+import 'server-only';
+
+import { z } from 'zod';
+
+/** Booléen écrit en texte dans l'environnement (« true » / « false »). */
+const booleanFlag = z
+  .enum(['true', 'false'])
+  .default('false')
+  .transform((value) => value === 'true');
+
+/** Hôtes locaux : seuls autorisés en http (bouchon des tests e2e). */
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/** Schéma des variables d'environnement du serveur web. */
+const environmentSchema = z
+  .object({
+    /** URL de l'API Supabase (Kong : Auth, PostgREST). */
+    SUPABASE_URL: z.url(),
+    /** Clé publique (rôle anon) : appels au nom de l'utilisateur, sous RLS. */
+    SUPABASE_ANON_KEY: z.string().min(20),
+    /**
+     * Clé service_role : uniquement pour les enveloppes RPC réservées
+     * (tentatives, journal, set_pseudo). Jamais transmise au navigateur.
+     */
+    SUPABASE_SERVICE_ROLE_KEY: z.string().min(20),
+    /**
+     * Secret du serveur (base64 strict, 32 octets) : clés BLAKE2b dérivées.
+     * Seule sa présence est vérifiée ici ; son format l'est par
+     * `@lueur/crypto/server` (`parseServerSecret`), seul à manipuler des clés.
+     */
+    LUEUR_SERVER_SECRET: z.string().min(1),
+    /**
+     * Adresse publique du site, base des liens envoyés par email (confirmation,
+     * lien magique, réinitialisation). Doit figurer dans les URL de redirection
+     * autorisées de Supabase Auth.
+     */
+    LUEUR_SITE_URL: z.url(),
+    /**
+     * Faire confiance à l'en-tête `X-Forwarded-For` posé par le proxy de
+     * l'hébergeur. À n'activer que derrière un proxy qui écrase ou complète cet
+     * en-tête : sinon un client pourrait choisir son « adresse IP » et échapper
+     * au verrou par IP. Obligatoire en production (voir `parseServerEnvironment`).
+     */
+    LUEUR_TRUST_PROXY: booleanFlag,
+    /**
+     * Nombre de proxys de confiance qui complètent `X-Forwarded-For` (1 par
+     * défaut). L'adresse du client est la valeur ajoutée par le plus extérieur
+     * d'entre eux : la N-ième en partant de la fin. Topologie de Scaleway à
+     * confirmer à l'étape 9 (relecture 3b, N4).
+     */
+    LUEUR_TRUSTED_PROXY_HOPS: z.coerce.number().int().min(1).max(5).default(1),
+    /**
+     * API Have I Been Pwned (remplaçable par un bouchon dans les tests e2e).
+     * https exigé en production, sauf adresse de bouclage (relecture 3b) : en
+     * clair, une réponse altérée en route ferait accepter un mot de passe connu
+     * des fuites, et le préfixe envoyé serait lisible sur le réseau.
+     */
+    LUEUR_HIBP_API_URL: z.url().default('https://api.pwnedpasswords.com'),
+    /** Mode d'exécution de Node.js (`production` pour un build servi). */
+    NODE_ENV: z.string().optional(),
+  })
+  .superRefine((environment, context) => {
+    if (environment.NODE_ENV !== 'production') {
+      return;
+    }
+    // Have I Been Pwned : https, sauf bouchon local des tests e2e.
+    const hibp = new URL(environment.LUEUR_HIBP_API_URL);
+    if (hibp.protocol !== 'https:' && !LOOPBACK_HOSTS.has(hibp.hostname)) {
+      context.addIssue({ code: 'custom', path: ['LUEUR_HIBP_API_URL'], message: 'https requis' });
+    }
+  });
+
+/** Configuration validée du serveur web. */
+export type ServerEnvironment = z.infer<typeof environmentSchema>;
+
+/** Erreur de configuration : nom des variables fautives, jamais leurs valeurs. */
+export class ServerConfigurationError extends Error {
+  /**
+   * @param variableNames - Noms des variables manquantes ou invalides.
+   */
+  public constructor(public readonly variableNames: readonly string[]) {
+    super(`Configuration du serveur invalide : ${variableNames.join(', ')}.`);
+    this.name = 'ServerConfigurationError';
+  }
+}
+
+/**
+ * Configuration mise en cache après la première lecture réussie. Un échec
+ * n'est pas mis en cache : la lecture suivante revalide l'environnement.
+ */
+let cachedEnvironment: ServerEnvironment | undefined;
+
+/**
+ * Valide un ensemble de variables d'environnement.
+ *
+ * @param source - Variables à valider (par défaut `process.env`).
+ * @returns La configuration validée.
+ * @throws {ServerConfigurationError} si une variable manque ou est invalide.
+ * @example
+ * ```ts
+ * const environment = parseServerEnvironment({ SUPABASE_URL: 'http://127.0.0.1:54321', … });
+ * ```
+ */
+export function parseServerEnvironment(
+  source: Readonly<Record<string, string | undefined>>,
+): ServerEnvironment {
+  const result = environmentSchema.safeParse(source);
+  // Seuls les noms des variables sont repris, jamais `issue.input`.
+  const names = new Set(
+    result.success ? [] : result.error.issues.map((issue) => String(issue.path[0])),
+  );
+  // En production, l'oubli de LUEUR_TRUST_PROXY regrouperait tous les clients
+  // sous un seul sujet IP (déni de service trivial du verrou par IP) : la
+  // variable doit être donnée explicitement (relecture 3b, N4).
+  if (source['NODE_ENV'] === 'production' && source['LUEUR_TRUST_PROXY'] === undefined) {
+    names.add('LUEUR_TRUST_PROXY');
+  }
+  if (!result.success || names.size > 0) {
+    throw new ServerConfigurationError([...names]);
+  }
+  return result.data;
+}
+
+/**
+ * Renvoie la configuration du serveur, validée à la première lecture.
+ *
+ * @returns La configuration du serveur.
+ * @throws {ServerConfigurationError} si une variable manque ou est invalide.
+ */
+export function getServerEnvironment(): ServerEnvironment {
+  cachedEnvironment ??= parseServerEnvironment(process.env);
+  return cachedEnvironment;
+}
