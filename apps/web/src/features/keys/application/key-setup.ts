@@ -15,10 +15,14 @@
  *    signature (un essai faux « brûle » le défi), vérifie avec la clé
  *    publique active, puis marque l'appareil comme vérifié.
  *
- * Règles communes : identité tirée du JWT vérifié (N3), étape MFA revérifiée
- * (une action serveur s'appelle sans sa page), compteur `device_verification`
- * par IP puis par compte AVANT toute opération, refus fermé si le compteur
- * est indisponible.
+ * Règles communes (`authorizeKeyOperation`) : identité tirée du JWT vérifié
+ * (N3), étape MFA revérifiée (une action serveur s'appelle sans sa page),
+ * compteur `device_verification` par IP puis par compte AVANT toute
+ * opération, refus fermé si le compteur est indisponible.
+ *
+ * Premier jeu usurpé (3c-2) : si un AUTRE jeu de clés est déjà publié,
+ * rien n'est écrit, le titulaire est prévenu par email et l'événement est
+ * signalé au journal technique (sans donnée).
  *
  * Résultats en liste fermée, sans détail de la base ni donnée sensible
  * (règle 5) : l'interface les traduit en messages fixes. Décisions :
@@ -26,53 +30,11 @@
  */
 import { deviceChallengeResponseSchema, keyPublicationInputSchema } from '@lueur/core';
 
+import { reportTechnicalEvent } from '../../../server/observability/technical-events';
 import { AttemptLimiterError } from '../../../server/security/attempt-limiter';
-import { checkSecondFactor } from '../../auth/application/mfa';
-import type { RequestContext, VerifiedSession } from '../../auth/application/ports';
+import type { RequestContext } from '../../auth/application/ports';
+import { authorizeKeyOperation, notifyAccountHolder, type CommonRefusal } from './authorization';
 import type { FirstKeySet, KeyDependencies } from './ports';
-
-/** Refus communs aux trois opérations. */
-type CommonRefusal =
-  | { readonly outcome: 'not_signed_in' }
-  | { readonly outcome: 'mfa_required' }
-  | { readonly outcome: 'throttled' }
-  | { readonly outcome: 'unavailable' };
-
-/**
- * Contrôles communs : session vérifiée, étape MFA, réservation d'une tentative.
- *
- * @param dependencies - Ports d'infrastructure.
- * @param context - IP de la requête.
- * @returns La session, ou le refus à renvoyer.
- * @throws {AttemptLimiterError} si le compteur est indisponible.
- */
-async function authorize(
-  dependencies: KeyDependencies,
-  context: RequestContext,
-): Promise<{ readonly session: VerifiedSession } | CommonRefusal> {
-  const { auth } = dependencies;
-  const session = await auth.authProvider.getVerifiedSession();
-  if (session === null) {
-    return { outcome: 'not_signed_in' };
-  }
-  const secondFactor = await checkSecondFactor(auth, session);
-  if (secondFactor !== 'satisfied') {
-    return { outcome: secondFactor === 'mfa_required' ? 'mfa_required' : 'unavailable' };
-  }
-  // IP d'abord, puis compte : un attaquant qui multiplie les comptes depuis
-  // une même IP est arrêté par le premier compteur ; le second protège un
-  // compte attaqué depuis plusieurs IP. Le compte est celui de la session
-  // authentifiée : un tiers ne peut pas épuiser le compteur d'autrui.
-  for (const [kind, subjectHash] of [
-    ['ip', auth.hasher.hashAttemptSubject('ip', context.clientIp)],
-    ['identifier', auth.hasher.hashAttemptSubject('account', session.userId)],
-  ] as const) {
-    if (!(await auth.limiter.consume('device_verification', kind, subjectHash)).allowed) {
-      return { outcome: 'throttled' };
-    }
-  }
-  return { session };
-}
 
 /**
  * Compare deux suites d'octets (clés publiques : aucune donnée secrète, la
@@ -84,6 +46,29 @@ async function authorize(
  */
 function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
   return left.length === right.length && left.every((byte, index) => byte === right[index]);
+}
+
+/**
+ * Refuse un AUTRE jeu de clés que le jeu actif, et prévient le titulaire.
+ *
+ * Pourquoi alerter : un appareil connecté au compte qui publie d'autres clés
+ * est soit un second onglet qui a généré ses propres clés (rare : l'interface
+ * propose la restauration quand des clés existent), soit quelqu'un qui tente
+ * de faire chiffrer les photos du compte pour ses propres clés (premier jeu
+ * usurpé, ADR 0008). Rien n'est écrit dans les deux cas ; le titulaire seul
+ * peut trancher.
+ *
+ * @param dependencies - Ports d'infrastructure.
+ * @param userId - Compte de la session.
+ * @returns Le refus `key_set_exists`.
+ */
+async function refuseOtherKeySet(
+  dependencies: KeyDependencies,
+  userId: string,
+): Promise<{ readonly outcome: 'key_set_exists' }> {
+  reportTechnicalEvent('warn', 'key_set_conflict');
+  await notifyAccountHolder(dependencies, userId, 'key_set_conflict');
+  return { outcome: 'key_set_exists' };
 }
 
 /** Résultat de la publication du premier jeu de clés. */
@@ -127,7 +112,7 @@ export async function publishFirstKeySet(
   request: unknown,
 ): Promise<PublishKeysOutcome> {
   try {
-    const authorization = await authorize(dependencies, context);
+    const authorization = await authorizeKeyOperation(dependencies, context, 'device_verification');
     if (!('session' in authorization)) {
       return authorization;
     }
@@ -147,7 +132,7 @@ export async function publishFirstKeySet(
         status.activeEncryptionPublicKey !== null &&
         sameBytes(status.activeEncryptionPublicKey, keySet.encryptionPublicKey);
       if (!sameSet) {
-        return { outcome: 'key_set_exists' };
+        return await refuseOtherKeySet(dependencies, session.userId);
       }
       // Même jeu (nouvel essai après une panne) : la sauvegarde est-elle déjà
       // déposée ? La RLS la cache avant la vérification (relecture 3c-1, N2).
@@ -164,7 +149,7 @@ export async function publishFirstKeySet(
         return { outcome: 'bootstrap_closed' };
       }
       if (inserted === 'conflict') {
-        return { outcome: 'key_set_exists' };
+        return await refuseOtherKeySet(dependencies, session.userId);
       }
       if (inserted === 'failed') {
         return { outcome: 'unavailable' };
@@ -231,7 +216,7 @@ export async function requestDeviceChallenge(
   context: RequestContext,
 ): Promise<RequestChallengeOutcome> {
   try {
-    const authorization = await authorize(dependencies, context);
+    const authorization = await authorizeKeyOperation(dependencies, context, 'device_verification');
     if (!('session' in authorization)) {
       return authorization;
     }
@@ -300,7 +285,7 @@ export async function completeDeviceVerification(
   request: unknown,
 ): Promise<CompleteVerificationOutcome> {
   try {
-    const authorization = await authorize(dependencies, context);
+    const authorization = await authorizeKeyOperation(dependencies, context, 'device_verification');
     if (!('session' in authorization)) {
       return authorization;
     }

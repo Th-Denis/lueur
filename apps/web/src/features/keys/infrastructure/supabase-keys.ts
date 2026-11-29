@@ -1,6 +1,6 @@
 /**
  * Adaptateurs des ports `KeyRepository` (client utilisateur, sous RLS) et
- * `DeviceVerification` (enveloppes service_role) de l'étape 3c-1.
+ * `DeviceVerification` (enveloppes service_role) des étapes 3c-1 et 3c-2.
  *
  * Pourquoi le client utilisateur pour les clés : la publication du premier
  * jeu passe par les politiques RLS d'amorçage (ADR 0008) ; la base décide,
@@ -17,16 +17,18 @@
 // Fait échouer le build si ce module est importé côté client (relecture 3b, N5).
 import 'server-only';
 
-import { hexToBytes } from '@lueur/core';
+import { hexToBytes, KEY_BACKUP_BYTES, kdfParamsSchema } from '@lueur/core';
 
 import { reportTechnicalEvent } from '../../../server/observability/technical-events';
 import { toPostgresBytea } from '../../../server/security/attempt-limiter';
 import type { LueurSupabaseClient } from '../../../server/supabase/clients';
 import type {
+  BackupDeliveryResult,
   ChallengeConsumption,
   DeviceVerification,
   KeyRepository,
   KeyWriteResult,
+  SignupResetResult,
 } from '../application/ports';
 
 /**
@@ -214,6 +216,59 @@ export function createSupabaseDeviceVerification(
         return null;
       }
       return value;
+    },
+
+    async deliverKeyBackup(userId, sessionId): Promise<BackupDeliveryResult> {
+      const { data, error } = await serviceClient.rpc('deliver_key_backup', {
+        p_user_id: userId,
+        p_session_id: sessionId,
+      });
+      if (error !== null) {
+        // P0002 : appareil introuvable ou aucune sauvegarde ; 23514 : limite
+        // de remises du compte. Le reste est une panne.
+        if (error.code === 'P0002') {
+          return { status: 'not_found' };
+        }
+        if (error.code === '23514') {
+          return { status: 'limit_reached' };
+        }
+        reportTechnicalEvent('error', 'key_store_unavailable');
+        return { status: 'failed' };
+      }
+      // Forme revalidée (défense en profondeur) : une enveloppe de taille
+      // inattendue ou des paramètres Argon2id hors bornes ne partent jamais
+      // vers le navigateur.
+      const row: unknown = Array.isArray(data) && data.length === 1 ? data[0] : null;
+      const envelope =
+        typeof row === 'object' && row !== null && 'encrypted_private_key_backup' in row
+          ? fromPostgresBytea(row.encrypted_private_key_backup)
+          : null;
+      const kdfParams = kdfParamsSchema.safeParse(
+        typeof row === 'object' && row !== null && 'kdf_params' in row ? row.kdf_params : null,
+      );
+      if (envelope?.length !== KEY_BACKUP_BYTES || !kdfParams.success) {
+        reportTechnicalEvent('error', 'key_store_unavailable');
+        return { status: 'failed' };
+      }
+      return { status: 'delivered', backup: { envelope, kdfParams: kdfParams.data } };
+    },
+
+    async resetAbandonedSignup(userId, sessionId): Promise<SignupResetResult> {
+      const { error } = await serviceClient.rpc('reset_abandoned_signup', {
+        p_user_id: userId,
+        p_session_id: sessionId,
+      });
+      if (error === null) {
+        return 'reset';
+      }
+      // 42501 : refus générique de la base (preuve par email, fenêtre,
+      // appareil vérifié), sans distinction : le détail n'aiderait qu'un
+      // attaquant.
+      if (error.code === '42501') {
+        return 'refused';
+      }
+      reportTechnicalEvent('error', 'key_store_unavailable');
+      return 'failed';
     },
 
     async markDeviceVerified(userId, sessionId) {

@@ -111,15 +111,21 @@ export async function submitPseudo(page: Page, pseudo: string): Promise<void> {
   await page.getByRole('button', { name: 'Valider' }).click();
 }
 
+/** Champ de saisie de la phrase sur l'écran de restauration (étape 3c-2). */
+export const RESTORE_PHRASE_LABEL = 'Phrase de récupération';
+
 /**
- * Crée les clés du compte sur /bienvenue/cles (étape 3c-1) : génération,
- * lecture de la phrase, ressaisie des 3 mots demandés, puis vérification de
- * l'appareil ; attend l'arrivée dans l'espace.
+ * Crée les clés du compte sur /bienvenue/cles jusqu'à l'envoi de la
+ * ressaisie (génération, lecture de la phrase, ressaisie des 3 mots
+ * demandés), SANS attendre la vérification de l'appareil.
+ *
+ * Pourquoi séparé de `setUpKeys` : le test de rejeu d'un défi (N7) intercepte
+ * la réponse au défi au lieu de la laisser aboutir.
  *
  * @param page - Page Playwright (sur /bienvenue/cles).
  * @returns Les 12 mots de la phrase de récupération.
  */
-export async function setUpKeys(page: Page): Promise<string[]> {
+export async function submitNewKeys(page: Page): Promise<string[]> {
   await expect(page).toHaveURL(/\/bienvenue\/cles$/);
   await page.getByRole('button', { name: 'Créer mes clés' }).click();
   // Argon2id (64 Mio) dans un Web Worker : quelques secondes.
@@ -133,6 +139,19 @@ export async function setUpKeys(page: Page): Promise<string[]> {
     await field.fill(phrase[position] ?? '');
   }
   await page.getByRole('button', { name: 'Valider' }).click();
+  return phrase;
+}
+
+/**
+ * Crée les clés du compte sur /bienvenue/cles (étape 3c-1) : génération,
+ * lecture de la phrase, ressaisie des 3 mots demandés, puis vérification de
+ * l'appareil ; attend l'arrivée dans l'espace.
+ *
+ * @param page - Page Playwright (sur /bienvenue/cles).
+ * @returns Les 12 mots de la phrase de récupération.
+ */
+export async function setUpKeys(page: Page): Promise<string[]> {
+  const phrase = await submitNewKeys(page);
   await expect(page).toHaveURL(/\/espace$/, { timeout: 30_000 });
   return phrase;
 }
@@ -199,7 +218,7 @@ export async function attemptSignIn(
   await expect(
     alert
       .or(page.getByRole('heading', { level: 1, name: /Bonjour|Bienvenue/ }))
-      .or(page.getByText('La restauration avec votre phrase de récupération arrive bientôt')),
+      .or(page.getByLabel(RESTORE_PHRASE_LABEL, { exact: true })),
   ).toBeVisible({ timeout: 15_000 });
   return (await alert.count()) > 0 ? ((await alert.textContent()) ?? '') : null;
 }

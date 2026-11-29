@@ -7,7 +7,8 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > **Statut** : projet en construction (étape 3, authentification et appareils : schéma de la base
 > en place, étape 3a ; authentification web en place, étape 3b-1 ; MFA, codes de secours et
 > emails d'alerte en place, étape 3b-2 ; clés générées dans le navigateur, coffre local et défi
-> signé en place, étape 3c-1 ; étapes 1 et 2 terminées).
+> signé en place, étape 3c-1 ; nouvel appareil par la phrase, reprise d'une inscription abandonnée
+> et alerte du premier jeu usurpé en place, étape 3c-2 ; étapes 1 et 2 terminées).
 > Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
@@ -97,8 +98,8 @@ voir [Clés et appareils sur le web](#clés-et-appareils-sur-le-web)), HSTS,
 ressource tierce, pas de source map en production.
 
 **Authentification** (web en place, étapes 3b-1 et 3b-2 ; clés et vérification des appareils sur
-le web en place, étape 3c-1 ; restauration sur un nouvel appareil en 3c-2 ; gestion des appareils
-en 3d) — jetons
+le web en place, étape 3c-1 ; restauration sur un nouvel appareil en place, étape 3c-2 ; gestion
+des appareils en 3d) — jetons
 d'accès de 15 minutes avec rotation des refresh tokens, mots de passe de 12 caractères minimum,
 email confirmé, réponses identiques que le compte existe ou non, vérification Have I Been Pwned ;
 MFA TOTP proposée, avec codes de secours et emails d'alerte sans contenu. Détail : sections
@@ -265,7 +266,9 @@ sessions qui avaient obtenu `aal2` par ce facteur.
   retiré. Elles partent aussi quand Supabase Auth est appelé directement ;
 - **emails du serveur web** (`apps/web/src/server/notifications/security-mailer.ts`, nodemailer),
   pour ce que Supabase Auth ne signale pas : code de secours utilisé, facteur inconnu retiré,
-  déconnexion de tous les appareils ;
+  déconnexion de tous les appareils, et depuis 3c-2 nouvel appareil (remise de la sauvegarde),
+  création des clés recommencée, tentative de création d'autres clés (voir
+  [Clés et appareils sur le web](#clés-et-appareils-sur-le-web)) ;
 - textes fixes en liste fermée : aucune adresse, aucun appareil, aucune IP et **aucun lien**
   (un email de sécurité sans lien ne peut pas servir de modèle d'hameçonnage). L'adresse du
   destinataire vient de l'API admin ;
@@ -277,7 +280,8 @@ sessions qui avaient obtenu `aal2` par ce facteur.
 ## Clés et appareils sur le web
 
 En place à l'étape 3c-1 (inscription : génération des clés, phrase de récupération, coffre local,
-publication, vérification de l'appareil). Décisions et raisons :
+publication, vérification de l'appareil) et à l'étape 3c-2 (nouvel appareil par la phrase,
+reprise d'une inscription abandonnée, alerte du premier jeu usurpé). Décisions et raisons :
 [ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md) ; schéma :
 [ADR 0008](docs/adr/0008-schema-comptes-cles-appareils.md).
 
@@ -326,8 +330,12 @@ redemander la phrase (voir les limites).
 puis la sauvegarde **au nom de l'utilisateur** (client utilisateur, RLS d'amorçage) : c'est la
 base qui décide si la fenêtre d'une heure est ouverte. Un nouvel essai du même jeu est idempotent
 (la présence de la sauvegarde est demandée à `public.active_key_backup_exists`, qui ne renvoie
-qu'un booléen). Si un **autre** jeu existe déjà, le parcours s'arrête et un message alerte le
-titulaire (premier jeu peut-être usurpé).
+qu'un booléen). Si un **autre** jeu existe déjà, rien n'est écrit, le parcours s'arrête et un
+message alerte le titulaire (premier jeu peut-être usurpé) ; depuis 3c-2, le titulaire reçoit
+aussi l'email « tentative de création de clés » et l'événement technique anonyme
+`key_set_conflict` est émis. Le cas le plus probable (un tiers publie son jeu avant que le
+titulaire ouvre la page) est couvert par le bouton « Je n'ai jamais créé de phrase » de l'écran
+de restauration : même alerte, puis proposition du lien de reprise (relecture 3c-2, N2).
 
 **Défi signé** (`private.device_challenges`, enveloppes `service_role`) :
 
@@ -343,30 +351,61 @@ titulaire (premier jeu peut-être usurpé).
   (`checkSecondFactor`) : une action serveur s'appelle sans que sa page soit affichée.
 
 **Limite de débit `device_verification`** : une tentative est réservée **avant** chaque
-publication, demande de défi ou réponse, par IP (30 par 15 min) puis par compte (10 par 15 min),
-verrou de 15 min doublé à chaque récidive, plafonné à 1 h. Refus fermé si le compteur est
-indisponible. Le compteur du compte est effacé après une vérification réussie.
+publication, demande de défi, réponse ou reprise d'une inscription abandonnée (3c-2), par IP
+(30 par 15 min) puis par compte (10 par 15 min), verrou de 15 min doublé à chaque récidive,
+plafonné à 1 h. Refus fermé si le compteur est indisponible. Le compteur du compte est effacé
+après une vérification réussie.
 
 **Pages** : `/espace` exige un jeu de clés publié **et** un appareil vérifié, sinon il renvoie
-vers `/bienvenue/cles` ; refus fermé si l'état des clés ne peut pas être lu.
+vers `/bienvenue/cles` ; `/bienvenue/reprise` (3c-2) exige une session et l'étape MFA, et renvoie
+vers `/espace` un appareil déjà vérifié ; refus fermé si l'état des clés ne peut pas être lu.
 
 **CSP et WebAssembly** : `script-src` reçoit `'wasm-unsafe-eval'` (décision de Thibaut). Cette
 source autorise **seulement** la compilation de WebAssembly (libsodium) ; elle n'autorise ni
 `eval` ni `new Function` sur du JavaScript, qui restent bloqués en production. Sans elle,
 libsodium retomberait sur asm.js et Argon2id prendrait des dizaines de secondes.
 
-**Ce qui manque jusqu'à l'étape 3c-2** :
+**Nouvel appareil par la phrase de récupération** (3c-2 ; autre navigateur, ou données du site
+effacées) :
 
-- **restauration sur un autre navigateur** (ou après l'effacement des données du site) par la
-  phrase de récupération : remise de la sauvegarde par `public.deliver_key_backup` et action
-  serveur correspondante. D'ici là, l'écran l'annonce et l'espace reste fermé ;
-- **réinitialisation d'une inscription abandonnée** : passé une heure après la confirmation de
-  l'email, la publication est refusée (`bootstrap_closed`) sans recours dans l'interface ;
-- **email « nouvel appareil »** : il sera envoyé à la remise de la sauvegarde par la phrase, qui
-  est le vrai ajout d'un appareil. La vérification d'une nouvelle session par le coffre du même
-  navigateur n'est que journalisée (`device_verified`), sans email ;
-- **email d'alerte du premier jeu usurpé** : en 3c-1, seul le message affiché alerte le
-  titulaire.
+- la page `/bienvenue/cles` demande la phrase ; l'action serveur vérifie la session et l'étape
+  MFA, réserve le compteur `key_backup_delivery` par IP (20 par 24 h, verrou de 24 h ; refus
+  fermé si le compteur est indisponible), lit l'état des clés, puis envoie l'email « nouvel
+  appareil » au titulaire **avant** la remise ;
+- la sauvegarde **chiffrée** est remise par `public.deliver_key_backup` (`service_role`, compte et
+  session tirés du JWT vérifié), limitée à 5 remises par 24 h et par compte en base et journalisée
+  (`key_backup_delivered`). Le serveur revalide l'enveloppe (169 octets) et les paramètres
+  Argon2id (`kdfParamsSchema`) avant de la renvoyer ;
+- le navigateur la déchiffre dans le Web Worker (`restoreKeyBackup`) : la phrase n'est **jamais**
+  envoyée au serveur. La sauvegarde reçue reste en mémoire de la page : une phrase mal saisie se
+  corrige sans nouvelle remise (ni nouvel email, ni consommation de la limite), et une phrase
+  fausse échoue dans le Worker, sans échange avec le serveur ;
+- les clés restaurées vont dans le coffre local, puis le défi signé vérifie l'appareil. Elles ne
+  sont pas comparées aux clés publiques côté client : le défi, vérifié par le serveur avec la clé
+  publique **active**, en est la preuve ;
+- choix A (Thibaut) : aucun premier facteur récent n'est exigé en plus pour la remise ; la phrase
+  (132 bits, Argon2id) reste la vraie preuve, et la remise est bornée et journalisée.
+
+**Inscription abandonnée** (3c-2 ; fenêtre d'une heure échue, aucun appareil jamais vérifié) :
+
+- la publication refusée (`bootstrap_closed`) propose « Recevoir le lien » : un lien magique part
+  à l'adresse **du compte**, lue dans Supabase Auth (jamais dans la requête), compté comme toute
+  demande de lien (`magic_link`, par IP puis par email) ;
+- le lien mène à `/bienvenue/reprise` (ajoutée à la liste fermée des destinations). L'ouverture de
+  la page n'efface rien : un bouton déclenche une action serveur (POST, protection CSRF native),
+  après l'étape MFA ;
+- `public.reset_abandoned_signup` vérifie tout en base : preuve `magiclink` ou `otp` de moins de
+  10 minutes sur **cette** session, fenêtre échue, aucun appareil jamais vérifié. Elle efface les
+  clés jamais prouvées, révoque les autres appareils (pas celui de la session de preuve, sans
+  quoi la personne serait déconnectée), et rouvre la fenêtre pour cette session seule ;
+- le titulaire reçoit l'email « création de vos clés recommencée » ; le coffre local de ce
+  navigateur est vidé, puis `/bienvenue/cles` crée de nouvelles clés.
+
+**Emails « nouvel appareil »** : ils ne partent qu'à la remise de la sauvegarde par la phrase, qui
+est le vrai ajout d'un appareil. La vérification d'une nouvelle session par le coffre du même
+navigateur n'est que journalisée (`device_verified`), sans email. Comme les autres emails du
+serveur web, un échec SMTP ne bloque jamais l'opération (`security_mail_unavailable`, sans
+adresse).
 
 ## Comptes, appareils et journal de sécurité
 
@@ -401,11 +440,13 @@ si le compte a la MFA. Une session volée, même ancienne et en `aal2`, ne peut 
 les appareils légitimes. Révoquer son propre appareil reste toujours possible. Le refus ne dit
 pas ce qui manque.
 
-**Remise de la sauvegarde chiffrée** (en place en base ; action serveur et email au titulaire
-prévus en 3c-2) : un nouvel appareil, non vérifié, ne lit pas la
-sauvegarde par l'API ; elle lui est remise **uniquement par l'action serveur**
-(`public.deliver_key_backup`, réservée au serveur), limitée à 5 remises par 24 h et par compte et
-journalisée. La sauvegarde reste inutilisable sans la phrase de récupération (132 bits).
+**Remise de la sauvegarde chiffrée** (en place en base depuis 3a ; action serveur et email au
+titulaire en place depuis 3c-2) : un nouvel appareil, non vérifié, ne lit pas la sauvegarde par
+l'API ; elle lui est remise **uniquement par l'action serveur** (`public.deliver_key_backup`,
+réservée au serveur), limitée à 20 remises par 24 h et par IP (action serveur) et à 5 par 24 h et
+par compte (base), journalisée, et annoncée par email au titulaire dès que la base l'accepte,
+avant que la sauvegarde parte vers le navigateur. La sauvegarde
+reste inutilisable sans la phrase de récupération (132 bits).
 
 **Journal de sécurité** (`audit.audit_log`, en place) :
 
@@ -429,8 +470,10 @@ journalisée. La sauvegarde reste inutilisable sans la phrase de récupération 
 verrouillage progressif par identifiant haché et par IP hachée, comptés que le compte existe ou
 non (aucune énumération) ; au plus 20 appareils actifs et 10 nouveaux appareils par 24 h et par
 compte ; une demande de changement de fuseau par heure ; 5 changements de pseudo par 24 h, avec
-gel de 30 jours de l'ancien pseudo (y compris pour un compte supprimé) ; publication des clés et
-défis de vérification des appareils comptés par `device_verification` (3c-1).
+gel de 30 jours de l'ancien pseudo (y compris pour un compte supprimé) ; publication des clés,
+défis de vérification des appareils et reprise d'une inscription abandonnée comptés par
+`device_verification` (3c-1, 3c-2) ; remises de la sauvegarde comptées par `key_backup_delivery`
+(par IP dans l'action serveur, par compte en base, 3c-2).
 
 **Réglages de Supabase Auth à ne pas changer** (`supabase/config.jsonc`, commentés « Lueur ») :
 `double_confirm_changes` reste activé et l'authentification par téléphone (`sms.enabled`) reste
@@ -547,8 +590,14 @@ Supabase Cloud** (étape 9).
 - **Premier jeu de clés usurpé** : un tiers qui détient le mot de passe pendant l'inscription,
   avant la publication des clés du titulaire, pourrait publier les siennes ; le titulaire le
   constate (échec de sa propre publication) : depuis 3c-1, le parcours s'arrête et un message
-  l'invite à changer de mot de passe. L'email d'alerte et le moyen de reprendre le compte arrivent
-  en 3c-2.
+  l'invite à changer de mot de passe ; depuis 3c-2, il reçoit aussi l'email « tentative de
+  création de clés ». Tant que le jeu usurpé n'a pas vérifié d'appareil, la reprise par lien
+  magique (preuve par email) efface ce jeu et rouvre l'inscription.
+- **Premier jeu usurpé et vérifié** : si le tiers (mot de passe volé, dans l'heure qui suit la
+  confirmation de l'email) publie **et** vérifie son propre jeu, la reprise par lien est refusée
+  (un appareil a été vérifié). Le titulaire, alerté, doit passer par le support jusqu'à la
+  suppression de compte (étape ultérieure). La fenêtre d'une heure et l'email d'alerte bornent ce
+  risque.
 - **Coffre local et XSS actif** : le coffre protège les clés privées des copies du disque et de
   la base IndexedDB, pas d'un script qui s'exécuterait dans la page. Ce script pourrait demander
   au navigateur de déchiffrer le coffre (la clé AES-GCM est non extractable, mais utilisable par
@@ -562,10 +611,23 @@ Supabase Cloud** (étape 9).
 - **Nouvelle session dans le même navigateur sans email** : sa vérification automatique par le
   coffre n'est que journalisée (`device_verified`) ; l'email « nouvel appareil » ne part qu'à la
   restauration par la phrase (3c-2).
-- **Restauration impossible avant 3c-2** : sur un autre navigateur, ou après l'effacement des
-  données du site, le compte ne peut rien ouvrir tant que la restauration par la phrase n'est pas
-  livrée ; une inscription qui dépasse la fenêtre d'une heure reste bloquée jusqu'à la
-  réinitialisation des inscriptions abandonnées (3c-2).
+- **Phrase perdue sur un nouveau navigateur** : sans la phrase, les clés sont irrécupérables
+  (chiffrement de bout en bout). Seul un appareil déjà vérifié pourra en ajouter un autre
+  (étape 3d). La reprise par lien magique n'est possible que si aucun appareil n'a jamais été
+  vérifié : elle ne sert pas à retrouver des clés perdues.
+- **Email « nouvel appareil » jamais bloquant** (choix B, précisé par la relecture 3c-2, N1) : il
+  part dès que la base accepte la remise, avant que la sauvegarde parte vers le navigateur ; la
+  limite de 5 remises par 24 h et par compte borne donc aussi les emails. Il peut annoncer un
+  appareil qui ne sera jamais ajouté (phrase inconnue du demandeur). Une panne SMTP, ou une
+  adresse illisible, n'empêche pas la remise : le titulaire n'est alors pas prévenu, seul un code
+  technique anonyme (`security_mail_unavailable`) le signale.
+- **Reprise refusée pendant la fenêtre d'une heure, déni de service de la récupération, emails
+  sans plafond commun** : limites détaillées dans l'ADR 0011 (Conséquences), à réexaminer à
+  l'étape 8. La sauvegarde reste inutilisable sans la phrase.
+- **Remise sans premier facteur récent** (choix A) : une session ouverte avec un mot de passe
+  volé (et le code TOTP si la MFA est active) obtient la sauvegarde chiffrée, jusqu'à 5 fois par
+  24 h. Elle ne peut l'ouvrir qu'en devinant la phrase (132 bits, Argon2id) ; le titulaire est
+  prévenu par email et la remise est journalisée.
 - **Jeton d'accès d'un appareil révoqué** : il reste valable jusqu'à son expiration (15 min), mais
   ne donne plus accès aux données sensibles.
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
