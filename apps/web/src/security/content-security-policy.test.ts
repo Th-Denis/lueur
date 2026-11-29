@@ -30,12 +30,15 @@ describe('buildContentSecurityPolicy en production', () => {
       "'self'",
       `'nonce-${NONCE}'`,
       "'strict-dynamic'",
+      // WebAssembly seulement (libsodium), jamais eval de JavaScript (ADR 0011).
+      "'wasm-unsafe-eval'",
     ]);
   });
 
   it('n’autorise ni eval ni script en ligne', () => {
     const policy = buildContentSecurityPolicy({ nonce: NONCE, isDevelopment: false });
-    expect(policy).not.toContain("'unsafe-eval'");
+    // Le motif exact exclut « 'wasm-unsafe-eval' », qui ne permet pas eval.
+    expect(policy).not.toMatch(/(?<!wasm-)'unsafe-eval'/);
     expect(policy).not.toContain("'unsafe-inline'");
   });
 

@@ -9,7 +9,8 @@
     ".": "./src/index.ts",
     "./conformance": "./src/conformance/conformance-suite.ts",
     "./csp-nonce": "./src/csp-nonce.ts",
-    "./server": "./src/server/index.ts"
+    "./server": "./src/server/index.ts",
+    "./web": "./src/web/index.ts"
   },
   "scripts": {
     "lint": "eslint .",

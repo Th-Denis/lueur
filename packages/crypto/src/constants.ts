@@ -72,6 +72,10 @@ export const DOMAIN = {
   keyBackup: 'lueur/key-backup/v1',
   itemSignature: 'lueur/item-signature/v1',
   fingerprint: 'lueur/fingerprint/v1',
+  // Étape 3c-1 (ADR 0011) : message signé pour prouver la possession de la clé
+  // de signature. Étiquette distincte de `itemSignature` : une signature de
+  // défi ne peut jamais être présentée comme la signature d'un item.
+  deviceChallenge: 'lueur/device-challenge/v1',
 } as const;
 
 /**

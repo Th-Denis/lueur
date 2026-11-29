@@ -5,8 +5,9 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 sécurité dans [SECURITY.md](SECURITY.md).
 
 > État : **étape 3** (authentification et appareils ; schéma de la base en place, étape 3a ;
-> authentification web en place, étape 3b-1), après les étapes 1 (fondations) et 2 (bibliothèque
-> cryptographique). Les sections
+> authentification web en place, étape 3b-1 ; MFA en place, étape 3b-2 ; clés générées dans le
+> navigateur et vérification des appareils en place, étape 3c-1), après les étapes 1
+> (fondations) et 2 (bibliothèque cryptographique). Les sections
 > marquées « prévu » décrivent la cible des [spécifications](docs/SPECS.md) et seront complétées
 > au fil des étapes.
 
@@ -110,6 +111,25 @@ flowchart TD
 - Une suite de conformité unique (`@lueur/crypto/conformance`) s'exécute dans Node, dans
   Chromium et dans l'app Expo (écran de développement `lueur://conformance`, flow Maestro).
 
+Points d'entrée du paquet, chacun réservé à son environnement :
+
+| Import                      | Environnement          | Contenu                                                                                                                          |
+| --------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `@lueur/crypto`             | Partout                | API `LueurCrypto` (dont `pickRecoveryPhraseCheck` et `signDeviceChallenge`, 3c-1), types, `CryptoError`                          |
+| `@lueur/crypto/server`      | Serveur Node seulement | Pseudonymisation, cookie d'appareil, HIBP, codes de secours, anti-rejeu TOTP, tirage et vérification des défis d'appareil (3c-1) |
+| `@lueur/crypto/web`         | Navigateur seulement   | Coffre local des clés privées (`openBrowserKeyVault` : IndexedDB, AES-GCM de WebCrypto à clé non extractable, ADR 0011), 3c-1    |
+| `@lueur/crypto/csp-nonce`   | Proxy Next.js          | Nonce CSP (ADR 0004)                                                                                                             |
+| `@lueur/crypto/conformance` | Tests                  | Suite de conformité                                                                                                              |
+
+- `device-challenge.ts` (3c-1) construit le message canonique du défi de vérification
+  (`lueur/device-challenge/v1`, compte, session, défi), le signe sur l'appareil et le vérifie sur
+  le serveur ([ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md)).
+- Exceptions étroites à la règle 2, toutes dans ce paquet : nonce CSP par
+  `crypto.getRandomValues` (ADR 0004), SHA-1 de Have I Been Pwned par `node:crypto` (ADR 0009) et
+  AES-GCM de WebCrypto pour le coffre local (`web/key-vault.ts`, ADR 0011), seul WebCrypto
+  sachant créer une clé non extractable. `web/indexeddb-storage.ts` n'est testé que dans Chromium
+  et exclu de la couverture Node, comme `backend.native.ts`.
+
 ## Couches
 
 Chaque fonctionnalité suit quatre couches (CLAUDE.md, « Style de code ») :
@@ -124,25 +144,33 @@ Chaque fonctionnalité suit quatre couches (CLAUDE.md, « Style de code ») :
 Le domaine et l'application vivent dans `packages/` pour être partagés par le web et le mobile.
 En 3b-1, les cas d'usage de l'authentification web, qui ne s'exécutent que dans les actions
 serveur Next.js, vivent dans `apps/web/src/features/` ; leurs schémas Zod sont partagés dans
-`packages/core`.
+`packages/core`. Il en va de même en 3c-1 pour les clés (`features/keys`), dont les schémas Zod
+(`packages/core/src/keys/schemas.ts`) et l'encodage des octets
+(`packages/core/src/encoding/bytes.ts` : base64url et hexadécimal stricts, aucune cryptographie)
+sont partagés entre le navigateur et le serveur.
 
-### Couches de `apps/web/src` (étapes 3b-1 et 3b-2)
+### Couches de `apps/web/src` (étapes 3b et 3c-1)
 
-| Dossier                         | Couche         | Contenu                                                                                                                                               |
-| ------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app/`                          | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA) et `/reglages/securite` (3b-2) ; pages sobres et provisoires |
-| `features/auth/application/`    | Application    | Cas d'usage (inscription, connexion, liens email, session, MFA, sécurité du compte), ports, durées plancher                                           |
-| `features/auth/infrastructure/` | Infrastructure | Adaptateurs Supabase Auth (GoTrue, API admin) et profil, appareil, pseudo, registre des enrôlements MFA                                               |
-| `features/auth/interface/`      | Interface      | Actions serveur (dont celles des réglages de sécurité), racine de composition, gardes de page, formulaires client, messages                           |
-| `server/config/`                | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`)                                                                             |
-| `server/security/`              | Infrastructure | Compteurs de tentatives, journal de sécurité, Have I Been Pwned, IP du client, accès à `@lueur/crypto/server`                                         |
-| `server/supabase/`              | Infrastructure | Clients Supabase (utilisateur sous RLS, `service_role` pour les enveloppes RPC et l'API admin), types générés                                         |
-| `server/notifications/`         | Infrastructure | Emails de sécurité du serveur web (`security-mailer.ts`, nodemailer, SMTP), textes fixes sans lien (3b-2)                                             |
-| `server/observability/`         | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                                                                   |
-| `security/`, `proxy.ts`         | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page                                                                     |
+| Dossier                         | Couche         | Contenu                                                                                                                                           |
+| ------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app/`                          | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA), `/reglages/securite` (3b-2) et `/bienvenue/cles` (3c-1) |
+| `features/auth/application/`    | Application    | Cas d'usage (inscription, connexion, liens email, session, MFA, sécurité du compte), ports, durées plancher                                       |
+| `features/auth/infrastructure/` | Infrastructure | Adaptateurs Supabase Auth (GoTrue, API admin) et profil, appareil, pseudo, registre des enrôlements MFA                                           |
+| `features/auth/interface/`      | Interface      | Actions serveur (dont celles des réglages de sécurité), racine de composition, gardes de page, formulaires client, messages                       |
+| `features/keys/application/`    | Application    | Cas d'usage des clés (3c-1) : publication du premier jeu, demande et vérification du défi signé ; ports                                           |
+| `features/keys/infrastructure/` | Infrastructure | Adaptateurs Supabase : clés et sauvegarde au nom de l'utilisateur (RLS d'amorçage), défis et `mark_device_verified` (enveloppes `service_role`)   |
+| `features/keys/interface/`      | Interface      | Actions serveur des clés, racine de composition, garde « appareil vérifié », Web Worker de génération, composants client (clés, déconnexion)      |
+| `server/config/`                | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`)                                                                         |
+| `server/security/`              | Infrastructure | Compteurs de tentatives, journal de sécurité, Have I Been Pwned, IP du client, accès à `@lueur/crypto/server`                                     |
+| `server/supabase/`              | Infrastructure | Clients Supabase (utilisateur sous RLS, `service_role` pour les enveloppes RPC et l'API admin), types générés                                     |
+| `server/notifications/`         | Infrastructure | Emails de sécurité du serveur web (`security-mailer.ts`, nodemailer, SMTP), textes fixes sans lien (3b-2)                                         |
+| `server/observability/`         | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                                                               |
+| `security/`, `proxy.ts`         | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page                                                                 |
 
-- Les cas d'usage ne dépendent que des ports (`features/auth/application/ports.ts`) : ils se
-  testent en unitaire avec des doublures, l'infrastructure en e2e contre la pile locale.
+- Les pages sont sobres et provisoires : le design system viendra plus tard.
+- Les cas d'usage ne dépendent que des ports (`features/auth/application/ports.ts`,
+  `features/keys/application/ports.ts`) : ils se testent en unitaire avec des doublures,
+  l'infrastructure en e2e contre la pile locale.
 - Les modules qui lisent la configuration du serveur, manipulent un secret ou créent un client
   Supabase importent `server-only` : le build échoue s'ils sont importés côté client.
 - Les fonctions cryptographiques propres au serveur (pseudonymisation, cookie d'appareil, requête
@@ -175,6 +203,55 @@ passer la session en `aal2`. Un code de secours suit le même comptage, est cons
 (`public.consume_mfa_recovery_code`) et retire le TOTP. Décisions :
 [ADR 0010](docs/adr/0010-mfa-codes-de-secours-et-alertes.md).
 
+### Parcours d'inscription complet (étapes 3b-1 et 3c-1)
+
+1. **Inscription** (`/inscription`) : email et mot de passe, puis lien de confirmation reçu par
+   email (`/auth/callback`), qui ouvre la session ; la fenêtre d'amorçage des clés court une
+   heure à partir de cette confirmation.
+2. **Pseudo** (`/bienvenue`) : choix par `set_pseudo` (action serveur), puis renvoi vers
+   `/espace`, dont la garde redirige vers `/bienvenue/cles` tant que l'appareil n'est pas vérifié.
+3. **Clés** (`/bienvenue/cles`, composant client `KeySetup`) :
+   - un **Web Worker** (`features/keys/interface/key-generation.worker.ts`) génère avec
+     `@lueur/crypto` les paires de clés, la phrase de 12 mots, la sauvegarde chiffrée (Argon2id)
+     et les 3 positions à ressaisir, puis transfère le résultat à la page ;
+   - la page affiche la phrase, fait ressaisir 3 mots, enregistre les clés privées dans
+     l'emplacement **en attente** du coffre local (`@lueur/crypto/web`, IndexedDB) ;
+   - action `publishKeysAction` : clés publiques et sauvegarde chiffrée écrites sous RLS
+     d'amorçage ; en cas de succès, les clés en attente deviennent actives ;
+   - action `requestChallengeAction` : défi de 32 octets lié au compte et à la session
+     (`issue_device_challenge`) ; la page le signe (`signDeviceChallenge`) ;
+   - action `verifyDeviceAction` : consommation du défi, vérification Ed25519 par la clé publique
+     active (`@lueur/crypto/server`), `mark_device_verified`.
+4. **Espace** (`/espace`) : accessible avec un jeu de clés publié et un appareil vérifié. La
+   déconnexion propose d'effacer le coffre (« appareil partagé »).
+
+Une nouvelle connexion dans le même navigateur repasse par `/bienvenue/cles`, qui vérifie la
+nouvelle session avec les clés du coffre, sans redemander la phrase. Dans un autre navigateur,
+l'écran annonce la restauration par la phrase (3c-2). Chaque action des clés revérifie l'étape MFA
+et réserve une tentative `device_verification` (IP, puis compte). Décisions :
+[ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md).
+
+```mermaid
+sequenceDiagram
+  participant W as Web Worker
+  participant P as Page /bienvenue/cles
+  participant V as Coffre local (IndexedDB)
+  participant S as Actions serveur
+  participant D as Postgres (RLS)
+  P->>W: userId
+  W-->>P: clés, phrase, sauvegarde chiffrée (tampons transférés)
+  P->>P: ressaisie de 3 mots
+  P->>V: clés privées (emplacement en attente)
+  P->>S: clés publiques + sauvegarde chiffrée
+  S->>D: user_keys, user_key_backups (amorçage)
+  P->>V: promotion en clés actives
+  P->>S: demande de défi
+  S->>D: issue_device_challenge
+  S-->>P: défi (compte, session)
+  P->>S: signature Ed25519
+  S->>D: consume_device_challenge, puis mark_device_verified
+```
+
 ## Base de données
 
 - Schémas `public` (exposé, sous RLS), `private` (fonctions internes), `audit` (journal).
@@ -182,7 +259,10 @@ passer la session en `aal2`. Un code de secours suit le même comptage, est cons
 - Clés primaires UUID v7, dates `timestamptz` sauf `reveal_local`.
 - Comptes (étape 3a, [ADR 0008](docs/adr/0008-schema-comptes-cles-appareils.md)) : `profiles`,
   `devices`, `user_keys` (clés publiques), `user_key_backups` (sauvegarde chiffrée),
-  `audit.audit_log`, et dans `private` les compteurs de tentatives et les pseudos gelés.
+  `audit.audit_log`, et dans `private` les compteurs de tentatives et les pseudos gelés ; depuis
+  3c-1, `private.device_challenges` (défis de vérification des appareils, atteints par les
+  enveloppes `issue_device_challenge` et `consume_device_challenge`, réservées à `service_role`,
+  [ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md)).
 - Une session n'accède aux données sensibles que si elle est liée à un appareil actif et vérifié
   (`private.current_session_is_active_device()`, exigée par la RLS).
 - Les écritures sensibles qui combinent plusieurs règles (pseudo, vérification d'un appareil,

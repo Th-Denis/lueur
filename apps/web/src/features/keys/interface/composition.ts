@@ -1,0 +1,39 @@
+/**
+ * Racine de composition des clés (étape 3c-1) : assemble, pour la requête en
+ * cours, les dépendances de l'authentification et les adaptateurs des clés.
+ *
+ * Deux clients Supabase, à rôles distincts : le client utilisateur (JWT de la
+ * session, RLS) pour les clés, le client service_role pour les défis et
+ * `mark_device_verified`. La clé service_role ne quitte jamais le serveur
+ * (règle 4, `server-only`).
+ */
+// Fait échouer le build si ce module est importé côté client (relecture 3b, N5).
+import 'server-only';
+
+import { getServerCrypto } from '../../../server/security/server-crypto';
+import {
+  createServiceSupabaseClient,
+  createUserSupabaseClient,
+} from '../../../server/supabase/clients';
+import { createAuthDependencies } from '../../auth/interface/composition';
+import type { KeyDependencies } from '../application/ports';
+import {
+  createSupabaseDeviceVerification,
+  createSupabaseKeyRepository,
+} from '../infrastructure/supabase-keys';
+
+/**
+ * Assemble les dépendances des cas d'usage des clés.
+ *
+ * @returns Les ports d'infrastructure.
+ * @throws {ServerConfigurationError} si la configuration du serveur est invalide.
+ */
+export async function createKeyDependencies(): Promise<KeyDependencies> {
+  const serverCrypto = await getServerCrypto();
+  return {
+    auth: await createAuthDependencies(),
+    keys: createSupabaseKeyRepository(await createUserSupabaseClient()),
+    verification: createSupabaseDeviceVerification(createServiceSupabaseClient()),
+    challengeCrypto: serverCrypto,
+  };
+}

@@ -6,7 +6,8 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 
 > **Statut** : projet en construction (étape 3, authentification et appareils : schéma de la base
 > en place, étape 3a ; authentification web en place, étape 3b-1 ; MFA, codes de secours et
-> emails d'alerte en place, étape 3b-2 ; étapes 1 et 2 terminées).
+> emails d'alerte en place, étape 3b-2 ; clés générées dans le navigateur, coffre local et défi
+> signé en place, étape 3c-1 ; étapes 1 et 2 terminées).
 > Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
@@ -52,7 +53,8 @@ informations ; un test de la CI échoue 30 jours avant son expiration pour rappe
 étapes 3 à 5. libsodium uniquement, dans `packages/crypto`
 ([ADR 0007](docs/adr/0007-format-cryptographique-v1.md)) :
 
-- clés X25519 (chiffrement) et Ed25519 (signature) générées sur l'appareil ;
+- clés X25519 (chiffrement) et Ed25519 (signature) générées sur l'appareil (dans un Web Worker
+  du navigateur depuis 3c-1) ;
 - chaque item chiffré avec une clé aléatoire unique par révision (XChaCha20-Poly1305, un bloc
   par fichier, nonce aléatoire de 192 bits), lié à son identifiant, à sa révision et à son rôle
   (photo ou miniature) : un serveur ne peut pas échanger les fichiers de deux cases ;
@@ -88,16 +90,21 @@ fuseau effectif du destinataire, via une URL signée de 60 secondes jamais journ
 - comptes, appareils, clés publiques, sauvegarde chiffrée et journal de sécurité : voir la section
   suivante ([ADR 0008](docs/adr/0008-schema-comptes-cles-appareils.md)).
 
-**Application web** (en place) — CSP stricte à nonce, sans `unsafe-inline` ni `unsafe-eval`, HSTS,
+**Application web** (en place) — CSP stricte à nonce, sans `unsafe-inline` ni `unsafe-eval`
+(seul `'wasm-unsafe-eval'` est admis depuis 3c-1, pour compiler le WebAssembly de libsodium :
+voir [Clés et appareils sur le web](#clés-et-appareils-sur-le-web)), HSTS,
 `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy` restrictive, aucune
 ressource tierce, pas de source map en production.
 
-**Authentification** (web en place, étapes 3b-1 et 3b-2 ; appareils en 3c et 3d) — jetons
+**Authentification** (web en place, étapes 3b-1 et 3b-2 ; clés et vérification des appareils sur
+le web en place, étape 3c-1 ; restauration sur un nouvel appareil en 3c-2 ; gestion des appareils
+en 3d) — jetons
 d'accès de 15 minutes avec rotation des refresh tokens, mots de passe de 12 caractères minimum,
 email confirmé, réponses identiques que le compte existe ou non, vérification Have I Been Pwned ;
 MFA TOTP proposée, avec codes de secours et emails d'alerte sans contenu. Détail : sections
-[Authentification web](#authentification-web) et
-[MFA, codes de secours et alertes](#mfa-codes-de-secours-et-alertes) ci-dessous.
+[Authentification web](#authentification-web),
+[MFA, codes de secours et alertes](#mfa-codes-de-secours-et-alertes) et
+[Clés et appareils sur le web](#clés-et-appareils-sur-le-web) ci-dessous.
 
 **Chaîne d'approvisionnement et CI** (en place) — versions figées, aucune version de moins de
 7 jours, sources exotiques interdites, actions épinglées par SHA, CodeQL, Semgrep, gitleaks,
@@ -267,6 +274,100 @@ sessions qui avaient obtenu `aal2` par ce facteur.
 - un échec d'envoi ne bloque pas l'action et n'émet qu'un code technique anonyme : refuser une
   action de sécurité quand le SMTP est en panne offrirait un déni de service.
 
+## Clés et appareils sur le web
+
+En place à l'étape 3c-1 (inscription : génération des clés, phrase de récupération, coffre local,
+publication, vérification de l'appareil). Décisions et raisons :
+[ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md) ; schéma :
+[ADR 0008](docs/adr/0008-schema-comptes-cles-appareils.md).
+
+**Génération dans le navigateur** (règle 1) :
+
+- les paires X25519 et Ed25519, la phrase de 12 mots et la sauvegarde chiffrée (Argon2id,
+  3 passes, 64 Mio) sont générées par `@lueur/crypto` (libsodium) dans un **Web Worker**, hors du
+  fil principal ; le Worker ne parle qu'à la page qui l'a créé et lui **transfère** les clés
+  privées (aucune copie ne reste dans le Worker) ;
+- les actions serveur ne reçoivent que les clés publiques, la sauvegarde chiffrée, les paramètres
+  Argon2id et la signature du défi ; jamais la phrase ni une clé privée ;
+- **vérifié en e2e** (`apps/web/e2e/keys.spec.ts`) : aucune requête émise pendant le parcours
+  (adresse et corps) ne contient un des 12 mots de la phrase ;
+- la phrase est confirmée par la ressaisie de **3 mots** tirés par libsodium, sans biais
+  (`pickRecoveryPhraseCheck`) ; rien n'est publié tant qu'ils ne correspondent pas ;
+- les clés privées en mémoire de la page sont effacées (`wipe`) une fois la vérification de
+  l'appareil terminée (voir la limite « Effacement de la mémoire »).
+
+**Coffre local** (`@lueur/crypto/web`, IndexedDB, base `lueur`, magasin `key-vault`) :
+
+- les clés privées sont chiffrées par **AES-GCM 256** avec une clé WebCrypto créée **non
+  extractable** : IndexedDB ne conserve qu'une référence opaque (`CryptoKey`) dont le navigateur
+  ne rend jamais les octets. Nonce de 12 octets tiré par libsodium, une clé neuve par
+  enregistrement ;
+- données associées `lueur/local-key-vault/v1|<userId>` : un enregistrement recopié sous un autre
+  compte est refusé ;
+- **emplacement en attente** : les clés tout juste générées sont enregistrées avant la
+  publication sous `…|<userId>|pending`, et ne deviennent actives qu'après une publication
+  réussie. Une publication refusée (second onglet, premier jeu usurpé) n'écrase jamais les clés
+  actives de l'appareil ; des clés en attente ne vérifient l'appareil que si elles correspondent
+  au jeu publié ;
+- un enregistrement altéré ou illisible donne une erreur typée sans détail, jamais l'erreur brute
+  du navigateur (règle 5) ;
+- **exception étroite à la règle 2** : AES-GCM vient de WebCrypto, et non de libsodium, parce que
+  seul WebCrypto sait créer une clé non extractable gardée par le navigateur. Le code reste dans
+  `packages/crypto` (`src/web/key-vault.ts`) ; toute autre opération (aléa, effacement, clés,
+  signature) passe par libsodium.
+
+**Appareil partagé** : le bouton « Se déconnecter » de l'espace propose « Appareil partagé :
+effacer mes clés de ce navigateur ». Cochée, l'option vide le coffre **avant** la déconnexion ; si
+l'effacement échoue, la déconnexion n'a pas lieu et l'utilisateur est prévenu. Par défaut, les
+clés restent : une nouvelle connexion dans le même navigateur vérifie la nouvelle session sans
+redemander la phrase (voir les limites).
+
+**Publication du premier jeu** (amorçage, ADR 0008) : l'action serveur écrit les clés publiques
+puis la sauvegarde **au nom de l'utilisateur** (client utilisateur, RLS d'amorçage) : c'est la
+base qui décide si la fenêtre d'une heure est ouverte. Un nouvel essai du même jeu est idempotent
+(la présence de la sauvegarde est demandée à `public.active_key_backup_exists`, qui ne renvoie
+qu'un booléen). Si un **autre** jeu existe déjà, le parcours s'arrête et un message alerte le
+titulaire (premier jeu peut-être usurpé).
+
+**Défi signé** (`private.device_challenges`, enveloppes `service_role`) :
+
+- 32 octets tirés par libsodium sur le serveur, liés au compte **et** à la session, valables
+  5 minutes, à usage unique, un seul défi ouvert par session ;
+- message signé : étiquette `lueur/device-challenge/v1`, compte, session et défi, chacun préfixé
+  de sa longueur. Une signature capturée ne vérifie aucune autre session et ne peut pas servir de
+  signature d'item ;
+- ordre côté serveur : **consommation** du défi d'abord (un essai faux le « brûle »), puis
+  vérification Ed25519 avec la clé publique **active**, compte et session tirés du JWT vérifié
+  (jamais du client), puis `public.mark_device_verified` ;
+- chaque action (publication, demande de défi, réponse) revérifie l'étape MFA
+  (`checkSecondFactor`) : une action serveur s'appelle sans que sa page soit affichée.
+
+**Limite de débit `device_verification`** : une tentative est réservée **avant** chaque
+publication, demande de défi ou réponse, par IP (30 par 15 min) puis par compte (10 par 15 min),
+verrou de 15 min doublé à chaque récidive, plafonné à 1 h. Refus fermé si le compteur est
+indisponible. Le compteur du compte est effacé après une vérification réussie.
+
+**Pages** : `/espace` exige un jeu de clés publié **et** un appareil vérifié, sinon il renvoie
+vers `/bienvenue/cles` ; refus fermé si l'état des clés ne peut pas être lu.
+
+**CSP et WebAssembly** : `script-src` reçoit `'wasm-unsafe-eval'` (décision de Thibaut). Cette
+source autorise **seulement** la compilation de WebAssembly (libsodium) ; elle n'autorise ni
+`eval` ni `new Function` sur du JavaScript, qui restent bloqués en production. Sans elle,
+libsodium retomberait sur asm.js et Argon2id prendrait des dizaines de secondes.
+
+**Ce qui manque jusqu'à l'étape 3c-2** :
+
+- **restauration sur un autre navigateur** (ou après l'effacement des données du site) par la
+  phrase de récupération : remise de la sauvegarde par `public.deliver_key_backup` et action
+  serveur correspondante. D'ici là, l'écran l'annonce et l'espace reste fermé ;
+- **réinitialisation d'une inscription abandonnée** : passé une heure après la confirmation de
+  l'email, la publication est refusée (`bootstrap_closed`) sans recours dans l'interface ;
+- **email « nouvel appareil »** : il sera envoyé à la remise de la sauvegarde par la phrase, qui
+  est le vrai ajout d'un appareil. La vérification d'une nouvelle session par le coffre du même
+  navigateur n'est que journalisée (`device_verified`), sans email ;
+- **email d'alerte du premier jeu usurpé** : en 3c-1, seul le message affiché alerte le
+  titulaire.
+
 ## Comptes, appareils et journal de sécurité
 
 Règles imposées en base (RLS, droits par colonne, triggers, fonctions `SECURITY DEFINER`) et
@@ -281,8 +382,9 @@ des tables : [DATA_MODEL.md](docs/DATA_MODEL.md).
   appareil n'accède à rien ; une reconnexion crée un nouvel appareil, journalisé ;
 - un appareil n'est **vérifié** qu'après avoir signé un défi du serveur avec la clé de signature
   active du compte (vérification par l'action serveur avec `packages/crypto`, puis
-  `public.mark_device_verified`, réservée au serveur) ; un client ne peut ni poser ni effacer
-  cette vérification ;
+  `public.mark_device_verified`, réservée au serveur ; parcours web en place depuis 3c-1, voir
+  [Clés et appareils sur le web](#clés-et-appareils-sur-le-web)) ; un client ne peut ni poser
+  ni effacer cette vérification ;
 - sans appareil actif **et** vérifié, une session ne lit ni n'écrit aucune donnée sensible
   (sauvegarde des clés, appareils, publication de clés, profil) : un mot de passe volé ne suffit
   pas, faute de la phrase de récupération ou d'un appareil déjà vérifié. Seule exception bornée :
@@ -299,7 +401,8 @@ si le compte a la MFA. Une session volée, même ancienne et en `aal2`, ne peut 
 les appareils légitimes. Révoquer son propre appareil reste toujours possible. Le refus ne dit
 pas ce qui manque.
 
-**Remise de la sauvegarde chiffrée** (en place) : un nouvel appareil, non vérifié, ne lit pas la
+**Remise de la sauvegarde chiffrée** (en place en base ; action serveur et email au titulaire
+prévus en 3c-2) : un nouvel appareil, non vérifié, ne lit pas la
 sauvegarde par l'API ; elle lui est remise **uniquement par l'action serveur**
 (`public.deliver_key_backup`, réservée au serveur), limitée à 5 remises par 24 h et par compte et
 journalisée. La sauvegarde reste inutilisable sans la phrase de récupération (132 bits).
@@ -326,7 +429,8 @@ journalisée. La sauvegarde reste inutilisable sans la phrase de récupération 
 verrouillage progressif par identifiant haché et par IP hachée, comptés que le compte existe ou
 non (aucune énumération) ; au plus 20 appareils actifs et 10 nouveaux appareils par 24 h et par
 compte ; une demande de changement de fuseau par heure ; 5 changements de pseudo par 24 h, avec
-gel de 30 jours de l'ancien pseudo (y compris pour un compte supprimé).
+gel de 30 jours de l'ancien pseudo (y compris pour un compte supprimé) ; publication des clés et
+défis de vérification des appareils comptés par `device_verification` (3c-1).
 
 **Réglages de Supabase Auth à ne pas changer** (`supabase/config.jsonc`, commentés « Lueur ») :
 `double_confirm_changes` reste activé et l'authentification par téléphone (`sms.enabled`) reste
@@ -442,7 +546,26 @@ Supabase Cloud** (étape 9).
   l'inscription jusqu'à 24 h.
 - **Premier jeu de clés usurpé** : un tiers qui détient le mot de passe pendant l'inscription,
   avant la publication des clés du titulaire, pourrait publier les siennes ; le titulaire le
-  constate (échec de sa propre publication) et l'interface l'alertera (3c).
+  constate (échec de sa propre publication) : depuis 3c-1, le parcours s'arrête et un message
+  l'invite à changer de mot de passe. L'email d'alerte et le moyen de reprendre le compte arrivent
+  en 3c-2.
+- **Coffre local et XSS actif** : le coffre protège les clés privées des copies du disque et de
+  la base IndexedDB, pas d'un script qui s'exécuterait dans la page. Ce script pourrait demander
+  au navigateur de déchiffrer le coffre (la clé AES-GCM est non extractable, mais utilisable par
+  la page) et lire les clés en mémoire. La CSP stricte à nonce reste la défense principale ;
+  `'wasm-unsafe-eval'` n'y ouvre pas l'exécution de JavaScript.
+- **Ordinateur partagé, option « appareil partagé » non cochée** : les clés restent dans le
+  navigateur après la déconnexion. Quiconque connaît ensuite le mot de passe (et le code TOTP si
+  la MFA est active) obtient, dans ce navigateur, un appareil vérifié sans la phrase de
+  récupération. C'est le prix de la commodité sur un appareil personnel ; l'option efface le
+  coffre avant la déconnexion.
+- **Nouvelle session dans le même navigateur sans email** : sa vérification automatique par le
+  coffre n'est que journalisée (`device_verified`) ; l'email « nouvel appareil » ne part qu'à la
+  restauration par la phrase (3c-2).
+- **Restauration impossible avant 3c-2** : sur un autre navigateur, ou après l'effacement des
+  données du site, le compte ne peut rien ouvrir tant que la restauration par la phrase n'est pas
+  livrée ; une inscription qui dépasse la fenêtre d'une heure reste bloquée jusqu'à la
+  réinitialisation des inscriptions abandonnées (3c-2).
 - **Jeton d'accès d'un appareil révoqué** : il reste valable jusqu'à son expiration (15 min), mais
   ne donne plus accès aux données sensibles.
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les

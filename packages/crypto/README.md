@@ -19,16 +19,26 @@ implémentent l'interface `SodiumBackend` (`src/sodium/sodium-backend.ts`), limi
 présentes **dans les deux** : une fonction absente du mobile ne peut pas être utilisée par erreur
 sur le web.
 
-Exception documentée : le nonce CSP du site (`@lueur/crypto/csp-nonce`) utilise
-`crypto.getRandomValues` ([ADR 0004](../../docs/adr/0004-nonce-csp-web-crypto.md)).
+Exceptions étroites et documentées, toutes dans ce paquet :
+
+- le nonce CSP du site (`@lueur/crypto/csp-nonce`) utilise `crypto.getRandomValues`
+  ([ADR 0004](../../docs/adr/0004-nonce-csp-web-crypto.md)) ;
+- le SHA-1 de la requête Have I Been Pwned est calculé par `node:crypto`
+  (`src/server/hibp.ts`, [ADR 0009](../../docs/adr/0009-authentification-web-serveur.md)) ;
+- le coffre local du navigateur chiffre les clés privées par AES-GCM de WebCrypto, seul capable
+  de créer une clé non extractable (`src/web/key-vault.ts`,
+  [ADR 0011](../../docs/adr/0011-cles-web-coffre-local-et-defi-signe.md)). Le nonce y est tiré
+  par libsodium.
 
 ## Points d'entrée
 
-| Import                      | Contenu                                                      |
-| --------------------------- | ------------------------------------------------------------ |
-| `@lueur/crypto`             | API publique (`loadLueurCrypto`), types, `CryptoError`       |
-| `@lueur/crypto/conformance` | Suite de conformité (`runConformanceSuite`), tests seulement |
-| `@lueur/crypto/csp-nonce`   | `generateCspNonce`, pour le proxy Next.js                    |
+| Import                      | Contenu                                                                                         |
+| --------------------------- | ----------------------------------------------------------------------------------------------- |
+| `@lueur/crypto`             | API publique (`loadLueurCrypto`), types, `CryptoError`                                          |
+| `@lueur/crypto/server`      | Serveur Node seulement : pseudonymisation, cookie d'appareil, HIBP, codes MFA, défis d'appareil |
+| `@lueur/crypto/web`         | Navigateur seulement : coffre local des clés privées (`openBrowserKeyVault`, IndexedDB, 3c-1)   |
+| `@lueur/crypto/conformance` | Suite de conformité (`runConformanceSuite`), tests seulement                                    |
+| `@lueur/crypto/csp-nonce`   | `generateCspNonce`, pour le proxy Next.js                                                       |
 
 ## API publique
 
@@ -48,9 +58,11 @@ const crypto = await loadLueurCrypto();
 | `computeKeyFingerprint(identity)`   | Empreinte de sécurité : 6 groupes de 5 chiffres                             |
 | `computeSafetyNumber(mine, theirs)` | Numéro de sécurité d'un couple, identique sur les deux appareils            |
 | `generateRecoveryPhrase()`          | 12 mots de la liste française BIP39, générés par l'application              |
+| `pickRecoveryPhraseCheck()`         | 3 positions distinctes à faire ressaisir, tirées sans biais (3c-1)          |
 | `normalizeRecoveryPhrase(phrase)`   | Valide une phrase saisie (accents et majuscules tolérés)                    |
 | `createKeyBackup(input)`            | Chiffre les clés privées pour le serveur (Argon2id puis XChaCha20-Poly1305) |
 | `restoreKeyBackup(input)`           | Restaure les clés privées à partir de la sauvegarde et de la phrase         |
+| `signDeviceChallenge(challenge, k)` | Signe le défi de vérification de l'appareil (Ed25519, 3c-1)                 |
 | `wipe(buffer)`                      | Efface au mieux un tampon contenant un secret                               |
 
 ### `sealItem` et `openItemMedia`
@@ -86,18 +98,17 @@ Une clé de contenu neuve est tirée à chaque appel ; elle est effacée avant l
 
 Toute erreur documentée est une `CryptoError` dont `code` est stable :
 
-| Code                         | Signification                                                             |
-| ---------------------------- | ------------------------------------------------------------------------- |
-| `INVALID_INPUT`              | Paramètre mal formé, détecté avant toute opération                        |
-| `INVALID_SIGNATURE`          | Signature invalide, accès d'un autre, item inattendu ou fichier différent |
-| `STALE_REVISION`             | Version plus ancienne qu'une version déjà vue (rejeu)                     |
-| `DECRYPTION_FAILED`          | Déchiffrement impossible ; volontairement indistinct (pas d'oracle)       |
-| `UNSUPPORTED_FORMAT_VERSION` | Fichier ou sauvegarde d'un format inconnu                                 |
-| `INVALID_RECOVERY_PHRASE`    | Phrase mal formée (nombre de mots, mot hors liste)                        |
-| `WEAK_KDF_PARAMETERS`        | Paramètres Argon2id sous les minimums ou au-delà des plafonds             |
-| `RANDOM_SOURCE_UNAVAILABLE`  | Générateur aléatoire sécurisé indisponible : ne pas réessayer             |
-| `OPERATION_FAILED`           | Échec inattendu de libsodium (mémoire insuffisante, par exemple)          |
-| `RANDOM_SOURCE_UNAVAILABLE`  | Aucun générateur aléatoire sécurisé (nonce CSP)                           |
+| Code                         | Signification                                                                                   |
+| ---------------------------- | ----------------------------------------------------------------------------------------------- |
+| `INVALID_INPUT`              | Paramètre mal formé, détecté avant toute opération                                              |
+| `INVALID_SIGNATURE`          | Signature invalide, accès d'un autre, item inattendu ou fichier différent                       |
+| `STALE_REVISION`             | Version plus ancienne qu'une version déjà vue (rejeu)                                           |
+| `DECRYPTION_FAILED`          | Déchiffrement impossible ; volontairement indistinct (pas d'oracle)                             |
+| `UNSUPPORTED_FORMAT_VERSION` | Fichier ou sauvegarde d'un format inconnu                                                       |
+| `INVALID_RECOVERY_PHRASE`    | Phrase mal formée (nombre de mots, mot hors liste)                                              |
+| `WEAK_KDF_PARAMETERS`        | Paramètres Argon2id sous les minimums ou au-delà des plafonds                                   |
+| `RANDOM_SOURCE_UNAVAILABLE`  | Générateur aléatoire sécurisé indisponible (y compris pour le nonce CSP) : ne pas réessayer     |
+| `OPERATION_FAILED`           | Échec inattendu de libsodium (mémoire insuffisante, par exemple) ou du stockage du coffre local |
 
 Les messages ne contiennent jamais de clé, de donnée en clair ni d'aléa, et l'erreur d'origine de
 libsodium n'est jamais relayée (règle 5). Ne journalisez que le `code`.
@@ -106,13 +117,13 @@ libsodium n'est jamais relayée (règle 5). Ne journalisez que le `code`.
 
 À lancer depuis la racine du dépôt :
 
-| Commande                                       | Rôle                                                                                           |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `pnpm --filter @lueur/crypto test`             | Tests unitaires dans Node, avec seuils de couverture à 100 %                                   |
-| `pnpm --filter @lueur/crypto test:browser`     | Suite de conformité, vecteurs officiels et constantes dans Chromium (Playwright)               |
-| `pnpm --filter @lueur/crypto vectors:generate` | Régénère `src/conformance/interop-vectors.ts` (uniquement pour une nouvelle version de format) |
-| `pnpm --filter @lueur/crypto lint`             | ESLint                                                                                         |
-| `pnpm --filter @lueur/crypto typecheck`        | Vérification des types                                                                         |
+| Commande                                       | Rôle                                                                                                           |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `pnpm --filter @lueur/crypto test`             | Tests unitaires dans Node, avec seuils de couverture à 100 %                                                   |
+| `pnpm --filter @lueur/crypto test:browser`     | Suite de conformité, vecteurs officiels, constantes et stockage IndexedDB du coffre dans Chromium (Playwright) |
+| `pnpm --filter @lueur/crypto vectors:generate` | Régénère `src/conformance/interop-vectors.ts` (uniquement pour une nouvelle version de format)                 |
+| `pnpm --filter @lueur/crypto lint`             | ESLint                                                                                                         |
+| `pnpm --filter @lueur/crypto typecheck`        | Vérification des types                                                                                         |
 
 `test:browser` demande Chromium : `pnpm --filter @lueur/web exec playwright install chromium`
 (même version de Playwright que les tests e2e).
@@ -147,20 +158,23 @@ XChaCha20-Poly1305, Argon2id comparé à `@noble/hashes`) sont dans `src/vectors
 
 ## Organisation
 
-| Fichier               | Rôle                                                        |
-| --------------------- | ----------------------------------------------------------- |
-| `src/index.ts`        | Exports publics                                             |
-| `src/api.ts`          | `LueurCrypto`, `loadLueurCrypto`, `createLueurCrypto`       |
-| `src/item.ts`         | `sealItem`, `openItemMedia`                                 |
-| `src/media.ts`        | Chiffrement des fichiers (XChaCha20-Poly1305, format v1)    |
-| `src/key-wrapping.ts` | Enveloppement de la clé de contenu (`crypto_box_seal`)      |
-| `src/signature.ts`    | Message canonique signé et signature Ed25519                |
-| `src/keys.ts`         | Paires de clés de l'utilisateur                             |
-| `src/fingerprint.ts`  | Empreintes et numéro de sécurité                            |
-| `src/recovery.ts`     | Phrase de récupération et sauvegarde chiffrée des clés      |
-| `src/constants.ts`    | Tailles, versions de format, contextes, paramètres Argon2id |
-| `src/bytes.ts`        | Encodages et vérifications d'octets (aucune cryptographie)  |
-| `src/errors.ts`       | `CryptoError`, `guardSodium`                                |
-| `src/csp-nonce.ts`    | Nonce CSP du site web                                       |
-| `src/sodium/`         | Interface `SodiumBackend` et ses deux implémentations       |
-| `src/conformance/`    | Suite de conformité et vecteurs d'interopérabilité          |
+| Fichier                   | Rôle                                                                  |
+| ------------------------- | --------------------------------------------------------------------- |
+| `src/index.ts`            | Exports publics                                                       |
+| `src/api.ts`              | `LueurCrypto`, `loadLueurCrypto`, `createLueurCrypto`                 |
+| `src/item.ts`             | `sealItem`, `openItemMedia`                                           |
+| `src/media.ts`            | Chiffrement des fichiers (XChaCha20-Poly1305, format v1)              |
+| `src/key-wrapping.ts`     | Enveloppement de la clé de contenu (`crypto_box_seal`)                |
+| `src/signature.ts`        | Message canonique signé et signature Ed25519                          |
+| `src/keys.ts`             | Paires de clés de l'utilisateur                                       |
+| `src/fingerprint.ts`      | Empreintes et numéro de sécurité                                      |
+| `src/recovery.ts`         | Phrase de récupération et sauvegarde chiffrée des clés                |
+| `src/constants.ts`        | Tailles, versions de format, contextes, paramètres Argon2id           |
+| `src/bytes.ts`            | Encodages et vérifications d'octets (aucune cryptographie)            |
+| `src/errors.ts`           | `CryptoError`, `guardSodium`                                          |
+| `src/csp-nonce.ts`        | Nonce CSP du site web                                                 |
+| `src/device-challenge.ts` | Défi de vérification d'un appareil : message, signature, vérification |
+| `src/server/`             | Point d'entrée `@lueur/crypto/server` (serveur seulement)             |
+| `src/web/`                | Point d'entrée `@lueur/crypto/web` : coffre local, IndexedDB          |
+| `src/sodium/`             | Interface `SodiumBackend` et ses deux implémentations                 |
+| `src/conformance/`        | Suite de conformité et vecteurs d'interopérabilité                    |

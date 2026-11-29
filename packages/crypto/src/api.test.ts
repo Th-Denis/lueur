@@ -73,6 +73,7 @@ describe('createLueurCrypto', () => {
 
     // Phrase et sauvegarde
     const phrase = crypto.generateRecoveryPhrase().join(' ');
+    expect(crypto.pickRecoveryPhraseCheck()).toHaveLength(3);
     const backup = crypto.createKeyBackup({
       keys: sender,
       recoveryPhrase: phrase,
@@ -115,8 +116,10 @@ describe('createLueurCrypto', () => {
         'getPublicKeys',
         'normalizeRecoveryPhrase',
         'openItemMedia',
+        'pickRecoveryPhraseCheck',
         'restoreKeyBackup',
         'sealItem',
+        'signDeviceChallenge',
         'wipe',
       ].sort(),
     );

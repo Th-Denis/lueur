@@ -34,7 +34,9 @@ export type AttemptAction =
   | 'magic_link'
   | 'mfa_verify'
   | 'pseudo_change'
-  | 'key_backup_delivery';
+  | 'key_backup_delivery'
+  // Émission et réponse au défi de vérification de l'appareil (étape 3c-1).
+  | 'device_verification';
 
 /** Nature du sujet compté. */
 export type AttemptSubjectKind = 'identifier' | 'ip';

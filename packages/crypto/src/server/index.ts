@@ -7,16 +7,27 @@
  * l'emploi, sans jamais exposer les clés dérivées à l'appelant :
  * pseudonymisation des sujets et des IP, cookie d'appareil connu, préparation
  * de la requête Have I Been Pwned, codes de secours de la MFA et empreintes
- * anti-rejeu des codes TOTP (étape 3b-2, ADR 0010).
+ * anti-rejeu des codes TOTP (étape 3b-2, ADR 0010), tirage et vérification
+ * des défis de vérification d'appareil (étape 3c-1, ADR 0011).
  *
  * Chaque usage a sa propre clé dérivée (voir server-keys.ts) : les codes de
- * secours utilisent `mfaRecoveryCode`, l'anti-rejeu TOTP `totpReplay`.
+ * secours utilisent `mfaRecoveryCode`, l'anti-rejeu TOTP `totpReplay`. Les
+ * défis d'appareil n'utilisent AUCUNE clé du serveur : le défi est un simple
+ * aléa, et la preuve est la signature Ed25519 vérifiée par la clé publique
+ * du compte. Pourquoi ici malgré tout : seul le serveur tire le défi et décide
+ * qu'un appareil est vérifié ; ces deux fonctions n'ont rien à faire dans un
+ * bundle client.
  *
  * Pourquoi un point d'entrée séparé : ces fonctions utilisent `node:crypto`
  * (SHA-1 pour HIBP, comparaison à temps constant), absent du navigateur, et
  * manipulent des secrets du serveur qui ne doivent jamais se retrouver dans un
  * bundle client.
  */
+import {
+  generateDeviceChallenge,
+  verifyDeviceChallenge,
+  type DeviceChallenge,
+} from '../device-challenge';
 import { loadSodiumBackend } from '../sodium/backend';
 import type { SodiumBackend } from '../sodium/sodium-backend';
 import {
@@ -70,6 +81,22 @@ export interface ServerCrypto {
    * ou `null` si ce n'est pas un code à 6 chiffres.
    */
   readonly hashTotpCode: (userId: string, code: unknown) => Uint8Array | null;
+  /**
+   * Tire un défi de vérification d'appareil (32 octets, `randombytes_buf`,
+   * étape 3c-1). Voir `generateDeviceChallenge` (device-challenge.ts).
+   */
+  readonly generateDeviceChallenge: () => Uint8Array;
+  /**
+   * Vérifie la signature d'un défi par la clé publique active du compte ;
+   * `false` pour toute signature mal formée ou invalide. Compte et session du
+   * défi : ceux du JWT vérifié, jamais du client. Voir
+   * `verifyDeviceChallenge` (device-challenge.ts).
+   */
+  readonly verifyDeviceChallenge: (
+    challenge: DeviceChallenge,
+    signature: unknown,
+    signingPublicKey: Uint8Array,
+  ) => boolean;
 }
 
 /**
@@ -116,6 +143,11 @@ export function createServerCrypto(sodium: SodiumBackend, secretBase64: string):
     hashMfaRecoveryCode: (userId, input) =>
       hashMfaRecoveryCode(sodium, keys.mfaRecoveryCode, userId, input),
     hashTotpCode: (userId, code) => hashTotpCode(sodium, keys.totpReplay, userId, code),
+    // Défis d'appareil (3c-1) : liés à libsodium seulement, sans clé du
+    // serveur (le défi n'est pas un secret ; la preuve est la signature).
+    generateDeviceChallenge: () => generateDeviceChallenge(sodium),
+    verifyDeviceChallenge: (challenge, signature, signingPublicKey) =>
+      verifyDeviceChallenge(sodium, challenge, signature, signingPublicKey),
   } satisfies ServerCrypto);
 }
 
@@ -124,7 +156,10 @@ export function createServerCrypto(sodium: SodiumBackend, secretBase64: string):
  *
  * @param secretBase64 - Secret du serveur, base64 strict de 32 octets.
  * @returns Les fonctions du serveur.
- * @throws {CryptoError} `INVALID_INPUT` si le secret est invalide.
+ * @throws {CryptoError} `INVALID_INPUT` si le secret est invalide ;
+ *   `OPERATION_FAILED` si libsodium échoue pendant la dérivation. La promesse
+ *   est aussi rejetée, avec l'erreur d'origine, si libsodium ne peut pas être
+ *   chargé.
  * @example
  * ```ts
  * const serverCrypto = await loadServerCrypto(secretFromEnvironment);

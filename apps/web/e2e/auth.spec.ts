@@ -26,6 +26,7 @@ import {
   waitForEmailLink,
 } from './support/local-stack';
 import { localSupabaseEnvironment } from '../scripts/local-supabase-config.mjs';
+import { setUpKeys } from './support/auth-flows';
 
 /** Clé anon de la pile locale (publique, identique sur tous les postes). */
 const ANON_KEY =
@@ -72,7 +73,7 @@ async function choosePseudo(page: Page): Promise<string> {
   const pseudo = `e2e-${Date.now().toString(36)}${randomSuffix()}`.slice(0, 30);
   await page.getByLabel('Pseudo').fill(pseudo);
   await page.getByRole('button', { name: 'Valider' }).click();
-  await expect(page).toHaveURL(/\/espace$/);
+  await setUpKeys(page);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(`Bonjour ${pseudo}`);
   return pseudo;
 }

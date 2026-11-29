@@ -132,3 +132,18 @@ button:disabled {
   columns: 2;
   padding-left: 1.25rem;
 }
+
+/* Phrase de récupération (étape 3c-1) : deux colonnes, numérotées. */
+.recovery-phrase {
+  columns: 2;
+  padding-left: 2rem;
+  font-family: ui-monospace, 'Cascadia Mono', Menlo, monospace;
+  font-size: 1.1rem;
+}
+
+/* Case à cocher accompagnée de son libellé (déconnexion, appareil partagé). */
+.auth-form__checkbox {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+}

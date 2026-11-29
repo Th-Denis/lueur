@@ -4,6 +4,14 @@
  * Rôle : code partagé entre le web et le mobile, sans dépendance à une
  * plateforme : types du domaine, schémas de validation Zod, erreurs métier et,
  * plus tard, client API et couche d'abstraction du stockage.
+ *
+ * Contenu actuel :
+ * - `auth/schemas` : formulaires de l'authentification (3b) ;
+ * - `encoding/bytes` : base64url et hexadécimal stricts pour transporter des
+ *   octets entre le navigateur et le serveur (3c-1). Ce n'est pas de la
+ *   cryptographie (règle 2 : celle-ci reste dans `@lueur/crypto`) ;
+ * - `keys/schemas` : échanges de clés publiques, de sauvegarde chiffrée et de
+ *   défi signé (3c-1), appliqués par les cas d'usage du serveur (règle 13).
  */
 export { DomainError } from './errors/domain-error';
 export {
@@ -38,3 +46,15 @@ export {
   type TotpEnrollmentInput,
   type TotpVerificationInput,
 } from './auth/schemas';
+export { base64UrlToBytes, bytesToBase64Url, bytesToHex, hexToBytes } from './encoding/bytes';
+export {
+  DEVICE_CHALLENGE_BYTES,
+  deviceChallengeResponseSchema,
+  KEY_BACKUP_BYTES,
+  kdfParamsSchema,
+  keyPublicationInputSchema,
+  PUBLIC_KEY_BYTES,
+  SIGNATURE_BYTES,
+  type DeviceChallengeResponse,
+  type KeyPublicationInput,
+} from './keys/schemas';

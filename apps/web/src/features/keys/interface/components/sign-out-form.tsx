@@ -1,0 +1,84 @@
+'use client';
+
+/**
+ * Bouton « Se déconnecter », avec l'option « appareil partagé » (étape 3c-1,
+ * décision de Thibaut du 2026-11-29, relecture de sécurité N4).
+ *
+ * Par défaut, les clés privées restent dans le coffre local du navigateur :
+ * une nouvelle connexion dans ce navigateur vérifie l'appareil sans redemander
+ * la phrase. Sur un ordinateur partagé, cocher l'option efface le coffre avant
+ * la déconnexion : quelqu'un qui connaîtrait ensuite le mot de passe n'y
+ * trouverait plus de clés, et devrait fournir la phrase de récupération.
+ */
+import { openBrowserKeyVault } from '@lueur/crypto/web';
+import { useId, useState, type ReactNode } from 'react';
+
+/** Propriétés du formulaire. */
+export interface SignOutFormProps {
+  /** Compte de la session (identifiant, pas un secret). */
+  readonly userId: string;
+  /** Action serveur de déconnexion. */
+  readonly signOut: () => Promise<void>;
+}
+
+/**
+ * Formulaire de déconnexion de l'espace, avec la case « appareil partagé ».
+ *
+ * Pourquoi l'effacement se fait côté client, avant l'action serveur : le
+ * coffre est dans IndexedDB, que le serveur ne peut pas atteindre ; et une
+ * fois la session fermée, la page n'aurait plus l'occasion de le faire.
+ *
+ * @param props - Voir `SignOutFormProps`.
+ * @returns Le formulaire de déconnexion.
+ * @example
+ * ```tsx
+ * <SignOutForm userId={session.userId} signOut={signOutAction} />
+ * ```
+ */
+export function SignOutForm({ userId, signOut }: SignOutFormProps): ReactNode {
+  const checkboxId = useId();
+  const [error, setError] = useState<string | null>(null);
+
+  /**
+   * Efface le coffre si l'appareil est partagé, puis déconnecte.
+   *
+   * @param formData - Case « appareil partagé ».
+   */
+  async function submit(formData: FormData): Promise<void> {
+    if (formData.get('shared') === 'on') {
+      try {
+        await (await openBrowserKeyVault()).remove(userId);
+      } catch {
+        // Pas de déconnexion silencieuse avec des clés restées sur l'appareil.
+        setError(
+          'Vos clés n’ont pas pu être effacées de cet appareil. Réessayez, ou effacez les données du site dans votre navigateur.',
+        );
+        return;
+      }
+    }
+    await signOut();
+  }
+
+  return (
+    <form
+      className="auth-form"
+      action={(formData) => {
+        void submit(formData);
+      }}
+    >
+      <div className="auth-form__checkbox">
+        <input id={checkboxId} name="shared" type="checkbox" />
+        <label htmlFor={checkboxId}>
+          Appareil partagé : effacer mes clés de ce navigateur (la phrase de récupération sera
+          demandée à la prochaine connexion)
+        </label>
+      </div>
+      <button type="submit">Se déconnecter</button>
+      {error === null ? null : (
+        <p className="auth-form__message auth-form__message--error" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}

@@ -9,6 +9,11 @@
  * Principes retenus (spec, section 7 : « CSP stricte ») :
  * - scripts autorisés uniquement avec le nonce de la requête ('strict-dynamic'
  *   permet à ces scripts de charger les morceaux de code de Next.js) ;
+ * - 'wasm-unsafe-eval' (décision de Thibaut du 2026-11-29, ADR 0011) : permet
+ *   SEULEMENT de compiler du WebAssembly (libsodium, Argon2id), jamais
+ *   d'exécuter du JavaScript par `eval` ou `new Function` ; sans lui,
+ *   libsodium retomberait sur asm.js et Argon2id prendrait des dizaines de
+ *   secondes ;
  * - aucune ressource tierce : tout vient de notre propre origine ;
  * - aucun cadre (iframe) autour de notre site, aucun plugin, aucun <base>.
  *
@@ -43,7 +48,9 @@ export function buildContentSecurityPolicy(options: ContentSecurityPolicyOptions
   const { nonce, isDevelopment } = options;
   const nonceSource = `'nonce-${nonce}'`;
 
-  const scriptSources = ["'self'", nonceSource, "'strict-dynamic'"];
+  // 'wasm-unsafe-eval' en production comme en développement : voir l'en-tête.
+  // 'unsafe-eval' (JavaScript) reste réservé au développement.
+  const scriptSources = ["'self'", nonceSource, "'strict-dynamic'", "'wasm-unsafe-eval'"];
   if (isDevelopment) {
     scriptSources.push("'unsafe-eval'");
   }
@@ -60,8 +67,11 @@ export function buildContentSecurityPolicy(options: ContentSecurityPolicyOptions
     ['img-src', ["'self'", 'blob:', 'data:']],
     ['media-src', ["'self'", 'blob:']],
     ['font-src', ["'self'"]],
-    // Les appels à Supabase seront ajoutés ici, de façon explicite, à l'étape 3.
+    // Notre origine seulement : le navigateur n'appelle jamais Supabase
+    // directement, tout passe par les actions serveur (ADR 0009).
     ['connect-src', ["'self'"]],
+    // 'self' : Web Worker de génération des clés (3c-1), servi par notre
+    // origine comme les autres fichiers de Next.js.
     ['worker-src', ["'self'", 'blob:']],
     ['manifest-src', ["'self'"]],
     ['frame-src', ["'none'"]],

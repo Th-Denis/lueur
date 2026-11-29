@@ -11,7 +11,14 @@
  * ouvrir une clé enveloppée, vérifier une signature). Les applications ne
  * disposent que de `sealItem` et `openItemMedia`, qui imposent l'ordre des
  * vérifications (relecture de sécurité, N2).
+ *
+ * Étape 3c-1 : `pickRecoveryPhraseCheck` (confirmation de la phrase) et
+ * `signDeviceChallenge` (preuve de possession de la clé de signature) sont
+ * ajoutés. Seule la SIGNATURE du défi est ici : le tirage et la vérification
+ * se font sur le serveur (`@lueur/crypto/server`), le seul à qui l'on puisse
+ * confier la décision « appareil vérifié ».
  */
+import { signDeviceChallenge } from './device-challenge';
 import { computeKeyFingerprint, computeSafetyNumber } from './fingerprint';
 import { openItemMedia, sealItem } from './item';
 import { generateUserKeyPairs, getPublicKeys } from './keys';
@@ -19,6 +26,7 @@ import {
   createKeyBackup,
   generateRecoveryPhrase,
   normalizeRecoveryPhrase,
+  pickRecoveryPhraseCheck,
   restoreKeyBackup,
 } from './recovery';
 import { loadSodiumBackend } from './sodium/backend';
@@ -39,7 +47,8 @@ type Bound<F> = F extends (sodium: SodiumBackend, ...rest: infer A) => infer R
  * Chaque méthode est la fonction du domaine du même nom, déjà liée à
  * l'implémentation libsodium : paramètres, valeur de retour et erreurs
  * (`@throws`) sont documentés sur cette fonction (item.ts, keys.ts,
- * fingerprint.ts, recovery.ts). Les erreurs documentées sont des `CryptoError`.
+ * fingerprint.ts, recovery.ts, device-challenge.ts). Les erreurs documentées
+ * sont des `CryptoError`.
  */
 export interface LueurCrypto {
   /** Nom de l'implémentation libsodium utilisée (rapports de conformité). */
@@ -58,12 +67,16 @@ export interface LueurCrypto {
   readonly computeSafetyNumber: Bound<typeof computeSafetyNumber>;
   /** Génère une phrase de récupération de 12 mots. */
   readonly generateRecoveryPhrase: Bound<typeof generateRecoveryPhrase>;
+  /** Tire les positions des mots à ressaisir pour confirmer la phrase. */
+  readonly pickRecoveryPhraseCheck: Bound<typeof pickRecoveryPhraseCheck>;
   /** Valide et normalise une phrase saisie. */
   readonly normalizeRecoveryPhrase: typeof normalizeRecoveryPhrase;
   /** Chiffre les clés privées pour la sauvegarde sur le serveur. */
   readonly createKeyBackup: Bound<typeof createKeyBackup>;
   /** Restaure les clés privées depuis la sauvegarde. */
   readonly restoreKeyBackup: Bound<typeof restoreKeyBackup>;
+  /** Signe le défi de vérification de l'appareil (étape 3c-1). */
+  readonly signDeviceChallenge: Bound<typeof signDeviceChallenge>;
   /** Efface au mieux un tampon contenant un secret. */
   readonly wipe: (buffer: Uint8Array) => void;
 }
@@ -93,8 +106,10 @@ export function createLueurCrypto(sodium: SodiumBackend): LueurCrypto {
     computeSafetyNumber: (...args) => computeSafetyNumber(sodium, ...args),
     generateRecoveryPhrase: () => generateRecoveryPhrase(sodium),
     normalizeRecoveryPhrase,
+    pickRecoveryPhraseCheck: () => pickRecoveryPhraseCheck(sodium),
     createKeyBackup: (...args) => createKeyBackup(sodium, ...args),
     restoreKeyBackup: (...args) => restoreKeyBackup(sodium, ...args),
+    signDeviceChallenge: (...args) => signDeviceChallenge(sodium, ...args),
     wipe: (buffer) => {
       sodium.wipe(buffer);
     },
