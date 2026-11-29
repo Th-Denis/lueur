@@ -12,21 +12,74 @@
  * méthode documentée par Next.js pour une CSP stricte avec l'App Router.
  * Contrepartie assumée : les pages sont rendues dynamiquement (pas de cache
  * statique), ce qui convient à une application dont tout le contenu est privé.
+ *
+ * Second rôle (étape 3b) : renouveler la session Supabase. Le jeton d'accès
+ * vit 15 minutes ; un composant serveur ne peut pas poser de cookie, c'est
+ * donc ici, avant chaque page, que le refresh token est échangé si besoin et
+ * que les nouveaux cookies (httpOnly) sont posés sur la réponse. Le proxy ne
+ * prend aucune décision d'accès : chaque page et chaque action vérifie
+ * elle-même la session.
  */
 import { generateCspNonce } from '@lueur/crypto/csp-nonce';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { buildContentSecurityPolicy } from './security/content-security-policy';
+import {
+  createUserSupabaseClientWithCookies,
+  SESSION_COOKIE_NAME,
+} from './server/supabase/clients';
 
 const CSP_HEADER = 'Content-Security-Policy';
 
+/** Cookie à poser sur la réponse, tel que fourni par @supabase/ssr. */
+type CookieToSet = Parameters<
+  Parameters<typeof createUserSupabaseClientWithCookies>[0]['setAll']
+>[0][number];
+
 /**
- * Pose la CSP de la requête.
+ * Renouvelle la session Supabase si la requête en porte une.
+ *
+ * Les cookies renouvelés sont aussi écrits dans la requête (`request.cookies`),
+ * pour que la page rendue juste après voie la nouvelle session.
+ *
+ * Pourquoi tester d'abord la présence d'un cookie `__Host-lueur-session…`
+ * (session, ses morceaux ou le vérificateur PKCE) : sans session, inutile de
+ * contacter Supabase, et les pages publiques restent servies même si Supabase
+ * est injoignable.
+ *
+ * @param request - Requête entrante (cookies lus et mis à jour).
+ * @returns Les cookies à poser sur la réponse.
+ */
+async function refreshSupabaseSession(request: NextRequest): Promise<CookieToSet[]> {
+  const cookiesToSet: CookieToSet[] = [];
+  if (!request.cookies.getAll().some(({ name }) => name.startsWith(SESSION_COOKIE_NAME))) {
+    return cookiesToSet;
+  }
+  const supabase = createUserSupabaseClientWithCookies({
+    getAll: () => request.cookies.getAll(),
+    setAll: (renewed) => {
+      for (const cookie of renewed) {
+        request.cookies.set(cookie.name, cookie.value);
+        cookiesToSet.push(cookie);
+      }
+    },
+  });
+  // getClaims() vérifie le jeton et, s'il a expiré, utilise le refresh token.
+  await supabase.auth.getClaims();
+  return cookiesToSet;
+}
+
+/**
+ * Pose la CSP de la requête et renouvelle la session Supabase.
  *
  * @param request - Requête entrante.
- * @returns La réponse, enrichie de l'en-tête CSP.
+ * @returns La réponse, enrichie de l'en-tête CSP (et des cookies de session renouvelés).
  */
-export function proxy(request: NextRequest): NextResponse {
+export async function proxy(request: NextRequest): Promise<NextResponse> {
+  // D'abord la session : la requête transmise à la page doit porter les
+  // cookies renouvelés.
+  const renewedCookies = await refreshSupabaseSession(request);
+
   const policy = buildContentSecurityPolicy({
     nonce: generateCspNonce(),
     isDevelopment: process.env.NODE_ENV === 'development',
@@ -39,6 +92,9 @@ export function proxy(request: NextRequest): NextResponse {
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set(CSP_HEADER, policy);
+  for (const { name, value, options } of renewedCookies) {
+    response.cookies.set(name, value, options);
+  }
   return response;
 }
 

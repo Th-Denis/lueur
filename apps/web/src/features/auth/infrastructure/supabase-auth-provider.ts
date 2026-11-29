@@ -1,0 +1,227 @@
+/**
+ * Adaptateur du port `AuthProvider` vers Supabase Auth (GoTrue), via le
+ * client utilisateur du serveur (cookies httpOnly).
+ *
+ * Règles d'interprétation des erreurs de GoTrue :
+ * - une réponse qui pourrait trahir l'existence d'un compte est rendue
+ *   « muette » (règle 12). En particulier, la limite de fréquence par email
+ *   de GoTrue (HTTP 429, `over_email_send_rate_limit`) ne frappe que les
+ *   comptes existants : on la traite comme un succès apparent ;
+ * - seules les pannes (5xx, réseau) donnent « indisponible » ;
+ * - aucun message ni code de GoTrue n'est relayé à l'utilisateur ou journalisé
+ *   (règle 5) : seul un événement technique anonyme est émis.
+ *
+ * Session vérifiée : `auth.getClaims()` contrôle la signature et l'expiration
+ * du JWT (clés asymétriques publiées par GoTrue, ou appel au serveur sinon),
+ * contrairement à `getSession()` qui lit le cookie sans le vérifier.
+ *
+ * Les liens envoyés par email suivent le flux PKCE (réglage par défaut de
+ * `@supabase/ssr`) : le vérificateur est posé dans un cookie pendant l'appel,
+ * et le lien ne s'ouvre que dans ce navigateur.
+ *
+ * Documentation : https://supabase.com/docs/reference/javascript/auth-getclaims
+ */
+import { isAuthError, type AuthError } from '@supabase/supabase-js';
+
+import { reportTechnicalEvent } from '../../../server/observability/technical-events';
+import type { LueurSupabaseClient } from '../../../server/supabase/clients';
+import type { AuthenticationMethod, AuthProvider, VerifiedSession } from '../application/ports';
+
+/** Expression d'un UUID (claims `sub` et `session_id`). */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Indique si une erreur de GoTrue est une panne (et non un refus).
+ *
+ * @param error - Erreur renvoyée par supabase-js.
+ * @returns `true` pour une erreur serveur ou réseau.
+ */
+function isOutage(error: AuthError): boolean {
+  return error.status === undefined || error.status === 0 || error.status >= 500;
+}
+
+/**
+ * Lit le claim `amr` d'un JWT vérifié.
+ *
+ * @param value - Valeur du claim (non fiable par sa forme).
+ * @returns Les méthodes et leurs dates ; les entrées mal formées sont ignorées.
+ */
+function parseAuthenticationMethods(value: unknown): AuthenticationMethod[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const methods: AuthenticationMethod[] = [];
+  for (const entry of value as unknown[]) {
+    if (typeof entry !== 'object' || entry === null) {
+      continue;
+    }
+    const { method, timestamp } = entry as { method?: unknown; timestamp?: unknown };
+    if (typeof method === 'string' && typeof timestamp === 'number') {
+      methods.push({ method, at: new Date(timestamp * 1000) });
+    }
+  }
+  return methods;
+}
+
+/**
+ * Crée l'adaptateur Supabase Auth.
+ *
+ * @param supabase - Client utilisateur (clé anon + cookies de la requête).
+ * @returns Le port `AuthProvider`.
+ */
+export function createSupabaseAuthProvider(supabase: LueurSupabaseClient): AuthProvider {
+  /**
+   * Session courante vérifiée, ou `null`.
+   *
+   * @returns La session, ou `null` si aucun JWT valide n'est présent.
+   */
+  async function getVerifiedSession(): Promise<VerifiedSession | null> {
+    const { data, error } = await supabase.auth.getClaims();
+    if (error !== null || data === null) {
+      return null;
+    }
+    const {
+      sub,
+      session_id: sessionId,
+      amr,
+    } = data.claims as {
+      sub?: unknown;
+      session_id?: unknown;
+      amr?: unknown;
+    };
+    if (
+      typeof sub !== 'string' ||
+      !UUID_PATTERN.test(sub) ||
+      typeof sessionId !== 'string' ||
+      !UUID_PATTERN.test(sessionId)
+    ) {
+      return null;
+    }
+    return {
+      userId: sub.toLowerCase(),
+      sessionId: sessionId.toLowerCase(),
+      authenticationMethods: parseAuthenticationMethods(amr),
+    };
+  }
+
+  /**
+   * Interprète l'erreur d'un envoi d'email (inscription, lien, réinitialisation).
+   *
+   * @param error - Erreur éventuelle.
+   * @returns `requested` (y compris pour un refus muet), ou `unavailable`.
+   */
+  function emailRequestResult(error: AuthError | null): 'requested' | 'unavailable' {
+    if (error === null) {
+      return 'requested';
+    }
+    if (isOutage(error)) {
+      reportTechnicalEvent('error', 'auth_provider_error');
+      return 'unavailable';
+    }
+    // Refus (compte inconnu, limite par email d'un compte existant…) : muet.
+    // Limite assumée (relecture 3b, N2) : un 429 de la limite par IP de GoTrue
+    // (`sign_in_sign_ups`), qui voit l'IP du serveur Next.js et agit donc comme
+    // un plafond global, est lui aussi rendu muet.
+    return 'requested';
+  }
+
+  return {
+    async signUp({ email, password, timezone, redirectTo }) {
+      const { error } = await supabase.auth.signUp({
+        email,
+        password,
+        // Le fuseau est relu (et revalidé) au premier retour du lien de
+        // confirmation, pour créer le profil.
+        options: { emailRedirectTo: redirectTo, data: { timezone } },
+      });
+      return emailRequestResult(error);
+    },
+
+    async signInWithPassword(email, password) {
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error !== null) {
+        // 429 : limite par IP de GoTrue, qui voit l'IP du serveur Next.js
+        // (plafond global pour tout le site, relecture 3b, N2). Ce n'est pas
+        // un refus des identifiants : « indisponible », sans rien révéler.
+        if (isOutage(error) || error.status === 429) {
+          reportTechnicalEvent('warn', 'auth_provider_error');
+          return { outcome: 'unavailable' };
+        }
+        // Identifiants invalides ou email non confirmé : indistincts.
+        return { outcome: 'rejected' };
+      }
+      const session = await getVerifiedSession();
+      return session === null ? { outcome: 'unavailable' } : { outcome: 'signed_in', session };
+    },
+
+    async sendMagicLink(email, redirectTo) {
+      const { error } = await supabase.auth.signInWithOtp({
+        email,
+        // Jamais de création de compte par un lien magique.
+        options: { shouldCreateUser: false, emailRedirectTo: redirectTo },
+      });
+      return emailRequestResult(error);
+    },
+
+    async sendPasswordReset(email, redirectTo) {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+      return emailRequestResult(error);
+    },
+
+    async exchangeCodeForSession(code) {
+      const { error } = await supabase.auth.exchangeCodeForSession(code);
+      if (error !== null) {
+        return null;
+      }
+      return getVerifiedSession();
+    },
+
+    getVerifiedSession,
+
+    async getSignUpTimezone() {
+      const { data, error } = await supabase.auth.getClaims();
+      if (error !== null || data === null) {
+        return null;
+      }
+      const metadata = (data.claims as { user_metadata?: unknown }).user_metadata;
+      const timezone =
+        typeof metadata === 'object' && metadata !== null
+          ? (metadata as { timezone?: unknown }).timezone
+          : undefined;
+      return typeof timezone === 'string' ? timezone : null;
+    },
+
+    async updatePassword(password) {
+      // Session de réinitialisation : GoTrue n'exige pas le mot de passe
+      // actuel (exception de `require_current_password` pour les sessions
+      // ouvertes par un lien email) ; le contrôle de fraîcheur est fait par le
+      // cas d'usage (`isRecentRecoverySession`).
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error === null) {
+        return 'updated';
+      }
+      if (isOutage(error)) {
+        reportTechnicalEvent('error', 'auth_provider_error');
+        return 'unavailable';
+      }
+      return 'rejected';
+    },
+
+    async signOut(scope) {
+      try {
+        const { error } = await supabase.auth.signOut({ scope });
+        if (error === null) {
+          return true;
+        }
+      } catch (error) {
+        if (!isAuthError(error)) {
+          throw error;
+        }
+      }
+      // Les cookies locaux sont effacés quoi qu'il arrive ; on signale
+      // seulement que GoTrue n'a pas confirmé (aucun détail relayé).
+      reportTechnicalEvent('warn', 'auth_provider_error');
+      return false;
+    },
+  };
+}

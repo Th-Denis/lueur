@@ -1,0 +1,131 @@
+/**
+ * Outils des tests e2e pour la pile Supabase locale (jamais livrés).
+ *
+ * - `newTestEmail` : adresse unique par test (les tests tournent en
+ *   parallèle et la base n'est pas remise à zéro entre deux tests) ;
+ * - `waitForEmailLink` : lit dans Mailpit (boîte de réception locale de la
+ *   pile Supabase) le dernier email reçu par une adresse et en extrait le lien
+ *   de GoTrue ;
+ * - `readSessionTokens` : lit, dans les cookies httpOnly du contexte de test,
+ *   les jetons posés par @supabase/ssr (le test, lui, a le droit de les lire ;
+ *   le JavaScript de la page, non) ;
+ * - `decodeJwtPayload` : lit les claims d'un JWT (sans vérifier la signature :
+ *   simple observation dans un test).
+ */
+import type { BrowserContext } from '@playwright/test';
+
+/** API de Mailpit (pile Supabase locale). */
+const MAILPIT_URL = 'http://127.0.0.1:54324';
+
+/** URL de l'API Supabase locale. */
+export const SUPABASE_URL = 'http://127.0.0.1:54321';
+
+/** Mot de passe valide des tests (jamais fuité selon le bouchon HIBP). */
+export const TEST_PASSWORD = 'une phrase de passe e2e assez longue';
+
+/** Mot de passe que le bouchon HIBP déclare fuité. */
+export const PWNED_PASSWORD = 'fuite-connue-e2e-2026';
+
+/**
+ * Adresse email unique pour un test.
+ *
+ * @param label - Préfixe lisible (nom du scénario).
+ * @returns Une adresse en minuscules.
+ */
+export function newTestEmail(label: string): string {
+  const unique = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e9).toString(36)}`;
+  return `${label}-${unique}@example.test`.toLowerCase();
+}
+
+/** Résumé d'un message de Mailpit. */
+interface MailpitSummary {
+  readonly ID: string;
+  readonly Created: string;
+}
+
+/**
+ * Attend un email pour une adresse et renvoie le lien de GoTrue qu'il contient.
+ *
+ * @param email - Destinataire.
+ * @param options.after - Ignorer les emails reçus avant cette date.
+ * @param options.timeoutMs - Délai maximal d'attente.
+ * @returns Le lien `…/auth/v1/verify?…`.
+ */
+export async function waitForEmailLink(
+  email: string,
+  options: { after?: Date; timeoutMs?: number } = {},
+): Promise<string> {
+  const deadline = Date.now() + (options.timeoutMs ?? 15_000);
+  const after = options.after?.getTime() ?? 0;
+  while (Date.now() < deadline) {
+    const search = await fetch(
+      `${MAILPIT_URL}/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`,
+    );
+    const { messages } = (await search.json()) as { messages: MailpitSummary[] };
+    const latest = messages.find((message) => new Date(message.Created).getTime() >= after);
+    if (latest !== undefined) {
+      const detail = await fetch(`${MAILPIT_URL}/api/v1/message/${latest.ID}`);
+      const { Text, HTML } = (await detail.json()) as { Text: string; HTML: string };
+      const link = /https?:\/\/[^\s"'<>]+\/auth\/v1\/verify\?[^\s"'<>]+/.exec(`${Text}\n${HTML}`);
+      if (link !== null) {
+        return link[0].replaceAll('&amp;', '&');
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  throw new Error('Aucun email reçu dans le délai.');
+}
+
+/**
+ * Compte les emails reçus par une adresse.
+ *
+ * @param email - Destinataire.
+ * @returns Le nombre d'emails dans Mailpit.
+ */
+export async function countEmails(email: string): Promise<number> {
+  const search = await fetch(
+    `${MAILPIT_URL}/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`,
+  );
+  const { messages } = (await search.json()) as { messages: MailpitSummary[] };
+  return messages.length;
+}
+
+/** Jetons d'une session, tels que stockés par @supabase/ssr. */
+export interface SessionTokens {
+  readonly accessToken: string;
+  readonly refreshToken: string;
+}
+
+/**
+ * Lit les jetons de session dans les cookies du contexte de test.
+ *
+ * @param context - Contexte Playwright.
+ * @returns Les jetons, ou `null` s'il n'y a pas de session.
+ */
+export async function readSessionTokens(context: BrowserContext): Promise<SessionTokens | null> {
+  const cookies = (await context.cookies()).filter((cookie) =>
+    /^__Host-lueur-session(\.\d+)?$/.test(cookie.name),
+  );
+  if (cookies.length === 0) {
+    return null;
+  }
+  // Cookie éventuellement découpé en morceaux « .0 », « .1 »… à recoller dans l'ordre.
+  cookies.sort((left, right) => left.name.localeCompare(right.name, 'en', { numeric: true }));
+  const raw = cookies.map((cookie) => cookie.value).join('');
+  const json = raw.startsWith('base64-')
+    ? Buffer.from(raw.slice('base64-'.length), 'base64url').toString('utf8')
+    : decodeURIComponent(raw);
+  const session = JSON.parse(json) as { access_token: string; refresh_token: string };
+  return { accessToken: session.access_token, refreshToken: session.refresh_token };
+}
+
+/**
+ * Lit les claims d'un JWT, sans vérifier sa signature.
+ *
+ * @param jwt - Jeton.
+ * @returns Les claims.
+ */
+export function decodeJwtPayload(jwt: string): Record<string, unknown> {
+  const payload = jwt.split('.')[1] ?? '';
+  return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Record<string, unknown>;
+}

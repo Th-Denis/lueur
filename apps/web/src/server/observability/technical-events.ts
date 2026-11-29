@@ -1,0 +1,50 @@
+/**
+ * Journal technique du serveur web : le SEUL point d'écriture vers la sortie
+ * du processus (logs de l'hébergeur).
+ *
+ * Pourquoi un module dédié (règle 5 du CLAUDE.md, et règle ESLint
+ * `no-console` du monorepo) : on ne peut écrire qu'un code d'événement tiré
+ * d'une liste fermée, sans aucun argument libre. Il est donc impossible d'y
+ * faire passer par mégarde un email, un mot de passe, un jeton, une empreinte
+ * ou un message d'erreur de la base.
+ *
+ * Ce journal technique est distinct du journal de sécurité (`audit.audit_log`) :
+ * il ne sert qu'à la supervision (pannes de services, configuration).
+ */
+
+/** Événements techniques connus, sans aucune donnée. */
+export type TechnicalEvent =
+  /** Le journal de sécurité n'a pas pu être écrit. */
+  | 'audit_log_unavailable'
+  /** Have I Been Pwned n'a pas répondu à temps ou a répondu en erreur. */
+  | 'pwned_passwords_unavailable'
+  /** Le compteur de tentatives n'a pas répondu. */
+  | 'attempt_limiter_unavailable'
+  /** Supabase Auth a renvoyé une erreur inattendue. */
+  | 'auth_provider_error'
+  /** L'enregistrement du profil ou de l'appareil a échoué. */
+  | 'account_setup_failed'
+  /** Une réponse d'authentification a dépassé sa durée plancher (anti-énumération). */
+  | 'auth_timing_floor_exceeded'
+  /** La configuration du serveur est invalide. */
+  | 'server_configuration_invalid';
+
+/** Niveau de gravité d'un événement technique. */
+export type TechnicalEventLevel = 'warn' | 'error';
+
+/**
+ * Signale un événement technique.
+ *
+ * @param level - Gravité.
+ * @param event - Code de l'événement (aucune donnée associée possible).
+ * @example
+ * ```ts
+ * reportTechnicalEvent('warn', 'pwned_passwords_unavailable');
+ * ```
+ */
+export function reportTechnicalEvent(level: TechnicalEventLevel, event: TechnicalEvent): void {
+  // Format JSON d'une ligne, exploitable par la supervision de l'hébergeur.
+  const line = JSON.stringify({ level, event, at: new Date().toISOString() });
+  // eslint-disable-next-line no-console -- unique point d'écriture, codes fermés sans donnée (règle 5).
+  console[level](line);
+}

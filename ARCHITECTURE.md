@@ -4,8 +4,9 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **étape 3** (authentification et appareils ; schéma de la base en place, étape 3a), après
-> les étapes 1 (fondations) et 2 (bibliothèque cryptographique). Les sections
+> État : **étape 3** (authentification et appareils ; schéma de la base en place, étape 3a ;
+> authentification web en place, étape 3b-1), après les étapes 1 (fondations) et 2 (bibliothèque
+> cryptographique). Les sections
 > marquées « prévu » décrivent la cible des [spécifications](docs/SPECS.md) et seront complétées
 > au fil des étapes.
 
@@ -111,6 +112,41 @@ Chaque fonctionnalité suit quatre couches (CLAUDE.md, « Style de code ») :
 | Interface      | Pages Next.js, écrans Expo, composants            | Application            |
 
 Le domaine et l'application vivent dans `packages/` pour être partagés par le web et le mobile.
+En 3b-1, les cas d'usage de l'authentification web, qui ne s'exécutent que dans les actions
+serveur Next.js, vivent dans `apps/web/src/features/` ; leurs schémas Zod sont partagés dans
+`packages/core`.
+
+### Couches de `apps/web/src` (étape 3b-1)
+
+| Dossier                         | Couche         | Contenu                                                                                                       |
+| ------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------- |
+| `app/`                          | Interface      | Pages et route `/auth/callback` (App Router), pages sobres et provisoires                                     |
+| `features/auth/application/`    | Application    | Cas d'usage (inscription, connexion, liens email, session), ports, durées plancher                            |
+| `features/auth/infrastructure/` | Infrastructure | Adaptateurs Supabase Auth (GoTrue) et profil, appareil, pseudo                                                |
+| `features/auth/interface/`      | Interface      | Actions serveur, racine de composition, gardes de page, formulaire client, messages                           |
+| `server/config/`                | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`)                                     |
+| `server/security/`              | Infrastructure | Compteurs de tentatives, journal de sécurité, Have I Been Pwned, IP du client, accès à `@lueur/crypto/server` |
+| `server/supabase/`              | Infrastructure | Clients Supabase (utilisateur sous RLS, `service_role` pour les enveloppes RPC), types générés                |
+| `server/observability/`         | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                           |
+| `security/`, `proxy.ts`         | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page                             |
+
+- Les cas d'usage ne dépendent que des ports (`features/auth/application/ports.ts`) : ils se
+  testent en unitaire avec des doublures, l'infrastructure en e2e contre la pile locale.
+- Les modules qui lisent la configuration du serveur, manipulent un secret ou créent un client
+  Supabase importent `server-only` : le build échoue s'ils sont importés côté client.
+- Les fonctions cryptographiques propres au serveur (pseudonymisation, cookie d'appareil, requête
+  Have I Been Pwned) sont dans `@lueur/crypto/server`, point d'entrée séparé, jamais importé par
+  le navigateur ni par le mobile ; les schémas Zod des formulaires sont dans
+  `@lueur/core` (`packages/core/src/auth/schemas.ts`), partagés avec le client.
+
+### Flux d'une connexion par mot de passe
+
+Formulaire (validation Zod côté client) → action serveur `signInAction` → `signIn` : validation
+Zod, réservation atomique d'une tentative par IP puis par identifiant
+(`public.consume_auth_attempt`, `service_role`) → Supabase Auth (cookies de session httpOnly) →
+journal (`public.record_auth_event`) → profil et appareil de la session (client utilisateur, RLS)
+→ cookie d'appareil connu. Tout refus attend au moins 1 s. Décisions :
+[ADR 0009](docs/adr/0009-authentification-web-serveur.md).
 
 ## Base de données
 
@@ -125,6 +161,9 @@ Le domaine et l'application vivent dans `packages/` pour être partagés par le 
 - Les écritures sensibles qui combinent plusieurs règles (pseudo, vérification d'un appareil,
   remise de la sauvegarde, inscription abandonnée) passent par des fonctions `public` réservées à
   `service_role`, appelées par les actions serveur Next.js (étapes 3b à 3d), jamais par le client.
+- Les compteurs de tentatives et le journal de sécurité, dans `private` et `audit`, sont atteints
+  par cinq enveloppes `public` réservées à `service_role`, à listes fermées (étape 3b-1,
+  [ADR 0009](docs/adr/0009-authentification-web-serveur.md)).
 - L'accès à un item passe uniquement par `can_access_item` (prévu, étape 6).
 - Garde-fous automatiques et retours arrière vérifiés : voir [DATA_MODEL.md](docs/DATA_MODEL.md).
 
@@ -146,21 +185,34 @@ révision, empreinte du fichier, puis seulement déchiffrement sur l'appareil.
 
 ## Environnements et hébergement
 
-| Environnement | Base et services                    | Site web                       |
-| ------------- | ----------------------------------- | ------------------------------ |
-| Local         | Supabase local (Docker), `pnpm dev` | `next dev` (port 3000)         |
-| Bêta          | Supabase Cloud, région UE           | Scaleway Serverless Containers |
-| Après la bêta | Supabase auto-hébergé sur Scaleway  | Scaleway Serverless Containers |
+| Environnement | Base et services                    | Site web                           |
+| ------------- | ----------------------------------- | ---------------------------------- |
+| Local         | Supabase local (Docker), `pnpm dev` | `next dev` (http://127.0.0.1:3000) |
+| Bêta          | Supabase Cloud, région UE           | Scaleway Serverless Containers     |
+| Après la bêta | Supabase auto-hébergé sur Scaleway  | Scaleway Serverless Containers     |
 
 Aucune fonctionnalité propre au cloud Supabase ; infrastructure décrite en Terraform (prévu).
 
+**Configuration du serveur web** : variables d'environnement validées par Zod dans
+`apps/web/src/server/config/environment.ts` (liste et rôle de chacune dans ce fichier) :
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `LUEUR_SERVER_SECRET`,
+`LUEUR_SITE_URL`, `LUEUR_TRUST_PROXY` (obligatoire en production), `LUEUR_TRUSTED_PROXY_HOPS` et
+`LUEUR_HIBP_API_URL` (https en production). Aucun fichier de secrets :
+
+- en local, `pnpm dev` lance `apps/web/scripts/local-supabase-config.mjs`, qui lit
+  `supabase status` (URL et clés de développement de la pile locale) et fournit un secret de
+  serveur de développement fixe et public ;
+- les tests e2e utilisent le même script, contre la pile locale (`pnpm db:start` requis), avec un
+  bouchon de Have I Been Pwned ;
+- en bêta et en production, l'hébergeur fournit les variables.
+
 ## Qualité et CI
 
-| Workflow       | Contrôles                                                                                                                                    |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ci.yml`       | Format, lint, typecheck, tests unitaires, `pnpm audit`, e2e Playwright, conformité crypto dans Chromium, base (lint, pgTAP, retours arrière) |
-| `security.yml` | gitleaks, Semgrep, actionlint, zizmor, revue des dépendances                                                                                 |
-| `codeql.yml`   | CodeQL `security-extended` (TypeScript et workflows)                                                                                         |
+| Workflow       | Contrôles                                                                                                                                                                     |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci.yml`       | Format, lint, typecheck, tests unitaires, `pnpm audit`, e2e Playwright (contre la pile Supabase locale), conformité crypto dans Chromium, base (lint, pgTAP, retours arrière) |
+| `security.yml` | gitleaks, Semgrep, actionlint, zizmor, revue des dépendances                                                                                                                  |
+| `codeql.yml`   | CodeQL `security-extended` (TypeScript et workflows)                                                                                                                          |
 
 En local, les hooks Claude Code formatent, lintent et typent chaque fichier modifié et lancent les
 tests concernés avant la fin d'une tâche ([.claude/README.md](.claude/README.md)).
