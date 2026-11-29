@@ -9,6 +9,11 @@
 -- Structure :
 --   1. chaque garde-fou est une vue temporaire listant les objets fautifs ;
 --   2. on vérifie que chaque liste est vide sur le schéma réel ;
+--   2 bis. on vérifie le contrat avec Supabase Auth (GoTrue) : colonnes et
+--      clés étrangères de auth.sessions, auth.refresh_tokens, auth.mfa_factors,
+--      auth.mfa_amr_claims et auth.users dont dépend le schéma (ADR 0008).
+--      Pourquoi : ces tables ne sont pas à nous ; une mise à jour de Supabase
+--      Auth qui les changerait doit faire échouer la CI, pas la production ;
 --   3. on crée ensuite des objets volontairement fautifs et on vérifie que
 --      chaque garde-fou les détecte (sinon, il ne protégerait rien).
 -- Tout se déroule dans une transaction annulée à la fin.
@@ -17,7 +22,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(27);
+select plan(40);
 
 -- -----------------------------------------------------------------------------
 -- 1. Garde-fous (vues temporaires : évaluées à chaque lecture)
@@ -174,6 +179,85 @@ select is_empty(
       and acl.grantee in ('anon'::regrole, 'authenticated'::regrole, 'service_role'::regrole)
   $$,
   'aucun droit par défaut pour anon, authenticated et service_role dans public'
+);
+
+-- -----------------------------------------------------------------------------
+-- 2 bis. Contrat avec Supabase Auth (GoTrue)
+-- -----------------------------------------------------------------------------
+
+-- Le schéma s'appuie sur des tables de GoTrue (clé étrangère des appareils,
+-- RLS par session active, authentification récente). Une mise à jour de
+-- Supabase Auth qui changerait leur structure ferait échouer ces tests au
+-- lieu d'affaiblir la sécurité en silence (ADR 0008, conséquences).
+select col_type_is('auth', 'sessions', 'id', 'uuid',
+  'GoTrue : auth.sessions.id est un uuid (cible de devices.session_id)');
+select col_type_is('auth', 'sessions', 'user_id', 'uuid',
+  'GoTrue : auth.sessions.user_id est un uuid (propriétaire de la session)');
+select col_type_is('auth', 'sessions', 'not_after', 'timestamp with time zone',
+  'GoTrue : auth.sessions.not_after existe (fin de vie, lue par current_session_is_active_device)');
+select col_type_is('auth', 'mfa_factors', 'user_id', 'uuid',
+  'GoTrue : auth.mfa_factors.user_id est un uuid');
+select ok(
+  'verified' = any (enum_range(null::auth.factor_status)::text[]),
+  'GoTrue : auth.mfa_factors.status connaît la valeur verified (facteur MFA vérifié)'
+);
+select ok(
+  exists (
+    select 1
+    from pg_constraint as k
+    join pg_attribute as a on a.attrelid = k.conrelid and a.attnum = k.conkey[1]
+    where k.conrelid = 'auth.refresh_tokens'::regclass
+      and k.contype = 'f'
+      and k.confrelid = 'auth.sessions'::regclass
+      and cardinality(k.conkey) = 1
+      and a.attname = 'session_id'
+      and k.confdeltype = 'c'
+  ),
+  'GoTrue : auth.refresh_tokens.session_id référence auth.sessions en ON DELETE CASCADE (la révocation tue les refresh tokens)'
+);
+-- auth.users : ancre de la fenêtre d'amorçage des clés (trigger des profils).
+select col_type_is('auth', 'users', 'email_confirmed_at', 'timestamp with time zone',
+  'GoTrue : auth.users.email_confirmed_at existe (ancre de la fenêtre d''amorçage)');
+select col_type_is('auth', 'users', 'created_at', 'timestamp with time zone',
+  'GoTrue : auth.users.created_at existe (ancre de repli de la fenêtre d''amorçage)');
+
+-- auth.mfa_amr_claims : preuve d'une authentification par email récente
+-- (public.reset_abandoned_signup) ; une ligne par session et par méthode,
+-- updated_at = dernière authentification par cette méthode.
+select col_type_is('auth', 'mfa_amr_claims', 'session_id', 'uuid',
+  'GoTrue : auth.mfa_amr_claims.session_id est un uuid');
+select col_type_is('auth', 'mfa_amr_claims', 'authentication_method', 'text',
+  'GoTrue : auth.mfa_amr_claims.authentication_method est un texte');
+select col_type_is('auth', 'mfa_amr_claims', 'updated_at', 'timestamp with time zone',
+  'GoTrue : auth.mfa_amr_claims.updated_at existe (date de la dernière authentification par méthode)');
+select ok(
+  exists (
+    select 1 from pg_constraint as k
+    where k.conrelid = 'auth.mfa_amr_claims'::regclass
+      and k.contype = 'u'
+      and (select array_agg(a.attname::text order by a.attname)
+           from pg_attribute as a
+           where a.attrelid = k.conrelid and a.attnum = any (k.conkey))
+          = array['authentication_method', 'session_id']
+  )
+  and exists (
+    select 1 from pg_constraint as k
+    where k.conrelid = 'auth.mfa_amr_claims'::regclass
+      and k.contype = 'f'
+      and k.confrelid = 'auth.sessions'::regclass
+      and k.confdeltype = 'c'
+  ),
+  'GoTrue : auth.mfa_amr_claims est unique par (session, méthode) et supprimée avec sa session'
+);
+select ok(
+  exists (
+    select 1 from pg_constraint as k
+    where k.conname = 'devices_session_id_fkey'
+      and k.conrelid = 'public.devices'::regclass
+      and k.confrelid = 'auth.sessions'::regclass
+      and k.confdeltype = 'n'
+  ),
+  'devices.session_id référence auth.sessions en ON DELETE SET NULL (déconnexion = détachement)'
 );
 
 -- -----------------------------------------------------------------------------

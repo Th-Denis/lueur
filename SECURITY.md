@@ -4,8 +4,8 @@ Ce document décrit ce que Lueur protège, contre qui, comment, et les limites a
 de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la section 7 bis des
 [spécifications](docs/SPECS.md), qui fait foi.
 
-> **Statut** : projet en construction (étape 2, bibliothèque cryptographique ; étape 1,
-> fondations, terminée). Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la
+> **Statut** : projet en construction (étape 3, authentification et appareils : schéma de la base
+> en place, étape 3a ; étapes 1 et 2 terminées). Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la
 > cible ; chaque protection est marquée comme **en place** ou **prévue** avec l'étape du plan de
 > développement qui la livre.
 
@@ -82,13 +82,15 @@ fuseau effectif du destinataire, via une URL signée de 60 secondes jamais journ
 - **aucun droit par défaut** pour les rôles de l'API, y compris `TRUNCATE`, que Supabase accorde
   par défaut et qui n'est pas soumis à la RLS ([ADR 0006](docs/adr/0006-droits-par-defaut-et-retours-arriere.md)) ;
 - schémas `private` et `audit` non exposés par l'API ; fonctions à `search_path` figé, sans
-  `EXECUTE` implicite.
+  `EXECUTE` implicite ;
+- comptes, appareils, clés publiques, sauvegarde chiffrée et journal de sécurité : voir la section
+  suivante ([ADR 0008](docs/adr/0008-schema-comptes-cles-appareils.md)).
 
 **Application web** (en place) — CSP stricte à nonce, sans `unsafe-inline` ni `unsafe-eval`, HSTS,
 `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy` restrictive, aucune
 ressource tierce, pas de source map en production.
 
-**Authentification** (configurée en local, livrée à l'étape 3) — jetons d'accès de 15 minutes
+**Authentification** (configurée en local, parcours livrés aux étapes 3b à 3d) — jetons d'accès de 15 minutes
 avec rotation des refresh tokens, mots de passe de 12 caractères minimum, email confirmé, MFA
 TOTP, réponses identiques que le compte existe ou non ; vérification Have I Been Pwned (prévue).
 
@@ -100,6 +102,74 @@ zizmor, `pnpm audit`, dependency-review ([ADR 0002](docs/adr/0002-versions-et-ch
 **Développement agentique** (en place) — hooks Claude Code qui refusent l'accès aux fichiers de
 secrets et demandent une confirmation humaine avant toute commande destructrice ; sous-agent de
 relecture de sécurité en lecture seule ([.claude/README.md](.claude/README.md)).
+
+## Comptes, appareils et journal de sécurité
+
+Règles imposées en base (RLS, droits par colonne, triggers, fonctions `SECURITY DEFINER`) et
+testées en pgTAP ; schéma en place (étape 3a), parcours de l'application livrés aux étapes 3b à
+3d. Décisions et raisons : [ADR 0008](docs/adr/0008-schema-comptes-cles-appareils.md) ; détail
+des tables : [DATA_MODEL.md](docs/DATA_MODEL.md).
+
+**Appareil actif = appareil vérifié** (en place) :
+
+- l'accès aux données passe obligatoirement par une session Supabase Auth liée à un appareil
+  (`public.devices`), enregistré par la session elle-même et lié à elle à vie ; une session sans
+  appareil n'accède à rien ; une reconnexion crée un nouvel appareil, journalisé ;
+- un appareil n'est **vérifié** qu'après avoir signé un défi du serveur avec la clé de signature
+  active du compte (vérification par l'action serveur avec `packages/crypto`, puis
+  `public.mark_device_verified`, réservée au serveur) ; un client ne peut ni poser ni effacer
+  cette vérification ;
+- sans appareil actif **et** vérifié, une session ne lit ni n'écrit aucune donnée sensible
+  (sauvegarde des clés, appareils, publication de clés, profil) : un mot de passe volé ne suffit
+  pas, faute de la phrase de récupération ou d'un appareil déjà vérifié. Seule exception bornée :
+  l'amorçage de l'inscription (premier jeu de clés dans l'heure qui suit la confirmation de
+  l'email) ;
+- **révocation immédiate** : révoquer un appareil supprime sa session et ses refresh tokens ; il
+  perd l'accès aux données sensibles dès la requête suivante, même si son jeton d'accès (15 min)
+  n'a pas expiré.
+
+**Fraîcheur de l'authentification** (en place) : révoquer **un autre** appareil exige un
+appareil courant vérifié et une authentification de **premier facteur** de moins de 10 minutes
+(mot de passe, code ou lien email, OAuth, SSO ; un code TOTP ne compte pas), et en plus `aal2`
+si le compte a la MFA. Une session volée, même ancienne et en `aal2`, ne peut donc pas déconnecter
+les appareils légitimes. Révoquer son propre appareil reste toujours possible. Le refus ne dit
+pas ce qui manque.
+
+**Remise de la sauvegarde chiffrée** (en place) : un nouvel appareil, non vérifié, ne lit pas la
+sauvegarde par l'API ; elle lui est remise **uniquement par l'action serveur**
+(`public.deliver_key_backup`, réservée au serveur), limitée à 5 remises par 24 h et par compte et
+journalisée. La sauvegarde reste inutilisable sans la phrase de récupération (132 bits).
+
+**Journal de sécurité** (`audit.audit_log`, en place) :
+
+- **ajout seul** : modification, suppression et vidage refusés par trigger, y compris au
+  propriétaire de la table, sauf la purge des lignes de plus d'un an ;
+- **date imposée** : `created_at` est toujours l'heure du serveur, quel que soit l'auteur ; une
+  ligne ne peut être ni antidatée (pour être purgée aussitôt) ni postdatée (pour échapper à la
+  purge) ;
+- aucun rôle de l'API ne le lit ni ne l'écrit directement ; aucune donnée sensible ni texte
+  libre : identifiants, nature de l'événement et empreinte à clé de l'adresse IP ;
+- **conservé 1 an, y compris après la suppression du compte** (intérêt légitime : enquête après
+  un incident). À mentionner dans la politique de confidentialité et dans l'export des données
+  (prévu) ;
+- **limites de l'immuabilité** : elle protège contre l'API et les erreurs de code, pas contre le
+  propriétaire de la base, qui peut retirer les triggers, ni contre le retour arrière de la
+  migration, qui supprime le journal ;
+- purges planifiées du journal, des compteurs de tentatives et des pseudos gelés : prévues à
+  l'étape 8.
+
+**Limites de débit** (en place en base, appelées par les actions serveur à partir de 3b) :
+verrouillage progressif par identifiant haché et par IP hachée, comptés que le compte existe ou
+non (aucune énumération) ; au plus 20 appareils actifs et 10 nouveaux appareils par 24 h et par
+compte ; une demande de changement de fuseau par heure ; 5 changements de pseudo par 24 h, avec
+gel de 30 jours de l'ancien pseudo (y compris pour un compte supprimé).
+
+**Réglages de Supabase Auth à ne pas changer** (`supabase/config.jsonc`, commentés « Lueur ») :
+`double_confirm_changes` reste activé et l'authentification par téléphone (`sms.enabled`) reste
+désactivée. La réinitialisation d'une inscription abandonnée accepte une connexion par email
+récente comme preuve : sans double confirmation, une session volée pourrait basculer le compte
+vers sa propre boîte ; avec le téléphone, un code SMS (« otp » pour GoTrue, comme le code email)
+vaudrait preuve par email. **À reprendre à l'identique sur Supabase Cloud** (étape 9).
 
 ## Limites assumées
 
@@ -130,6 +200,22 @@ relecture de sécurité en lecture seule ([.claude/README.md](.claude/README.md)
 - **Phrase de récupération sans somme de contrôle** : une faute de frappe produisant un autre mot
   de la liste n'est détectée qu'à l'ouverture de la sauvegarde (échec de déchiffrement), après une
   dérivation Argon2id complète ([ADR 0007](docs/adr/0007-format-cryptographique-v1.md)).
+- **Dénis de service ciblés par un tiers** (prix de l'absence d'énumération) : un tiers qui
+  connaît l'email d'un compte peut en retarder la connexion, la réinitialisation du mot de passe
+  et la connexion par lien magique, chacune d'au plus 1 h.
+- **Limite de 10 nouveaux appareils par 24 h** : un utilisateur qui se reconnecte plus de 10 fois
+  en 24 h, ou un tiers qui connaît son mot de passe et épuise cette limite, le prive d'accès aux
+  données sensibles jusqu'à 24 h.
+- **Déconnexions globales par GoTrue** : une session volée peut, en appelant directement Supabase
+  Auth, supprimer les autres sessions du compte (déconnexion globale, changement de mot de passe)
+  et pousser la victime à se reconnecter jusqu'à épuiser la limite précédente ; la base ne voit
+  pas ces appels. Parades prévues en 3b (mot de passe actuel exigé, email à chaque déconnexion
+  globale, filtrage étudié).
+- **Premier jeu de clés usurpé** : un tiers qui détient le mot de passe pendant l'inscription,
+  avant la publication des clés du titulaire, pourrait publier les siennes ; le titulaire le
+  constate (échec de sa propre publication) et l'interface l'alertera (3c).
+- **Jeton d'accès d'un appareil révoqué** : il reste valable jusqu'à son expiration (15 min), mais
+  ne donne plus accès aux données sensibles.
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
   accidents mais ne résiste pas à un contournement volontaire.
 

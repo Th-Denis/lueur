@@ -4,7 +4,8 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **étape 2** (bibliothèque cryptographique), après l'étape 1 (fondations). Les sections
+> État : **étape 3** (authentification et appareils ; schéma de la base en place, étape 3a), après
+> les étapes 1 (fondations) et 2 (bibliothèque cryptographique). Les sections
 > marquées « prévu » décrivent la cible des [spécifications](docs/SPECS.md) et seront complétées
 > au fil des étapes.
 
@@ -116,7 +117,15 @@ Le domaine et l'application vivent dans `packages/` pour être partagés par le 
 - Schémas `public` (exposé, sous RLS), `private` (fonctions internes), `audit` (journal).
 - Aucun droit par défaut ; `GRANT` explicites et RLS sur chaque table.
 - Clés primaires UUID v7, dates `timestamptz` sauf `reveal_local`.
-- L'accès à un item passe uniquement par `can_access_item` (prévu, étape 5).
+- Comptes (étape 3a, [ADR 0008](docs/adr/0008-schema-comptes-cles-appareils.md)) : `profiles`,
+  `devices`, `user_keys` (clés publiques), `user_key_backups` (sauvegarde chiffrée),
+  `audit.audit_log`, et dans `private` les compteurs de tentatives et les pseudos gelés.
+- Une session n'accède aux données sensibles que si elle est liée à un appareil actif et vérifié
+  (`private.current_session_is_active_device()`, exigée par la RLS).
+- Les écritures sensibles qui combinent plusieurs règles (pseudo, vérification d'un appareil,
+  remise de la sauvegarde, inscription abandonnée) passent par des fonctions `public` réservées à
+  `service_role`, appelées par les actions serveur Next.js (étapes 3b à 3d), jamais par le client.
+- L'accès à un item passe uniquement par `can_access_item` (prévu, étape 6).
 - Garde-fous automatiques et retours arrière vérifiés : voir [DATA_MODEL.md](docs/DATA_MODEL.md).
 
 ## Flux principaux (prévus)

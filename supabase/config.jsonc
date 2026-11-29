@@ -274,6 +274,10 @@
       "enabled": true,
       // If enabled, a user will be required to confirm any email change on both the old, and new email
       // addresses. If disabled, only the new email is required to confirm.
+      // Lueur : NE PAS DÉSACTIVER (validé par Thibaut le 2026-11-29). La réinitialisation d'une
+      // inscription abandonnée accepte une connexion par email comme preuve (ADR 0008) : sans double
+      // confirmation, une session volée pourrait basculer le compte vers sa propre boîte et passer
+      // ce contrôle. Réglage à reprendre à l'identique sur Supabase Cloud (étape 9).
       "double_confirm_changes": true,
       // If enabled, users need to confirm their email address before signing in.
       // Lueur : email confirmé obligatoire avant toute connexion.
@@ -325,6 +329,9 @@
     "sms": {
       // Allow/disallow the phone provider. When false, users can't sign up or sign in with SMS.
       // To block new signups only, set enable_signup = false under [auth] instead.
+      // Lueur : DOIT RESTER DÉSACTIVÉ (validé par Thibaut le 2026-11-29). GoTrue nomme « otp » aussi
+      // bien le code email que le code SMS : avec le téléphone activé, un code SMS vaudrait preuve
+      // par email pour la réinitialisation d'inscription (ADR 0008). Idem sur Supabase Cloud (étape 9).
       "enabled": false,
       // If enabled, users need to confirm their phone number before signing in.
       "enable_confirmations": false,

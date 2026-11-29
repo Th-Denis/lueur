@@ -3,9 +3,9 @@
 Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffrées de bout en bout :
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
-> Projet en cours de construction (étape 2 du plan de développement : bibliothèque
-> cryptographique ; étape 1, fondations, terminée). Les spécifications complètes sont dans
-> [docs/SPECS.md](docs/SPECS.md).
+> Projet en cours de construction (étape 3 du plan de développement : authentification et
+> appareils, schéma de la base en place ; étapes 1 et 2 terminées). Les spécifications complètes
+> sont dans [docs/SPECS.md](docs/SPECS.md).
 
 ## Prérequis
 
