@@ -23,12 +23,13 @@
  * pas d'effacer ; ils disparaissent avec le Worker et l'état de la page.
  */
 import { loadLueurCrypto } from '@lueur/crypto';
+import { z } from 'zod';
 
-/** Demande reçue de la page. */
-interface GenerationRequest {
-  /** Compte (UUID canonique), lié à la sauvegarde par ses données associées. */
-  readonly userId: string;
-}
+/**
+ * Demande reçue de la page, validée avant usage (règle 13) : le compte, en
+ * UUID, lié à la sauvegarde par ses données associées.
+ */
+const generationRequestSchema = z.object({ userId: z.uuid() }).strict();
 
 /** Réponse envoyée à la page. */
 export type GenerationResponse =
@@ -51,13 +52,34 @@ export type GenerationResponse =
 
 /** Portée globale du Worker, typée au minimum utile. */
 const workerScope = self as unknown as {
-  onmessage: ((event: MessageEvent<GenerationRequest>) => void) | null;
+  onmessage: ((event: MessageEvent<unknown>) => void) | null;
   postMessage: (message: GenerationResponse, transfer: ArrayBufferLike[]) => void;
+  location: { readonly origin: string };
 };
 
+/**
+ * Vrai si le message vient de la page qui a créé ce Worker.
+ *
+ * Pourquoi : un Worker dédié ne reçoit que les messages de sa page, dont
+ * l'événement porte une origine vide (canal implicite) ; on refuse tout de même
+ * explicitement toute autre origine que la nôtre, par défense en profondeur
+ * (alerte CodeQL `js/missing-origin-check`).
+ *
+ * @param event - Message reçu.
+ * @returns `true` si l'origine est acceptable.
+ */
+function isFromOwnerPage(event: MessageEvent<unknown>): boolean {
+  return event.origin === '' || event.origin === workerScope.location.origin;
+}
+
 workerScope.onmessage = (event) => {
+  if (!isFromOwnerPage(event)) {
+    return;
+  }
   void (async () => {
     try {
+      // Hors du schéma, la demande échoue sans détail (catch ci-dessous).
+      const request = generationRequestSchema.parse(event.data);
       const crypto = await loadLueurCrypto();
       // Paires X25519 et Ed25519, puis phrase de 12 mots (132 bits).
       const keys = crypto.generateUserKeyPairs();
@@ -67,7 +89,7 @@ workerScope.onmessage = (event) => {
       const backup = crypto.createKeyBackup({
         keys,
         recoveryPhrase: words.join(' '),
-        userId: event.data.userId,
+        userId: request.userId,
       });
       const message: GenerationResponse = {
         status: 'generated',
