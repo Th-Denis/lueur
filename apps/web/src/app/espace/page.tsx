@@ -5,6 +5,7 @@
  * connexion et permet de se déconnecter.
  */
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 
@@ -24,6 +25,9 @@ export default async function SpacePage(): Promise<ReactNode> {
     <main className="auth-page">
       <h1>Bonjour {pseudo}</h1>
       <p>Vous êtes connecté. Vos calendriers arriveront bientôt ici.</p>
+      <p>
+        <Link href="/reglages/securite">Sécurité du compte</Link>
+      </p>
       <form action={signOutAction}>
         <button type="submit">Se déconnecter</button>
       </form>

@@ -8,8 +8,9 @@ packages:
 
 catalog:
   '@eslint/js': 9.39.5
-  # Tests de packages/crypto uniquement : implémentation indépendante (auditée)
-  # servant d'oracle pour vérifier BLAKE2b et Argon2id de libsodium. Jamais
+  # Tests uniquement : implémentation indépendante (auditée) servant d'oracle
+  # pour vérifier BLAKE2b et Argon2id de libsodium (packages/crypto), et HMAC
+  # des codes TOTP calculés par les tests e2e du web (étape 3b-2). Jamais
   # utilisée dans le code livré (règle 2 : toute la crypto passe par libsodium).
   '@noble/hashes': 2.4.0
   # Liste de 2 048 mots français (BIP39) de la phrase de récupération : seule
@@ -35,6 +36,10 @@ catalog:
   # Argon2id (crypto_pwhash). Toute la cryptographie passe par packages/crypto.
   libsodium-wrappers-sumo: 0.8.4
   next: 16.4.6
+  # Envoi des emails de sécurité du serveur web (SMTP : Mailpit en local,
+  # Scaleway TEM à l'étape 9), décision de Thibaut du 2026-11-29 (étape 3b-2).
+  # Aucune dépendance, types inclus ; uniquement côté serveur (server-only).
+  nodemailer: 10.6.1
   # Même version que @playwright/test : pilote Chromium pour les tests de
   # packages/crypto en mode navigateur (Vitest).
   playwright: 1.65.1

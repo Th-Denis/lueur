@@ -25,16 +25,22 @@ import {
   EMAIL_MAX_LENGTH,
   emailOnlyInputSchema,
   emailSchema,
+  factorIdSchema,
   newPasswordSchema,
   PASSWORD_MAX_BYTES,
   PASSWORD_MIN_LENGTH,
+  passwordChangeInputSchema,
   passwordResetInputSchema,
   PSEUDO_PATTERN,
   pseudoInputSchema,
   pseudoSchema,
   signInInputSchema,
+  recoveryCodeInputSchema,
   signUpInputSchema,
   timezoneSchema,
+  totpCodeSchema,
+  totpEnrollmentInputSchema,
+  totpVerificationInputSchema,
 } from './schemas';
 
 /**
@@ -411,5 +417,77 @@ describe('schémas de formulaires', () => {
       ),
     ).toBe(true);
     expect(JSON.stringify(at257.error?.issues)).not.toContain('y'.repeat(20));
+  });
+});
+
+describe('schémas de la MFA', () => {
+  it.each([
+    ['six chiffres', '123456', '123456'],
+    ['espaces retirés', ' 123 456 ', '123456'],
+  ])('code TOTP : accepte %s', (_label, input, expected) => {
+    expect(totpCodeSchema.parse(input)).toBe(expected);
+  });
+
+  it.each([
+    ['cinq chiffres', '12345'],
+    ['sept chiffres', '1234567'],
+    ['lettres', '12a456'],
+    ['démesuré', '1'.repeat(17)],
+    ['non textuel', 123456],
+  ])('code TOTP : refuse %s', (_label, input) => {
+    expect(totpCodeSchema.safeParse(input).success).toBe(false);
+  });
+
+  it('identifiant de facteur : UUID mis en minuscules, le reste refusé', () => {
+    expect(factorIdSchema.parse('0190A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5B')).toBe(
+      '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',
+    );
+    expect(factorIdSchema.safeParse('../factors').success).toBe(false);
+  });
+
+  it('formulaires TOTP : stricts', () => {
+    expect(totpVerificationInputSchema.parse({ code: '000111' })).toEqual({ code: '000111' });
+    expect(totpVerificationInputSchema.safeParse({ code: '000111', userId: 'x' }).success).toBe(
+      false,
+    );
+    expect(
+      totpEnrollmentInputSchema.parse({
+        factorId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',
+        code: '000111',
+      }),
+    ).toEqual({ factorId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', code: '000111' });
+  });
+
+  it('code de secours : borné, forme vérifiée ailleurs', () => {
+    expect(recoveryCodeInputSchema.parse({ code: '7K3M-QX9D-T2HB' })).toEqual({
+      code: '7K3M-QX9D-T2HB',
+    });
+    expect(recoveryCodeInputSchema.safeParse({ code: '' }).success).toBe(false);
+    expect(recoveryCodeInputSchema.safeParse({ code: 'x'.repeat(33) }).success).toBe(false);
+  });
+});
+
+describe('changement du mot de passe', () => {
+  const valid = {
+    currentPassword: 'ancien',
+    password: 'une phrase de passe assez longue',
+    confirmation: 'une phrase de passe assez longue',
+  };
+
+  it('accepte un mot de passe actuel quelconque et un nouveau mot de passe conforme', () => {
+    expect(passwordChangeInputSchema.parse(valid)).toEqual(valid);
+  });
+
+  it('refuse une confirmation différente, un nouveau trop court ou un actuel vide', () => {
+    expect(passwordChangeInputSchema.safeParse({ ...valid, confirmation: 'autre' }).success).toBe(
+      false,
+    );
+    expect(
+      passwordChangeInputSchema.safeParse({ ...valid, password: 'court', confirmation: 'court' })
+        .success,
+    ).toBe(false);
+    expect(passwordChangeInputSchema.safeParse({ ...valid, currentPassword: '' }).success).toBe(
+      false,
+    );
   });
 });

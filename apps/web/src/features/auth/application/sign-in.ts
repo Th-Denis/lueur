@@ -34,6 +34,7 @@
 import { signInInputSchema } from '@lueur/core';
 
 import { AttemptLimiterError } from '../../../server/security/attempt-limiter';
+import { evaluateMfaGate } from './mfa';
 import type { AuthDependencies, RequestContext } from './ports';
 import { SIGN_IN_REFUSAL_MINIMUM_MS, waitForMinimumDuration } from './timing';
 
@@ -57,6 +58,8 @@ export type SignInOutcome =
       readonly outcome: 'signed_in';
       /** Le compte doit encore choisir son pseudo. */
       readonly needsPseudo: boolean;
+      /** La session doit encore passer l'étape MFA (code TOTP ou de secours). */
+      readonly needsMfa: boolean;
       /** Nouveau cookie d'appareil connu à poser. */
       readonly deviceCookie: string;
     }
@@ -230,9 +233,18 @@ async function attemptSignIn(
       return { outcome: setup === 'device_limit_reached' ? 'device_limit_reached' : 'unavailable' };
     }
 
+    // Étape MFA (étape 3b-2) : facteurs inconnus retirés, puis décision.
+    // Sans réponse, refus fermé : on ne sait pas si un second facteur est dû.
+    const gate = await evaluateMfaGate(dependencies, context, session);
+    if (gate === 'unavailable') {
+      await dependencies.authProvider.signOut('local');
+      return { outcome: 'unavailable' };
+    }
+
     return {
       outcome: 'signed_in',
       needsPseudo: (await dependencies.accounts.getPseudo(session.userId)) === null,
+      needsMfa: gate === 'required',
       deviceCookie: hasher.issueDeviceCookie(emailSubject, nowSeconds),
     };
   } catch (error) {

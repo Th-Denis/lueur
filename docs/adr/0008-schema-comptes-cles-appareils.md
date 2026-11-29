@@ -342,7 +342,9 @@ et session réservée (application de la décision « amorçage borné à 1 h »
   changement de mot de passe sans le mot de passe actuel) et pousser ainsi la victime à se
   reconnecter jusqu'à épuiser la limite de 10 nouveaux appareils par 24 h. La base ne voit pas ces
   appels. Atténué en 3b-1 par `require_current_password` (mot de passe actuel exigé, sauf session
-  ouverte par lien magique ou réinitialisation) ; le reste est à traiter en 3b-2.
+  ouverte par lien magique ou réinitialisation). L'étape 3b-2 a étudié le reste : risque accepté
+  pour la bêta, filtrage par le proxy de l'auto-hébergement
+  ([ADR 0010](0010-mfa-codes-de-secours-et-alertes.md)).
 - **Révoquer un autre appareil, parcours réel** (N4) : depuis un appareil vérifié, il faut une
   authentification de premier facteur de moins de 10 minutes. Un utilisateur dont la session est
   ancienne se reconnecte donc : la reconnexion crée une nouvelle session, donc un nouvel appareil
@@ -366,7 +368,9 @@ et session réservée (application de la décision « amorçage borné à 1 h »
 ## À faire en 3b
 
 État au 2026-11-29 : 3b-1 (authentification web) livrée, décisions dans
-l'[ADR 0009](0009-authentification-web-serveur.md) ; le reste vient en 3b-2.
+l'[ADR 0009](0009-authentification-web-serveur.md) ; 3b-2 (MFA, codes de secours, alertes)
+livrée, décisions dans l'[ADR 0010](0010-mfa-codes-de-secours-et-alertes.md). Seul le filtrage des
+routes de GoTrue reste à faire, avec l'auto-hébergement.
 
 Fait en 3b-1 :
 
@@ -385,17 +389,27 @@ Fait en 3b-1 :
   « rajeunit » donc pas l'authentification exigée pour révoquer un autre appareil (voir « À faire
   en 3c »).
 
-Reste pour 3b-2 :
+Fait en 3b-2 (détail et raisons : [ADR 0010](0010-mfa-codes-de-secours-et-alertes.md)) :
 
-- **MFA** (Q2) : l'enrôlement ET le retrait d'un facteur exigent une authentification de premier
-  facteur de moins de 10 minutes ; email sans contenu à chaque enrôlement.
-- **Codes de secours MFA** (décision de Thibaut du 2026-11-29), hachés avec la clé
-  `mfa-recovery-code` du serveur (ADR 0009).
-- **Changement de mot de passe depuis les réglages**, avec le mot de passe actuel.
-- **Emails de notification** sans contenu (règle 10) : changement de mot de passe, déconnexion
-  globale, enrôlement MFA.
-- **Filtrage des routes de GoTrue détournables par une session volée** (Q1) : étude d'un filtrage
-  de `logout` avec `scope=others` ou `global` et de `PUT /user`.
+- **MFA** (Q2) : l'activation ET le retrait d'un TOTP exigent une authentification de premier
+  facteur de moins de 10 minutes (le retrait exige en plus `aal2`) ; alerte native de GoTrue à
+  chaque ajout ou retrait de facteur.
+- **Codes de secours MFA** : 10 codes de 60 bits, empreintes BLAKE2b à la clé
+  `mfa-recovery-code` du serveur (ADR 0009) ; un code utilisé retire le TOTP et prévient le
+  titulaire.
+- **Changement de mot de passe depuis les réglages**, avec le mot de passe actuel vérifié par
+  GoTrue et compté comme une tentative de connexion.
+- **Emails de notification** sans contenu ni lien (règle 10) : alertes natives de GoTrue (mot de
+  passe, adresse, facteur ajouté ou retiré) et emails du serveur web (code de secours utilisé,
+  facteur inconnu retiré, déconnexion de tous les appareils).
+- **Routes de GoTrue détournables** (Q1) : étude faite. Sur Supabase Cloud, aucun filtrage n'est
+  possible ; le risque est accepté et documenté pour la bêta (SECURITY.md, limites assumées).
+
+Reste, avec l'auto-hébergement (avant l'application mobile, étape 10, et toute bêta publique) :
+
+- **Filtrage des routes de GoTrue** par le proxy de l'auto-hébergement, pour les requêtes venues
+  de l'extérieur : `/token`, `/factors*`, `/logout` avec une portée autre que `local`, et
+  `PUT /user`. Seul le serveur web les appellera.
 
 ## À faire en 3c
 

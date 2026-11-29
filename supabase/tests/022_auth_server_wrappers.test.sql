@@ -276,15 +276,15 @@ select set_eq(
      where pg_temp.event_outcome(v::text) = 'ok' $$,
   $$ values ('sign_up'), ('sign_in_succeeded'), ('sign_in_failed'), ('sign_in_throttled'), ('sign_out'),
             ('password_changed'), ('password_reset_requested'), ('email_change_requested'),
-            ('mfa_factor_enrolled'), ('mfa_factor_removed') $$,
-  'record_auth_event accepte exactement les dix événements d''authentification'
+            ('mfa_factor_removed') $$,
+  'record_auth_event accepte exactement les neuf événements d''authentification non écrits par la base'
 );
 select is(
   (select array_agg(distinct pg_temp.event_outcome(v::text))
    from unnest(enum_range(null::audit.audit_action)) as v
-   where v::text !~ '^(sign_|password_|email_change_|mfa_factor_)'),
+   where v::text !~ '^(sign_|password_|email_change_|mfa_factor_removed$)'),
   array['22023'],
-  'record_auth_event refuse en 22023 les événements écrits par la base (device_*, key_*, timezone_*, pseudo_changed…)'
+  'record_auth_event refuse en 22023 les événements écrits par la base (device_*, key_*, timezone_*, pseudo_changed, mfa_factor_enrolled, mfa_recovery_code_used…)'
 );
 
 -- -----------------------------------------------------------------------------
@@ -334,11 +334,11 @@ reset role;
 -- Nettoyage des compteurs créés par le parcours des enums : les tests
 -- d'effet partent d'une table vide.
 delete from private.auth_attempts;
--- Les dix événements acceptés pendant le parcours ont bien été journalisés.
+-- Les neuf événements acceptés pendant le parcours ont bien été journalisés.
 select is(
   (select count(*) from audit.audit_log),
-  10::bigint,
-  'seuls les dix événements acceptés ont été journalisés pendant le parcours'
+  9::bigint,
+  'seuls les neuf événements acceptés ont été journalisés pendant le parcours'
 );
 
 -- -----------------------------------------------------------------------------

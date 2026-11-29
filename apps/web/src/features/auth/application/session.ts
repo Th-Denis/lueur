@@ -15,6 +15,7 @@ import {
 } from '@lueur/core';
 
 import { AttemptLimiterError } from '../../../server/security/attempt-limiter';
+import { checkSecondFactor, evaluateMfaGate, readMfaState } from './mfa';
 import type { AuthDependencies, RequestContext, VerifiedSession } from './ports';
 
 /**
@@ -26,6 +27,20 @@ const ALLOWED_NEXT_PAGES = new Set(['/espace', '/mot-de-passe/nouveau']);
 
 /** Page par défaut après une connexion. */
 export const DEFAULT_NEXT_PAGE = '/espace';
+
+/** Page de l'étape MFA de la connexion. */
+export const MFA_PAGE = '/connexion/verification';
+
+/**
+ * Adresse de l'étape MFA, avec la page à ouvrir ensuite (liste fermée).
+ *
+ * @param next - Page demandée après la connexion.
+ * @returns Par exemple « /connexion/verification?next=%2Fmot-de-passe%2Fnouveau ».
+ */
+export function mfaPageFor(next: string): string {
+  const page = resolveNextPage(next);
+  return page === DEFAULT_NEXT_PAGE ? MFA_PAGE : `${MFA_PAGE}?next=${encodeURIComponent(page)}`;
+}
 
 /**
  * Durée pendant laquelle une session ouverte par un lien de réinitialisation
@@ -64,6 +79,7 @@ export type EmailCallbackOutcome =
  */
 export async function completeEmailCallback(
   dependencies: AuthDependencies,
+  context: RequestContext,
   request: {
     readonly code: string | null;
     readonly next: string | null;
@@ -94,6 +110,16 @@ export async function completeEmailCallback(
   }
 
   const next = resolveNextPage(request.next);
+  // Étape MFA (3b-2) : un lien reçu par email ne contourne pas le second
+  // facteur ; refus fermé si l'état de la MFA est inconnu.
+  const gate = await evaluateMfaGate(dependencies, context, session);
+  if (gate === 'unavailable') {
+    await dependencies.authProvider.signOut('local');
+    return { outcome: 'unavailable' };
+  }
+  if (gate === 'required') {
+    return { outcome: 'signed_in', redirectTo: mfaPageFor(next) };
+  }
   if (
     next === DEFAULT_NEXT_PAGE &&
     (await dependencies.accounts.getPseudo(session.userId)) === null
@@ -126,6 +152,8 @@ export type PasswordResetOutcome =
   | { readonly outcome: 'pwned_password' }
   /** Pas de session de réinitialisation récente : refaire une demande. */
   | { readonly outcome: 'not_allowed' }
+  /** Le compte a la MFA : passer d'abord l'étape MFA. */
+  | { readonly outcome: 'mfa_required' }
   | { readonly outcome: 'unavailable' };
 
 /**
@@ -155,6 +183,17 @@ export async function completePasswordReset(
   const session = await dependencies.authProvider.getVerifiedSession();
   if (session === null || !isRecentRecoverySession(session, context.now)) {
     return { outcome: 'not_allowed' };
+  }
+  // Un lien de réinitialisation prouve l'accès à la boîte mail, pas au second
+  // facteur : avec la MFA active, la session doit être `aal2` (étape 3b-2).
+  if (session.assuranceLevel !== 'aal2') {
+    const state = await readMfaState(dependencies, session);
+    if (state === null) {
+      return { outcome: 'unavailable' };
+    }
+    if (state.knownFactorId !== null) {
+      return { outcome: 'mfa_required' };
+    }
   }
   const parsed = passwordResetInputSchema.safeParse({
     password: request.password,
@@ -198,6 +237,8 @@ export type ChoosePseudoOutcome =
   | { readonly outcome: 'rejected' }
   | { readonly outcome: 'throttled' }
   | { readonly outcome: 'not_signed_in' }
+  /** Le compte a la MFA et la session ne l'a pas passée. */
+  | { readonly outcome: 'mfa_required' }
   | { readonly outcome: 'unavailable' };
 
 /**
@@ -221,6 +262,12 @@ export async function choosePseudo(
   const session = await dependencies.authProvider.getVerifiedSession();
   if (session === null) {
     return { outcome: 'not_signed_in' };
+  }
+  // Une action serveur s'appelle sans sa page : l'étape MFA est revérifiée
+  // ici (relecture 3b-2, N1).
+  const secondFactor = await checkSecondFactor(dependencies, session);
+  if (secondFactor !== 'satisfied') {
+    return { outcome: secondFactor === 'mfa_required' ? 'mfa_required' : 'unavailable' };
   }
   const parsed = pseudoInputSchema.safeParse({ pseudo: request.pseudo });
   if (!parsed.success) {

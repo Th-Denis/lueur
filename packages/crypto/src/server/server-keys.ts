@@ -6,10 +6,13 @@
  * serveur (jamais dans le dépôt, jamais côté client), dériver une clé distincte
  * par usage :
  * - `attemptSubject` : pseudonymiser les sujets des compteurs de tentatives
- *   (email normalisé, adresse IP, jeton de cookie d'appareil) ;
+ *   (email normalisé, adresse IP, jeton de cookie d'appareil, identifiant du
+ *   compte pour le compteur `mfa_verify`) ;
  * - `auditIp` : pseudonymiser l'adresse IP écrite dans le journal de sécurité ;
  * - `deviceCookie` : authentifier (MAC) le cookie d'appareil connu ;
- * - `mfaRecoveryCode` : hacher les codes de secours MFA (étape 3b-2).
+ * - `mfaRecoveryCode` : hacher les codes de secours MFA (étape 3b-2) ;
+ * - `totpReplay` : hacher les codes TOTP présentés au site, pour en refuser le
+ *   rejeu (étape 3b-2, relecture de sécurité N9 : une clé par usage).
  *
  * Pourquoi des clés distinctes (ADR 0008, décision « clés BLAKE2b distinctes
  * pour le journal et les tentatives ») : une empreinte d'IP du journal ne doit
@@ -48,7 +51,7 @@ const SERVER_KEY_LABEL_PREFIX = 'lueur/server-key/v1/';
  * de dérivation est « lueur/server-key/v1/<usage> ».
  */
 export type ServerKeyPurpose =
-  'attempt-subject' | 'audit-ip' | 'device-cookie' | 'mfa-recovery-code';
+  'attempt-subject' | 'audit-ip' | 'device-cookie' | 'mfa-recovery-code' | 'totp-replay';
 
 /** Clés dérivées du secret du serveur, une par usage (32 octets chacune). */
 export interface ServerKeys {
@@ -60,6 +63,8 @@ export interface ServerKeys {
   readonly deviceCookie: Uint8Array;
   /** Hachage des codes de secours MFA. */
   readonly mfaRecoveryCode: Uint8Array;
+  /** Hachage des codes TOTP présentés (anti-rejeu). */
+  readonly totpReplay: Uint8Array;
 }
 
 /** Alphabet base64 standard, avec bourrage : seul format accepté pour le secret. */
@@ -141,5 +146,6 @@ export function deriveServerKeys(sodium: SodiumBackend, secret: Uint8Array): Ser
     auditIp: deriveKey(sodium, secret, 'audit-ip'),
     deviceCookie: deriveKey(sodium, secret, 'device-cookie'),
     mfaRecoveryCode: deriveKey(sodium, secret, 'mfa-recovery-code'),
+    totpReplay: deriveKey(sodium, secret, 'totp-replay'),
   });
 }

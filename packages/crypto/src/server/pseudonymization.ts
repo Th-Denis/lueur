@@ -1,8 +1,9 @@
 /**
  * Pseudonymisation des sujets comptés et des adresses IP journalisées.
  *
- * Rôle : transformer un email normalisé, une adresse IP ou le jeton d'un
- * cookie d'appareil en une empreinte de 32 octets, avant tout envoi à la base
+ * Rôle : transformer un email normalisé, une adresse IP, le jeton d'un cookie
+ * d'appareil ou l'identifiant d'un compte (compteur `mfa_verify` par compte,
+ * étape 3b-2) en une empreinte de 32 octets, avant tout envoi à la base
  * (`private.auth_attempts.subject_hash`, `audit.audit_log.ip_hash`). La base ne
  * voit jamais la valeur en clair (ADR 0008).
  *
@@ -48,9 +49,11 @@ const MAX_SUBJECT_LENGTH = 512;
  * - `email` : email normalisé (verrou par identifiant) ;
  * - `ip` : adresse IP canonique (verrou par IP) ;
  * - `device-cookie` : identifiant aléatoire d'un cookie d'appareil (compteur
- *   propre au cookie, pour qu'un cookie volé n'ouvre pas d'essais illimités).
+ *   propre au cookie, pour qu'un cookie volé n'ouvre pas d'essais illimités) ;
+ * - `account` : identifiant du compte (UUID), pour les opérations faites dans
+ *   une session déjà ouverte, comme la vérification d'un code MFA (étape 3b-2).
  */
-export type AttemptSubjectKind = 'email' | 'ip' | 'device-cookie';
+export type AttemptSubjectKind = 'email' | 'ip' | 'device-cookie' | 'account';
 
 /**
  * Vérifie qu'une valeur à hacher est une chaîne non vide et bornée.
@@ -70,7 +73,7 @@ function assertSubjectValue(value: unknown): asserts value is string {
  * @param sodium - Implémentation libsodium.
  * @param key - Clé `attemptSubject` du serveur (32 octets).
  * @param kind - Nature du sujet.
- * @param value - Valeur normalisée (email, IP ou identifiant de cookie).
+ * @param value - Valeur normalisée (email, IP, identifiant de cookie ou de compte).
  * @returns L'empreinte, 32 octets (format de `private.auth_attempts.subject_hash`).
  * @throws {CryptoError} `INVALID_INPUT` si la clé ou la valeur est invalide ;
  *   `OPERATION_FAILED` si libsodium échoue.

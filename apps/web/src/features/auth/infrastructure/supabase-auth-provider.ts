@@ -25,7 +25,12 @@ import { isAuthError, type AuthError } from '@supabase/supabase-js';
 
 import { reportTechnicalEvent } from '../../../server/observability/technical-events';
 import type { LueurSupabaseClient } from '../../../server/supabase/clients';
-import type { AuthenticationMethod, AuthProvider, VerifiedSession } from '../application/ports';
+import type {
+  AuthenticationMethod,
+  AuthProvider,
+  TotpFactor,
+  VerifiedSession,
+} from '../application/ports';
 
 /** Expression d'un UUID (claims `sub` et `session_id`). */
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -84,10 +89,12 @@ export function createSupabaseAuthProvider(supabase: LueurSupabaseClient): AuthP
       sub,
       session_id: sessionId,
       amr,
+      aal,
     } = data.claims as {
       sub?: unknown;
       session_id?: unknown;
       amr?: unknown;
+      aal?: unknown;
     };
     if (
       typeof sub !== 'string' ||
@@ -101,6 +108,8 @@ export function createSupabaseAuthProvider(supabase: LueurSupabaseClient): AuthP
       userId: sub.toLowerCase(),
       sessionId: sessionId.toLowerCase(),
       authenticationMethods: parseAuthenticationMethods(amr),
+      // Toute valeur autre que `aal2` vaut `aal1` (refus par défaut).
+      assuranceLevel: aal === 'aal2' ? 'aal2' : 'aal1',
     };
   }
 
@@ -191,12 +200,17 @@ export function createSupabaseAuthProvider(supabase: LueurSupabaseClient): AuthP
       return typeof timezone === 'string' ? timezone : null;
     },
 
-    async updatePassword(password) {
-      // Session de réinitialisation : GoTrue n'exige pas le mot de passe
-      // actuel (exception de `require_current_password` pour les sessions
-      // ouvertes par un lien email) ; le contrôle de fraîcheur est fait par le
-      // cas d'usage (`isRecentRecoverySession`).
-      const { error } = await supabase.auth.updateUser({ password });
+    async updatePassword(password, currentPassword) {
+      // Sans `currentPassword` (session de réinitialisation) : GoTrue n'exige
+      // pas le mot de passe actuel (exception de `require_current_password`
+      // pour les sessions ouvertes par un lien email) ; le contrôle de
+      // fraîcheur est fait par le cas d'usage (`isRecentRecoverySession`).
+      // Avec : GoTrue le vérifie (réglages, étape 3b-2).
+      const { error } = await supabase.auth.updateUser(
+        currentPassword === undefined
+          ? { password }
+          : { password, current_password: currentPassword },
+      );
       if (error === null) {
         return 'updated';
       }
@@ -204,7 +218,76 @@ export function createSupabaseAuthProvider(supabase: LueurSupabaseClient): AuthP
         reportTechnicalEvent('error', 'auth_provider_error');
         return 'unavailable';
       }
+      // `secure_password_change` : connexion trop ancienne pour GoTrue.
+      if (error.code === 'reauthentication_needed') {
+        return 'reauthentication_required';
+      }
       return 'rejected';
+    },
+
+    async listTotpFactors() {
+      const { data, error } = await supabase.auth.mfa.listFactors();
+      if (error !== null) {
+        reportTechnicalEvent('warn', 'auth_provider_error');
+        return null;
+      }
+      const factors: TotpFactor[] = [];
+      for (const factor of data.all) {
+        // Seuls les facteurs TOTP sont activés (supabase/config.jsonc).
+        if (factor.factor_type === 'totp' && UUID_PATTERN.test(factor.id)) {
+          factors.push({ id: factor.id.toLowerCase(), verified: factor.status === 'verified' });
+        }
+      }
+      return factors;
+    },
+
+    async enrollTotp() {
+      const { data, error } = await supabase.auth.mfa.enroll({
+        factorType: 'totp',
+        // Nom affiché dans l'application d'authentification.
+        issuer: 'Lueur',
+      });
+      if (error !== null || !UUID_PATTERN.test(data.id)) {
+        reportTechnicalEvent('warn', 'auth_provider_error');
+        return null;
+      }
+      // Le QR code et le secret ne sont jamais journalisés (règle 5).
+      return {
+        factorId: data.id.toLowerCase(),
+        qrCodeSvg: data.totp.qr_code,
+        secret: data.totp.secret,
+      };
+    },
+
+    async verifyTotp(factorId, code) {
+      const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId, code });
+      if (error === null) {
+        return 'verified';
+      }
+      // 429 : limite de GoTrue (par IP du serveur web), pas un code faux (D4).
+      if (isOutage(error) || error.status === 429) {
+        reportTechnicalEvent('error', 'auth_provider_error');
+        return 'unavailable';
+      }
+      return 'rejected';
+    },
+
+    async unenrollFactor(factorId) {
+      const { error } = await supabase.auth.mfa.unenroll({ factorId });
+      if (error !== null) {
+        reportTechnicalEvent('warn', 'auth_provider_error');
+        return false;
+      }
+      return true;
+    },
+
+    async refreshSession() {
+      const { error } = await supabase.auth.refreshSession();
+      if (error !== null) {
+        reportTechnicalEvent('warn', 'auth_provider_error');
+        return null;
+      }
+      return getVerifiedSession();
     },
 
     async signOut(scope) {

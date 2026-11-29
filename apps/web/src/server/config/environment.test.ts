@@ -20,6 +20,9 @@ const VALID = {
   SUPABASE_SERVICE_ROLE_KEY: 'cle-service-factice-de-test-ABCDEFGHIJ',
   LUEUR_SERVER_SECRET: btoa('secret-factice-de-test'),
   LUEUR_SITE_URL: 'https://lueur.example',
+  LUEUR_SMTP_HOST: 'smtp.lueur.example',
+  LUEUR_SMTP_PORT: '587',
+  LUEUR_MAIL_FROM: 'securite@lueur.example',
 } as const;
 
 /**
@@ -49,6 +52,9 @@ describe('parseServerEnvironment', () => {
     expect(environment.LUEUR_TRUST_PROXY).toBe(false);
     expect(environment.LUEUR_HIBP_API_URL).toBe('https://api.pwnedpasswords.com');
     expect(environment.SUPABASE_SERVICE_ROLE_KEY).toBe(VALID.SUPABASE_SERVICE_ROLE_KEY);
+    expect(environment.LUEUR_SMTP_PORT).toBe(587);
+    expect(environment.LUEUR_SMTP_TLS).toBe('starttls');
+    expect(environment.LUEUR_SMTP_USER).toBeUndefined();
   });
 
   it.each([
@@ -76,8 +82,11 @@ describe('parseServerEnvironment', () => {
     // Assert
     expect([...error.variableNames].sort()).toEqual(
       [
+        'LUEUR_MAIL_FROM',
         'LUEUR_SERVER_SECRET',
         'LUEUR_SITE_URL',
+        'LUEUR_SMTP_HOST',
+        'LUEUR_SMTP_PORT',
         'SUPABASE_ANON_KEY',
         'SUPABASE_SERVICE_ROLE_KEY',
         'SUPABASE_URL',
@@ -179,5 +188,27 @@ describe('parseServerEnvironment en production', () => {
       parseServerEnvironment({ ...VALID, LUEUR_HIBP_API_URL: 'http://hibp.example' })
         .LUEUR_HIBP_API_URL,
     ).toBe('http://hibp.example');
+  });
+
+  it('exige TLS pour le SMTP en production, sans citer l’hôte', () => {
+    const error = configurationError({ ...PRODUCTION, LUEUR_SMTP_TLS: 'none' });
+    expect(error.variableNames).toEqual(['LUEUR_SMTP_TLS']);
+    expect(error.message).not.toContain('smtp.lueur.example');
+  });
+
+  it.each(['127.0.0.1', 'localhost'])('tolère le SMTP en clair vers %s (Mailpit)', (host) => {
+    expect(
+      parseServerEnvironment({ ...PRODUCTION, LUEUR_SMTP_HOST: host, LUEUR_SMTP_TLS: 'none' })
+        .LUEUR_SMTP_TLS,
+    ).toBe('none');
+  });
+
+  it('refuse un mode TLS inconnu et une adresse d’expédition invalide', () => {
+    expect(
+      [
+        ...configurationError({ ...VALID, LUEUR_SMTP_TLS: 'ssl', LUEUR_MAIL_FROM: 'x' })
+          .variableNames,
+      ].sort(),
+    ).toEqual(['LUEUR_MAIL_FROM', 'LUEUR_SMTP_TLS']);
   });
 });

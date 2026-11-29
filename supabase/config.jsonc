@@ -133,7 +133,11 @@
     // Port to use for the email testing server web interface.
     "port": 54324,
     // Uncomment to expose additional ports for testing user applications that send emails.
-    // "smtp_port": 54325,
+    // Lueur : port SMTP exposé pour les emails envoyés par le serveur web (nodemailer), validé
+    // par Thibaut le 2026-11-29 (étape 3b-2). Attention : la CLI l'ouvre sur toutes les
+    // interfaces (0.0.0.0), pas seulement 127.0.0.1 ; sur un réseau partagé, un voisin pourrait
+    // y déposer des emails de test (Mailpit local, aucune donnée réelle).
+    "smtp_port": 54325,
     // "pop3_port": 54326,
     // "admin_email": "admin@email.com",
     // "sender_name": "Admin",
@@ -324,14 +328,34 @@
       //   }
       // },
 
-      // Uncomment to customize notification email template
-      // "notification": {
-      //   "password_changed": {
-      //     "enabled": true,
-      //     "subject": "Your password has been changed",
-      //     "content_path": "./supabase/templates/password_changed_notification.html"
-      //   }
-      // },
+      // Lueur : alertes de sécurité envoyées par Supabase Auth lui-même (décision de Thibaut du
+      // 2026-11-29, étape 3b-2). Pourquoi les alertes natives : elles partent aussi quand une
+      // session volée appelle Supabase Auth directement, sans passer par le site. Gabarits sans
+      // contenu personnel ni lien (règle 10). Les autres alertes (code de secours utilisé,
+      // déconnexion de tous les appareils) sont envoyées par le serveur web. À reprendre à
+      // l'identique sur Supabase Cloud (étape 9).
+      "notification": {
+        "password_changed": {
+          "enabled": true,
+          "subject": "Lueur : votre mot de passe a été changé",
+          "content_path": "./supabase/templates/password_changed_notification.html",
+        },
+        "email_changed": {
+          "enabled": true,
+          "subject": "Lueur : votre adresse email a été changée",
+          "content_path": "./supabase/templates/email_changed_notification.html",
+        },
+        "mfa_factor_enrolled": {
+          "enabled": true,
+          "subject": "Lueur : validation en deux étapes activée",
+          "content_path": "./supabase/templates/mfa_factor_enrolled_notification.html",
+        },
+        "mfa_factor_unenrolled": {
+          "enabled": true,
+          "subject": "Lueur : validation en deux étapes retirée",
+          "content_path": "./supabase/templates/mfa_factor_unenrolled_notification.html",
+        },
+      },
     },
 
     "sms": {
@@ -397,6 +421,8 @@
         "verify_enabled": true,
       },
 
+      // Lueur : seul le TOTP est activé. Le site ne gère que des facteurs TOTP (relecture 3b-2,
+      // N4) : activer le téléphone ou WebAuthn exigerait de revoir l'étape MFA de la connexion.
       // Configure MFA via Phone Messaging
       "phone": {
         "enroll_enabled": false,

@@ -16,6 +16,7 @@ import { completeEmailCallback } from '../../../features/auth/application/sessio
 import {
   createAuthDependencies,
   readDeviceName,
+  readRequestContext,
 } from '../../../features/auth/interface/composition';
 
 /** Motif d'échec affiché par la page de connexion (`?erreur=…`). */
@@ -33,11 +34,15 @@ const FAILURE_REASON = {
  */
 export async function GET(request: NextRequest): Promise<never> {
   const { searchParams } = request.nextUrl;
-  const result = await completeEmailCallback(await createAuthDependencies(), {
-    code: searchParams.get('code'),
-    next: searchParams.get('next'),
-    deviceName: await readDeviceName(),
-  });
+  const result = await completeEmailCallback(
+    await createAuthDependencies(),
+    await readRequestContext(),
+    {
+      code: searchParams.get('code'),
+      next: searchParams.get('next'),
+      deviceName: await readDeviceName(),
+    },
+  );
   if (result.outcome === 'signed_in') {
     redirect(result.redirectTo);
   }

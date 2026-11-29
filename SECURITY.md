@@ -5,7 +5,8 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 [spécifications](docs/SPECS.md), qui fait foi.
 
 > **Statut** : projet en construction (étape 3, authentification et appareils : schéma de la base
-> en place, étape 3a ; authentification web en place, étape 3b-1 ; étapes 1 et 2 terminées).
+> en place, étape 3a ; authentification web en place, étape 3b-1 ; MFA, codes de secours et
+> emails d'alerte en place, étape 3b-2 ; étapes 1 et 2 terminées).
 > Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
@@ -91,11 +92,12 @@ fuseau effectif du destinataire, via une URL signée de 60 secondes jamais journ
 `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy` restrictive, aucune
 ressource tierce, pas de source map en production.
 
-**Authentification** (web en place, étape 3b-1 ; MFA en 3b-2, appareils en 3c et 3d) — jetons
+**Authentification** (web en place, étapes 3b-1 et 3b-2 ; appareils en 3c et 3d) — jetons
 d'accès de 15 minutes avec rotation des refresh tokens, mots de passe de 12 caractères minimum,
 email confirmé, réponses identiques que le compte existe ou non, vérification Have I Been Pwned ;
-MFA TOTP et codes de secours (prévus, 3b-2). Détail : section
-[Authentification web](#authentification-web) ci-dessous.
+MFA TOTP proposée, avec codes de secours et emails d'alerte sans contenu. Détail : sections
+[Authentification web](#authentification-web) et
+[MFA, codes de secours et alertes](#mfa-codes-de-secours-et-alertes) ci-dessous.
 
 **Chaîne d'approvisionnement et CI** (en place) — versions figées, aucune version de moins de
 7 jours, sources exotiques interdites, actions épinglées par SHA, CodeQL, Semgrep, gitleaks,
@@ -179,11 +181,91 @@ serveur, avec `Add-Padding` ; rien n'est journalisé ; https obligatoire en prod
   et l'utilisateur est averti si Supabase Auth ne le confirme pas ;
 - `require_current_password` et `secure_password_change` activés dans Supabase Auth : une session
   volée qui appelle directement `PUT /user` doit fournir le mot de passe actuel (sauf exception
-  ci-dessous, dans les limites assumées).
+  ci-dessous, dans les limites assumées) ;
+- **changement depuis les réglages** (3b-2) : mot de passe actuel vérifié par Supabase Auth,
+  chaque essai compté comme une tentative de connexion (IP et email du compte, l'email étant lu
+  par l'API admin, jamais dans le formulaire), nouveau mot de passe vérifié par Have I Been
+  Pwned, autres sessions fermées ensuite.
 
 **Configuration** : les variables du serveur sont validées par Zod à leur première lecture ;
-une erreur cite le nom de la variable, jamais sa valeur. La clé `service_role` et le secret du
-serveur ne sont jamais exposés au navigateur (aucun préfixe `NEXT_PUBLIC_`).
+une erreur cite le nom de la variable, jamais sa valeur. La clé `service_role`, la clé anon et le
+secret du serveur ne sont jamais exposés au navigateur (aucun préfixe `NEXT_PUBLIC_`). La clé anon
+reste côté serveur bien qu'elle soit dite « publique » : c'est une condition du risque accepté
+pour la bêta (voir les limites assumées).
+
+## MFA, codes de secours et alertes
+
+En place à l'étape 3b-2. Décisions et raisons :
+[ADR 0010](docs/adr/0010-mfa-codes-de-secours-et-alertes.md).
+
+**Activation et retrait du TOTP** (`/reglages/securite`, actions serveur) :
+
+- les deux exigent une authentification de **premier facteur de moins de 10 minutes** (mot de
+  passe, code ou lien email, OAuth, SSO) ; un code TOTP ne compte pas, pour qu'une session volée
+  qui enrôle son propre TOTP ne « rajeunisse » pas son authentification. Le retrait exige en plus
+  `aal2` ;
+- l'activation retire d'abord les activations abandonnées et les facteurs inconnus, crée le
+  facteur, affiche son QR code et son secret, puis attend un premier code juste ; le facteur
+  saisi doit être un facteur non vérifié du compte de la session ;
+- si les codes de secours ne peuvent pas être enregistrés, le facteur tout juste vérifié est
+  retiré : la MFA n'est jamais active sans codes de secours.
+
+**Étape MFA de la connexion** :
+
+- une session `aal1` d'un compte qui a un facteur connu est renvoyée vers
+  `/connexion/verification` par toutes les pages réservées ; une connexion par lien email ne
+  contourne pas l'étape ;
+- les actions serveur revérifient l'étape MFA elles-mêmes (`checkSecondFactor`) : une action
+  s'appelle par POST sans que sa page soit affichée ;
+- chaque code saisi, TOTP ou de secours, est compté **avant** sa vérification (`mfa_verify`,
+  par IP puis par compte), sur un budget commun ;
+- nouveau mot de passe après réinitialisation : `aal2` exigé si la MFA est active.
+
+**Anti-rejeu des codes TOTP** : Supabase Auth (GoTrue v2.198) accepte deux fois le même code
+pendant sa fenêtre, constaté par un test e2e. Le serveur web « réclame » donc chaque code
+(`public.claim_totp_code`) avant de le transmettre : un code déjà présenté pour le compte, juste
+ou faux, est refusé sans appel à Supabase Auth (ASVS 4.0.3, exigence 2.8.4). La base ne garde
+qu'une empreinte BLAKE2b à la clé serveur `totp-replay`, propre à cet usage, pendant 3 minutes :
+sans la clé, les 10⁶ valeurs possibles d'un code ne se retrouvent pas par recherche exhaustive.
+
+**Codes de secours** :
+
+- 10 codes de 60 bits (12 symboles base32 de Crockford), tirés par libsodium et affichés **une
+  seule fois** ; ils ne sont ni stockés, ni journalisés, ni renvoyés ;
+- la base ne garde que leur empreinte BLAKE2b à la clé serveur `mfa-recovery-code`, liée à
+  l'identifiant du compte : une fuite de la base ne permet pas de retrouver un code ;
+- usage unique, atomique en base ; un code utilisé **retire le TOTP** par l'API admin, est
+  journalisé (`mfa_recovery_code_used`, `mfa_factor_removed`) et déclenche un email au titulaire ;
+- utilisable après un premier facteur, ou un lien de réinitialisation, de moins de 10 minutes :
+  sinon un titulaire qui aurait perdu à la fois son mot de passe et son application ne pourrait
+  jamais revenir ;
+- les codes natifs de Supabase Auth restent désactivés : une session volée ne peut pas en
+  générer.
+
+**Facteurs inconnus** : le site ne reconnaît que les facteurs enrôlés par son propre parcours
+(`private.mfa_enrollments`). Un facteur vérifié inconnu (enrôlé directement auprès de Supabase Auth,
+par exemple par une session volée) n'est jamais exigé par les gardes des pages ; à la connexion
+suivante du titulaire (ou au début d'une activation de la MFA), il est supprimé par l'API admin,
+journalisé et signalé par email. Sans
+cette règle, le titulaire serait bloqué à sa connexion, sans code de secours. Si l'état de la MFA
+ne peut pas être lu, la connexion est refusée (refus fermé). La suppression ramène en `aal1` les
+sessions qui avaient obtenu `aal2` par ce facteur.
+
+**Emails d'alerte** (règle 10) :
+
+- **alertes natives de Supabase Auth** (`supabase/config.jsonc`, gabarits dans
+  `supabase/templates/`) : mot de passe changé, adresse changée, facteur MFA ajouté, facteur MFA
+  retiré. Elles partent aussi quand Supabase Auth est appelé directement ;
+- **emails du serveur web** (`apps/web/src/server/notifications/security-mailer.ts`, nodemailer),
+  pour ce que Supabase Auth ne signale pas : code de secours utilisé, facteur inconnu retiré,
+  déconnexion de tous les appareils ;
+- textes fixes en liste fermée : aucune adresse, aucun appareil, aucune IP et **aucun lien**
+  (un email de sécurité sans lien ne peut pas servir de modèle d'hameçonnage). L'adresse du
+  destinataire vient de l'API admin ;
+- SMTP chiffré obligatoire en production (`implicit` ou `starttls` exigé, TLS 1.2 au moins,
+  certificat vérifié), sauf adresse de bouclage ; nodemailer reste muet (aucun log) ;
+- un échec d'envoi ne bloque pas l'action et n'émet qu'un code technique anonyme : refuser une
+  action de sécurité quand le SMTP est en panne offrirait un déni de service.
 
 ## Comptes, appareils et journal de sécurité
 
@@ -251,7 +333,10 @@ gel de 30 jours de l'ancien pseudo (y compris pour un compte supprimé).
 désactivée. La réinitialisation d'une inscription abandonnée accepte une connexion par email
 récente comme preuve : sans double confirmation, une session volée pourrait basculer le compte
 vers sa propre boîte ; avec le téléphone, un code SMS (« otp » pour GoTrue, comme le code email)
-vaudrait preuve par email. **À reprendre à l'identique sur Supabase Cloud** (étape 9).
+vaudrait preuve par email. Depuis 3b-2 : seul le facteur MFA TOTP est activé (téléphone et
+WebAuthn désactivés, l'étape MFA du site ne gérant que le TOTP), les codes de secours natifs
+restent désactivés et les quatre alertes natives sont activées. **À reprendre à l'identique sur
+Supabase Cloud** (étape 9).
 
 ## Limites assumées
 
@@ -291,8 +376,45 @@ vaudrait preuve par email. **À reprendre à l'identique sur Supabase Cloud** (�
 - **Déconnexions globales par GoTrue** : une session volée peut, en appelant directement Supabase
   Auth, supprimer les autres sessions du compte (déconnexion globale, changement de mot de passe)
   et pousser la victime à se reconnecter jusqu'à épuiser la limite précédente ; la base ne voit
-  pas ces appels. Le mot de passe actuel est exigé pour le changer depuis 3b-1 (voir l'exception
-  ci-dessous) ; email à chaque déconnexion globale et filtrage de ces routes prévus en 3b-2.
+  pas ces appels et aucune alerte ne part. Le mot de passe actuel est exigé pour le changer
+  depuis 3b-1 (voir l'exception ci-dessous). Sur Supabase Cloud, l'adresse de Supabase Auth est
+  publique et ne peut pas être filtrée : le filtrage viendra avec le proxy de l'auto-hébergement
+  (**avant l'application mobile, étape 10, et toute bêta publique**), qui bloquera depuis l'extérieur `/token`, `/factors*`, `/logout` avec une portée
+  autre que `local` et `PUT /user` ; seul le serveur web les appellera.
+- **Essais de codes directement auprès de Supabase Auth** (risque accepté pour la bêta,
+  [ADR 0010](docs/adr/0010-mfa-codes-de-secours-et-alertes.md)) : nos compteurs (`sign_in`,
+  `mfa_verify`) ne voient que les essais faits par le site. Qui connaît le mot de passe **et** la
+  clé anon peut ouvrir une session `aal1` par `POST /auth/v1/token`, puis essayer des codes TOTP
+  par `/factors/{id}/challenge` et `/verify` en changeant d'IP : seule la limite par IP de
+  Supabase Auth s'applique, sans compteur par compte, ni journal, ni alerte. Un code tomberait en
+  quelques jours ; la même faiblesse touche le verrou des mots de passe. Conditions de
+  l'acceptation : la clé anon reste réservée au serveur web, et aucune bêta publique ni
+  application mobile avant le proxy de l'auto-hébergement. La bêta privée de l'étape 9 (Supabase
+  Cloud) reste couverte par cette acceptation.
+- **Enrôlement d'un TOTP par une session volée** : elle peut enrôler et vérifier son propre TOTP
+  auprès de Supabase Auth. L'alerte native part ; le facteur, inconnu du site, n'est jamais
+  exigé et il est supprimé à la connexion suivante du titulaire, ce qui retire aussi le `aal2`
+  obtenu grâce à lui. Une session volée ne peut retirer le TOTP du titulaire que si elle a obtenu
+  `aal2` par son propre facteur ; l'alerte native part alors aussi.
+- **Code de secours = retrait de la MFA** : un code de secours utilisé retire le TOTP du compte
+  (le titulaire a perdu son application). Qui détient le mot de passe et un code de secours ouvre
+  donc le compte sans MFA ; le titulaire en est averti par email et doit réactiver la MFA.
+- **Code de secours perdu si l'API admin échoue** : le code est consommé avant le retrait du
+  facteur ; si ce retrait échoue, le code est perdu et le titulaire réessaie avec un autre.
+- **Limite par IP de Supabase Auth sur la MFA** : comme pour la connexion (voir plus bas), elle
+  voit l'IP du serveur web et agit comme un **plafond global** : quelques comptes d'attaquant
+  peuvent l'épuiser et rendre l'étape MFA « indisponible » pour tous. À régler à l'étape 9.
+- **Emails du serveur web** : ils partent par SMTP, chiffré par TLS en production ; le contenu
+  reste lisible par le fournisseur SMTP (textes fixes, sans donnée personnelle hormis l'adresse
+  du destinataire). Ils ne contiennent **aucun lien** : le titulaire doit ouvrir Lueur lui-même.
+  Un envoi échoué n'est pas rejoué. L'email « facteur inconnu retiré » part pendant la connexion :
+  un SMTP lent peut la retarder d'environ 15 s au plus.
+- **Seul le TOTP est géré** : téléphone et WebAuthn doivent rester désactivés tant que l'étape MFA
+  n'est pas revue. Le journal ne distingue pas « mot de passe seul » de « connexion complète »
+  (`sign_in_succeeded` est écrit dès le premier facteur).
+- **Mailpit local exposé** : en développement, la CLI Supabase ouvre le port SMTP de Mailpit
+  (54325) sur toutes les interfaces (`0.0.0.0`) ; sur un réseau partagé, un voisin pourrait y
+  déposer des emails de test. Aucune donnée réelle n'y transite.
 - **Mot de passe actuel non exigé après un lien email** : `require_current_password` ne
   s'applique pas à une session ouverte par lien magique ou par réinitialisation (règle de Supabase
   Auth) ; l'accès à la boîte mail est alors supposé suffire.

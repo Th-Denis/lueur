@@ -1,6 +1,6 @@
 /**
  * Journal de sécurité, adaptateur vers l'enveloppe RPC `public.record_auth_event`
- * (service_role, liste fermée de dix événements d'authentification).
+ * (service_role, liste fermée de neuf événements d'authentification).
  *
  * Rôle : enregistrer qui (identifiant du compte, s'il est connu), quoi
  * (événement), sur quoi (cible) et d'où (empreinte de l'IP), sans aucun
@@ -32,7 +32,9 @@ export type AuthAuditEvent =
   | 'password_changed'
   | 'password_reset_requested'
   | 'email_change_requested'
-  | 'mfa_factor_enrolled'
+  // `mfa_factor_enrolled` est écrit par la base (`register_mfa_enrollment`,
+  // étape 3b-2) : le serveur ne peut plus l'écrire, pour qu'aucune action ne
+  // fabrique une fausse trace d'activation.
   | 'mfa_factor_removed';
 
 /** Entrée du journal. */

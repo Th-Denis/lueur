@@ -15,16 +15,20 @@
  * - succès : compteurs effacés, cookie émis, appareil enregistré ; plafond
  *   d'appareils : session refermée ;
  * - compteur indisponible : refus fermé ;
- * - tout refus dure au moins 1 s (énumération par le temps de réponse).
+ * - tout refus dure au moins 1 s (énumération par le temps de réponse) ;
+ * - étape MFA (3b-2) : évaluée après la mise en place de l'appareil ;
+ *   facteurs inconnus retirés ; état illisible : session refermée.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { DEVICE_COOKIE_MAX_AGE_SECONDS, signIn, type SignInRequest } from './sign-in';
 import {
   createAuthDoubles,
+  KNOWN_FACTOR_ID,
   lockKey,
   TEST_CONTEXT,
   TEST_SESSION,
+  UNKNOWN_FACTOR_ID,
   type AuthDoubles,
 } from './test-doubles';
 import { SIGN_IN_REFUSAL_MINIMUM_MS } from './timing';
@@ -321,6 +325,7 @@ describe('signIn : succès', () => {
     expect(result).toEqual({
       outcome: 'signed_in',
       needsPseudo: false,
+      needsMfa: false,
       deviceCookie: `cookie(email:${EMAIL}@${String(NOW_SECONDS)})`,
     });
     const order = [
@@ -498,5 +503,82 @@ describe('signIn : durée plancher des refus', () => {
 
   it('a un plancher de 1 s', () => {
     expect(SIGN_IN_REFUSAL_MINIMUM_MS).toBe(1000);
+  });
+});
+
+describe('signIn : étape MFA (3b-2)', () => {
+  it('signale l’étape MFA quand le compte a un facteur connu et que la session est aal1', async () => {
+    // Arrange
+    doubles.settings.totpFactors = [{ id: KNOWN_FACTOR_ID, verified: true }];
+
+    // Act
+    const result = await signIn(doubles.dependencies, TEST_CONTEXT, request());
+
+    // Assert : la session reste ouverte (aal1) pour l'étape MFA.
+    expect(result).toMatchObject({ outcome: 'signed_in', needsMfa: true });
+    expect(doubles.authProvider.signOut).not.toHaveBeenCalled();
+  });
+
+  it('évalue l’étape MFA après la mise en place de l’appareil, jamais après un refus', async () => {
+    // Arrange
+    doubles.settings.totpFactors = [{ id: KNOWN_FACTOR_ID, verified: true }];
+
+    // Act
+    await signIn(doubles.dependencies, TEST_CONTEXT, request());
+    const afterSuccess = [...doubles.calls];
+    doubles.calls.length = 0;
+    doubles.settings.signInResult = { outcome: 'rejected' };
+    await signIn(doubles.dependencies, TEST_CONTEXT, request());
+
+    // Assert
+    expect(afterSuccess.indexOf('accounts.setUpSession')).toBeLessThan(
+      afterSuccess.indexOf('auth.listTotpFactors'),
+    );
+    expect(doubles.calls).not.toContain('auth.listTotpFactors');
+  });
+
+  it('retire un facteur inconnu à la connexion et n’exige alors pas l’étape MFA', async () => {
+    // Arrange
+    doubles.settings.totpFactors = [{ id: UNKNOWN_FACTOR_ID, verified: true }];
+    doubles.settings.unknownFactors = [UNKNOWN_FACTOR_ID];
+
+    // Act
+    const result = await signIn(doubles.dependencies, TEST_CONTEXT, request());
+
+    // Assert
+    expect(result).toMatchObject({ outcome: 'signed_in', needsMfa: false });
+    expect(doubles.administration.deleteFactor).toHaveBeenCalledWith(
+      TEST_SESSION.userId,
+      UNKNOWN_FACTOR_ID,
+    );
+    expect(doubles.sentMails.map((mail) => mail.notice)).toEqual(['unknown_mfa_factor_removed']);
+  });
+
+  it.each([
+    [
+      'les facteurs sont illisibles',
+      (d: AuthDoubles) => {
+        d.settings.totpFactors = null;
+      },
+    ],
+    [
+      'un facteur inconnu ne peut être retiré',
+      (d: AuthDoubles) => {
+        d.settings.totpFactors = [{ id: UNKNOWN_FACTOR_ID, verified: true }];
+        d.settings.unknownFactors = [UNKNOWN_FACTOR_ID];
+        d.settings.deleteFactorResult = false;
+      },
+    ],
+  ] as const)('referme la session locale (refus fermé) quand %s', async (_name, arrange) => {
+    // Arrange
+    arrange(doubles);
+
+    // Act
+    const result = await signIn(doubles.dependencies, TEST_CONTEXT, request());
+
+    // Assert : aucun cookie d'appareil, et la durée plancher s'applique.
+    expect(result).toEqual({ outcome: 'unavailable' });
+    expect(doubles.authProvider.signOut).toHaveBeenCalledExactlyOnceWith('local');
+    expect(doubles.sleeps).toEqual([SIGN_IN_REFUSAL_MINIMUM_MS]);
   });
 });

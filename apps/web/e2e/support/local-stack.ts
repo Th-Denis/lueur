@@ -90,6 +90,50 @@ export async function countEmails(email: string): Promise<number> {
   return messages.length;
 }
 
+/** Email de Mailpit : sujet et corps. */
+export interface ReceivedEmail {
+  readonly subject: string;
+  readonly text: string;
+  readonly html: string;
+}
+
+/**
+ * Attend un email dont le sujet contient un fragment donné.
+ *
+ * @param email - Destinataire.
+ * @param subjectFragment - Fragment du sujet attendu.
+ * @param options.after - Ignorer les emails reçus avant cette date.
+ * @param options.timeoutMs - Délai maximal d'attente.
+ * @returns L'email trouvé.
+ */
+export async function waitForEmailWithSubject(
+  email: string,
+  subjectFragment: string,
+  options: { after?: Date; timeoutMs?: number } = {},
+): Promise<ReceivedEmail> {
+  const deadline = Date.now() + (options.timeoutMs ?? 15_000);
+  const after = options.after?.getTime() ?? 0;
+  while (Date.now() < deadline) {
+    const search = await fetch(
+      `${MAILPIT_URL}/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`,
+    );
+    const { messages } = (await search.json()) as {
+      messages: (MailpitSummary & { Subject: string })[];
+    };
+    const match = messages.find(
+      (message) =>
+        new Date(message.Created).getTime() >= after && message.Subject.includes(subjectFragment),
+    );
+    if (match !== undefined) {
+      const detail = await fetch(`${MAILPIT_URL}/api/v1/message/${match.ID}`);
+      const { Text, HTML } = (await detail.json()) as { Text: string; HTML: string };
+      return { subject: match.Subject, text: Text, html: HTML };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  throw new Error('Email attendu non reçu dans le délai.');
+}
+
 /** Jetons d'une session, tels que stockés par @supabase/ssr. */
 export interface SessionTokens {
   readonly accessToken: string;

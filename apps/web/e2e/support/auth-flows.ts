@@ -24,13 +24,21 @@ import {
 let ipCounter = 0;
 
 /**
+ * Décalage tiré au hasard à chaque lancement : deux lancements rapprochés de
+ * la suite (base locale non remise à zéro) ne réutilisent pas les mêmes IP,
+ * dont les compteurs (jusqu'à 1 h) feraient échouer les tests par « Trop de
+ * tentatives ».
+ */
+const RUN_OFFSET = Math.floor(Math.random() * 250);
+
+/**
  * IP de test unique pour ce processus (un processus par worker Playwright).
  *
  * @returns Une adresse de 198.19.0.0/16.
  */
 export function nextTestIp(): string {
   ipCounter += 1;
-  const high = (process.pid * 7 + Math.floor(ipCounter / 250)) % 250;
+  const high = (RUN_OFFSET + process.pid * 7 + Math.floor(ipCounter / 250)) % 250;
   return `198.19.${String(high)}.${String((ipCounter % 250) + 1)}`;
 }
 

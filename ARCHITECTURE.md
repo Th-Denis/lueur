@@ -73,6 +73,16 @@ Les paquets partagés sont consommés directement en TypeScript (sans étape de 
 dépendent d'aucune API propre à une plateforme. Seule exception assumée : `@lueur/crypto` a deux
 implémentations de libsodium, choisies à la compilation (voir ci-dessous).
 
+Dépendances externes ajoutées à l'étape 3b-2
+([ADR 0010](docs/adr/0010-mfa-codes-de-secours-et-alertes.md)), versions figées dans le catalogue
+de `pnpm-workspace.yaml` :
+
+- `nodemailer` (dépendance du web, serveur uniquement, aucune dépendance indirecte) : envoi SMTP
+  des emails de sécurité ;
+- `@noble/hashes` (dépendance de **développement** du web) : HMAC du calcul TOTP des tests e2e.
+  Il n'est jamais importé par le code livré, où toute la cryptographie passe par libsodium
+  (règle 2).
+
 ## Paquet `@lueur/crypto` (étape 2)
 
 Détail et commandes : [packages/crypto/README.md](packages/crypto/README.md) ; décisions :
@@ -116,28 +126,37 @@ En 3b-1, les cas d'usage de l'authentification web, qui ne s'exécutent que dans
 serveur Next.js, vivent dans `apps/web/src/features/` ; leurs schémas Zod sont partagés dans
 `packages/core`.
 
-### Couches de `apps/web/src` (étape 3b-1)
+### Couches de `apps/web/src` (étapes 3b-1 et 3b-2)
 
-| Dossier                         | Couche         | Contenu                                                                                                       |
-| ------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------- |
-| `app/`                          | Interface      | Pages et route `/auth/callback` (App Router), pages sobres et provisoires                                     |
-| `features/auth/application/`    | Application    | Cas d'usage (inscription, connexion, liens email, session), ports, durées plancher                            |
-| `features/auth/infrastructure/` | Infrastructure | Adaptateurs Supabase Auth (GoTrue) et profil, appareil, pseudo                                                |
-| `features/auth/interface/`      | Interface      | Actions serveur, racine de composition, gardes de page, formulaire client, messages                           |
-| `server/config/`                | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`)                                     |
-| `server/security/`              | Infrastructure | Compteurs de tentatives, journal de sécurité, Have I Been Pwned, IP du client, accès à `@lueur/crypto/server` |
-| `server/supabase/`              | Infrastructure | Clients Supabase (utilisateur sous RLS, `service_role` pour les enveloppes RPC), types générés                |
-| `server/observability/`         | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                           |
-| `security/`, `proxy.ts`         | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page                             |
+| Dossier                         | Couche         | Contenu                                                                                                                                               |
+| ------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app/`                          | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA) et `/reglages/securite` (3b-2) ; pages sobres et provisoires |
+| `features/auth/application/`    | Application    | Cas d'usage (inscription, connexion, liens email, session, MFA, sécurité du compte), ports, durées plancher                                           |
+| `features/auth/infrastructure/` | Infrastructure | Adaptateurs Supabase Auth (GoTrue, API admin) et profil, appareil, pseudo, registre des enrôlements MFA                                               |
+| `features/auth/interface/`      | Interface      | Actions serveur (dont celles des réglages de sécurité), racine de composition, gardes de page, formulaires client, messages                           |
+| `server/config/`                | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`)                                                                             |
+| `server/security/`              | Infrastructure | Compteurs de tentatives, journal de sécurité, Have I Been Pwned, IP du client, accès à `@lueur/crypto/server`                                         |
+| `server/supabase/`              | Infrastructure | Clients Supabase (utilisateur sous RLS, `service_role` pour les enveloppes RPC et l'API admin), types générés                                         |
+| `server/notifications/`         | Infrastructure | Emails de sécurité du serveur web (`security-mailer.ts`, nodemailer, SMTP), textes fixes sans lien (3b-2)                                             |
+| `server/observability/`         | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                                                                   |
+| `security/`, `proxy.ts`         | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page                                                                     |
 
 - Les cas d'usage ne dépendent que des ports (`features/auth/application/ports.ts`) : ils se
   testent en unitaire avec des doublures, l'infrastructure en e2e contre la pile locale.
 - Les modules qui lisent la configuration du serveur, manipulent un secret ou créent un client
   Supabase importent `server-only` : le build échoue s'ils sont importés côté client.
 - Les fonctions cryptographiques propres au serveur (pseudonymisation, cookie d'appareil, requête
-  Have I Been Pwned) sont dans `@lueur/crypto/server`, point d'entrée séparé, jamais importé par
-  le navigateur ni par le mobile ; les schémas Zod des formulaires sont dans
+  Have I Been Pwned, codes de secours MFA, anti-rejeu des codes TOTP) sont dans
+  `@lueur/crypto/server`, point d'entrée séparé, jamais importé par le navigateur ni par le
+  mobile. Elles utilisent cinq clés dérivées du secret du serveur, une par usage :
+  `attempt-subject`, `audit-ip`, `device-cookie`, `mfa-recovery-code` et `totp-replay`
+  (`packages/crypto/src/server/server-keys.ts`). Les schémas Zod des formulaires sont dans
   `@lueur/core` (`packages/core/src/auth/schemas.ts`), partagés avec le client.
+- Les emails d'alerte viennent de deux sources : Supabase Auth pour ses alertes natives (mot de
+  passe, adresse, facteur MFA ajouté ou retiré ; gabarits dans `supabase/templates/`) et
+  `server/notifications/security-mailer.ts` pour le reste (code de secours utilisé, facteur
+  inconnu retiré, déconnexion de tous les appareils). Décisions :
+  [ADR 0010](docs/adr/0010-mfa-codes-de-secours-et-alertes.md).
 
 ### Flux d'une connexion par mot de passe
 
@@ -147,6 +166,14 @@ Zod, réservation atomique d'une tentative par IP puis par identifiant
 journal (`public.record_auth_event`) → profil et appareil de la session (client utilisateur, RLS)
 → cookie d'appareil connu. Tout refus attend au moins 1 s. Décisions :
 [ADR 0009](docs/adr/0009-authentification-web-serveur.md).
+
+Étape MFA (3b-2) : à toute connexion, les facteurs vérifiés inconnus du site sont supprimés par
+l'API admin (journal, email). Si le compte a ensuite un facteur TOTP connu, la session `aal1` est
+renvoyée vers `/connexion/verification`. Le code saisi est compté (`mfa_verify`, par IP puis par compte),
+réclamé contre le rejeu (`public.claim_totp_code`), puis vérifié par Supabase Auth, qui fait
+passer la session en `aal2`. Un code de secours suit le même comptage, est consommé en base
+(`public.consume_mfa_recovery_code`) et retire le TOTP. Décisions :
+[ADR 0010](docs/adr/0010-mfa-codes-de-secours-et-alertes.md).
 
 ## Base de données
 
@@ -196,12 +223,16 @@ Aucune fonctionnalité propre au cloud Supabase ; infrastructure décrite en Ter
 **Configuration du serveur web** : variables d'environnement validées par Zod dans
 `apps/web/src/server/config/environment.ts` (liste et rôle de chacune dans ce fichier) :
 `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `LUEUR_SERVER_SECRET`,
-`LUEUR_SITE_URL`, `LUEUR_TRUST_PROXY` (obligatoire en production), `LUEUR_TRUSTED_PROXY_HOPS` et
-`LUEUR_HIBP_API_URL` (https en production). Aucun fichier de secrets :
+`LUEUR_SITE_URL`, `LUEUR_TRUST_PROXY` (obligatoire en production), `LUEUR_TRUSTED_PROXY_HOPS`,
+`LUEUR_HIBP_API_URL` (https en production) et, pour les emails de sécurité (3b-2),
+`LUEUR_SMTP_HOST`, `LUEUR_SMTP_PORT`, `LUEUR_SMTP_TLS` (`implicit`, `starttls` ou `none` ; TLS
+exigé en production sauf adresse de bouclage), `LUEUR_SMTP_USER`, `LUEUR_SMTP_PASSWORD`
+(facultatives) et `LUEUR_MAIL_FROM`. Aucun fichier de secrets :
 
 - en local, `pnpm dev` lance `apps/web/scripts/local-supabase-config.mjs`, qui lit
-  `supabase status` (URL et clés de développement de la pile locale) et fournit un secret de
-  serveur de développement fixe et public ;
+  `supabase status` (URL et clés de développement de la pile locale), fournit un secret de
+  serveur de développement fixe et public, et dirige les emails du serveur web vers Mailpit
+  (SMTP `127.0.0.1:54325`, sans TLS ; interface web sur le port 54324) ;
 - les tests e2e utilisent le même script, contre la pile locale (`pnpm db:start` requis), avec un
   bouchon de Have I Been Pwned ;
 - en bêta et en production, l'hébergeur fournit les variables.

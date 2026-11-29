@@ -24,7 +24,15 @@
  * Usage : pnpm db:check-rollbacks (Supabase local démarré : pnpm db:start).
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -139,7 +147,9 @@ function dumpSchema(container) {
  * Pourquoi un dossier temporaire : la CLI applique toujours toutes les
  * migrations de `supabase/migrations`. On lui donne (option --workdir) une
  * copie de la configuration avec un dossier de migrations vide ; le même
- * `project_id` désigne le même conteneur local.
+ * `project_id` désigne le même conteneur local. Les gabarits d'email
+ * (`supabase/templates/`, référencés par config.jsonc depuis l'étape 3b-2) sont
+ * copiés aussi : sans eux, la CLI refuse de charger la configuration.
  *
  * @returns {void}
  */
@@ -151,6 +161,9 @@ function resetWithoutMigrations() {
       path.join(SUPABASE_DIR, 'config.jsonc'),
       path.join(workdir, 'supabase', 'config.jsonc'),
     );
+    cpSync(path.join(SUPABASE_DIR, 'templates'), path.join(workdir, 'supabase', 'templates'), {
+      recursive: true,
+    });
     runSupabase(['db', 'reset', '--no-seed', '--workdir', workdir]);
   } finally {
     rmSync(workdir, { recursive: true, force: true });
