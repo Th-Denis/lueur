@@ -36,6 +36,7 @@ const SESSION: VerifiedSession = {
   userId: '0190f0f0-0000-7000-8000-000000000001',
   sessionId: '0190f0f0-0000-7000-8000-0000000000aa',
   authenticationMethods: [],
+  assuranceLevel: 'aal1',
 };
 
 /** Erreur de base factice dont le message ne doit jamais sortir. */

@@ -172,6 +172,66 @@ export const pseudoInputSchema = z
   })
   .strict();
 
+/** Code TOTP saisi : 6 chiffres (espaces tolérés, retirés). */
+export const totpCodeSchema = z
+  .string({ error: 'Code invalide.' })
+  .max(16, { error: 'Code invalide.' })
+  .transform((value) => value.replace(/\s/g, ''))
+  .pipe(z.string().regex(/^\d{6}$/, { error: 'Le code fait 6 chiffres.' }));
+
+/**
+ * Identifiant d'un facteur MFA (UUID), renvoyé par le formulaire d'activation.
+ * Il vient du client : le serveur vérifie en plus qu'il désigne un facteur non
+ * vérifié du compte de la session.
+ */
+export const factorIdSchema = z
+  .string({ error: 'Entrée invalide.' })
+  .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, {
+    error: 'Entrée invalide.',
+  })
+  .transform((value) => value.toLowerCase());
+
+/** Vérification d'un code TOTP à la connexion. */
+export const totpVerificationInputSchema = z
+  .object({
+    code: totpCodeSchema,
+  })
+  .strict();
+
+/** Confirmation de l'activation de la MFA (premier code de l'application). */
+export const totpEnrollmentInputSchema = z
+  .object({
+    factorId: factorIdSchema,
+    code: totpCodeSchema,
+  })
+  .strict();
+
+/**
+ * Code de secours saisi : seulement borné ici ; sa forme exacte (alphabet de
+ * Crockford, 12 symboles) est vérifiée par `@lueur/crypto/server`, qui le
+ * normalise avant d'en calculer l'empreinte.
+ */
+export const recoveryCodeInputSchema = z
+  .object({
+    code: z.string({ error: 'Code invalide.' }).min(1, { error: 'Code requis.' }).max(32, {
+      error: 'Code invalide.',
+    }),
+  })
+  .strict();
+
+/** Changement du mot de passe depuis les réglages (mot de passe actuel exigé). */
+export const passwordChangeInputSchema = z
+  .object({
+    currentPassword: currentPasswordSchema,
+    password: newPasswordSchema,
+    confirmation: z.string().max(256),
+  })
+  .strict()
+  .refine((input) => input.password === input.confirmation, {
+    error: 'Les deux mots de passe ne correspondent pas.',
+    path: ['confirmation'],
+  });
+
 /** Entrée validée d'une inscription. */
 export type SignUpInput = z.infer<typeof signUpInputSchema>;
 /** Entrée validée d'une connexion. */
@@ -182,3 +242,11 @@ export type EmailOnlyInput = z.infer<typeof emailOnlyInputSchema>;
 export type PasswordResetInput = z.infer<typeof passwordResetInputSchema>;
 /** Entrée validée d'un choix de pseudo. */
 export type PseudoInput = z.infer<typeof pseudoInputSchema>;
+/** Entrée validée d'une vérification TOTP. */
+export type TotpVerificationInput = z.infer<typeof totpVerificationInputSchema>;
+/** Entrée validée d'une confirmation d'activation de la MFA. */
+export type TotpEnrollmentInput = z.infer<typeof totpEnrollmentInputSchema>;
+/** Entrée validée d'un code de secours. */
+export type RecoveryCodeInput = z.infer<typeof recoveryCodeInputSchema>;
+/** Entrée validée d'un changement de mot de passe. */
+export type PasswordChangeInput = z.infer<typeof passwordChangeInputSchema>;

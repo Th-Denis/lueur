@@ -26,6 +26,10 @@ export type TechnicalEvent =
   | 'account_setup_failed'
   /** Une réponse d'authentification a dépassé sa durée plancher (anti-énumération). */
   | 'auth_timing_floor_exceeded'
+  /** Un email de sécurité n'a pas pu être envoyé (SMTP). */
+  | 'security_mail_unavailable'
+  /** Le registre des facteurs MFA (codes de secours) n'a pas répondu. */
+  | 'mfa_registry_unavailable'
   /** La configuration du serveur est invalide. */
   | 'server_configuration_invalid';
 

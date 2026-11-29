@@ -19,6 +19,7 @@ import {
   decodeJwtPayload,
   newTestEmail,
   PWNED_PASSWORD,
+  randomSuffix,
   readSessionTokens,
   SUPABASE_URL,
   TEST_PASSWORD,
@@ -68,7 +69,7 @@ async function signUpAndConfirm(page: Page, email: string): Promise<void> {
  * @returns Le pseudo choisi.
  */
 async function choosePseudo(page: Page): Promise<string> {
-  const pseudo = `e2e-${Date.now().toString(36)}${String(Math.floor(Math.random() * 1000))}`;
+  const pseudo = `e2e-${Date.now().toString(36)}${randomSuffix()}`.slice(0, 30);
   await page.getByLabel('Pseudo').fill(pseudo);
   await page.getByRole('button', { name: 'Valider' }).click();
   await expect(page).toHaveURL(/\/espace$/);

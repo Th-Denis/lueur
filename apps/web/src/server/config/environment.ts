@@ -3,7 +3,7 @@
  * d'environnement et validée par Zod.
  *
  * Rôle : centraliser les secrets et adresses dont ont besoin les actions
- * serveur (Supabase, secret du serveur, Have I Been Pwned), et refuser de
+ * serveur (Supabase, secret du serveur, Have I Been Pwned, SMTP), et refuser de
  * démarrer une action si l'un d'eux manque ou est mal formé, plutôt que de
  * fonctionner en mode dégradé silencieux.
  *
@@ -37,11 +37,19 @@ const environmentSchema = z
   .object({
     /** URL de l'API Supabase (Kong : Auth, PostgREST). */
     SUPABASE_URL: z.url(),
-    /** Clé publique (rôle anon) : appels au nom de l'utilisateur, sous RLS. */
+    /**
+     * Clé publique (rôle anon) : appels au nom de l'utilisateur, sous RLS.
+     * Pourquoi elle reste côté serveur bien que « publique » : sans elle, un
+     * tiers ne peut pas appeler Supabase Auth directement (essais de codes TOTP
+     * hors de nos compteurs). C'est une condition du risque accepté pour la
+     * bêta (ADR 0010) : ne jamais l'envoyer au navigateur.
+     */
     SUPABASE_ANON_KEY: z.string().min(20),
     /**
      * Clé service_role : uniquement pour les enveloppes RPC réservées
-     * (tentatives, journal, set_pseudo). Jamais transmise au navigateur.
+     * (tentatives, journal, set_pseudo, MFA) et l'API admin de Supabase Auth
+     * (lecture de l'email du titulaire, suppression d'un facteur MFA). Jamais
+     * transmise au navigateur.
      */
     SUPABASE_SERVICE_ROLE_KEY: z.string().min(20),
     /**
@@ -77,6 +85,26 @@ const environmentSchema = z
      * des fuites, et le préfixe envoyé serait lisible sur le réseau.
      */
     LUEUR_HIBP_API_URL: z.url().default('https://api.pwnedpasswords.com'),
+    /**
+     * Serveur SMTP des emails de sécurité envoyés par le serveur web (code de
+     * secours utilisé, déconnexion de tous les appareils, facteur MFA inconnu
+     * retiré). Mailpit en local ; Scaleway TEM à l'étape 9.
+     */
+    LUEUR_SMTP_HOST: z.string().min(1),
+    /** Port du serveur SMTP. */
+    LUEUR_SMTP_PORT: z.coerce.number().int().min(1).max(65535),
+    /**
+     * Chiffrement de la connexion SMTP : `implicit` (TLS dès la connexion,
+     * port 465), `starttls` (TLS exigé après STARTTLS, port 587) ou `none`
+     * (refusé en production, sauf adresse de bouclage : Mailpit des tests e2e).
+     */
+    LUEUR_SMTP_TLS: z.enum(['implicit', 'starttls', 'none']).default('starttls'),
+    /** Identifiant SMTP (facultatif en local). */
+    LUEUR_SMTP_USER: z.string().min(1).optional(),
+    /** Mot de passe SMTP (facultatif en local). Jamais journalisé. */
+    LUEUR_SMTP_PASSWORD: z.string().min(1).optional(),
+    /** Adresse d'expédition des emails de sécurité. */
+    LUEUR_MAIL_FROM: z.email(),
     /** Mode d'exécution de Node.js (`production` pour un build servi). */
     NODE_ENV: z.string().optional(),
   })
@@ -88,6 +116,11 @@ const environmentSchema = z
     const hibp = new URL(environment.LUEUR_HIBP_API_URL);
     if (hibp.protocol !== 'https:' && !LOOPBACK_HOSTS.has(hibp.hostname)) {
       context.addIssue({ code: 'custom', path: ['LUEUR_HIBP_API_URL'], message: 'https requis' });
+    }
+    // SMTP : chiffré, sauf Mailpit local des tests e2e. En clair, l'identifiant
+    // SMTP et les emails de sécurité seraient lisibles sur le réseau.
+    if (environment.LUEUR_SMTP_TLS === 'none' && !LOOPBACK_HOSTS.has(environment.LUEUR_SMTP_HOST)) {
+      context.addIssue({ code: 'custom', path: ['LUEUR_SMTP_TLS'], message: 'TLS requis' });
     }
   });
 

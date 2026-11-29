@@ -16,6 +16,13 @@ import type { SodiumBackend } from '../sodium/sodium-backend';
 import { loadTestBackend } from '../test-support';
 import { issueDeviceCookie, verifyDeviceCookie } from './device-cookie';
 import { isSuffixInHibpRange, prepareHibpRangeQuery } from './hibp';
+import { hashTotpCode } from './totp-replay';
+import {
+  generateMfaRecoveryCodes,
+  hashMfaRecoveryCode,
+  MFA_RECOVERY_CODE_COUNT,
+  normalizeMfaRecoveryCode,
+} from './mfa-recovery-codes';
 import { createServerCrypto, loadServerCrypto } from './index';
 import { hashAttemptSubject, hashAuditIp } from './pseudonymization';
 import { deriveServerKeys, parseServerSecret } from './server-keys';
@@ -107,12 +114,13 @@ describe('deriveServerKeys', () => {
     expect(toHex(keys.auditIp)).toBe(expected('audit-ip'));
     expect(toHex(keys.deviceCookie)).toBe(expected('device-cookie'));
     expect(toHex(keys.mfaRecoveryCode)).toBe(expected('mfa-recovery-code'));
+    expect(toHex(keys.totpReplay)).toBe(expected('totp-replay'));
   });
 
-  it('produit quatre clés toutes distinctes', async () => {
+  it('produit cinq clés toutes distinctes', async () => {
     const { keys } = await testKeys();
     const distinct = new Set(Object.values(keys).map((key) => toHex(key as Uint8Array)));
-    expect(distinct.size).toBe(4);
+    expect(distinct.size).toBe(5);
   });
 
   it('refuse un secret de mauvaise taille', async () => {
@@ -164,7 +172,8 @@ describe('hashAttemptSubject et hashAuditIp', () => {
     const asEmail = hashAttemptSubject(sodium, keys.attemptSubject, 'email', 'x');
     const asIp = hashAttemptSubject(sodium, keys.attemptSubject, 'ip', 'x');
     const asCookie = hashAttemptSubject(sodium, keys.attemptSubject, 'device-cookie', 'x');
-    expect(new Set([toHex(asEmail), toHex(asIp), toHex(asCookie)]).size).toBe(3);
+    const asAccount = hashAttemptSubject(sodium, keys.attemptSubject, 'account', 'x');
+    expect(new Set([toHex(asEmail), toHex(asIp), toHex(asCookie), toHex(asAccount)]).size).toBe(4);
   });
 
   it('ne relie pas l’IP du journal à l’IP des compteurs (clés et domaines distincts)', async () => {
@@ -421,6 +430,174 @@ describe('Have I Been Pwned', () => {
   });
 });
 
+/** Compte fictif des tests de codes de secours. */
+const USER_ID = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+
+describe('codes de secours MFA', () => {
+  /** Format d'affichage : trois groupes de quatre symboles de Crockford. */
+  const DISPLAY_FORMAT = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/;
+
+  it('génère 10 codes distincts au format d’affichage', async () => {
+    const codes = generateMfaRecoveryCodes(await loadTestBackend());
+    expect(codes).toHaveLength(MFA_RECOVERY_CODE_COUNT);
+    expect(new Set(codes).size).toBe(MFA_RECOVERY_CODE_COUNT);
+    for (const code of codes) {
+      expect(code).toMatch(DISPLAY_FORMAT);
+    }
+  });
+
+  it('rejette un tirage en double et retire un nouveau code', async () => {
+    const sodium = await loadTestBackend();
+    // Deux tirages identiques (octets nuls), puis des tirages distincts.
+    let call = 0;
+    const scripted: SodiumBackend = {
+      ...sodium,
+      randomBytes: (length: number) => {
+        call += 1;
+        return call <= 2 ? new Uint8Array(length) : Uint8Array.from({ length }, () => call);
+      },
+    };
+    const codes = generateMfaRecoveryCodes(scripted);
+    expect(new Set(codes).size).toBe(MFA_RECOVERY_CODE_COUNT);
+    expect(codes[0]).toBe('0000-0000-0000');
+    expect(call).toBe(MFA_RECOVERY_CODE_COUNT + 1);
+  });
+
+  it('associe chaque octet à un symbole par ses 5 bits de poids faible (sans biais)', async () => {
+    const sodium = await loadTestBackend();
+    // 33 → 1 → « 1 », 255 → 31 → « Z », 10 → « A », 64 → 0 → « 0 » ; le dernier
+    // octet varie d'un tirage à l'autre pour que les codes restent distincts.
+    let call = 0;
+    const scripted: SodiumBackend = {
+      ...sodium,
+      randomBytes: (length: number) => {
+        call += 1;
+        return Uint8Array.from({ length }, (_, index) =>
+          index === length - 1 ? call : ([33, 255, 10, 64][index % 4] ?? 0),
+        );
+      },
+    };
+    expect(generateMfaRecoveryCodes(scripted)[0]).toBe('1ZA0-1ZA0-1ZA1');
+  });
+
+  it('signale l’absence d’aléa', async () => {
+    const sodium = await loadTestBackend();
+    const broken: SodiumBackend = {
+      ...sodium,
+      randomBytes: () => {
+        throw new Error('pas d’aléa');
+      },
+    };
+    expect(errorCode(() => generateMfaRecoveryCodes(broken))).toBe('RANDOM_SOURCE_UNAVAILABLE');
+  });
+
+  it.each([
+    ['format d’affichage', '7K3M-QX9D-T2HB', '7K3MQX9DT2HB'],
+    ['minuscules et espaces', ' 7k3m qx9d t2hb ', '7K3MQX9DT2HB'],
+    ['espace insécable', '7K3M QX9D T2HB', '7K3MQX9DT2HB'],
+    ['lectures de Crockford (O, I, L)', 'OOOO-IIII-LLLL', '000011111111'],
+  ])('normalise une saisie : %s', (_label, input, expected) => {
+    expect(normalizeMfaRecoveryCode(input)).toBe(expected);
+  });
+
+  it.each([
+    ['non textuelle', 42],
+    ['trop courte', '7K3M-QX9D-T2H'],
+    ['trop longue', '7K3M-QX9D-T2HBX'],
+    ['symbole hors alphabet (U)', '7K3M-QX9D-T2HU'],
+    ['ponctuation', '7K3M.QX9D.T2HB'],
+    ['démesurée', `${'-'.repeat(40)}7K3MQX9DT2HB`],
+  ])('refuse une saisie %s', (_label, input) => {
+    expect(normalizeMfaRecoveryCode(input)).toBeNull();
+  });
+
+  it('calcule BLAKE2b-256 à clé sur domaine, compte et code normalisé', async () => {
+    const { sodium, keys } = await testKeys();
+    const expected = blake2b(
+      concatBytes(
+        lengthPrefixed(utf8('lueur/mfa-recovery-code/v1')),
+        lengthPrefixed(utf8(USER_ID)),
+        lengthPrefixed(utf8('7K3MQX9DT2HB')),
+      ),
+      { key: keys.mfaRecoveryCode, dkLen: 32 },
+    );
+    const hash = hashMfaRecoveryCode(sodium, keys.mfaRecoveryCode, USER_ID, '7k3m qx9d t2hb');
+    expect(hash === null ? null : toHex(hash)).toBe(toHex(expected));
+  });
+
+  it('donne des empreintes différentes pour deux comptes', async () => {
+    const { sodium, keys } = await testKeys();
+    const other = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c';
+    const first = hashMfaRecoveryCode(sodium, keys.mfaRecoveryCode, USER_ID, '7K3MQX9DT2HB');
+    const second = hashMfaRecoveryCode(sodium, keys.mfaRecoveryCode, other, '7K3MQX9DT2HB');
+    expect(first).not.toEqual(second);
+  });
+
+  it('renvoie null pour une saisie mal formée', async () => {
+    const { sodium, keys } = await testKeys();
+    expect(hashMfaRecoveryCode(sodium, keys.mfaRecoveryCode, USER_ID, 'pas un code')).toBeNull();
+  });
+
+  it('refuse une clé ou un identifiant de compte mal formés', async () => {
+    const { sodium, keys } = await testKeys();
+    expect(
+      errorCode(() => hashMfaRecoveryCode(sodium, new Uint8Array(16), USER_ID, '7K3MQX9DT2HB')),
+    ).toBe('INVALID_INPUT');
+    expect(
+      errorCode(() =>
+        hashMfaRecoveryCode(sodium, keys.mfaRecoveryCode, USER_ID.toUpperCase(), '7K3MQX9DT2HB'),
+      ),
+    ).toBe('INVALID_INPUT');
+  });
+});
+
+describe('empreinte des codes TOTP (anti-rejeu)', () => {
+  it('calcule BLAKE2b-256 à clé sur un domaine propre, le compte et le code', async () => {
+    const { sodium, keys } = await testKeys();
+    const expected = blake2b(
+      concatBytes(
+        lengthPrefixed(utf8('lueur/totp-code/v1')),
+        lengthPrefixed(utf8(USER_ID)),
+        lengthPrefixed(utf8('123456')),
+      ),
+      { key: keys.totpReplay, dkLen: 32 },
+    );
+    const hash = hashTotpCode(sodium, keys.totpReplay, USER_ID, '123456');
+    expect(hash === null ? null : toHex(hash)).toBe(toHex(expected));
+  });
+
+  it('ne se confond jamais avec une empreinte de code de secours', async () => {
+    const { sodium, keys } = await testKeys();
+    // Même texte de 12 caractères impossible pour un TOTP : on compare des
+    // domaines, avec deux entrées que chaque fonction accepte.
+    const totp = hashTotpCode(sodium, keys.totpReplay, USER_ID, '000000');
+    const recovery = hashMfaRecoveryCode(sodium, keys.mfaRecoveryCode, USER_ID, '000000000000');
+    expect(totp).not.toEqual(recovery);
+  });
+
+  it.each([['12345'], ['1234567'], ['12a456'], [123456], [' 123456']])(
+    'renvoie null pour une saisie %j',
+    async (code) => {
+      const { sodium, keys } = await testKeys();
+      expect(hashTotpCode(sodium, keys.totpReplay, USER_ID, code)).toBeNull();
+    },
+  );
+
+  it('dépend du compte et refuse un identifiant ou une clé mal formés', async () => {
+    const { sodium, keys } = await testKeys();
+    const other = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c';
+    expect(hashTotpCode(sodium, keys.totpReplay, USER_ID, '123456')).not.toEqual(
+      hashTotpCode(sodium, keys.totpReplay, other, '123456'),
+    );
+    expect(errorCode(() => hashTotpCode(sodium, keys.totpReplay, 'x', '123456'))).toBe(
+      'INVALID_INPUT',
+    );
+    expect(errorCode(() => hashTotpCode(sodium, new Uint8Array(8), USER_ID, '123456'))).toBe(
+      'INVALID_INPUT',
+    );
+  });
+});
+
 describe('createServerCrypto et loadServerCrypto', () => {
   it('expose des fonctions liées aux clés, identiques aux fonctions de base', async () => {
     const sodium = await loadTestBackend();
@@ -443,6 +620,14 @@ describe('createServerCrypto et loadServerCrypto', () => {
 
     const query = serverCrypto.prepareHibpRangeQuery('x');
     expect(serverCrypto.isSuffixInHibpRange(`${query.suffix}:1`, query.suffix)).toBe(true);
+
+    const [code] = serverCrypto.generateMfaRecoveryCodes();
+    expect(serverCrypto.hashMfaRecoveryCode(USER_ID, code)).toEqual(
+      hashMfaRecoveryCode(sodium, keys.mfaRecoveryCode, USER_ID, code),
+    );
+    expect(serverCrypto.hashTotpCode(USER_ID, '123456')).toEqual(
+      hashTotpCode(sodium, keys.totpReplay, USER_ID, '123456'),
+    );
   });
 
   it('n’expose aucune clé et gèle l’objet', async () => {

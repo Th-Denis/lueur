@@ -22,7 +22,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(40);
+select plan(45);
 
 -- -----------------------------------------------------------------------------
 -- 1. Garde-fous (vues temporaires : évaluées à chaque lecture)
@@ -200,6 +200,30 @@ select col_type_is('auth', 'mfa_factors', 'user_id', 'uuid',
 select ok(
   'verified' = any (enum_range(null::auth.factor_status)::text[]),
   'GoTrue : auth.mfa_factors.status connaît la valeur verified (facteur MFA vérifié)'
+);
+-- auth.mfa_factors : enrôlements et codes de secours MFA (3b-2,
+-- private.mfa_enrollments et les fonctions *mfa* de la migration
+-- 20261129163213) : clé étrangère sur id, filtre sur factor_type, tri sur
+-- created_at.
+select col_type_is('auth', 'mfa_factors', 'id', 'uuid',
+  'GoTrue : auth.mfa_factors.id est un uuid (cible de mfa_enrollments.factor_id)');
+select col_type_is('auth', 'mfa_factors', 'factor_type', 'auth.factor_type',
+  'GoTrue : auth.mfa_factors.factor_type est de type auth.factor_type');
+select ok(
+  'totp' = any (enum_range(null::auth.factor_type)::text[]),
+  'GoTrue : auth.mfa_factors.factor_type connaît la valeur totp'
+);
+select col_type_is('auth', 'mfa_factors', 'created_at', 'timestamp with time zone',
+  'GoTrue : auth.mfa_factors.created_at existe (ordre de unknown_verified_mfa_factors)');
+select ok(
+  exists (
+    select 1 from pg_constraint as k
+    where k.conname = 'mfa_enrollments_factor_id_fkey'
+      and k.conrelid = 'private.mfa_enrollments'::regclass
+      and k.confrelid = 'auth.mfa_factors'::regclass
+      and k.confdeltype = 'c'
+  ),
+  'mfa_enrollments.factor_id référence auth.mfa_factors en ON DELETE CASCADE (retirer le facteur retire ses codes)'
 );
 select ok(
   exists (

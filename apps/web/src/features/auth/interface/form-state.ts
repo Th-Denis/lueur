@@ -41,6 +41,24 @@ export const AUTH_MESSAGES = {
   pseudoUnavailable: 'Ce pseudo n’est pas disponible. Essayez-en un autre.',
   pseudoRejected: 'Ce pseudo ne peut pas être enregistré pour le moment.',
   notSignedIn: 'Votre session a expiré. Reconnectez-vous.',
+  mfaRequired:
+    'Votre compte est protégé par la validation en deux étapes : reconnectez-vous et saisissez un code.',
+  mfaRejected:
+    'Code incorrect ou déjà utilisé. Attendez le code suivant de votre application, puis réessayez.',
+  recoveryCodeRejected: 'Code de secours incorrect ou déjà utilisé.',
+  mfaRequiredForReset:
+    'Votre compte est protégé par la validation en deux étapes : reconnectez-vous par le lien de réinitialisation, puis saisissez un code.',
+  reauthenticationRequired:
+    'Par sécurité, cette opération exige une connexion de moins de 10 minutes. Déconnectez-vous, reconnectez-vous, puis réessayez.',
+  mfaAlreadyEnabled: 'La validation en deux étapes est déjà active.',
+  mfaNotEnabled: 'La validation en deux étapes n’est pas active.',
+  enrollmentExpired: 'Cette activation a expiré. Recommencez depuis le début.',
+  mfaEnabled:
+    'Validation en deux étapes activée. Notez vos codes de secours dans un endroit sûr : ils ne seront plus affichés.',
+  mfaDisabled: 'Validation en deux étapes retirée.',
+  currentPasswordRejected: 'Mot de passe actuel incorrect.',
+  signOutEverywhereFailed:
+    'La déconnexion de vos appareils n’a pas pu être confirmée. Réessayez dans quelques instants.',
 } as const;
 
 /**
@@ -62,3 +80,29 @@ export function errorState(message: string): FormState {
 export function successState(message: string): FormState {
   return { status: 'success', message };
 }
+
+/** Facteur TOTP en cours d'activation, montré au client (QR code et secret). */
+export interface PendingEnrollmentView {
+  /** Identifiant du facteur (renvoyé par le formulaire de confirmation). */
+  readonly factorId: string;
+  /** Image du QR code (adresse `data:` d'un SVG produit par Supabase Auth). */
+  readonly qrCodeDataUrl: string;
+  /** Secret à saisir à la main si le QR code ne peut pas être lu. */
+  readonly secret: string;
+}
+
+/**
+ * État du parcours d'activation de la MFA.
+ *
+ * Les codes de secours ne vivent que dans cet état, côté client, le temps de
+ * l'affichage : ils ne sont ni stockés en clair ni renvoyés une seconde fois.
+ */
+export interface EnrollmentFormState extends FormState {
+  /** Facteur en attente de confirmation, après « Activer ». */
+  readonly pending?: PendingEnrollmentView;
+  /** Codes de secours, après la confirmation (affichés une seule fois). */
+  readonly recoveryCodes?: readonly string[];
+}
+
+/** État initial du parcours d'activation. */
+export const INITIAL_ENROLLMENT_STATE: EnrollmentFormState = { status: 'idle' };

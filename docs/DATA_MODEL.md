@@ -5,7 +5,8 @@ chaque migration (CLAUDE.md, section « Données »). Les commentaires `COMMENT 
 ce document les rassemble et explique les conventions.
 
 > État actuel : **comptes, clés et appareils** (étape 3a,
-> [ADR 0008](adr/0008-schema-comptes-cles-appareils.md)). Les tables des étapes 4 à 6 (contacts,
+> [ADR 0008](adr/0008-schema-comptes-cles-appareils.md)), enveloppes des actions serveur (3b-1) et
+> **MFA TOTP avec codes de secours** (3b-2). Les tables des étapes 4 à 6 (contacts,
 > calendriers, items) n'existent pas encore. Le modèle cible est décrit dans [SPECS.md](SPECS.md),
 > section 6.
 
@@ -32,6 +33,8 @@ Décidés à l'étape 3a ([ADR 0008](adr/0008-schema-comptes-cles-appareils.md))
 | `audit_log.target`                 | `audit_log.target_id` (UUID)                      | Un texte libre pourrait recevoir une donnée sensible                                                |
 | (aucune table prévue)              | `private.auth_attempts`                           | Verrouillage progressif et limitation de débit implémentés par Lueur (7 bis)                        |
 | (aucune table prévue)              | `private.released_pseudos`                        | Gel de 30 jours d'un pseudo libéré, contre l'usurpation d'un pseudo connu des proches (invitations) |
+| (aucune table prévue)              | `private.mfa_enrollments`                         | Facteurs TOTP enrôlés par le parcours de Lueur ; tout autre facteur vérifié est inconnu (3b-2)      |
+| (aucune table prévue)              | `private.mfa_recovery_codes`                      | Codes de secours MFA (10 par enrôlement), empreintes à clé seulement (3b-2)                         |
 
 ## Session liée à un appareil actif et vérifié (B1, N7)
 
@@ -331,6 +334,76 @@ titulaire. Jamais exposé ; aucun droit pour les rôles de l'API ; RLS activée 
 - **Sans clé étrangère** : le pseudo d'un compte supprimé reste gelé.
 - **Index** `released_pseudos_released_at_idx` : purge des réservations échues.
 
+### `private.mfa_enrollments`
+
+Enrôlements TOTP **connus** : facteurs enrôlés par le parcours de Lueur (action serveur,
+`public.register_mfa_enrollment`), au plus un par utilisateur. Jamais exposé ; aucun droit pour les
+rôles de l'API, `service_role` compris ; RLS activée sans politique.
+
+| Colonne      | Type          | Contraintes                                        | Rôle                                       |
+| ------------ | ------------- | -------------------------------------------------- | ------------------------------------------ |
+| `factor_id`  | `uuid`        | PK ; FK `auth.mfa_factors(id)` `ON DELETE CASCADE` | Facteur TOTP vérifié                       |
+| `user_id`    | `uuid`        | `UNIQUE` ; FK `auth.users(id)` `ON DELETE CASCADE` | Titulaire ; un seul enrôlement par compte  |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()`                           | Enrôlement (pas d'`updated_at` : immuable) |
+
+- **Dénormalisation assumée** : `user_id` se déduit de `auth.mfa_factors.user_id`. Il est
+  nécessaire à la contrainte « au plus un enrôlement par utilisateur » (`mfa_enrollments_user_id_key`,
+  qui sert aussi d'index à la clé étrangère et aux recherches par compte). Une clé étrangère
+  composite vers `auth.mfa_factors (id, user_id)` exigerait une contrainte sur une table de GoTrue ;
+  la cohérence est vérifiée par `register_mfa_enrollment`, seul point d'écriture, et un facteur ne
+  change jamais de titulaire.
+- **Facteur inconnu** : un facteur vérifié de `auth.mfa_factors` (tout type) absent de cette table a
+  été enrôlé hors de notre parcours, par exemple par une session volée directement auprès de GoTrue
+  (`POST /factors` en aal1). Le serveur le supprime à l'étape MFA de la connexion
+  (`public.unknown_verified_mfa_factors`, décision de Thibaut du 2026-11-29).
+- **Cascade** : retirer le facteur par n'importe quelle route (API d'administration,
+  `DELETE /factors/{id}`, suppression du compte) retire l'enrôlement et ses codes.
+
+### `private.mfa_recovery_codes`
+
+Codes de secours MFA, **10 par enrôlement**, à usage unique. Le serveur Next.js génère les codes
+(60 bits chacun, au moins 50 exigés) et les hache (BLAKE2b-256 à clé `mfa-recovery-code`,
+[ADR 0009](adr/0009-authentification-web-serveur.md)) : la base ne reçoit que les empreintes. Jamais
+exposé ; aucun droit pour les rôles de l'API, `service_role` compris ; RLS activée sans politique.
+
+| Colonne      | Type          | Contraintes                                          | Rôle                                    |
+| ------------ | ------------- | ---------------------------------------------------- | --------------------------------------- |
+| `id`         | `uuid`        | PK, `uuid_generate_v7()`                             | Identifiant                             |
+| `factor_id`  | `uuid`        | FK `mfa_enrollments(factor_id)` `ON DELETE CASCADE`  | Enrôlement                              |
+| `code_hash`  | `bytea`       | 32 octets ; `UNIQUE (factor_id, code_hash)`          | Empreinte à clé du code, jamais le code |
+| `used_at`    | `timestamptz` | NULL tant que le code n'a pas servi ; ≥ `created_at` | Usage (unique)                          |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()`                             | Création                                |
+
+- **Pas d'`updated_at`** : la seule modification est `used_at`, de NULL à une date, qui en tient lieu.
+- **Code utilisé conservé** (et non supprimé) : il reste inutilisable si le retrait du facteur par
+  GoTrue échoue après la consommation, et le compte des codes restants reste exact.
+- **Index** `mfa_recovery_codes_factor_id_code_hash_key` (contrainte `UNIQUE`) : recherche d'un code
+  (`consume_mfa_recovery_code`), cascade depuis `mfa_enrollments` et compte des codes restants.
+
+### `private.mfa_totp_codes_used`
+
+Codes TOTP déjà présentés, par compte, pendant 3 minutes (`private.totp_code_reuse_window()`) :
+OWASP ASVS V2.8.4. Un test e2e a montré que GoTrue v2.198 accepte deux fois le même code dans sa
+fenêtre ; l'action serveur réserve donc chaque code par `public.claim_totp_code` **avant** de le
+transmettre à GoTrue, même s'il est faux. Jamais exposé ; aucun droit pour les rôles de l'API,
+`service_role` compris ; RLS activée sans politique.
+
+| Colonne     | Type          | Contraintes                                        | Rôle                                                          |
+| ----------- | ------------- | -------------------------------------------------- | ------------------------------------------------------------- |
+| `user_id`   | `uuid`        | PK (1/2) ; FK `auth.users(id)` `ON DELETE CASCADE` | Compte                                                        |
+| `code_hash` | `bytea`       | PK (2/2) ; 32 octets                               | Empreinte du code (clé serveur `totp-replay`), jamais le code |
+| `used_at`   | `timestamptz` | `NOT NULL DEFAULT now()`                           | Présentation ; purgée après 3 minutes                         |
+
+- **Pas de `created_at` ni d'`updated_at`** : `used_at` est la date de création, et une ligne n'est
+  jamais modifiée.
+- **3 minutes** : GoTrue tolère ±1 pas de 30 s, soit 90 s de validité au plus ; le reste est une
+  marge pour le décalage d'horloge.
+- **Purge** : à chaque appel, `claim_totp_code` supprime les lignes échues **du compte appelant**.
+  La table reste bornée par compte actif, sans tâche planifiée ; les lignes d'un compte qui ne se
+  reconnecte plus restent jusqu'à la suppression du compte (au plus quelques lignes).
+- **Index** : clé primaire `(user_id, code_hash)`, qui sert l'insertion `ON CONFLICT`, la purge par
+  compte et la cascade.
+
 ## Types et domaines
 
 | Type                           | Définition                                                                                                                         |
@@ -346,64 +419,78 @@ titulaire. Jamais exposé ; aucun droit pour les rôles de l'API ; RLS activée 
 
 Valeurs de `audit.audit_action` (cible `target_id` entre parenthèses quand elle est fixée) :
 
-| Famille          | Valeurs                                                                                                                                                                                                  | Écrites par                                                  |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| Authentification | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_enrolled`, `mfa_factor_removed` | Actions serveur (`public.record_auth_event`), à partir de 3b |
-| Appareils        | `device_registered` (appareil), `device_revoked` (appareil), `device_verified` (appareil)                                                                                                                | Triggers de `devices`, `mark_device_verified`                |
-| Clés             | `user_keys_published` (jeu de clés), `key_backup_stored` (jeu de clés), `key_backup_delivered` (appareil), `signup_reset` (compte)                                                                       | Triggers, `deliver_key_backup`, `reset_abandoned_signup`     |
-| Profil           | `timezone_change_requested` (compte), `timezone_change_cancelled` (compte), `pseudo_changed` (compte, sans le pseudo)                                                                                    | Trigger de `profiles`, `set_pseudo`                          |
+| Famille          | Valeurs                                                                                                                                                                           | Écrites par                                                                              |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Authentification | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_removed` | Actions serveur (`public.record_auth_event`), à partir de 3b                             |
+| MFA (base)       | `mfa_factor_enrolled` (facteur), `mfa_recovery_code_used` (facteur)                                                                                                               | `register_mfa_enrollment`, `consume_mfa_recovery_code` (refusés par `record_auth_event`) |
+| Appareils        | `device_registered` (appareil), `device_revoked` (appareil), `device_verified` (appareil)                                                                                         | Triggers de `devices`, `mark_device_verified`                                            |
+| Clés             | `user_keys_published` (jeu de clés), `key_backup_stored` (jeu de clés), `key_backup_delivered` (appareil), `signup_reset` (compte)                                                | Triggers, `deliver_key_backup`, `reset_abandoned_signup`                                 |
+| Profil           | `timezone_change_requested` (compte), `timezone_change_cancelled` (compte), `pseudo_changed` (compte, sans le pseudo)                                                             | Trigger de `profiles`, `set_pseudo`                                                      |
 
-Toutes les valeurs d'enum de l'étape 3 sont créées d'emblée : une valeur ajoutée par
-`ALTER TYPE ... ADD VALUE` ne peut pas être retirée par un retour arrière.
+Les valeurs d'enum de l'étape 3a ont été créées d'emblée, car une valeur ajoutée par
+`ALTER TYPE ... ADD VALUE` ne peut pas être retirée. Exception (3b-2) : `mfa_recovery_code_used`,
+ajoutée par la migration `20261129163213`, parce que l'usage d'un code de secours (contournement de
+la MFA) doit se distinguer du retrait d'un facteur par son titulaire. Son retour arrière
+**reconstruit** `audit.audit_action` à l'identique (20 valeurs), convertit `audit_log.action` et
+recrée `private.record_audit_event` ; il **refuse** de s'exécuter si le journal contient déjà un
+événement `mfa_recovery_code_used` (journal en ajout seul : aucune trace n'est effacée pour revenir
+en arrière).
 
 ## Fonctions
 
 Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUTE` pour `PUBLIC` ni
 `anon`. Les fonctions de trigger n'ont besoin d'aucun `EXECUTE`.
 
-| Fonction                                                      | Rôle                                                                                                                    | `EXECUTE`                       |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| `private.uuid_generate_v7()`                                  | UUID v7 (RFC 9562) : 48 bits d'horodatage en ms, 74 bits aléatoires. Défaut de chaque `id`.                             | `authenticated`, `service_role` |
-| `private.set_updated_at()`                                    | Trigger `BEFORE UPDATE` : `updated_at := now()`, `created_at` immuable.                                                 | Aucun (trigger)                 |
-| `private.is_iana_timezone(text)`                              | Validation du domaine `iana_timezone` (`STABLE`, `STRICT`)                                                              | `authenticated`, `service_role` |
-| `private.effective_timezone(text, text, timestamptz)`         | Fuseau effectif à `now()` : la règle des 24 h, à un seul endroit                                                        | `authenticated`, `service_role` |
-| `private.profiles_apply_timezone_rules()`                     | Trigger de `profiles` (`SECURITY DEFINER` : écrit le journal) ; délai de 24 h, 1 demande/heure                          | Aucun (trigger)                 |
-| `private.request_session_id()`                                | Session du JWT (claim `session_id`), ou NULL si absente ou mal formée                                                   | Aucun (interne)                 |
-| `private.current_session_is_active_device()`                  | B1 : session existante, du compte, non échue, liée à un appareil actif et vérifié (`SECURITY DEFINER`)                  | `authenticated` (RLS)           |
-| `private.request_device_id()`                                 | Appareil de la session de la requête (vérifié ou non), pour la révocation de soi (`SECURITY DEFINER`)                   | `authenticated` (RLS)           |
-| `private.current_session_may_bootstrap_keys(integer)`         | Amorçage : premier jeu de clés et sa sauvegarde depuis un appareil non vérifié (`SECURITY DEFINER`)                     | `authenticated` (RLS)           |
-| `public.deliver_key_backup(uuid, uuid)`                       | Remise de la sauvegarde à l'appareil de la session `p_session_id` (3c) ; 5 par 24 h ; journalisée (`SECURITY DEFINER`)  | `service_role`                  |
-| `public.reset_abandoned_signup(uuid, uuid)`                   | Inscription abandonnée, preuve par email sur la session, fenêtre échue, jamais vérifié (`SECURITY DEFINER`)             | `service_role`                  |
-| `private.user_keys_set_publisher()`                           | Trigger `BEFORE INSERT` de `user_keys` : appareil publieur et date imposés (`SECURITY DEFINER`)                         | Aucun (trigger)                 |
-| `public.mark_device_verified(uuid, uuid)`                     | Seul point d'écriture de `verified_at`, appareil résolu par `p_session_id` ; P0002 ; idempotente (`SECURITY DEFINER`)   | `service_role`                  |
-| `private.request_is_recently_authenticated()`                 | Premier facteur (`password`, `otp`, `magiclink`, `oauth`, `sso/saml`) de moins de 10 min, et `aal2` si MFA vérifiée     | Aucun (interne)                 |
-| `private.devices_apply_rules()`                               | Trigger de `devices` (`SECURITY DEFINER`) : session, limites, révocation, heure du serveur                              | Aucun (trigger)                 |
-| `private.devices_revoke_session()`                            | Trigger de révocation (`SECURITY DEFINER` : supprime la session, écrit le journal)                                      | Aucun (trigger)                 |
-| `private.user_keys_prevent_changes()`                         | Trigger d'immuabilité de `user_keys`                                                                                    | Aucun (trigger)                 |
-| `private.audit_inserted_row()`                                | Trigger générique `AFTER INSERT` de journalisation (`SECURITY DEFINER`)                                                 | Aucun (trigger)                 |
-| `private.audit_log_prevent_changes()`                         | Trigger d'ajout seul de `audit.audit_log`                                                                               | Aucun (trigger)                 |
-| `private.audit_log_set_created_at()`                          | Trigger `BEFORE INSERT` de `audit.audit_log` : `created_at := now()`                                                    | Aucun (trigger)                 |
-| `private.audit_retention()`                                   | Durée de conservation du journal (1 an)                                                                                 | Aucun (interne)                 |
-| `private.record_audit_event(...)`                             | Seul point d'écriture du journal (`SECURITY DEFINER`)                                                                   | `service_role`                  |
-| `private.purge_audit_log()`                                   | Purge des événements échus ; renvoie leur nombre                                                                        | `service_role`                  |
-| `private.auth_attempt_policy(...)`                            | Règles de limitation (`IMMUTABLE`)                                                                                      | Aucun (interne)                 |
-| `private.auth_attempt_is_forgotten(...)`                      | Seuil d'oubli d'un compteur : `greatest(dernière tentative, fin du verrou) <= now() - 24 h`                             | Aucun (interne)                 |
-| `private.auth_attempt_retry_after(...)`                       | Fin du verrouillage en cours, ou NULL (`SECURITY DEFINER`, `STABLE`)                                                    | `service_role`                  |
-| `private.record_auth_attempt(...)`                            | Compte une tentative ; renvoie la fin du verrouillage déclenché (`SECURITY DEFINER`)                                    | `service_role`                  |
-| `private.clear_auth_attempts(...)`                            | Efface un compteur après un succès (`SECURITY DEFINER`)                                                                 | `service_role`                  |
-| `private.purge_auth_attempts()`                               | Purge des compteurs oubliables (`SECURITY DEFINER`)                                                                     | `service_role`                  |
-| `private.pseudo_freeze_duration()`                            | Durée du gel d'un pseudo libéré (30 jours)                                                                              | Aucun (interne)                 |
-| `private.lock_pseudos(text[])`                                | N1 : verrous consultatifs de transaction sur des pseudos, dans l'ordre trié                                             | Aucun (interne)                 |
-| `private.profiles_release_pseudo()`                           | Trigger `AFTER DELETE` de `profiles` : gel du pseudo d'un compte supprimé (`SECURITY DEFINER`)                          | Aucun (trigger)                 |
-| `public.set_pseudo(uuid, text, uuid)`                         | Seul point d'écriture du pseudo : validation, gel, débit, journal ; changement : appareil vérifié (`SECURITY DEFINER`)  | `service_role`                  |
-| `private.purge_released_pseudos()`                            | Purge des réservations de pseudo échues (`SECURITY DEFINER`)                                                            | `service_role`                  |
-| `private.server_auth_attempt_is_allowed(text, text, boolean)` | Liste fermée des compteurs accessibles aux enveloppes (lecture et comptage, ou effacement) ; faux si NULL (`IMMUTABLE`) | Aucun (interne)                 |
-| `private.server_audit_action_is_allowed(text)`                | Liste fermée des dix événements d'authentification journalisables par les actions serveur (`IMMUTABLE`)                 | Aucun (interne)                 |
-| `public.auth_attempt_retry_after(text, text, bytea)`          | Enveloppe RPC (3b) de `private.auth_attempt_retry_after`, liste fermée (`SECURITY DEFINER`, `STABLE`)                   | `service_role`                  |
-| `public.record_auth_attempt(text, text, bytea)`               | Enveloppe RPC (3b) de `private.record_auth_attempt`, liste fermée (`SECURITY DEFINER`)                                  | `service_role`                  |
-| `public.consume_auth_attempt(text, text, bytea)`              | B2 : contrôle et comptage atomiques sous verrou de ligne ; renvoie `(allowed, locked_until)` (`SECURITY DEFINER`)       | `service_role`                  |
-| `public.clear_auth_attempts(text, text, bytea)`               | Enveloppe RPC (3b) de `private.clear_auth_attempts`, identifiant seulement (`SECURITY DEFINER`)                         | `service_role`                  |
-| `public.record_auth_event(text, uuid, uuid, bytea)`           | Enveloppe RPC (3b) de `private.record_audit_event`, événements d'authentification seulement (`SECURITY DEFINER`)        | `service_role`                  |
+| Fonction                                                      | Rôle                                                                                                                              | `EXECUTE`                       |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `private.uuid_generate_v7()`                                  | UUID v7 (RFC 9562) : 48 bits d'horodatage en ms, 74 bits aléatoires. Défaut de chaque `id`.                                       | `authenticated`, `service_role` |
+| `private.set_updated_at()`                                    | Trigger `BEFORE UPDATE` : `updated_at := now()`, `created_at` immuable.                                                           | Aucun (trigger)                 |
+| `private.is_iana_timezone(text)`                              | Validation du domaine `iana_timezone` (`STABLE`, `STRICT`)                                                                        | `authenticated`, `service_role` |
+| `private.effective_timezone(text, text, timestamptz)`         | Fuseau effectif à `now()` : la règle des 24 h, à un seul endroit                                                                  | `authenticated`, `service_role` |
+| `private.profiles_apply_timezone_rules()`                     | Trigger de `profiles` (`SECURITY DEFINER` : écrit le journal) ; délai de 24 h, 1 demande/heure                                    | Aucun (trigger)                 |
+| `private.request_session_id()`                                | Session du JWT (claim `session_id`), ou NULL si absente ou mal formée                                                             | Aucun (interne)                 |
+| `private.current_session_is_active_device()`                  | B1 : session existante, du compte, non échue, liée à un appareil actif et vérifié (`SECURITY DEFINER`)                            | `authenticated` (RLS)           |
+| `private.request_device_id()`                                 | Appareil de la session de la requête (vérifié ou non), pour la révocation de soi (`SECURITY DEFINER`)                             | `authenticated` (RLS)           |
+| `private.current_session_may_bootstrap_keys(integer)`         | Amorçage : premier jeu de clés et sa sauvegarde depuis un appareil non vérifié (`SECURITY DEFINER`)                               | `authenticated` (RLS)           |
+| `public.deliver_key_backup(uuid, uuid)`                       | Remise de la sauvegarde à l'appareil de la session `p_session_id` (3c) ; 5 par 24 h ; journalisée (`SECURITY DEFINER`)            | `service_role`                  |
+| `public.reset_abandoned_signup(uuid, uuid)`                   | Inscription abandonnée, preuve par email sur la session, fenêtre échue, jamais vérifié (`SECURITY DEFINER`)                       | `service_role`                  |
+| `private.user_keys_set_publisher()`                           | Trigger `BEFORE INSERT` de `user_keys` : appareil publieur et date imposés (`SECURITY DEFINER`)                                   | Aucun (trigger)                 |
+| `public.mark_device_verified(uuid, uuid)`                     | Seul point d'écriture de `verified_at`, appareil résolu par `p_session_id` ; P0002 ; idempotente (`SECURITY DEFINER`)             | `service_role`                  |
+| `private.request_is_recently_authenticated()`                 | Premier facteur (`password`, `otp`, `magiclink`, `oauth`, `sso/saml`) de moins de 10 min, et `aal2` si MFA vérifiée               | Aucun (interne)                 |
+| `private.devices_apply_rules()`                               | Trigger de `devices` (`SECURITY DEFINER`) : session, limites, révocation, heure du serveur                                        | Aucun (trigger)                 |
+| `private.devices_revoke_session()`                            | Trigger de révocation (`SECURITY DEFINER` : supprime la session, écrit le journal)                                                | Aucun (trigger)                 |
+| `private.user_keys_prevent_changes()`                         | Trigger d'immuabilité de `user_keys`                                                                                              | Aucun (trigger)                 |
+| `private.audit_inserted_row()`                                | Trigger générique `AFTER INSERT` de journalisation (`SECURITY DEFINER`)                                                           | Aucun (trigger)                 |
+| `private.audit_log_prevent_changes()`                         | Trigger d'ajout seul de `audit.audit_log`                                                                                         | Aucun (trigger)                 |
+| `private.audit_log_set_created_at()`                          | Trigger `BEFORE INSERT` de `audit.audit_log` : `created_at := now()`                                                              | Aucun (trigger)                 |
+| `private.audit_retention()`                                   | Durée de conservation du journal (1 an)                                                                                           | Aucun (interne)                 |
+| `private.record_audit_event(...)`                             | Seul point d'écriture du journal (`SECURITY DEFINER`)                                                                             | `service_role`                  |
+| `private.purge_audit_log()`                                   | Purge des événements échus ; renvoie leur nombre                                                                                  | `service_role`                  |
+| `private.auth_attempt_policy(...)`                            | Règles de limitation (`IMMUTABLE`)                                                                                                | Aucun (interne)                 |
+| `private.auth_attempt_is_forgotten(...)`                      | Seuil d'oubli d'un compteur : `greatest(dernière tentative, fin du verrou) <= now() - 24 h`                                       | Aucun (interne)                 |
+| `private.auth_attempt_retry_after(...)`                       | Fin du verrouillage en cours, ou NULL (`SECURITY DEFINER`, `STABLE`)                                                              | `service_role`                  |
+| `private.record_auth_attempt(...)`                            | Compte une tentative ; renvoie la fin du verrouillage déclenché (`SECURITY DEFINER`)                                              | `service_role`                  |
+| `private.clear_auth_attempts(...)`                            | Efface un compteur après un succès (`SECURITY DEFINER`)                                                                           | `service_role`                  |
+| `private.purge_auth_attempts()`                               | Purge des compteurs oubliables (`SECURITY DEFINER`)                                                                               | `service_role`                  |
+| `private.pseudo_freeze_duration()`                            | Durée du gel d'un pseudo libéré (30 jours)                                                                                        | Aucun (interne)                 |
+| `private.lock_pseudos(text[])`                                | N1 : verrous consultatifs de transaction sur des pseudos, dans l'ordre trié                                                       | Aucun (interne)                 |
+| `private.profiles_release_pseudo()`                           | Trigger `AFTER DELETE` de `profiles` : gel du pseudo d'un compte supprimé (`SECURITY DEFINER`)                                    | Aucun (trigger)                 |
+| `public.set_pseudo(uuid, text, uuid)`                         | Seul point d'écriture du pseudo : validation, gel, débit, journal ; changement : appareil vérifié (`SECURITY DEFINER`)            | `service_role`                  |
+| `private.purge_released_pseudos()`                            | Purge des réservations de pseudo échues (`SECURITY DEFINER`)                                                                      | `service_role`                  |
+| `private.server_auth_attempt_is_allowed(text, text, boolean)` | Liste fermée des compteurs accessibles aux enveloppes (lecture et comptage, ou effacement) ; faux si NULL (`IMMUTABLE`)           | Aucun (interne)                 |
+| `private.server_audit_action_is_allowed(text)`                | Liste fermée des neuf événements d'authentification journalisables par les actions serveur (`IMMUTABLE`)                          | Aucun (interne)                 |
+| `public.auth_attempt_retry_after(text, text, bytea)`          | Enveloppe RPC (3b) de `private.auth_attempt_retry_after`, liste fermée (`SECURITY DEFINER`, `STABLE`)                             | `service_role`                  |
+| `public.record_auth_attempt(text, text, bytea)`               | Enveloppe RPC (3b) de `private.record_auth_attempt`, liste fermée (`SECURITY DEFINER`)                                            | `service_role`                  |
+| `public.consume_auth_attempt(text, text, bytea)`              | B2 : contrôle et comptage atomiques sous verrou de ligne ; renvoie `(allowed, locked_until)` (`SECURITY DEFINER`)                 | `service_role`                  |
+| `public.clear_auth_attempts(text, text, bytea)`               | Enveloppe RPC (3b) de `private.clear_auth_attempts`, identifiant seulement (`SECURITY DEFINER`)                                   | `service_role`                  |
+| `public.record_auth_event(text, uuid, uuid, bytea)`           | Enveloppe RPC (3b) de `private.record_audit_event`, événements d'authentification seulement (`SECURITY DEFINER`)                  | `service_role`                  |
+| `private.mfa_recovery_code_count()`                           | Nombre de codes de secours par enrôlement (10, `IMMUTABLE`)                                                                       | Aucun (interne)                 |
+| `public.register_mfa_enrollment(uuid, uuid, bytea[])`         | 3b-2 : enregistre un TOTP vérifié et ses 10 empreintes, remplace l'enrôlement précédent, journal (`SECURITY DEFINER`)             | `service_role`                  |
+| `public.consume_mfa_recovery_code(uuid, bytea)`               | 3b-2 : usage unique atomique d'un code ; renvoie le facteur ou NULL ; journal (`SECURITY DEFINER`)                                | `service_role`                  |
+| `public.unknown_verified_mfa_factors(uuid)`                   | 3b-2 : facteurs vérifiés (tout type) absents de `mfa_enrollments`, à supprimer (`SECURITY DEFINER`, `STABLE`)                     | `service_role`                  |
+| `public.remaining_mfa_recovery_codes(uuid)`                   | 3b-2 : codes non utilisés de l'enrôlement, 0 sans enrôlement (`SECURITY DEFINER`, `STABLE`)                                       | `service_role`                  |
+| `private.totp_code_reuse_window()`                            | Durée de réservation d'un code TOTP présenté (3 minutes, `IMMUTABLE`)                                                             | Aucun (interne)                 |
+| `public.claim_totp_code(uuid, bytea)`                         | ASVS V2.8.4 : réserve un code TOTP avant GoTrue ; `true` si jamais présenté, `false` sinon ; purge le compte (`SECURITY DEFINER`) | `service_role`                  |
 
 ### Enveloppes des actions serveur (étape 3b)
 
@@ -415,13 +502,13 @@ liste fermée **avant** leur conversion vers l'enum (une conversion directe d'un
 lèverait `22P02` avec la valeur en écho). Toute valeur hors liste, tout argument NULL et toute
 empreinte qui n'a pas 32 octets lèvent `22023` avec le même message neutre, `paramètres invalides`.
 
-| Enveloppe                  | Couples (opération, sujet) ou événements acceptés                                                                                                                                                                                      |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth_attempt_retry_after` | `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify` × (`identifier`, `ip`) ; `pseudo_change` et `key_backup_delivery` × `ip` seulement                                                                                  |
-| `record_auth_attempt`      | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                           |
-| `consume_auth_attempt`     | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                           |
-| `clear_auth_attempts`      | `sign_in`, `mfa_verify`, `password_reset`, `magic_link` × `identifier` seulement                                                                                                                                                       |
-| `record_auth_event`        | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_enrolled`, `mfa_factor_removed` ; `ip_hash` NULL ou 32 octets |
+| Enveloppe                  | Couples (opération, sujet) ou événements acceptés                                                                                                                                                               |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth_attempt_retry_after` | `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify` × (`identifier`, `ip`) ; `pseudo_change` et `key_backup_delivery` × `ip` seulement                                                           |
+| `record_auth_attempt`      | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                    |
+| `consume_auth_attempt`     | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                    |
+| `clear_auth_attempts`      | `sign_in`, `mfa_verify`, `password_reset`, `magic_link` × `identifier` seulement                                                                                                                                |
+| `record_auth_event`        | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_removed` ; `ip_hash` NULL ou 32 octets |
 
 Pourquoi ces listes (défense en profondeur, même si la clé `service_role` reste côté serveur) :
 
@@ -431,8 +518,9 @@ Pourquoi ces listes (défense en profondeur, même si la clé `service_role` res
 - un compteur **par IP** et celui de `sign_up` ne sont jamais effacés : un succès ne rouvre ni la
   limite par IP ni la limite d'inscriptions ;
 - les événements écrits par la base (`device_*`, `key_*`, `signup_reset`, `user_keys_published`,
-  `timezone_*`, `pseudo_changed`) ne peuvent pas être fabriqués par une action serveur ; aucun des
-  dix événements d'authentification n'est écrit par un trigger.
+  `timezone_*`, `pseudo_changed`, et depuis 3b-2 `mfa_factor_enrolled` et `mfa_recovery_code_used`)
+  ne peuvent pas être fabriqués par une action serveur ; aucun des neuf événements acceptés n'est
+  écrit par la base.
 
 La date d'un événement reste celle du serveur (trigger `set_created_at`) : aucun argument ne la
 porte.
@@ -479,6 +567,55 @@ un appareil ou une session est refusé) :
 | `deliver_key_backup(p_user_id, p_session_id)`     | argument NULL | appareil introuvable (mêmes cas), ou aucune sauvegarde du jeu actif                     | `23514` : 5 remises par 24 h et par compte atteintes                                                    |
 | `reset_abandoned_signup(p_user_id, p_session_id)` | argument NULL | aucun profil                                                                            | `42501` générique : preuve par email absente ou trop ancienne, fenêtre encore ouverte, appareil vérifié |
 
+### MFA TOTP et codes de secours (étape 3b-2)
+
+Parcours de l'action serveur (implémenté en 3b-2, ADR 0010) (décisions de Thibaut du 2026-11-29) :
+
+1. **Enrôlement** : enrôlement et vérification du TOTP auprès de GoTrue, génération et hachage des
+   10 codes, puis `register_mfa_enrollment(p_user_id, p_factor_id, p_code_hashes)`. La fonction
+   journalise `mfa_factor_enrolled`, que `record_auth_event` refuse désormais (22023). En
+   base, un enrôlement précédent serait remplacé (ses codes disparaîtraient) ; l'action serveur
+   refuse toutefois d'enrôler quand un facteur connu existe déjà.
+2. **Connexion, étape MFA** : `unknown_verified_mfa_factors(p_user_id)`, puis suppression de chaque
+   facteur listé par l'API d'administration de GoTrue (et `mfa_factor_removed`). Ensuite, pour un
+   code TOTP, réservation `consume_auth_attempt('mfa_verify', …)`, puis
+   `claim_totp_code(p_user_id, p_code_hash)` : `false` vaut refus sans appeler GoTrue (code déjà
+   présenté), `true` autorise la transmission du code à GoTrue.
+3. **Code de secours** : réservation `consume_auth_attempt('mfa_verify', …)`, puis
+   `consume_mfa_recovery_code(p_user_id, p_code_hash)`. Un facteur renvoyé est ensuite retiré par
+   l'API d'administration (les codes restants disparaissent en cascade). NULL vaut refus, sans
+   distinguer code inconnu, déjà utilisé, d'un autre compte ou absence d'enrôlement.
+4. **Réglages** : `remaining_mfa_recovery_codes(p_user_id)`.
+
+Points de conception :
+
+- **Usage unique** : un seul `UPDATE … WHERE used_at IS NULL`. Une requête concurrente sur le même
+  code attend le verrou de ligne, réévalue la condition (READ COMMITTED) et ne modifie rien.
+- **Enrôlements simultanés** du même compte : sérialisés par un verrou consultatif de transaction
+  (`hashtextextended('mfa_enrollment:' || user_id, 0)`) ; le second remplace le premier.
+- **Égalité `bytea` en SQL** plutôt qu'une comparaison à temps constant : l'empreinte est à clé
+  secrète. Un attaquant choisit le code, pas l'empreinte, et ne peut tirer parti d'aucune différence
+  de temps. Les essais sont limités par `mfa_verify`.
+- **Code TOTP présenté une seule fois** (ASVS V2.8.4) : `INSERT … ON CONFLICT DO NOTHING`. Deux
+  requêtes simultanées avec le même code attendent l'une l'autre sur la clé primaire, et une seule
+  obtient `true`.
+
+Erreurs (messages neutres, sans écho des valeurs) :
+
+| Fonction                       | `22023` `paramètres invalides`                                                                                   | `P0002` `facteur introuvable`                                                           |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `register_mfa_enrollment`      | argument NULL ; tableau qui n'a pas exactement 10 empreintes distinctes de 32 octets, à une dimension, sans NULL | facteur inconnu, d'un autre compte, non vérifié ou qui n'est pas un TOTP (même message) |
+| `consume_mfa_recovery_code`    | argument NULL ; empreinte qui n'a pas 32 octets                                                                  | aucune : NULL si rien ne correspond                                                     |
+| `unknown_verified_mfa_factors` | `p_user_id` NULL                                                                                                 |                                                                                         |
+| `remaining_mfa_recovery_codes` | `p_user_id` NULL                                                                                                 |                                                                                         |
+| `claim_totp_code`              | argument NULL ; empreinte qui n'a pas 32 octets                                                                  | aucune ; `23503` si le compte n'existe pas                                              |
+
+La liste fermée de `record_auth_event` passe de dix à **neuf** événements (même migration) :
+`mfa_factor_enrolled`, désormais écrit par `register_mfa_enrollment`, en est retiré, pour qu'une
+action serveur ne puisse ni le dupliquer ni fabriquer un faux enrôlement. Elle garde
+`mfa_factor_removed`, `sign_out` et `password_changed`, et ne contient pas `mfa_recovery_code_used`.
+Le retour arrière restaure la version à dix événements.
+
 ## Conventions (vérifiées automatiquement)
 
 Les règles ci-dessous sont contrôlées sur **toute** table ou fonction, présente ou future, des
@@ -499,7 +636,9 @@ migration qui en oublie une fait échouer la CI.
 
 Le même fichier vérifie aussi le **contrat avec GoTrue** (Supabase Auth), pour détecter une
 évolution de ses tables à une mise à jour : colonnes `auth.sessions.id`, `user_id`, `not_after`,
-`auth.mfa_factors.user_id` et la valeur `verified` de son statut, `auth.mfa_amr_claims`
+`auth.mfa_factors.id`, `user_id`, `created_at`, `factor_type` (type `auth.factor_type`, valeur
+`totp`) et la valeur `verified` de son statut, la clé étrangère `mfa_enrollments.factor_id` en
+`ON DELETE CASCADE`, `auth.mfa_amr_claims`
 (`session_id`, `authentication_method`, `updated_at`, unique par session et méthode, supprimée avec
 sa session), `auth.users.email_confirmed_at` et `created_at` (ancres de la fenêtre d'amorçage),
 clé étrangère `auth.refresh_tokens.session_id` en `ON DELETE CASCADE`, et `devices.session_id`
@@ -531,11 +670,12 @@ RLS : un utilisateur anonyme pourrait vider une table. La migration de base rév
 - `pnpm db:check-rollbacks` vérifie que chaque retour arrière remet la base **exactement** dans
   l'état d'avant sa migration (comparaison `pg_dump --schema-only`).
 
-| Version          | Nom                           | Contenu                                                                                                                                   |
-| ---------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `20261126131836` | `base_schemas`                | Schémas `private` et `audit`, révocation des droits par défaut, UUID v7, trigger d'horodatage                                             |
-| `20261128214349` | `accounts_keys_devices_audit` | `profiles`, `devices`, `user_keys`, `user_key_backups`, `audit.audit_log`, `private.auth_attempts`, `private.released_pseudos` (étape 3a) |
-| `20261129135755` | `auth_server_wrappers`        | Enveloppes RPC `public` (service_role) des compteurs de tentatives et du journal, listes fermées (étape 3b)                               |
+| Version          | Nom                           | Contenu                                                                                                                                                                                                                                               |
+| ---------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `20261126131836` | `base_schemas`                | Schémas `private` et `audit`, révocation des droits par défaut, UUID v7, trigger d'horodatage                                                                                                                                                         |
+| `20261128214349` | `accounts_keys_devices_audit` | `profiles`, `devices`, `user_keys`, `user_key_backups`, `audit.audit_log`, `private.auth_attempts`, `private.released_pseudos` (étape 3a)                                                                                                             |
+| `20261129135755` | `auth_server_wrappers`        | Enveloppes RPC `public` (service_role) des compteurs de tentatives et du journal, listes fermées (étape 3b)                                                                                                                                           |
+| `20261129163213` | `mfa_recovery_codes`          | `private.mfa_enrollments`, `private.mfa_recovery_codes`, `private.mfa_totp_codes_used`, cinq enveloppes MFA dont `claim_totp_code` (service_role), valeur `mfa_recovery_code_used`, `mfa_factor_enrolled` retiré de la liste fermée du journal (3b-2) |
 
 ## Contraintes du format cryptographique sur les tables futures
 

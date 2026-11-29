@@ -37,6 +37,9 @@ const LOCAL_DEVELOPMENT_SERVER_SECRET = Buffer.from('lueur-local-dev-secret-not-
   'base64',
 );
 
+/** Port SMTP de Mailpit, exposé par `local_smtp.smtp_port` de supabase/config.jsonc. */
+const LOCAL_MAILPIT_SMTP_PORT = 54325;
+
 /**
  * Lit l'état de la pile Supabase locale.
  *
@@ -71,6 +74,12 @@ export function localSupabaseEnvironment({ siteUrl, hibpApiUrl, trustProxy = fal
     LUEUR_SITE_URL: siteUrl,
     LUEUR_TRUST_PROXY: trustProxy ? 'true' : 'false',
     ...(hibpApiUrl === undefined ? {} : { LUEUR_HIBP_API_URL: hibpApiUrl }),
+    // Mailpit de la pile locale (port SMTP exposé par supabase/config.jsonc,
+    // `local_smtp.smtp_port`) : en clair, sur l'adresse de bouclage seulement.
+    LUEUR_SMTP_HOST: '127.0.0.1',
+    LUEUR_SMTP_PORT: String(LOCAL_MAILPIT_SMTP_PORT),
+    LUEUR_SMTP_TLS: 'none',
+    LUEUR_MAIL_FROM: 'securite@lueur.localhost',
   };
 }
 

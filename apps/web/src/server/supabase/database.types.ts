@@ -195,6 +195,7 @@ export type Database = {
         Args: { p_action: string; p_subject_hash: string; p_subject_kind: string };
         Returns: string;
       };
+      claim_totp_code: { Args: { p_code_hash: string; p_user_id: string }; Returns: boolean };
       clear_auth_attempts: {
         Args: { p_action: string; p_subject_hash: string; p_subject_kind: string };
         Returns: undefined;
@@ -205,6 +206,10 @@ export type Database = {
           allowed: boolean;
           locked_until: string;
         }[];
+      };
+      consume_mfa_recovery_code: {
+        Args: { p_code_hash: string; p_user_id: string };
+        Returns: string;
       };
       deliver_key_backup: {
         Args: { p_session_id: string; p_user_id: string };
@@ -226,6 +231,11 @@ export type Database = {
         Args: { p_action: string; p_actor_id: string; p_ip_hash?: string; p_target_id: string };
         Returns: string;
       };
+      register_mfa_enrollment: {
+        Args: { p_code_hashes: string[]; p_factor_id: string; p_user_id: string };
+        Returns: undefined;
+      };
+      remaining_mfa_recovery_codes: { Args: { p_user_id: string }; Returns: number };
       reset_abandoned_signup: {
         Args: { p_session_id: string; p_user_id: string };
         Returns: undefined;
@@ -234,6 +244,7 @@ export type Database = {
         Args: { p_pseudo: string; p_session_id?: string; p_user_id: string };
         Returns: undefined;
       };
+      unknown_verified_mfa_factors: { Args: { p_user_id: string }; Returns: string[] };
     };
     Enums: {
       account_type: 'personal' | 'creator';

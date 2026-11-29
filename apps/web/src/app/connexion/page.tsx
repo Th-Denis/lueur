@@ -3,7 +3,8 @@
  *
  * Le paramètre `?erreur=` affiche le motif d'échec d'un lien reçu par email
  * (lien expiré, plafond d'appareils, service indisponible), choisi dans une
- * liste fermée : aucune valeur de l'URL n'est affichée telle quelle.
+ * liste fermée : aucune valeur de l'URL n'est affichée telle quelle. De même,
+ * `?deconnexion=tous` confirme la déconnexion de tous les appareils.
  */
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -37,11 +38,16 @@ interface SignInPageProps {
  * @returns La page de connexion.
  */
 export default async function SignInPage({ searchParams }: SignInPageProps): Promise<ReactNode> {
-  const { erreur } = await searchParams;
+  const { erreur, deconnexion } = await searchParams;
   const linkError = typeof erreur === 'string' ? LINK_ERRORS.get(erreur) : undefined;
   return (
     <main className="auth-page">
       <h1>Se connecter</h1>
+      {deconnexion === 'tous' ? (
+        <p className="auth-form__message" role="status">
+          Tous vos appareils ont été déconnectés.
+        </p>
+      ) : null}
       {linkError === undefined ? null : (
         <p className="auth-form__message auth-form__message--error" role="alert">
           {linkError}

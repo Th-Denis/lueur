@@ -14,6 +14,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0007](0007-format-cryptographique-v1.md)            | Format cryptographique v1 et bibliothèques libsodium           | Accepté |
 | [0008](0008-schema-comptes-cles-appareils.md)        | Schéma des comptes, des clés et des appareils                  | Accepté |
 | [0009](0009-authentification-web-serveur.md)         | Authentification web côté serveur et cryptographie du serveur  | Accepté |
+| [0010](0010-mfa-codes-de-secours-et-alertes.md)      | MFA TOTP, codes de secours, réglages de sécurité et alertes    | Accepté |
 
 ## Modèle
 

@@ -13,6 +13,10 @@ import 'server-only';
 import { cookies, headers } from 'next/headers';
 
 import { getServerEnvironment } from '../../../server/config/environment';
+import {
+  createSecurityMailer,
+  type SecurityMailer,
+} from '../../../server/notifications/security-mailer';
 import { resolveClientIp } from '../../../server/security/client-ip';
 import { createAttemptLimiter } from '../../../server/security/attempt-limiter';
 import { createAuditLog } from '../../../server/security/audit-log';
@@ -29,7 +33,9 @@ import {
   createSupabaseAccountRepository,
   createSupabasePseudoRegistry,
 } from '../infrastructure/supabase-accounts';
+import { createSupabaseAdministration } from '../infrastructure/supabase-administration';
 import { createSupabaseAuthProvider } from '../infrastructure/supabase-auth-provider';
+import { createSupabaseMfaRegistry } from '../infrastructure/supabase-mfa-registry';
 import { deviceNameFromUserAgent } from './device-name';
 
 /**
@@ -39,6 +45,12 @@ import { deviceNameFromUserAgent } from './device-name';
  * donc ni le lire ni l'écraser.
  */
 export const DEVICE_COOKIE_NAME = '__Host-lueur-device';
+
+/**
+ * Envoi d'emails partagé par le processus : le transport SMTP garde ses
+ * connexions ouvertes d'une requête à l'autre.
+ */
+let sharedMailer: SecurityMailer | undefined;
 
 /**
  * Assemble les dépendances des cas d'usage pour la requête en cours.
@@ -64,6 +76,9 @@ export async function createAuthDependencies(): Promise<AuthDependencies> {
     }),
     hasher: serverCrypto,
     timing: SYSTEM_TIMING,
+    administration: createSupabaseAdministration(serviceClient),
+    mfa: createSupabaseMfaRegistry(serviceClient),
+    mailer: (sharedMailer ??= createSecurityMailer(environment)),
   };
 }
 

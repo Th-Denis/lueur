@@ -4,7 +4,8 @@ Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffr
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
 > Projet en cours de construction (étape 3 du plan de développement : authentification et
-> appareils ; schéma de la base et authentification web en place ; étapes 1 et 2 terminées). Les
+> appareils ; schéma de la base, authentification web et MFA TOTP en place ; étapes 1 et 2
+> terminées). Les
 > spécifications complètes sont dans [docs/SPECS.md](docs/SPECS.md).
 
 ## Prérequis
@@ -22,7 +23,14 @@ pnpm dev          # Supabase local, puis web (http://127.0.0.1:3000) et mobile (
 ```
 
 Studio Supabase (interface de la base locale) : http://127.0.0.1:54323. Les emails envoyés en
-local sont visibles sur http://127.0.0.1:54324.
+local, par Supabase Auth comme par le serveur web, sont captés par Mailpit et visibles sur
+http://127.0.0.1:54324. Le serveur web les dépose sur le port SMTP 54325 de Mailpit ; la CLI
+Supabase ouvre ce port sur toutes les interfaces (`0.0.0.0`) : évitez de lancer la pile locale
+sur un réseau partagé non fiable.
+
+Pages principales du site en local : `/inscription`, `/connexion`, `/connexion/verification`
+(étape de validation en deux étapes), `/espace` et `/reglages/securite` (validation en deux
+étapes, codes de secours, mot de passe, déconnexion de tous les appareils).
 
 Le site web s'ouvre sur **http://127.0.0.1:3000** (et non `localhost`) : les cookies sont propres
 à un nom d'hôte, et un lien reçu par email ne s'ouvre que dans le navigateur, et sur l'adresse,
@@ -33,7 +41,10 @@ Configuration du serveur web, sans aucun fichier de secrets : `pnpm dev` lance
 développement de la pile locale) et fournit un secret de serveur de développement fixe et public,
 réservé au local. La liste des variables d'environnement du serveur, et le rôle de chacune, est
 dans [apps/web/src/server/config/environment.ts](apps/web/src/server/config/environment.ts) ; en
-bêta et en production, l'hébergeur les fournit.
+bêta et en production, l'hébergeur les fournit. Les variables SMTP des emails de sécurité
+(`LUEUR_SMTP_HOST`, `LUEUR_SMTP_PORT`, `LUEUR_SMTP_TLS`, `LUEUR_SMTP_USER`,
+`LUEUR_SMTP_PASSWORD`, `LUEUR_MAIL_FROM`) sont remplies en local pour Mailpit ; en production,
+`LUEUR_SMTP_TLS` doit valoir `implicit` ou `starttls`.
 
 ## Commandes
 
@@ -72,8 +83,8 @@ Cryptographie (détail dans [packages/crypto/README.md](packages/crypto/README.m
 
 Dans `apps/web/src` : pages dans `app/`, authentification en couches dans
 `features/auth/{application,infrastructure,interface}`, services du serveur dans
-`server/{config,security,supabase,observability}` (détail dans
-[ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étape-3b-1)).
+`server/{config,security,supabase,notifications,observability}` (détail dans
+[ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-1-et-3b-2)).
 
 ## Documentation
 

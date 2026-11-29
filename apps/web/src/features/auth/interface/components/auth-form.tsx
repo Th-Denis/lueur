@@ -16,12 +16,15 @@
  */
 import {
   emailOnlyInputSchema,
+  passwordChangeInputSchema,
   passwordResetInputSchema,
   pseudoInputSchema,
+  recoveryCodeInputSchema,
   signInInputSchema,
   signUpInputSchema,
+  totpVerificationInputSchema,
 } from '@lueur/core';
-import { useActionState, useState, type ReactNode } from 'react';
+import { useActionState, useId, useState, type ReactNode } from 'react';
 
 import { INITIAL_FORM_STATE, type FormState } from '../form-state';
 
@@ -32,6 +35,9 @@ const CLIENT_SCHEMAS = {
   emailOnly: emailOnlyInputSchema,
   passwordReset: passwordResetInputSchema,
   pseudo: pseudoInputSchema,
+  totp: totpVerificationInputSchema,
+  recoveryCode: recoveryCodeInputSchema,
+  passwordChange: passwordChangeInputSchema,
 } as const;
 
 /** Champ d'un formulaire. */
@@ -46,6 +52,8 @@ export interface AuthFormField {
   readonly autoComplete: string;
   /** Aide affichée sous le champ. */
   readonly hint?: string;
+  /** Clavier proposé sur mobile (`numeric` pour un code TOTP). */
+  readonly inputMode?: 'numeric' | 'text';
 }
 
 /** Propriétés du formulaire. */
@@ -60,6 +68,11 @@ export interface AuthFormProps {
   readonly submitLabel: string;
   /** Ajouter le fuseau du navigateur aux données envoyées. */
   readonly includeTimezone?: boolean;
+  /**
+   * Champs cachés envoyés tels quels (page demandée après l'étape MFA…).
+   * Non validés ici : le serveur les contrôle (liste fermée, propriété).
+   */
+  readonly hiddenFields?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -72,9 +85,13 @@ export function AuthForm({
   fields,
   submitLabel,
   includeTimezone = false,
+  hiddenFields = {},
 }: AuthFormProps): ReactNode {
   const [serverState, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
   const [clientError, setClientError] = useState<string | null>(null);
+  // Identifiants uniques : deux formulaires d'une même page peuvent avoir un
+  // champ de même nom (code TOTP et code de secours).
+  const idPrefix = useId();
 
   /**
    * Valide puis transmet le formulaire à l'action serveur.
@@ -105,19 +122,25 @@ export function AuthForm({
 
   return (
     <form action={submit} className="auth-form" noValidate>
+      {Object.entries(hiddenFields).map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={value} />
+      ))}
       {fields.map((formField) => (
         <div className="auth-form__field" key={formField.name}>
-          <label htmlFor={formField.name}>{formField.label}</label>
+          <label htmlFor={`${idPrefix}-${formField.name}`}>{formField.label}</label>
           <input
-            id={formField.name}
+            id={`${idPrefix}-${formField.name}`}
             name={formField.name}
             type={formField.type}
             autoComplete={formField.autoComplete}
-            aria-describedby={formField.hint === undefined ? undefined : `${formField.name}-hint`}
+            inputMode={formField.inputMode}
+            aria-describedby={
+              formField.hint === undefined ? undefined : `${idPrefix}-${formField.name}-hint`
+            }
             required
           />
           {formField.hint === undefined ? null : (
-            <p className="auth-form__hint" id={`${formField.name}-hint`}>
+            <p className="auth-form__hint" id={`${idPrefix}-${formField.name}-hint`}>
               {formField.hint}
             </p>
           )}

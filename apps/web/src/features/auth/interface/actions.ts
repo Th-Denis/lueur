@@ -21,6 +21,7 @@ import {
   choosePseudo,
   completePasswordReset,
   DEFAULT_NEXT_PAGE,
+  MFA_PAGE,
   signOutCurrentSession,
 } from '../application/session';
 import { signIn } from '../application/sign-in';
@@ -91,7 +92,10 @@ export async function signInAction(_previous: FormState, formData: FormData): Pr
   switch (result.outcome) {
     case 'signed_in':
       await writeDeviceCookie(result.deviceCookie);
-      // `redirect` interrompt l'action (type `never`).
+      // `redirect` interrompt l'action (type `never`). Étape MFA d'abord.
+      if (result.needsMfa) {
+        return redirect(MFA_PAGE);
+      }
       return redirect(result.needsPseudo ? '/bienvenue' : DEFAULT_NEXT_PAGE);
     case 'invalid_input':
     case 'rejected':
@@ -189,6 +193,8 @@ export async function passwordResetAction(
       return errorState(AUTH_MESSAGES.pwnedPassword);
     case 'not_allowed':
       return errorState(AUTH_MESSAGES.passwordResetNotAllowed);
+    case 'mfa_required':
+      return errorState(AUTH_MESSAGES.mfaRequiredForReset);
     case 'unavailable':
       return errorState(AUTH_MESSAGES.unavailable);
   }
@@ -221,6 +227,8 @@ export async function choosePseudoAction(
       return errorState(AUTH_MESSAGES.throttled);
     case 'not_signed_in':
       return errorState(AUTH_MESSAGES.notSignedIn);
+    case 'mfa_required':
+      return errorState(AUTH_MESSAGES.mfaRequired);
     case 'unavailable':
       return errorState(AUTH_MESSAGES.unavailable);
   }

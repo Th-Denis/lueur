@@ -1,0 +1,195 @@
+/**
+ * Emails de sécurité envoyés par le serveur web (SMTP, nodemailer).
+ *
+ * Rôle : prévenir le titulaire d'un compte des événements que Supabase Auth
+ * ne signale pas lui-même (décision de Thibaut du 2026-11-29, étape 3b-2) :
+ * - un code de secours a été utilisé (la MFA a été retirée par l'API admin,
+ *   qui n'envoie aucune alerte) ;
+ * - une application de validation en deux étapes ajoutée hors du site a été
+ *   retirée (à la connexion, ou au début d'une activation de la MFA) ;
+ * - tous les appareils ont été déconnectés.
+ * Les alertes « mot de passe changé », « adresse changée », « MFA ajoutée »
+ * et « MFA retirée » sont envoyées par Supabase Auth (supabase/config.jsonc).
+ *
+ * Règles :
+ * - textes fixes, choisis dans une liste fermée : aucun contenu personnel,
+ *   aucune adresse IP, aucun nom d'appareil, aucun lien (règle 10 ; un email
+ *   de sécurité sans lien ne peut pas servir de modèle d'hameçonnage) ;
+ * - l'adresse du destinataire vient de Supabase Auth (API admin), jamais du
+ *   formulaire ;
+ * - un échec d'envoi ne bloque pas l'action et n'est signalé que par un code
+ *   technique anonyme (règle 5) : refuser une action de sécurité parce que le
+ *   SMTP est en panne offrirait un déni de service.
+ *
+ * Documentation : https://nodemailer.com/smtp/
+ */
+// Fait échouer le build si ce module est importé côté client (relecture 3b, N5).
+import 'server-only';
+
+import { createTransport, type Transporter } from 'nodemailer';
+
+import type { ServerEnvironment } from '../config/environment';
+import { reportTechnicalEvent } from '../observability/technical-events';
+
+/** Événements signalés par email par le serveur web. */
+export type SecurityNotice =
+  /** Un code de secours a servi : la MFA du compte a été retirée. */
+  | 'mfa_recovery_code_used'
+  /** Un facteur MFA enregistré hors du site a été retiré à la connexion. */
+  | 'unknown_mfa_factor_removed'
+  /** Toutes les sessions du compte ont été fermées. */
+  | 'signed_out_everywhere';
+
+/** Port de la couche application : envoi d'un email de sécurité. */
+export interface SecurityMailer {
+  /**
+   * Envoie l'email correspondant à l'événement ; ne lève jamais.
+   *
+   * @param to - Adresse du titulaire, lue par l'API admin de Supabase Auth
+   *   (jamais un champ de formulaire).
+   * @param notice - Événement à signaler (texte fixe).
+   * @returns `false` si l'envoi a échoué.
+   */
+  send(to: string, notice: SecurityNotice): Promise<boolean>;
+}
+
+/** Sujet et phrase d'ouverture de chaque email (textes fixes). */
+const NOTICES: Readonly<Record<SecurityNotice, { subject: string; sentence: string }>> = {
+  mfa_recovery_code_used: {
+    subject: 'Lueur : code de secours utilisé',
+    sentence:
+      'Un code de secours vient d’être utilisé pour vous connecter à votre compte Lueur. La validation en deux étapes a donc été retirée : vous pouvez la réactiver dans vos réglages.',
+  },
+  unknown_mfa_factor_removed: {
+    subject: 'Lueur : validation en deux étapes retirée',
+    sentence:
+      'Une application de validation en deux étapes avait été ajoutée à votre compte Lueur sans passer par le site. Elle vient d’être retirée.',
+  },
+  signed_out_everywhere: {
+    subject: 'Lueur : tous vos appareils ont été déconnectés',
+    sentence: 'Tous les appareils connectés à votre compte Lueur viennent d’être déconnectés.',
+  },
+};
+
+/** Paragraphes communs, identiques aux gabarits de Supabase Auth. */
+const CLOSING = [
+  'Si c’est bien vous, vous n’avez rien à faire.',
+  'Si ce n’est pas vous, ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.',
+  'L’équipe Lueur',
+] as const;
+
+/**
+ * Délai maximal de chaque étape SMTP (connexion, accueil, envoi).
+ * Pourquoi court : l'action attend l'envoi ; un SMTP lent ne doit pas la
+ * suspendre indéfiniment.
+ */
+const SMTP_TIMEOUT_MS = 5000;
+
+/**
+ * Compose le texte brut et le HTML d'un email.
+ *
+ * @param notice - Événement.
+ * @returns Sujet, texte et HTML (sans aucune donnée variable).
+ */
+export function composeSecurityEmail(notice: SecurityNotice): {
+  subject: string;
+  text: string;
+  html: string;
+} {
+  const { subject, sentence } = NOTICES[notice];
+  const paragraphs = ['Bonjour,', sentence, ...CLOSING];
+  return {
+    subject,
+    text: paragraphs.join('\n\n'),
+    // Textes fixes, sans balise ni caractère à échapper.
+    html: paragraphs.map((paragraph) => `<p>${paragraph}</p>`).join('\n'),
+  };
+}
+
+/** Sous-ensemble de la configuration utile à l'envoi. */
+export type MailerConfiguration = Pick<
+  ServerEnvironment,
+  | 'LUEUR_SMTP_HOST'
+  | 'LUEUR_SMTP_PORT'
+  | 'LUEUR_SMTP_TLS'
+  | 'LUEUR_SMTP_USER'
+  | 'LUEUR_SMTP_PASSWORD'
+  | 'LUEUR_MAIL_FROM'
+>;
+
+/**
+ * Crée le transport SMTP.
+ *
+ * - `implicit` : TLS dès la connexion (`secure: true`) ;
+ * - `starttls` : connexion refusée si le serveur ne propose pas STARTTLS
+ *   (`requireTLS`), pour qu'un intermédiaire ne puisse pas rétrograder en clair ;
+ * - `none` : en clair (Mailpit local ; refusé en production par la
+ *   configuration, sauf adresse de bouclage).
+ * TLS 1.2 au minimum ; certificat toujours vérifié (valeur par défaut de Node,
+ * jamais désactivée).
+ *
+ * @param configuration - Paramètres SMTP.
+ * @returns Le transport nodemailer.
+ */
+function createSmtpTransport(configuration: MailerConfiguration): Transporter {
+  const tls = configuration.LUEUR_SMTP_TLS;
+  return createTransport({
+    host: configuration.LUEUR_SMTP_HOST,
+    port: configuration.LUEUR_SMTP_PORT,
+    secure: tls === 'implicit',
+    requireTLS: tls === 'starttls',
+    ignoreTLS: tls === 'none',
+    tls: { minVersion: 'TLSv1.2' },
+    connectionTimeout: SMTP_TIMEOUT_MS,
+    greetingTimeout: SMTP_TIMEOUT_MS,
+    socketTimeout: SMTP_TIMEOUT_MS,
+    ...(configuration.LUEUR_SMTP_USER === undefined
+      ? {}
+      : {
+          auth: {
+            user: configuration.LUEUR_SMTP_USER,
+            pass: configuration.LUEUR_SMTP_PASSWORD ?? '',
+          },
+        }),
+    // nodemailer ne journalise rien par défaut ; on le garde explicitement muet
+    // (aucune adresse ni aucun en-tête dans les logs, règle 5).
+    logger: false,
+    debug: false,
+  });
+}
+
+/**
+ * Crée l'envoi d'emails de sécurité.
+ *
+ * @param configuration - Paramètres SMTP et adresse d'expédition.
+ * @param transport - Transport SMTP (remplaçable dans les tests).
+ * @returns Le port `SecurityMailer`.
+ * @example
+ * ```ts
+ * await createSecurityMailer(getServerEnvironment()).send(email, 'signed_out_everywhere');
+ * ```
+ */
+export function createSecurityMailer(
+  configuration: MailerConfiguration,
+  transport: Pick<Transporter, 'sendMail'> = createSmtpTransport(configuration),
+): SecurityMailer {
+  return {
+    async send(to, notice) {
+      const { subject, text, html } = composeSecurityEmail(notice);
+      try {
+        await transport.sendMail({
+          from: { name: 'Lueur', address: configuration.LUEUR_MAIL_FROM },
+          to,
+          subject,
+          text,
+          html,
+        });
+        return true;
+      } catch {
+        // Aucun détail : l'erreur SMTP peut citer l'adresse du destinataire.
+        reportTechnicalEvent('error', 'security_mail_unavailable');
+        return false;
+      }
+    },
+  };
+}

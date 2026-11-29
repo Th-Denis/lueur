@@ -11,7 +11,11 @@
  * - pseudo : identité tirée de la session, Zod avant tout, IP comptée AVANT
  *   `set_pseudo` (ADR 0008, « À faire en 3b »), pseudo pris et gelé
  *   indistincts ;
- * - déconnexion journalisée.
+ * - déconnexion journalisée ;
+ * - étape MFA (3b-2) : un lien reçu par email ne contourne pas le second
+ *   facteur (redirection vers l'étape MFA, `next` toujours filtré) ; un lien
+ *   de réinitialisation ne suffit pas à changer le mot de passe d'un compte
+ *   protégé par la MFA tant que la session n'est pas `aal2`.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -21,15 +25,20 @@ import {
   completePasswordReset,
   DEFAULT_NEXT_PAGE,
   isRecentRecoverySession,
+  MFA_PAGE,
+  mfaPageFor,
   RECOVERY_WINDOW_MS,
   resolveNextPage,
   signOutCurrentSession,
 } from './session';
 import {
   createAuthDoubles,
+  KNOWN_FACTOR_ID,
   lockKey,
   TEST_CONTEXT,
+  TEST_EMAIL,
   TEST_SESSION,
+  UNKNOWN_FACTOR_ID,
   type AuthDoubles,
 } from './test-doubles';
 import type { VerifiedSession } from './ports';
@@ -102,7 +111,7 @@ describe('completeEmailCallback', () => {
     ['x'.repeat(513), 'plus de 512 caractères'],
   ])('refuse un code %j (%s) sans appeler le fournisseur', async (code) => {
     // Act
-    const result = await completeEmailCallback(doubles.dependencies, callback(code));
+    const result = await completeEmailCallback(doubles.dependencies, TEST_CONTEXT, callback(code));
 
     // Assert
     expect(result).toEqual({ outcome: 'invalid_link' });
@@ -111,7 +120,11 @@ describe('completeEmailCallback', () => {
 
   it('accepte un code de 512 caractères', async () => {
     // Act
-    const result = await completeEmailCallback(doubles.dependencies, callback('x'.repeat(512)));
+    const result = await completeEmailCallback(
+      doubles.dependencies,
+      TEST_CONTEXT,
+      callback('x'.repeat(512)),
+    );
 
     // Assert
     expect(result.outcome).toBe('signed_in');
@@ -122,7 +135,11 @@ describe('completeEmailCallback', () => {
     doubles.settings.exchangedSession = null;
 
     // Act
-    const result = await completeEmailCallback(doubles.dependencies, callback('code'));
+    const result = await completeEmailCallback(
+      doubles.dependencies,
+      TEST_CONTEXT,
+      callback('code'),
+    );
 
     // Assert
     expect(result).toEqual({ outcome: 'invalid_link' });
@@ -139,7 +156,7 @@ describe('completeEmailCallback', () => {
     doubles.settings.signUpTimezone = stored;
 
     // Act
-    await completeEmailCallback(doubles.dependencies, callback('code'));
+    await completeEmailCallback(doubles.dependencies, TEST_CONTEXT, callback('code'));
 
     // Assert
     expect(doubles.accounts.setUpSession).toHaveBeenCalledWith({
@@ -154,7 +171,11 @@ describe('completeEmailCallback', () => {
     doubles.settings.pseudo = null;
 
     // Act
-    const result = await completeEmailCallback(doubles.dependencies, callback('code', '/espace'));
+    const result = await completeEmailCallback(
+      doubles.dependencies,
+      TEST_CONTEXT,
+      callback('code', '/espace'),
+    );
 
     // Assert
     expect(result).toEqual({ outcome: 'signed_in', redirectTo: '/bienvenue' });
@@ -162,7 +183,11 @@ describe('completeEmailCallback', () => {
 
   it('mène à la page demandée quand le pseudo est choisi', async () => {
     // Act
-    const result = await completeEmailCallback(doubles.dependencies, callback('code', '/espace'));
+    const result = await completeEmailCallback(
+      doubles.dependencies,
+      TEST_CONTEXT,
+      callback('code', '/espace'),
+    );
 
     // Assert
     expect(result).toEqual({ outcome: 'signed_in', redirectTo: '/espace' });
@@ -175,6 +200,7 @@ describe('completeEmailCallback', () => {
     // Act
     const result = await completeEmailCallback(
       doubles.dependencies,
+      TEST_CONTEXT,
       callback('code', '/mot-de-passe/nouveau'),
     );
 
@@ -186,6 +212,7 @@ describe('completeEmailCallback', () => {
     // Act
     const result = await completeEmailCallback(
       doubles.dependencies,
+      TEST_CONTEXT,
       callback('code', '//evil.example/espace'),
     );
 
@@ -201,7 +228,11 @@ describe('completeEmailCallback', () => {
     doubles.settings.setupResult = setup;
 
     // Act
-    const result = await completeEmailCallback(doubles.dependencies, callback('code'));
+    const result = await completeEmailCallback(
+      doubles.dependencies,
+      TEST_CONTEXT,
+      callback('code'),
+    );
 
     // Assert
     expect(result).toEqual({ outcome });
@@ -582,5 +613,240 @@ describe('signOutCurrentSession', () => {
     // Assert
     expect(doubles.authProvider.signOut).toHaveBeenCalledWith('local');
     expect(doubles.auditEntries).toEqual([]);
+  });
+});
+
+describe('mfaPageFor', () => {
+  it('mène à l’étape MFA sans paramètre pour la page par défaut', () => {
+    expect(mfaPageFor('/espace')).toBe('/connexion/verification');
+    expect(MFA_PAGE).toBe('/connexion/verification');
+  });
+
+  it('garde la page de réinitialisation, encodée, dans next', () => {
+    expect(mfaPageFor('/mot-de-passe/nouveau')).toBe(
+      '/connexion/verification?next=%2Fmot-de-passe%2Fnouveau',
+    );
+  });
+
+  it.each(['//evil.example', 'https://evil.example/', '/connexion', ''])(
+    'ramène %j à l’étape MFA sans next (aucune redirection ouverte)',
+    (next) => {
+      expect(mfaPageFor(next)).toBe(MFA_PAGE);
+    },
+  );
+});
+
+describe('completeEmailCallback : étape MFA (3b-2)', () => {
+  beforeEach(() => {
+    doubles.settings.totpFactors = [{ id: KNOWN_FACTOR_ID, verified: true }];
+  });
+
+  /**
+   * Requête de retour de lien valide.
+   *
+   * @param next - Page demandée.
+   * @returns La requête.
+   */
+  function callback(next: string | null) {
+    return { code: 'code', next, deviceName: 'Chrome sur Windows' };
+  }
+
+  it.each([
+    [null, '/connexion/verification'],
+    ['/espace', '/connexion/verification'],
+    ['/mot-de-passe/nouveau', '/connexion/verification?next=%2Fmot-de-passe%2Fnouveau'],
+    ['//evil.example/espace', '/connexion/verification'],
+  ])('redirige une session aal1 vers l’étape MFA (next %j → %s)', async (next, expected) => {
+    // Act
+    const result = await completeEmailCallback(doubles.dependencies, TEST_CONTEXT, callback(next));
+
+    // Assert
+    expect(result).toEqual({ outcome: 'signed_in', redirectTo: expected });
+  });
+
+  it('passe l’étape MFA avant le choix du pseudo', async () => {
+    // Arrange
+    doubles.settings.pseudo = null;
+
+    // Act
+    const result = await completeEmailCallback(doubles.dependencies, TEST_CONTEXT, callback(null));
+
+    // Assert
+    expect(result).toEqual({ outcome: 'signed_in', redirectTo: MFA_PAGE });
+    expect(doubles.accounts.getPseudo).not.toHaveBeenCalled();
+  });
+
+  it('évalue l’étape MFA après la mise en place de l’appareil', async () => {
+    // Act
+    await completeEmailCallback(doubles.dependencies, TEST_CONTEXT, callback(null));
+
+    // Assert
+    expect(doubles.calls.indexOf('accounts.setUpSession')).toBeLessThan(
+      doubles.calls.indexOf('auth.listTotpFactors'),
+    );
+  });
+
+  it('retire un facteur inconnu et prévient le titulaire', async () => {
+    // Arrange
+    doubles.settings.totpFactors = [{ id: UNKNOWN_FACTOR_ID, verified: true }];
+    doubles.settings.unknownFactors = [UNKNOWN_FACTOR_ID];
+
+    // Act
+    const result = await completeEmailCallback(
+      doubles.dependencies,
+      TEST_CONTEXT,
+      callback('/espace'),
+    );
+
+    // Assert : plus de facteur connu, donc pas d'étape MFA.
+    expect(result).toEqual({ outcome: 'signed_in', redirectTo: '/espace' });
+    expect(doubles.sentMails).toEqual([{ to: TEST_EMAIL, notice: 'unknown_mfa_factor_removed' }]);
+  });
+
+  it('referme la session locale (refus fermé) quand l’état de la MFA est illisible', async () => {
+    // Arrange
+    doubles.settings.totpFactors = null;
+
+    // Act
+    const result = await completeEmailCallback(doubles.dependencies, TEST_CONTEXT, callback(null));
+
+    // Assert
+    expect(result).toEqual({ outcome: 'unavailable' });
+    expect(doubles.authProvider.signOut).toHaveBeenCalledExactlyOnceWith('local');
+  });
+});
+
+describe('completePasswordReset : étape MFA (3b-2)', () => {
+  /** Session ouverte par un lien de réinitialisation il y a 5 minutes. */
+  const RECOVERY = recoverySession(new Date(TEST_CONTEXT.now.getTime() - 5 * 60_000));
+
+  beforeEach(() => {
+    doubles.settings.currentSession = RECOVERY;
+  });
+
+  /**
+   * Choisit un nouveau mot de passe valide.
+   *
+   * @returns Le résultat.
+   */
+  function reset() {
+    return completePasswordReset(doubles.dependencies, TEST_CONTEXT, {
+      password: NEW_PASSWORD,
+      confirmation: NEW_PASSWORD,
+    });
+  }
+
+  it('exige l’étape MFA d’une session aal1 dont le compte a un facteur connu, sans rien changer', async () => {
+    // Arrange
+    doubles.settings.totpFactors = [{ id: KNOWN_FACTOR_ID, verified: true }];
+
+    // Act
+    const result = await reset();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'mfa_required' });
+    expect(doubles.pwnedPasswords.check).not.toHaveBeenCalled();
+    expect(doubles.authProvider.updatePassword).not.toHaveBeenCalled();
+    expect(doubles.authProvider.signOut).not.toHaveBeenCalled();
+  });
+
+  it('accepte une session aal2 sans relire l’état de la MFA', async () => {
+    // Arrange
+    doubles.settings.totpFactors = [{ id: KNOWN_FACTOR_ID, verified: true }];
+    doubles.settings.currentSession = { ...RECOVERY, assuranceLevel: 'aal2' };
+
+    // Act
+    const result = await reset();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'updated', othersSignedOut: true });
+    expect(doubles.authProvider.listTotpFactors).not.toHaveBeenCalled();
+  });
+
+  it('accepte une session aal1 dont le compte n’a qu’un facteur inconnu du registre', async () => {
+    // Arrange
+    doubles.settings.totpFactors = [{ id: UNKNOWN_FACTOR_ID, verified: true }];
+    doubles.settings.unknownFactors = [UNKNOWN_FACTOR_ID];
+
+    // Act + Assert
+    expect((await reset()).outcome).toBe('updated');
+  });
+
+  it('répond indisponible, sans rien changer, quand l’état de la MFA est illisible', async () => {
+    // Arrange
+    doubles.settings.totpFactors = null;
+
+    // Act
+    const result = await reset();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'unavailable' });
+    expect(doubles.authProvider.updatePassword).not.toHaveBeenCalled();
+  });
+
+  it('ne lit pas l’état de la MFA sans session de réinitialisation récente', async () => {
+    // Arrange
+    doubles.settings.currentSession = recoverySession(TEST_CONTEXT.now, 'password');
+
+    // Act
+    const result = await reset();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'not_allowed' });
+    expect(doubles.authProvider.listTotpFactors).not.toHaveBeenCalled();
+  });
+});
+
+describe('choosePseudo : second facteur exigé (N1)', () => {
+  beforeEach(() => {
+    // Compte protégé par la MFA, session aal1 (premier facteur seul).
+    doubles.settings.totpFactors = [{ id: KNOWN_FACTOR_ID, verified: true }];
+  });
+
+  it('refuse une session aal1 sans réserver de tentative ni appeler set_pseudo', async () => {
+    // Act
+    const result = await choosePseudo(doubles.dependencies, TEST_CONTEXT, { pseudo: 'alice' });
+
+    // Assert : une action serveur appelée sans sa page ne contourne pas la MFA.
+    expect(result).toEqual({ outcome: 'mfa_required' });
+    expect(doubles.calls.some((call) => call.startsWith('limiter.'))).toBe(false);
+    expect(doubles.pseudos.setPseudo).not.toHaveBeenCalled();
+  });
+
+  it('répond indisponible, sans réserver ni appeler set_pseudo, quand l’état de la MFA est illisible', async () => {
+    // Arrange
+    doubles.settings.totpFactors = null;
+
+    // Act
+    const result = await choosePseudo(doubles.dependencies, TEST_CONTEXT, { pseudo: 'alice' });
+
+    // Assert
+    expect(result).toEqual({ outcome: 'unavailable' });
+    expect(doubles.calls.some((call) => call.startsWith('limiter.'))).toBe(false);
+    expect(doubles.pseudos.setPseudo).not.toHaveBeenCalled();
+  });
+
+  it('accepte une session aal2 sans relire l’état de la MFA', async () => {
+    // Arrange
+    doubles.settings.currentSession = { ...TEST_SESSION, assuranceLevel: 'aal2' };
+
+    // Act
+    const result = await choosePseudo(doubles.dependencies, TEST_CONTEXT, { pseudo: 'alice' });
+
+    // Assert
+    expect(result).toEqual({ outcome: 'set' });
+    expect(doubles.authProvider.listTotpFactors).not.toHaveBeenCalled();
+    expect(doubles.calls).toContain(`limiter.consume pseudo_change/ip/ip:${TEST_CONTEXT.clientIp}`);
+  });
+
+  it('accepte une session aal1 dont le compte n’a qu’un facteur inconnu du registre', async () => {
+    // Arrange
+    doubles.settings.totpFactors = [{ id: UNKNOWN_FACTOR_ID, verified: true }];
+    doubles.settings.unknownFactors = [UNKNOWN_FACTOR_ID];
+
+    // Act + Assert
+    expect(await choosePseudo(doubles.dependencies, TEST_CONTEXT, { pseudo: 'alice' })).toEqual({
+      outcome: 'set',
+    });
   });
 });

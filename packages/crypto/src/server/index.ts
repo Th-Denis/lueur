@@ -6,7 +6,11 @@
  * Rôle : à partir du secret du serveur, fournir des fonctions prêtes à
  * l'emploi, sans jamais exposer les clés dérivées à l'appelant :
  * pseudonymisation des sujets et des IP, cookie d'appareil connu, préparation
- * de la requête Have I Been Pwned.
+ * de la requête Have I Been Pwned, codes de secours de la MFA et empreintes
+ * anti-rejeu des codes TOTP (étape 3b-2, ADR 0010).
+ *
+ * Chaque usage a sa propre clé dérivée (voir server-keys.ts) : les codes de
+ * secours utilisent `mfaRecoveryCode`, l'anti-rejeu TOTP `totpReplay`.
  *
  * Pourquoi un point d'entrée séparé : ces fonctions utilisent `node:crypto`
  * (SHA-1 pour HIBP, comparaison à temps constant), absent du navigateur, et
@@ -21,10 +25,17 @@ import {
   type DeviceCookieVerification,
 } from './device-cookie';
 import { isSuffixInHibpRange, prepareHibpRangeQuery, type HibpRangeQuery } from './hibp';
+import { generateMfaRecoveryCodes, hashMfaRecoveryCode } from './mfa-recovery-codes';
+import { hashTotpCode } from './totp-replay';
 import { hashAttemptSubject, hashAuditIp, type AttemptSubjectKind } from './pseudonymization';
 import { deriveServerKeys, parseServerSecret } from './server-keys';
 
 export { HIBP_PREFIX_LENGTH } from './hibp';
+export {
+  MFA_RECOVERY_CODE_COUNT,
+  MFA_RECOVERY_CODE_LENGTH,
+  normalizeMfaRecoveryCode,
+} from './mfa-recovery-codes';
 export { SERVER_SECRET_BYTES } from './server-keys';
 export type { AttemptSubjectKind, DeviceCookieVerification, HibpRangeQuery };
 
@@ -47,6 +58,18 @@ export interface ServerCrypto {
   readonly prepareHibpRangeQuery: (password: string) => HibpRangeQuery;
   /** Cherche le suffixe dans la réponse Have I Been Pwned. */
   readonly isSuffixInHibpRange: (responseBody: string, suffix: string) => boolean;
+  /** Génère les 10 codes de secours d'une activation de la MFA (affichage). */
+  readonly generateMfaRecoveryCodes: () => string[];
+  /**
+   * Empreinte (32 octets) d'un code de secours pour un compte, ou `null` si
+   * la saisie n'est pas un code bien formé.
+   */
+  readonly hashMfaRecoveryCode: (userId: string, input: unknown) => Uint8Array | null;
+  /**
+   * Empreinte (32 octets) d'un code TOTP présenté pour un compte (anti-rejeu),
+   * ou `null` si ce n'est pas un code à 6 chiffres.
+   */
+  readonly hashTotpCode: (userId: string, code: unknown) => Uint8Array | null;
 }
 
 /**
@@ -89,6 +112,10 @@ export function createServerCrypto(sodium: SodiumBackend, secretBase64: string):
       ),
     prepareHibpRangeQuery,
     isSuffixInHibpRange,
+    generateMfaRecoveryCodes: () => generateMfaRecoveryCodes(sodium),
+    hashMfaRecoveryCode: (userId, input) =>
+      hashMfaRecoveryCode(sodium, keys.mfaRecoveryCode, userId, input),
+    hashTotpCode: (userId, code) => hashTotpCode(sodium, keys.totpReplay, userId, code),
   } satisfies ServerCrypto);
 }
 

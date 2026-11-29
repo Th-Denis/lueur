@@ -11,7 +11,12 @@
  *   que les comptes existants) est rendu MUET (`requested`, règle 12) ; seules
  *   les pannes donnent « indisponible » ;
  * - lien magique sans création de compte ;
- * - aucun message ni code de GoTrue relayé ou journalisé (règle 5).
+ * - aucun message ni code de GoTrue relayé ou journalisé (règle 5) ;
+ * - MFA (3b-2) : `aal2` seulement pour la valeur exacte du claim ; seuls les
+ *   facteurs TOTP à identifiant UUID sont listés ; une panne de GoTrue n'est
+ *   jamais confondue avec un code faux ; le secret TOTP n'est jamais
+ *   journalisé ; le mot de passe actuel est transmis à GoTrue
+ *   (`current_password`) depuis les réglages.
  */
 import { AuthApiError, AuthRetryableFetchError, type AuthError } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
@@ -22,6 +27,11 @@ import { createSupabaseAuthProvider } from './supabase-auth-provider';
 /** Identifiants de test (majuscules : la normalisation est vérifiée). */
 const USER_ID = '0190F0F0-0000-7000-8000-000000000001';
 const SESSION_ID = '0190F0F0-0000-7000-8000-0000000000AA';
+
+/** Facteur TOTP de test (majuscules : la normalisation est vérifiée). */
+const FACTOR_ID = '0190F0F0-0000-7000-8000-0000000000F1';
+/** Secret TOTP de test, qui ne doit jamais être journalisé. */
+const TOTP_SECRET = 'JBSWY3DPEHPK3PXP';
 
 /** Message interne de GoTrue, qui ne doit jamais sortir. */
 const INTERNAL = 'détail interne de GoTrue';
@@ -74,6 +84,34 @@ function fakeClient() {
     exchangeCodeForSession: succeeding(),
     updateUser: succeeding(),
     signOut: succeeding(),
+    refreshSession: succeeding(),
+    mfa: {
+      listFactors: vi.fn(
+        (): Promise<
+          | { data: { all: { id: string; factor_type: string; status: string }[] }; error: null }
+          | { data: null; error: AuthError }
+        > => Promise.resolve({ data: { all: [] }, error: null }),
+      ),
+      enroll: vi.fn<
+        (
+          options: unknown,
+        ) => Promise<
+          | { data: { id: string; totp: { qr_code: string; secret: string } }; error: null }
+          | { data: null; error: AuthError }
+        >
+      >(
+        (): Promise<
+          | { data: { id: string; totp: { qr_code: string; secret: string } }; error: null }
+          | { data: null; error: AuthError }
+        > =>
+          Promise.resolve({
+            data: { id: FACTOR_ID, totp: { qr_code: '<svg/>', secret: TOTP_SECRET } },
+            error: null,
+          }),
+      ),
+      challengeAndVerify: succeeding(),
+      unenroll: succeeding(),
+    },
   };
   const provider = createSupabaseAuthProvider({ auth } as unknown as LueurSupabaseClient);
   return { auth, provider };
@@ -114,6 +152,7 @@ describe('getVerifiedSession', () => {
       userId: USER_ID.toLowerCase(),
       sessionId: SESSION_ID.toLowerCase(),
       authenticationMethods: [{ method: 'password', at: new Date(1_764_579_600 * 1000) }],
+      assuranceLevel: 'aal1',
     });
   });
 
@@ -465,5 +504,308 @@ describe('signOut', () => {
 
     // Act + Assert
     await expect(provider.signOut('local')).rejects.toThrow(TypeError);
+  });
+
+  it('ferme toutes les sessions (global) et confirme', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+
+    // Act + Assert
+    expect(await provider.signOut('global')).toBe(true);
+    expect(auth.signOut).toHaveBeenCalledExactlyOnceWith({ scope: 'global' });
+  });
+});
+
+describe('getVerifiedSession : niveau d’assurance (3b-2)', () => {
+  it('lit aal2 du claim aal', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+    auth.getClaims.mockResolvedValue({
+      data: { claims: { sub: USER_ID, session_id: SESSION_ID, aal: 'aal2' } },
+      error: null,
+    });
+
+    // Act + Assert
+    expect((await provider.getVerifiedSession())?.assuranceLevel).toBe('aal2');
+  });
+
+  it.each<unknown>(['aal1', 'AAL2', 'aal3', ' aal2', 2, null, undefined])(
+    'ramène toute autre valeur (%o) à aal1 (refus par défaut)',
+    async (aal) => {
+      // Arrange
+      const { auth, provider } = fakeClient();
+      auth.getClaims.mockResolvedValue({
+        data: { claims: { sub: USER_ID, session_id: SESSION_ID, aal } },
+        error: null,
+      });
+
+      // Act + Assert
+      expect((await provider.getVerifiedSession())?.assuranceLevel).toBe('aal1');
+    },
+  );
+});
+
+describe('updatePassword : mot de passe actuel (3b-2)', () => {
+  it('transmet current_password quand le mot de passe actuel est fourni', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+
+    // Act
+    await provider.updatePassword('nouveau mot de passe', 'ancien mot de passe');
+
+    // Assert
+    expect(auth.updateUser).toHaveBeenCalledExactlyOnceWith({
+      password: 'nouveau mot de passe',
+      current_password: 'ancien mot de passe',
+    });
+  });
+
+  it('n’envoie aucun champ current_password sans mot de passe actuel (réinitialisation)', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+
+    // Act
+    await provider.updatePassword('nouveau mot de passe');
+
+    // Assert
+    expect(auth.updateUser).toHaveBeenCalledExactlyOnceWith({ password: 'nouveau mot de passe' });
+  });
+
+  it('traduit reauthentication_needed en reauthentication_required, sans journal', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+    auth.updateUser.mockResolvedValue({ error: apiError(400, 'reauthentication_needed') });
+
+    // Act + Assert
+    expect(await provider.updatePassword('nouveau', 'ancien')).toBe('reauthentication_required');
+    expect(technicalOutput()).toBe('');
+  });
+
+  it.each([
+    [400, 'current_password_mismatch'],
+    [422, 'current_password_required'],
+    [422, 'weak_password'],
+  ])('traduit le refus %i %s en rejected, sans journal', async (status, code) => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+    auth.updateUser.mockResolvedValue({ error: apiError(status, code) });
+
+    // Act + Assert
+    expect(await provider.updatePassword('nouveau', 'ancien')).toBe('rejected');
+    expect(technicalOutput()).toBe('');
+  });
+
+  it('ne journalise jamais les mots de passe', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+    auth.updateUser.mockResolvedValue({ error: apiError(500, 'x') });
+
+    // Act
+    await provider.updatePassword('nouveau secret', 'ancien secret');
+
+    // Assert
+    expect(technicalOutput()).toContain('auth_provider_error');
+    expect(technicalOutput()).not.toContain('secret');
+  });
+});
+
+describe('listTotpFactors', () => {
+  it('ne garde que les facteurs TOTP à identifiant UUID, en minuscules, avec leur état', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+    auth.mfa.listFactors.mockResolvedValue({
+      data: {
+        all: [
+          { id: FACTOR_ID, factor_type: 'totp', status: 'verified' },
+          { id: '0190f0f0-0000-7000-8000-0000000000f3', factor_type: 'totp', status: 'unverified' },
+          { id: '0190f0f0-0000-7000-8000-0000000000f4', factor_type: 'phone', status: 'verified' },
+          { id: 'pas-un-uuid', factor_type: 'totp', status: 'verified' },
+        ],
+      },
+      error: null,
+    });
+
+    // Act
+    const factors = await provider.listTotpFactors();
+
+    // Assert
+    expect(factors).toEqual([
+      { id: FACTOR_ID.toLowerCase(), verified: true },
+      { id: '0190f0f0-0000-7000-8000-0000000000f3', verified: false },
+    ]);
+  });
+
+  it('ne tient pour vérifié que le statut verified exact', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+    auth.mfa.listFactors.mockResolvedValue({
+      data: { all: [{ id: FACTOR_ID, factor_type: 'totp', status: 'Verified' }] },
+      error: null,
+    });
+
+    // Act + Assert
+    expect(await provider.listTotpFactors()).toEqual([
+      { id: FACTOR_ID.toLowerCase(), verified: false },
+    ]);
+  });
+
+  it('renvoie null, signalé sans détail, en cas d’erreur', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+    auth.mfa.listFactors.mockResolvedValue({ data: null, error: apiError(500, 'x') });
+
+    // Act + Assert
+    expect(await provider.listTotpFactors()).toBeNull();
+    expect(technicalOutput()).toContain('auth_provider_error');
+    expect(technicalOutput()).not.toContain(INTERNAL);
+  });
+});
+
+describe('enrollTotp', () => {
+  it('crée un facteur TOTP au nom de Lueur et renvoie identifiant, QR code et secret', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+
+    // Act
+    const enrollment = await provider.enrollTotp();
+
+    // Assert : le secret n'est jamais journalisé.
+    expect(auth.mfa.enroll).toHaveBeenCalledExactlyOnceWith({
+      factorType: 'totp',
+      issuer: 'Lueur',
+    });
+    expect(enrollment).toEqual({
+      factorId: FACTOR_ID.toLowerCase(),
+      qrCodeSvg: '<svg/>',
+      secret: TOTP_SECRET,
+    });
+    expect(technicalOutput()).toBe('');
+  });
+
+  it('renvoie null, signalé sans détail, en cas d’erreur', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+    auth.mfa.enroll.mockResolvedValue({
+      data: null,
+      error: apiError(422, 'too_many_enrolled_mfa_factors'),
+    });
+
+    // Act + Assert
+    expect(await provider.enrollTotp()).toBeNull();
+    expect(technicalOutput()).toContain('auth_provider_error');
+    expect(technicalOutput()).not.toContain(INTERNAL);
+  });
+
+  it('renvoie null pour un identifiant de facteur non UUID, sans journaliser le secret', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+    auth.mfa.enroll.mockResolvedValue({
+      data: { id: 'pas-un-uuid', totp: { qr_code: '<svg/>', secret: TOTP_SECRET } },
+      error: null,
+    });
+
+    // Act + Assert
+    expect(await provider.enrollTotp()).toBeNull();
+    expect(technicalOutput()).not.toContain(TOTP_SECRET);
+  });
+});
+
+describe('verifyTotp', () => {
+  it('vérifie le code pour le facteur demandé', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+
+    // Act + Assert
+    expect(await provider.verifyTotp(FACTOR_ID, '123456')).toBe('verified');
+    expect(auth.mfa.challengeAndVerify).toHaveBeenCalledExactlyOnceWith({
+      factorId: FACTOR_ID,
+      code: '123456',
+    });
+  });
+
+  it.each([
+    [422, 'mfa_verification_failed'],
+    [400, 'mfa_factor_not_found'],
+    [404, 'mfa_factor_not_found'],
+  ])('traduit le refus %i %s en rejected, sans journal', async (status, code) => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+    auth.mfa.challengeAndVerify.mockResolvedValue({ error: apiError(status, code) });
+
+    // Act + Assert
+    expect(await provider.verifyTotp(FACTOR_ID, '123456')).toBe('rejected');
+    expect(technicalOutput()).toBe('');
+  });
+
+  it.each<[string, AuthError]>([
+    ['5xx', apiError(503, 'x')],
+    ['réseau', new AuthRetryableFetchError(INTERNAL, 0)],
+    // D4 : limite de GoTrue (par IP du serveur web), pas un code faux.
+    ['429', apiError(429, 'over_request_rate_limit')],
+  ])('traduit une panne (%s) en unavailable, signalée sans détail ni code', async (_n, error) => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+    auth.mfa.challengeAndVerify.mockResolvedValue({ error });
+
+    // Act + Assert : une panne n'est jamais comptée comme un code faux.
+    expect(await provider.verifyTotp(FACTOR_ID, '123456')).toBe('unavailable');
+    expect(technicalOutput()).toContain('auth_provider_error');
+    expect(technicalOutput()).not.toContain(INTERNAL);
+    expect(technicalOutput()).not.toContain('123456');
+  });
+});
+
+describe('unenrollFactor', () => {
+  it('retire le facteur demandé', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+
+    // Act + Assert
+    expect(await provider.unenrollFactor(FACTOR_ID)).toBe(true);
+    expect(auth.mfa.unenroll).toHaveBeenCalledExactlyOnceWith({ factorId: FACTOR_ID });
+  });
+
+  it('renvoie false, signalé sans détail, quand GoTrue refuse (aal2 exigé)', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+    auth.mfa.unenroll.mockResolvedValue({ error: apiError(422, 'insufficient_aal') });
+
+    // Act + Assert
+    expect(await provider.unenrollFactor(FACTOR_ID)).toBe(false);
+    expect(technicalOutput()).toContain('auth_provider_error');
+    expect(technicalOutput()).not.toContain(INTERNAL);
+  });
+});
+
+describe('refreshSession', () => {
+  it('renouvelle la session puis relit les claims vérifiés', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+    auth.getClaims.mockResolvedValue({
+      data: { claims: { sub: USER_ID, session_id: SESSION_ID, aal: 'aal1' } },
+      error: null,
+    });
+
+    // Act
+    const session = await provider.refreshSession();
+
+    // Assert
+    expect(auth.refreshSession).toHaveBeenCalledOnce();
+    expect(auth.refreshSession.mock.invocationCallOrder[0] ?? Infinity).toBeLessThan(
+      auth.getClaims.mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(session).toMatchObject({ userId: USER_ID.toLowerCase(), assuranceLevel: 'aal1' });
+  });
+
+  it('renvoie null sans relire les claims quand le renouvellement échoue', async () => {
+    // Arrange
+    const { auth, provider } = fakeClient();
+    auth.refreshSession.mockResolvedValue({ error: apiError(400, 'refresh_token_not_found') });
+
+    // Act + Assert
+    expect(await provider.refreshSession()).toBeNull();
+    expect(auth.getClaims).not.toHaveBeenCalled();
+    expect(technicalOutput()).toContain('auth_provider_error');
+    expect(technicalOutput()).not.toContain(INTERNAL);
   });
 });

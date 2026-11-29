@@ -25,9 +25,9 @@ intégrées ci-dessous. Les repères N1 à N10 et Q1, Q2 renvoient aux autres co
 relecture, repris dans les commentaires du code.
 
 Découpage : **3b-1** (ce document) couvre l'inscription, la connexion, le lien magique, la
-réinitialisation du mot de passe, le pseudo et la déconnexion. **3b-2** couvrira la MFA et ses
+réinitialisation du mot de passe, le pseudo et la déconnexion. **3b-2** couvre la MFA et ses
 codes de secours, le changement de mot de passe depuis les réglages, les emails de notification
-et le filtrage des routes de GoTrue (ADR 0008, « À faire en 3b »).
+et l'étude du filtrage des routes de GoTrue : voir l'[ADR 0010](0010-mfa-codes-de-secours-et-alertes.md).
 
 ## Décision
 
@@ -97,7 +97,9 @@ et le filtrage des routes de GoTrue (ADR 0008, « À faire en 3b »).
   - sujets des compteurs ;
   - IP du journal ;
   - cookie d'appareil ;
-  - codes de secours MFA (3b-2).
+  - codes de secours MFA (3b-2) ;
+  - anti-rejeu des codes TOTP (3b-2, clé `totp-replay` ajoutée par
+    l'[ADR 0010](0010-mfa-codes-de-secours-et-alertes.md)).
 - Le journal et les compteurs utilisent des clés et des domaines distincts. Une même IP y donne
   donc deux empreintes sans lien entre elles.
 - **Comparaison du MAC du cookie d'appareil par `timingSafeEqual` de `node:crypto`** : la
@@ -171,7 +173,8 @@ et le filtrage des routes de GoTrue (ADR 0008, « À faire en 3b »).
   `secure_password_change` : un appel direct à `PUT /user` par une session volée doit fournir le
   mot de passe actuel. Exception de GoTrue : une session ouverte par lien magique, code ou lien de
   réinitialisation en est dispensée, l'accès à la boîte mail étant supposé.
-- Le changement depuis les réglages, qui exige le mot de passe actuel, vient en 3b-2.
+- Le changement depuis les réglages, qui exige le mot de passe actuel, vient en 3b-2
+  ([ADR 0010](0010-mfa-codes-de-secours-et-alertes.md)).
 
 ### Configuration du serveur
 
