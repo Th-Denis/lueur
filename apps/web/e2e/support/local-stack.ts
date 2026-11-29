@@ -12,6 +12,7 @@
  * - `decodeJwtPayload` : lit les claims d'un JWT (sans vérifier la signature :
  *   simple observation dans un test).
  */
+import { randomBytes } from '@noble/hashes/utils.js';
 import type { BrowserContext } from '@playwright/test';
 
 /** API de Mailpit (pile Supabase locale). */
@@ -27,13 +28,28 @@ export const TEST_PASSWORD = 'une phrase de passe e2e assez longue';
 export const PWNED_PASSWORD = 'fuite-connue-e2e-2026';
 
 /**
+ * Suffixe aléatoire pour les identifiants de test.
+ *
+ * Pourquoi un aléa cryptographique (`randomBytes` de `@noble/hashes`, qui lit
+ * le générateur du système) et non `Math.random` : les emails et pseudos de
+ * test côtoient des secrets (mot de passe, secret TOTP), et CodeQL exige de
+ * l'aléa sûr dans ce contexte. Dépendance de test uniquement (ADR 0010).
+ *
+ * @returns Un suffixe en base 36.
+ */
+export function randomSuffix(): string {
+  const [a = 0, b = 0, c = 0, d = 0] = randomBytes(4);
+  return (((a << 24) | (b << 16) | (c << 8) | d) >>> 0).toString(36);
+}
+
+/**
  * Adresse email unique pour un test.
  *
  * @param label - Préfixe lisible (nom du scénario).
  * @returns Une adresse en minuscules.
  */
 export function newTestEmail(label: string): string {
-  const unique = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e9).toString(36)}`;
+  const unique = `${Date.now().toString(36)}${randomSuffix()}`;
   return `${label}-${unique}@example.test`.toLowerCase();
 }
 
