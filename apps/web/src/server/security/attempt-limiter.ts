@@ -36,7 +36,13 @@ export type AttemptAction =
   | 'pseudo_change'
   | 'key_backup_delivery'
   // Émission et réponse au défi de vérification de l'appareil (étape 3c-1).
-  | 'device_verification';
+  | 'device_verification'
+  // Envoi d'une invitation de contact, compté par IP par l'action serveur
+  // (étape 4b, ADR 0013) ; le compteur par compte est tenu par la base.
+  | 'contact_invitation'
+  // Acceptation, refus d'une invitation ou retrait d'un contact, comptés par
+  // IP (relecture de sécurité 4b, N1 ; règle 13).
+  | 'contact_change';
 
 /** Nature du sujet compté. */
 export type AttemptSubjectKind = 'identifier' | 'ip';

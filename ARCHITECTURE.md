@@ -4,8 +4,8 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **étape 4** (contacts et invitations ; schéma de la base en place, étape 4a ; interface
-> et actions serveur prévues en 4b, vérification des empreintes en 4c), après les étapes 1
+> État : **étape 4** (contacts et invitations ; schéma de la base, étape 4a, et page `/contacts`
+> avec ses actions serveur, étape 4b, en place ; vérification des empreintes prévue en 4c), après les étapes 1
 > (fondations), 2 (bibliothèque cryptographique) et 3 (authentification et appareils : schéma,
 > étape 3a ; authentification web, 3b-1 ; MFA, 3b-2 ; clés générées dans le navigateur et
 > vérification des appareils, 3c-1 ; nouvel appareil par la phrase et reprise d'une inscription
@@ -154,32 +154,39 @@ sont partagés entre le navigateur et le serveur. En 3d, la gestion des appareil
 (`features/devices`) suit le même découpage ; ses schémas Zod sont dans
 `packages/core/src/devices/schemas.ts`. Elle réutilise les cas d'usage de l'authentification
 (compteurs de connexion et de l'étape MFA, anti-rejeu TOTP, retrait des facteurs inconnus) : la
-dépendance va de `features/devices` vers `features/auth`, jamais l'inverse.
+dépendance va de `features/devices` vers `features/auth`, jamais l'inverse. En 4b, les contacts
+et invitations (`features/contacts`) suivent le même découpage, avec leurs schémas Zod dans
+`packages/core/src/contacts/schemas.ts` ; ils réutilisent eux aussi `features/auth` (session,
+étape MFA, compteurs, horloge, API admin, emails), dans le même sens de dépendance.
 
-### Couches de `apps/web/src` (étapes 3b à 3d)
+### Couches de `apps/web/src` (étapes 3b à 4b)
 
-| Dossier                            | Couche         | Contenu                                                                                                                                                                                                                                                      |
-| ---------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `app/`                             | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA), `/reglages/securite` (3b-2), `/bienvenue/cles` (3c-1), `/bienvenue/reprise` (3c-2) et `/reglages/appareils` (3d)                                                   |
-| `features/auth/application/`       | Application    | Cas d'usage (inscription, connexion, liens email, session, MFA, sécurité du compte), ports, durées plancher                                                                                                                                                  |
-| `features/auth/infrastructure/`    | Infrastructure | Adaptateurs Supabase Auth (GoTrue, API admin) et profil, appareil, pseudo, registre des enrôlements MFA                                                                                                                                                      |
-| `features/auth/interface/`         | Interface      | Actions serveur (dont celles des réglages de sécurité), racine de composition, gardes de page, formulaires client, messages                                                                                                                                  |
-| `features/keys/application/`       | Application    | Cas d'usage des clés : premier jeu et défi signé (3c-1, `key-setup.ts`) ; remise de la sauvegarde et reprise d'une inscription abandonnée (3c-2, `key-recovery.ts`) ; contrôles communs (`authorization.ts`) ; ports ; doublures de test (`test-doubles.ts`) |
-| `features/keys/infrastructure/`    | Infrastructure | Adaptateurs Supabase : clés et sauvegarde au nom de l'utilisateur (RLS d'amorçage) ; défis, `mark_device_verified`, `deliver_key_backup`, `reset_abandoned_signup` (`service_role`)                                                                          |
-| `features/keys/interface/`         | Interface      | Actions serveur des clés, racine de composition, garde « appareil vérifié », Web Worker des clés (génération et restauration), composants client (clés, reprise, déconnexion)                                                                                |
-| `features/devices/application/`    | Application    | Cas d'usage des appareils (3d, `device-management.ts`) : liste, réauthentification par une session de preuve, déconnexion d'un autre appareil ; ports ; doublures de test (`test-doubles.ts`)                                                                |
-| `features/devices/infrastructure/` | Infrastructure | Adaptateurs Supabase : registre des appareils (client utilisateur, RLS), ouvreur de sessions de preuve (client isolé), `record_session_reauthentication` (`service_role`)                                                                                    |
-| `features/devices/interface/`      | Interface      | Actions serveur des appareils, racine de composition, composant client `DeviceList`                                                                                                                                                                          |
-| `server/config/`                   | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`)                                                                                                                                                                                    |
-| `server/security/`                 | Infrastructure | Compteurs de tentatives, journal de sécurité, Have I Been Pwned, IP du client, accès à `@lueur/crypto/server`                                                                                                                                                |
-| `server/supabase/`                 | Infrastructure | Clients Supabase (utilisateur sous RLS, `service_role` pour les enveloppes RPC et l'API admin, client anonyme isolé des sessions de preuve en 3d), types générés                                                                                             |
-| `server/notifications/`            | Infrastructure | Emails de sécurité du serveur web (`security-mailer.ts`, nodemailer, SMTP), textes fixes sans lien (3b-2)                                                                                                                                                    |
-| `server/observability/`            | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                                                                                                                                                                          |
-| `security/`, `proxy.ts`            | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page                                                                                                                                                                            |
+| Dossier                             | Couche         | Contenu                                                                                                                                                                                                                                                      |
+| ----------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `app/`                              | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA), `/reglages/securite` (3b-2), `/bienvenue/cles` (3c-1), `/bienvenue/reprise` (3c-2), `/reglages/appareils` (3d) et `/contacts` (4b)                                 |
+| `features/auth/application/`        | Application    | Cas d'usage (inscription, connexion, liens email, session, MFA, sécurité du compte), ports, durées plancher                                                                                                                                                  |
+| `features/auth/infrastructure/`     | Infrastructure | Adaptateurs Supabase Auth (GoTrue, API admin) et profil, appareil, pseudo, registre des enrôlements MFA                                                                                                                                                      |
+| `features/auth/interface/`          | Interface      | Actions serveur (dont celles des réglages de sécurité), racine de composition, gardes de page, formulaires client, messages                                                                                                                                  |
+| `features/keys/application/`        | Application    | Cas d'usage des clés : premier jeu et défi signé (3c-1, `key-setup.ts`) ; remise de la sauvegarde et reprise d'une inscription abandonnée (3c-2, `key-recovery.ts`) ; contrôles communs (`authorization.ts`) ; ports ; doublures de test (`test-doubles.ts`) |
+| `features/keys/infrastructure/`     | Infrastructure | Adaptateurs Supabase : clés et sauvegarde au nom de l'utilisateur (RLS d'amorçage) ; défis, `mark_device_verified`, `deliver_key_backup`, `reset_abandoned_signup` (`service_role`)                                                                          |
+| `features/keys/interface/`          | Interface      | Actions serveur des clés, racine de composition, garde « appareil vérifié », Web Worker des clés (génération et restauration), composants client (clés, reprise, déconnexion)                                                                                |
+| `features/devices/application/`     | Application    | Cas d'usage des appareils (3d, `device-management.ts`) : liste, réauthentification par une session de preuve, déconnexion d'un autre appareil ; ports ; doublures de test (`test-doubles.ts`)                                                                |
+| `features/devices/infrastructure/`  | Infrastructure | Adaptateurs Supabase : registre des appareils (client utilisateur, RLS), ouvreur de sessions de preuve (client isolé), `record_session_reauthentication` (`service_role`)                                                                                    |
+| `features/devices/interface/`       | Interface      | Actions serveur des appareils, racine de composition, composant client `DeviceList`                                                                                                                                                                          |
+| `features/contacts/application/`    | Application    | Cas d'usage des contacts (4b, `contact-management.ts`) : lecture, invitation à durée constante (1 s) avec email planifié après la réponse, acceptation, refus, retrait ; ports (dont `BackgroundTasks`) ; doublures de test (`test-doubles.ts`)              |
+| `features/contacts/infrastructure/` | Infrastructure | Adaptateurs Supabase : lecture sous RLS (`contacts`, `contact_invitations`, vue `contact_profiles`) ; `send_contact_invitation`, `accept_contact_invitation`, `decline_contact_invitation`, `remove_contact` (`service_role`)                                |
+| `features/contacts/interface/`      | Interface      | Actions serveur des contacts, racine de composition (`after()` de Next.js pour les tâches après la réponse), composant client `ContactsPanel`                                                                                                                |
+| `server/config/`                    | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`)                                                                                                                                                                                    |
+| `server/security/`                  | Infrastructure | Compteurs de tentatives, journal de sécurité, Have I Been Pwned, IP du client, accès à `@lueur/crypto/server`                                                                                                                                                |
+| `server/supabase/`                  | Infrastructure | Clients Supabase (utilisateur sous RLS, `service_role` pour les enveloppes RPC et l'API admin, client anonyme isolé des sessions de preuve en 3d), types générés                                                                                             |
+| `server/notifications/`             | Infrastructure | Emails de sécurité du serveur web (`security-mailer.ts`, nodemailer, SMTP), textes fixes sans lien (3b-2)                                                                                                                                                    |
+| `server/observability/`             | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                                                                                                                                                                          |
+| `security/`, `proxy.ts`             | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page                                                                                                                                                                            |
 
 - Les pages sont sobres et provisoires : le design system viendra plus tard.
 - Les cas d'usage ne dépendent que des ports (`features/auth/application/ports.ts`,
-  `features/keys/application/ports.ts`, `features/devices/application/ports.ts`) : ils se testent en unitaire avec des doublures,
+  `features/keys/application/ports.ts`, `features/devices/application/ports.ts`,
+  `features/contacts/application/ports.ts`) : ils se testent en unitaire avec des doublures,
   l'infrastructure en e2e contre la pile locale.
 - Les modules qui lisent la configuration du serveur, manipulent un secret ou créent un client
   Supabase importent `server-only` : le build échoue s'ils sont importés côté client.
@@ -194,10 +201,13 @@ dépendance va de `features/devices` vers `features/auth`, jamais l'inverse.
   passe, adresse, facteur MFA ajouté ou retiré ; gabarits dans `supabase/templates/`) et
   `server/notifications/security-mailer.ts` pour le reste (code de secours utilisé, facteur
   inconnu retiré, déconnexion de tous les appareils ; depuis 3c-2, nouvel appareil, création des
-  clés recommencée, tentative de création d'autres clés ; depuis 3d, appareil déconnecté).
+  clés recommencée, tentative de création d'autres clés ; depuis 3d, appareil déconnecté ;
+  depuis 4b, email de synthèse « nouvelle invitation », sans pseudo ni nombre, au plus un par
+  invité et par 24 h).
   Décisions : [ADR 0010](docs/adr/0010-mfa-codes-de-secours-et-alertes.md),
-  [ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md) et
-  [ADR 0012](docs/adr/0012-gestion-des-appareils-et-reauthentification.md).
+  [ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md),
+  [ADR 0012](docs/adr/0012-gestion-des-appareils-et-reauthentification.md) et
+  [ADR 0013](docs/adr/0013-contacts-et-invitations.md).
 
 ### Flux d'une connexion par mot de passe
 
@@ -396,6 +406,44 @@ lecture de l'état MFA échoue ; la garde (`features/auth/interface/page-guards.
 disparu, renvoie vers `/connexion` au lieu d'afficher une erreur. Toute autre panne reste un
 refus fermé.
 
+### Contacts et invitations (étape 4b)
+
+`/contacts` (lien depuis « Mon espace ») affiche le formulaire d'invitation, les invitations
+reçues en attente et les contacts du compte. Gardes : session et étape MFA, pseudo choisi (sinon
+`/bienvenue`), clés publiées et appareil vérifié (sinon `/bienvenue/cles`). Le navigateur ne
+reçoit que des pseudos et les identifiants nécessaires aux actions (invitation reçue, compte d'un
+contact), jamais les invitations envoyées ni le fuseau ou l'email d'un autre compte. Décisions :
+[ADR 0013](docs/adr/0013-contacts-et-invitations.md).
+
+**Inviter** : un seul champ « email ou pseudo » (un « @ » décide de la voie), validé par Zod dans
+le navigateur puis revalidé par le serveur. Action `inviteContactAction` → `inviteContact`
+(`features/contacts/application/contact-management.ts`) :
+
+1. session et étape MFA, Zod ;
+2. compteur `contact_invitation` par IP (50 par 24 h, `consume_auth_attempt`) **avant** la base ;
+3. `public.send_contact_invitation` (`service_role`), qui décide seule (appareil vérifié, pseudo,
+   éligibilité, délais, 20 invitations par 24 h par invitant) et renvoie le compte à prévenir ou
+   NULL ;
+4. si un compte est désigné, l'email de synthèse est **planifié après la réponse** par `after()`
+   de Next.js : adresse lue dans Supabase Auth (API admin), texte fixe sans pseudo ni nombre ;
+5. réponse identique (`ok`) que le compte visé existe ou non, d'une **durée constante d'1 s au
+   moins** (`CONTACT_INVITATION_RESPONSE_MS`), refus et exception compris.
+
+Ni le contenu ni la durée de la réponse ne dépendent donc du compte visé (règle 12). Si le
+processus s'arrête avant la fin de la tâche `after()`, l'email est perdu (limite assumée,
+[SECURITY.md](SECURITY.md#limites-assumées)).
+
+**Accepter, refuser, retirer** : `acceptInvitationAction`, `declineInvitationAction`,
+`removeContactAction` → session et étape MFA, Zod (UUID), compteur `contact_change` par IP
+(200 par 24 h, verrou d'1 h doublé, plafond 24 h ; migration `20261130110000`) **avant** la base,
+puis `accept_contact_invitation`, `decline_contact_invitation` ou `remove_contact`
+(`service_role`). Une invitation qui n'est pas une invitation en attente adressée au compte donne
+`not_found`, quelle qu'en soit la raison. Aucun email à l'acceptation, au refus ni au retrait.
+
+**Lecture** : client Supabase sous le JWT de l'utilisateur (RLS) : `contacts`,
+`contact_invitations` (reçues, en attente) et vue `contact_profiles` (`user_id` et pseudo),
+colonnes toujours nommées, lectures bornées. Les clés publiques des contacts seront lues en 4c.
+
 ## Base de données
 
 - Schémas `public` (exposé, sous RLS), `private` (fonctions internes), `audit` (journal).
@@ -417,7 +465,8 @@ refus fermé.
   `user_keys_select_contacts` (clés publiques des contacts, lecture de `user_keys` par colonne),
   et dans `private` les délais de réinvitation après un refus ou un retrait. Écritures par quatre
   fonctions `public` réservées à `service_role` (envoi, acceptation, refus, retrait), appelées par
-  les actions serveur de 4b (prévu).
+  les actions serveur de `/contacts` depuis 4b. Compteurs par IP `contact_invitation` (envoi) et,
+  depuis 4b, `contact_change` (acceptation, refus, retrait).
 - Une session n'accède aux données sensibles que si elle est liée à un appareil actif et vérifié
   (`private.current_session_is_active_device()`, exigée par la RLS).
 - Les écritures sensibles qui combinent plusieurs règles (pseudo, vérification d'un appareil,

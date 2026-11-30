@@ -114,6 +114,22 @@ exigent un pseudo choisi.
 l'invitation) et `contact_removed` (cible : l'autre compte), sans pseudo ni email. Aucun email
 n'est envoyé à l'acceptation.
 
+### Côté web (4b)
+
+- **Page `/contacts`** : session et étape MFA, pseudo choisi, appareil vérifié. Un seul champ
+  « email ou pseudo » (un « @ » décide de la voie) ; la confirmation est la même que le compte
+  existe ou non. Le navigateur ne reçoit que des pseudos et les identifiants nécessaires aux
+  actions.
+- **Durée de réponse constante** : l'envoi d'une invitation répond toujours en 1 s au moins, quelle
+  que soit l'issue (exception comprise), et l'email de synthèse part **après** la réponse
+  (`after()` de Next.js), adresse lue dans Supabase Auth (relecture 4a, N1). Sans cookie posé par
+  cet envoi, `after()` convient ici, contrairement au lien magique (ADR 0009).
+- **Compteurs par IP** : `contact_invitation` pour l'envoi, `contact_change` pour accepter, refuser
+  et retirer (relecture 4b, N1 ; règle 13 ; 200 par 24 h, verrou d'1 h doublé, plafond 24 h,
+  migration `20261130110000`), consommés avant la base.
+- **Validation Zod côté client aussi** avant chaque action, et revalidation par le serveur
+  (relecture 4b, N3).
+
 ## Alternatives écartées
 
 - **Une seule table `contacts` avec un statut** (specs) : mélange la demande et la relation, et
@@ -136,6 +152,10 @@ n'est envoyé à l'acceptation.
   les autres tâches planifiées.
 - **Compte non invitable inerte** (2e relecture 4a, N1) : un compte banni ou supprimé ne peut ni
   inviter ni être accepté, et ses invitations en attente deviennent invisibles.
+- **Email perdu si le processus s'arrête juste après la réponse** (relecture 4b, N2) : le
+  compteur d'emails est consommé en base avant l'envoi ; si l'hébergement arrête le conteneur
+  avant la fin de la tâche `after()`, l'invité n'a pas d'email pendant 24 h (ses invitations
+  restent visibles). L'envoi différé et regroupé de l'étape 8 corrige ce point.
 - **Pas de blocage durable** : un compte refusé ou retiré peut réinviter tous les 30 jours. Accepté
   pour la bêta entre amis (consigné dans SECURITY.md) ; une fonction « bloquer ce compte » sera
   ajoutée avant toute ouverture publique (relecture 4a, N4).

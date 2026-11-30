@@ -475,7 +475,7 @@ il fallait se reconnecter : nouvelle session, donc nouvel appareil (une place su
 
 ## Contacts et invitations
 
-Schéma en place à l'étape 4a ; invitations côté web en 4b, empreintes vérifiées en 4c. Décisions
+Schéma en place à l'étape 4a, page `/contacts` en 4b ; empreintes vérifiées en 4c. Décisions
 et raisons : [ADR 0013](docs/adr/0013-contacts-et-invitations.md).
 
 - **Écritures par le serveur seulement** : envoi, acceptation, refus et retrait passent par des
@@ -487,10 +487,16 @@ et raisons : [ADR 0013](docs/adr/0013-contacts-et-invitations.md).
   jamais ses invitations envoyées ; il voit le contact apparaître à l'acceptation. Une invitation
   réciproque ne vaut acceptation que par pseudo (relecture 4a, B1).
 - **Limites** : 20 invitations par 24 h par compte (en base), 50 par IP (serveur), un seul email
-  de synthèse par 24 h par invité, sans pseudo ni contenu.
+  de synthèse par 24 h par invité, sans pseudo ni contenu ; 200 acceptations, refus ou retraits
+  par 24 h par IP (serveur, verrou d'1 h doublé, plafond 24 h).
 - **Ce que voit un contact** : pseudo et clés publiques (actives et remplacées), jamais le fuseau
   ni l'identifiant d'un appareil (vue `contact_profiles`, droit par colonne sur `user_keys`). La
   sauvegarde chiffrée reste au propriétaire seul.
+- **Côté web (4b)** : réponse à l'envoi d'une durée constante (1 s au moins, refus et exception
+  compris) et email de synthèse envoyé après la réponse (`after()` de Next.js, adresse lue dans
+  Supabase Auth), pour que ni le contenu ni la durée ne dépendent du compte visé ;
+  compteurs par IP sur l'envoi (`contact_invitation`) et sur accepter, refuser et retirer
+  (`contact_change`) ; Zod côté client et côté serveur.
 - **Refus et retrait silencieux** : l'autre compte n'est jamais prévenu ; il ne peut pas réinviter
   pendant 30 jours. Personne ne peut lire qui a refusé ou retiré qui.
 
@@ -744,11 +750,17 @@ Supabase Cloud** (étape 9).
   `device_revoked` prévient le titulaire, jusqu'à l'application mobile. Le nom d'un appareil
   n'est pas modifiable (reporté, ADR 0012).
 - **Pas de blocage durable d'un compte** (4a, ADR 0013) : un compte refusé ou retiré peut
-  réinviter tous les 30 jours, et chaque invité peut recevoir au plus un email de synthèse par
-  24 h, quel que soit le nombre d'invitants. Accepté pour la bêta entre amis ; « bloquer ce compte » viendra avant toute
-  ouverture publique.
-- **Temps de réponse des invitations** : la base répond plus vite dans les cas silencieux ; l'action
-  serveur de 4b impose une durée constante et envoie l'email hors du chemin de la réponse.
+  réinviter tous les 30 jours. Accepté pour la bêta entre amis ; « bloquer ce compte » viendra
+  avant toute ouverture publique.
+- **Email de synthèse consommable d'avance** (4a, ADR 0013) : chaque invité reçoit au plus un
+  email de synthèse par 24 h, quel que soit le nombre d'invitants, émis à la première invitation.
+  Un compte malveillant peut donc consommer d'avance l'email quotidien d'une cible ; les
+  invitations suivantes restent visibles dans l'application (disponibilité seulement). Envoi
+  différé et regroupé prévu à l'étape 8.
+- **Email de synthèse perdu** (4b, ADR 0013) : envoyé après la réponse (`after()`), il peut être perdu si l'hébergement arrête
+  le processus aussitôt ; le compteur quotidien étant déjà consommé, l'invité n'a pas d'email
+  pendant 24 h (invitations visibles dans l'application). Corrigé par l'envoi différé de
+  l'étape 8.
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
   accidents mais ne résiste pas à un contournement volontaire.
 

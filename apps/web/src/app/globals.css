@@ -64,13 +64,15 @@ a {
 
 /* Liste des appareils (réglages, étape 3d) : style provisoire, comme le reste
    de l'interface, en attendant packages/design-tokens. */
-.device-list {
+.device-list,
+.contact-list {
   list-style: none;
   margin: 1.5rem 0;
   padding: 0;
 }
 
-.device-list__item {
+.device-list__item,
+.contact-list__item {
   padding: 1rem 0;
   border-bottom: 1px solid currentColor;
 }

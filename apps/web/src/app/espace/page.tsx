@@ -2,7 +2,8 @@
  * Page « Mon espace » (provisoire) : point d'arrivée après la connexion.
  *
  * Le calendrier arrivera à l'étape 5 ; pour l'instant, la page confirme la
- * connexion et permet de se déconnecter.
+ * connexion, mène aux contacts (« /contacts », étape 4b) et à la sécurité du
+ * compte, et permet de se déconnecter.
  *
  * Depuis l'étape 3c-1 (ADR 0011), l'espace exige un jeu de clés publié ET un
  * appareil vérifié : sinon, renvoi vers « /bienvenue/cles ». Pourquoi : sans
@@ -27,6 +28,7 @@ export const metadata: Metadata = { title: 'Mon espace · Lueur' };
  * Page serveur de l'espace personnel.
  *
  * @returns La page de l'espace personnel.
+ * @throws {MfaStateUnavailableError} si l'état de la MFA ne peut pas être lu.
  * @throws {KeyStatusUnavailableError} si l'état des clés ne peut pas être lu
  *   (refus fermé).
  */
@@ -41,6 +43,9 @@ export default async function SpacePage(): Promise<ReactNode> {
     <main className="auth-page">
       <h1>Bonjour {pseudo}</h1>
       <p>Vous êtes connecté. Vos calendriers arriveront bientôt ici.</p>
+      <p>
+        <Link href="/contacts">Mes contacts</Link>
+      </p>
       <p>
         <Link href="/reglages/securite">Sécurité du compte</Link>
       </p>

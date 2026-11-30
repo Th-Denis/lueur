@@ -43,6 +43,8 @@ export type TechnicalEvent =
   | 'reauthentication_session_not_closed'
   /** La base a refusé une session de preuve de réauthentification (3d). */
   | 'reauthentication_proof_refused'
+  /** Les contacts ou les invitations n'ont pas pu être lus ou modifiés (4b). */
+  | 'contact_store_unavailable'
   /** La configuration du serveur est invalide. */
   | 'server_configuration_invalid';
 
