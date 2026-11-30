@@ -393,6 +393,20 @@ describe('openCalendarTitle', () => {
     new DataView(badUtf8.buffer).setUint16(0, 1);
     badUtf8[2] = 0xff;
     blocks.push(badUtf8);
+    // Séquences UTF-8 invalides que TextDecoder refuserait aussi : forme trop
+    // longue (C0 AF pour « / »), moitié de paire encodée (ED A0 80), séquence
+    // tronquée (E2 82), point de code au-delà de U+10FFFF (F4 90 80 80).
+    for (const invalidSequence of [
+      [0xc0, 0xaf],
+      [0xed, 0xa0, 0x80],
+      [0xe2, 0x82],
+      [0xf4, 0x90, 0x80, 0x80],
+    ]) {
+      const block = new Uint8Array(256);
+      new DataView(block.buffer).setUint16(0, invalidSequence.length);
+      block.set(invalidSequence, 2);
+      blocks.push(block);
+    }
     // 81 caractères (dans 254 octets).
     const tooManyCharacters = new Uint8Array(256);
     new DataView(tooManyCharacters.buffer).setUint16(0, 81);

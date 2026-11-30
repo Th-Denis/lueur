@@ -143,6 +143,55 @@ function countCodePoints(text: string): number {
 }
 
 /**
+ * Indique si un texte contient une moitié de paire de substitution isolée.
+ *
+ * L'itération d'une chaîne parcourt ses points de code : une paire complète
+ * donne un point de code hors de la plage U+D800–U+DFFF, une moitié isolée un
+ * seule unité UTF-16 dans cette plage.
+ *
+ * @param text - Texte à vérifier.
+ * @returns `true` si une moitié isolée est présente.
+ */
+function hasLoneSurrogate(text: string): boolean {
+  for (const character of text) {
+    // Une paire complète fait 2 unités UTF-16 ; une moitié isolée, 1.
+    const unit = character.charCodeAt(0);
+    if (character.length === 1 && unit >= 0xd800 && unit <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Décode des octets UTF-8 en refusant toute séquence invalide.
+ *
+ * Pourquoi pas `TextDecoder` : il n'est garanti ni par les types ni à
+ * l'exécution dans React Native (Hermes), où ce paquet doit tourner à
+ * l'identique (ADR 0007). `decodeURIComponent` est standard partout et lève
+ * une `URIError` sur toute séquence UTF-8 invalide (octet de continuation
+ * isolé, séquence tronquée, forme trop longue, moitié de paire encodée,
+ * point de code au-delà de U+10FFFF : ECMAScript, opération Decode ; chaque
+ * cas est couvert par calendar-title.test.ts).
+ *
+ * @param bytes - Octets à décoder.
+ * @returns Le texte, ou `undefined` si les octets ne sont pas de l'UTF-8 valide.
+ */
+function decodeUtf8Strict(bytes: Uint8Array): string | undefined {
+  let escaped = '';
+  for (const byte of bytes) {
+    // Chaque octet sous la forme %XX : decodeURIComponent reconstitue les
+    // séquences UTF-8 et vérifie leur validité.
+    escaped += `%${byte.toString(16).padStart(2, '0')}`;
+  }
+  try {
+    return decodeURIComponent(escaped);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Valide un titre en clair et l'encode en UTF-8.
  *
  * @param title - Titre saisi par le propriétaire.
@@ -159,12 +208,13 @@ function encodeTitle(title: unknown): Uint8Array {
   if (countCodePoints(title) > MAX_CALENDAR_TITLE_CHARACTERS) {
     throw new CryptoError('INVALID_INPUT', 'Titre : 80 caractères au plus.');
   }
-  const bytes = utf8(title);
-  // TextEncoder remplace une moitié de paire isolée par U+FFFD : l'aller-retour
-  // le détecte. Un tel titre est refusé plutôt que modifié en silence.
-  if (new TextDecoder().decode(bytes) !== title) {
+  // Une moitié de paire de substitution isolée serait remplacée par U+FFFD à
+  // l'encodage UTF-8 : le membre lirait un autre texte que celui saisi. Un tel
+  // titre est refusé plutôt que modifié en silence.
+  if (hasLoneSurrogate(title)) {
     throw new CryptoError('INVALID_INPUT', 'Titre : texte Unicode invalide.');
   }
+  const bytes = utf8(title);
   if (bytes.length > MAX_CALENDAR_TITLE_BYTES) {
     throw new CryptoError('INVALID_INPUT', 'Titre : 254 octets UTF-8 au plus.');
   }
@@ -216,13 +266,8 @@ function unpadTitle(padded: Uint8Array): string {
   if (!padded.subarray(end).every((byte) => byte === 0)) {
     throw invalid;
   }
-  let title: string;
-  try {
-    // `fatal` : une séquence UTF-8 invalide lève au lieu d'être remplacée.
-    title = new TextDecoder('utf-8', { fatal: true }).decode(
-      padded.subarray(TITLE_LENGTH_PREFIX_BYTES, end),
-    );
-  } catch {
+  const title = decodeUtf8Strict(padded.subarray(TITLE_LENGTH_PREFIX_BYTES, end));
+  if (title === undefined) {
     throw invalid;
   }
   // Mêmes règles qu'au scellement : un propriétaire honnête ne produit jamais
