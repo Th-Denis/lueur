@@ -4,9 +4,12 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **étape 7b-1** en cours (notifications du jour de révélation par email : route interne
-> appelée par un planificateur, décision et réservation en base, préférence par compte ; voir
-> [Notifications du jour de révélation](#notifications-du-jour-de-révélation-étape-7b-1)), après
+> État : **étape 7b-2** en cours (notifications web push sans contenu : abonnement par appareil,
+> service worker du site, envoi vide signé VAPID par le planificateur ; voir
+> [Notifications web push](#notifications-web-push-étape-7b-2)), après l'étape 7b-1
+> (notifications du jour de révélation par email : route interne appelée par un planificateur,
+> décision et réservation en base, préférence par compte ; voir
+> [Notifications du jour de révélation](#notifications-du-jour-de-révélation-étape-7b-1)),
 > l'étape 7a (vue destinataire, ouverture et déchiffrement des photos dans le navigateur,
 > animation d'ouverture, aperçu de l'expéditeur ; voir
 > [Vue destinataire et ouverture des photos](#vue-destinataire-et-ouverture-des-photos-étape-7a)),
@@ -163,13 +166,13 @@ flowchart TD
 
 Points d'entrée du paquet, chacun réservé à son environnement :
 
-| Import                      | Environnement          | Contenu                                                                                                                                                                                                         |
-| --------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@lueur/crypto`             | Partout                | API `LueurCrypto` (dont `pickRecoveryPhraseCheck` et `signDeviceChallenge`, 3c-1 ; `randomBytes`, 5c-1 ; `extendItemGrant`, 5c-2), types, `CryptoError`                                                         |
-| `@lueur/crypto/server`      | Serveur Node seulement | Pseudonymisation, cookie d'appareil, HIBP, codes de secours, anti-rejeu TOTP, tirage et vérification des défis d'appareil (3c-1), secret d'appel interne comparé à temps constant (`matchesBearerSecret`, 7b-1) |
-| `@lueur/crypto/web`         | Navigateur seulement   | Coffre local des clés privées (`openBrowserKeyVault` : IndexedDB, AES-GCM de WebCrypto à clé non extractable, ADR 0011), 3c-1                                                                                   |
-| `@lueur/crypto/csp-nonce`   | Proxy Next.js          | Nonce CSP (ADR 0004)                                                                                                                                                                                            |
-| `@lueur/crypto/conformance` | Tests                  | Suite de conformité                                                                                                                                                                                             |
+| Import                      | Environnement          | Contenu                                                                                                                                                                                                                                                                                   |
+| --------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@lueur/crypto`             | Partout                | API `LueurCrypto` (dont `pickRecoveryPhraseCheck` et `signDeviceChallenge`, 3c-1 ; `randomBytes`, 5c-1 ; `extendItemGrant`, 5c-2), types, `CryptoError`                                                                                                                                   |
+| `@lueur/crypto/server`      | Serveur Node seulement | Pseudonymisation, cookie d'appareil, HIBP, codes de secours, anti-rejeu TOTP, tirage et vérification des défis d'appareil (3c-1), secret d'appel interne comparé à temps constant (`matchesBearerSecret`, 7b-1), jeton VAPID du web push (`createVapidSigner`, `generateVapidKeys`, 7b-2) |
+| `@lueur/crypto/web`         | Navigateur seulement   | Coffre local des clés privées (`openBrowserKeyVault` : IndexedDB, AES-GCM de WebCrypto à clé non extractable, ADR 0011), 3c-1                                                                                                                                                             |
+| `@lueur/crypto/csp-nonce`   | Proxy Next.js          | Nonce CSP (ADR 0004)                                                                                                                                                                                                                                                                      |
+| `@lueur/crypto/conformance` | Tests                  | Suite de conformité                                                                                                                                                                                                                                                                       |
 
 - `calendar-title.ts` (5b) remplit le titre d'un calendrier à 256 octets, le scelle
   (`crypto_box_seal`) pour chaque membre et signe chaque copie (`lueur/calendar-title/v1`,
@@ -190,9 +193,11 @@ Points d'entrée du paquet, chacun réservé à son environnement :
   (`lueur/device-challenge/v1`, compte, session, défi), le signe sur l'appareil et le vérifie sur
   le serveur ([ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md)).
 - Exceptions étroites à la règle 2, toutes dans ce paquet : nonce CSP par
-  `crypto.getRandomValues` (ADR 0004), SHA-1 de Have I Been Pwned par `node:crypto` (ADR 0009) et
+  `crypto.getRandomValues` (ADR 0004), SHA-1 de Have I Been Pwned par `node:crypto` (ADR 0009),
   AES-GCM de WebCrypto pour le coffre local (`web/key-vault.ts`, ADR 0011), seul WebCrypto
-  sachant créer une clé non extractable. `web/indexeddb-storage.ts` n'est testé que dans Chromium
+  sachant créer une clé non extractable, et, depuis 7b-2, signature ES256 (ECDSA P-256) du jeton
+  VAPID par `node:crypto` (`server/vapid.ts`, ADR 0021, D1, validée par Thibaut le 2026-11-30),
+  libsodium n'ayant pas P-256 ; elle ne protège aucune donnée d'utilisateur. `web/indexeddb-storage.ts` n'est testé que dans Chromium
   et exclu de la couverture Node, comme `backend.native.ts`.
 
 ## Design system (étape 5a)
@@ -282,12 +287,21 @@ schéma Zod partagé par le formulaire et le cas d'usage dans `packages/core`, `
 Elle dépend de `features/auth` (session, étape MFA, compteurs, contexte de requête) et de
 `features/calendars` (`requireCalendarSession`), et sa page de `features/keys` (garde « appareil
 vérifié ») ; aucune ne dépend d'elle. L'envoi réutilise `server/notifications/security-mailer.ts`.
+En 7b-2, le web push s'ajoute à `features/notifications` : abonnement de cet appareil
+(`application/push-settings.ts`, même compteur que les préférences), envoi par le même passage du
+planificateur (`dispatchPushNotifications` dans `application/dispatch.ts`), abonnement dans le
+navigateur (`interface/push-browser.ts`) et bloc « Sur cet appareil »
+(`interface/components/push-device-form.tsx`). La liste fermée des services de push et le
+contrôle d'une adresse (`isKnownPushServiceUrl`, `isAllowedPushEndpoint`) sont dans
+`packages/core/src/notifications/schemas.ts`, partagés par le navigateur et le serveur ; la
+requête HTTP vers le service de push est dans `server/notifications/push-sender.ts`, la
+signature VAPID dans `@lueur/crypto/server`.
 
-### Couches de `apps/web/src` (étapes 3b à 7b-1)
+### Couches de `apps/web/src` (étapes 3b à 7b-2)
 
 | Dossier                                  | Couche         | Contenu                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ---------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app/`                                   | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA), `/reglages/securite` (3b-2), `/bienvenue/cles` (3c-1), `/bienvenue/reprise` (3c-2), `/reglages/appareils` (3d), `/contacts` (4b), `/calendriers` et `/calendriers/[calendarId]` (5c-1), route d'envoi des fichiers chiffrés `PUT /api/item-media/[itemId]/[revision]/[part]` (5c-2), route de livraison `GET /api/item-reveal/[itemId]/[part]` (6), `/recus/[calendarId]` (calendrier reçu, 7a), `/reglages/notifications` et route interne du planificateur `POST /api/internal/notifications/dispatch` (7b-1)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `app/`                                   | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA), `/reglages/securite` (3b-2), `/bienvenue/cles` (3c-1), `/bienvenue/reprise` (3c-2), `/reglages/appareils` (3d), `/contacts` (4b), `/calendriers` et `/calendriers/[calendarId]` (5c-1), route d'envoi des fichiers chiffrés `PUT /api/item-media/[itemId]/[revision]/[part]` (5c-2), route de livraison `GET /api/item-reveal/[itemId]/[part]` (6), `/recus/[calendarId]` (calendrier reçu, 7a), `/reglages/notifications` et route interne du planificateur `POST /api/internal/notifications/dispatch` (7b-1, envoi push en plus depuis 7b-2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `features/auth/application/`             | Application    | Cas d'usage (inscription, connexion, liens email, session, MFA, sécurité du compte), ports, durées plancher                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `features/auth/infrastructure/`          | Infrastructure | Adaptateurs Supabase Auth (GoTrue, API admin) et profil, appareil, pseudo, registre des enrôlements MFA                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `features/auth/interface/`               | Interface      | Actions serveur (dont celles des réglages de sécurité), racine de composition, gardes de page, formulaires client, messages                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -303,13 +317,13 @@ vérifié ») ; aucune ne dépend d'elle. L'envoi réutilise `server/notificatio
 | `features/calendars/application/`        | Application    | Cas d'usage des calendriers (5c-1, `calendar-management.ts`) : liste et lecture d'un calendrier avec les contacts du compte, création, renommage, suppression, ajout et retrait d'un destinataire, compteur `calendar_change` par IP avant chaque écriture ; photos (5c-2, `item-management.ts`) : liste, création, remplacement, dépôt d'un fichier chiffré, confirmation et purge après la réponse, retrait, accès d'un destinataire ajouté ; livraison d'un fichier chiffré (6, `item-reveal.ts`) et compteur `item_download` par IP (`download-limit.ts`) ; vue destinataire (7a, `received-calendars.ts`) : liste des calendriers reçus et lecture d'un calendrier reçu, avec le contact propriétaire ; ports (`ports.ts`, `item-ports.ts`, port `ItemRevealer`, `received-ports.ts`) ; doublures de test (`test-doubles.ts`, `item-test-doubles.ts`)                                                                                                                                                                                                                                                                            |
 | `features/calendars/infrastructure/`     | Infrastructure | Adaptateurs Supabase : lecture sous RLS (`calendars`, `calendar_recipients`, colonnes nommées, lectures bornées) ; `create_calendar`, `set_calendar_title`, `delete_calendar`, `add_calendar_recipient`, `remove_calendar_recipient` (`service_role`), codes SQLSTATE traduits en liste fermée ; photos (5c-2, `supabase-items.ts`) : lecture sous RLS (`items`, sa propre ligne de `item_keys`), `create_item`, `replace_item_media`, `mark_item_uploaded`, `delete_item`, `add_item_keys` (`service_role`), dépôt (`upsert: false`) et purge des fichiers du bucket `item-media` (`service_role`) ; adaptateur de l'Edge Function de révélation (6, `edge-revealer.ts`) : appel au nom de la session, puis téléchargement par le chemin signé préfixé par l'adresse de Supabase de la configuration ; calendriers reçus (7a, `supabase-received.ts`) : lecture sous RLS de la ligne `calendar_recipients` du compte, de `calendar_item_slots`, et des seules lignes `items` et `item_keys` des cases déjà ouvertes                                                                                                                  |
 | `features/calendars/interface/`          | Interface      | Actions serveur des calendriers, racine de composition (dont `createRevealDependencies`, 6) ; scellement et ouverture des titres et plancher de révision (`title-copies.ts`, fonctions pures) ; composants client qui scellent dans le navigateur (`CalendarsOverview`, `CalendarEditor`, clés du coffre le temps d'une opération dans `owner-keys.ts`) et affichage isolé du titre (`CalendarTitleText`, `<bdi>`) ; photos (5c-2) : actions serveur (`item-actions.ts`), scellement et accès d'un destinataire ajouté (`item-sealing.ts`, fonctions pures), préparation de l'image (`components/image-processing.ts`) et section `CalendarItems` ; vue destinataire (7a) : ouverture du titre reçu et règle `canOpenFrom` (`title-copies.ts`), ouverture d'une photo (`media-opening.ts`, fonction pure), téléchargement borné (`envelope-fetch.ts`), cases découvertes sur l'appareil (`seen-items.ts`), confiance dans les expéditeurs (`components/received-trust.ts`), chargement en URL `blob:` (`components/media-loader.ts`), composants `ReceivedCalendarsList`, `ReceivedCalendar` et aperçu de l'expéditeur `OwnerPreview` |
-| `features/notifications/application/`    | Application    | Notifications du jour de révélation (7b-1) : passage du planificateur (`dispatch.ts`, lots de 25 réservations, 8 au plus et 4 minutes au plus par passage, envois l'un après l'autre, compteurs seulement) ; préférences (`settings.ts` : session, étape MFA, Zod, compteur `notification_settings` par IP avant l'écriture) et leur schéma Zod partagé avec le formulaire (`notificationSettingsSchema` de `@lueur/core`) ; ports `NotificationClaimer` et `NotificationSettingsStore` ; doublures de test (`test-doubles.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `features/notifications/infrastructure/` | Infrastructure | Adaptateurs Supabase (`supabase-notifications.ts`) : `claim_due_notifications` (`service_role`, réponse revalidée, adresses jamais journalisées) ; lecture de `profiles.notify_by_email` sous RLS, écriture par `set_notification_preferences` (`service_role`, 42501 traduit en `forbidden`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `features/notifications/interface/`      | Interface      | Action serveur des préférences (`actions.ts`), racine de composition (`composition.ts` : transport SMTP partagé entre passages), formulaire client `NotificationSettingsForm`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `server/config/`                         | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`), dont le secret facultatif du planificateur (7b-1)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `features/notifications/application/`    | Application    | Notifications du jour de révélation (7b-1) : passage du planificateur (`dispatch.ts`, lots de 25 réservations, 8 au plus et 4 minutes au plus par passage, envois l'un après l'autre, compteurs seulement) ; préférences (`settings.ts` : session, étape MFA, Zod, compteur `notification_settings` par IP avant l'écriture) et leur schéma Zod partagé avec le formulaire (`notificationSettingsSchema` de `@lueur/core`) ; ports `NotificationClaimer` et `NotificationSettingsStore` ; doublures de test (`test-doubles.ts`) ; web push (7b-2) : passage push (`dispatchPushNotifications`, une notification vide par abonnement des comptes réservés, abonnement oublié sur 404 ou 410), abonnement de cet appareil (`push-settings.ts` : session, étape MFA, Zod, liste fermée, puis compteur `notification_settings`), ports `PushSubscriptionStore` et `PushEndpointDirectory`                                                                                                                                                                                                                                                 |
+| `features/notifications/infrastructure/` | Infrastructure | Adaptateurs Supabase (`supabase-notifications.ts`) : `claim_due_notifications` (`service_role`, réponse revalidée, adresses jamais journalisées) ; lecture de `profiles.notify_by_email` sous RLS, écriture par `set_notification_preferences` (`service_role`, 42501 traduit en `forbidden`) ; abonnements web push (7b-2) : `register_push_subscription`, `remove_push_subscription` (`service_role`, 22023 traduit en `invalid`, 42501 en `forbidden`), `push_endpoints_for` et `forget_push_endpoint` (planificateur), lignes revalidées                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `features/notifications/interface/`      | Interface      | Action serveur des préférences (`actions.ts`), racine de composition (`composition.ts` : transport SMTP partagé entre passages), formulaire client `NotificationSettingsForm` ; web push (7b-2) : actions `registerPushSubscriptionAction` et `removePushSubscriptionAction`, émetteur VAPID partagé (`vapidSigner`, `null` si le push est désactivé), abonnement dans le navigateur (`push-browser.ts`), bloc client « Sur cet appareil » (`PushDeviceForm`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `server/config/`                         | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`), dont le secret facultatif du planificateur (7b-1), les clés VAPID facultatives ensemble et l'origine du faux service de push des e2e (7b-2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `server/security/`                       | Infrastructure | Compteurs de tentatives, journal de sécurité, Have I Been Pwned, IP du client, accès à `@lueur/crypto/server`, places d'envoi simultanées des fichiers chiffrés (`upload-slots.ts`, 5c-2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `server/supabase/`                       | Infrastructure | Clients Supabase (utilisateur sous RLS, `service_role` pour les enveloppes RPC et l'API admin, client anonyme isolé des sessions de preuve en 3d), types générés                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `server/notifications/`                  | Infrastructure | Emails de sécurité du serveur web (`security-mailer.ts`, nodemailer, SMTP), textes fixes sans lien (3b-2) ; depuis 7b-1, aussi l'email du jour de révélation (`item_opened_today`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `server/notifications/`                  | Infrastructure | Emails de sécurité du serveur web (`security-mailer.ts`, nodemailer, SMTP), textes fixes sans lien (3b-2) ; depuis 7b-1, aussi l'email du jour de révélation (`item_opened_today`) ; depuis 7b-2, envoi d'une notification web push vide (`push-sender.ts` : liste fermée revérifiée, VAPID, `Content-Length: 0`, redirections refusées, 10 s au plus)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `server/observability/`                  | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `security/`, `proxy.ts`                  | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page (sauf la route d'envoi `/api/item-media/`, exclue du proxy, 5c-2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
@@ -331,7 +345,8 @@ vérifié ») ; aucune ne dépend d'elle. L'envoi réutilise `server/notificatio
   `attempt-subject`, `audit-ip`, `device-cookie`, `mfa-recovery-code` et `totp-replay`
   (`packages/crypto/src/server/server-keys.ts`). La comparaison du secret des routes internes
   (`matchesBearerSecret`, 7b-1 : BLAKE2b-256 des deux valeurs puis `timingSafeEqual`) n'utilise
-  aucune de ces clés. Les schémas Zod des formulaires sont dans
+  aucune de ces clés, pas plus que la signature VAPID du web push (7b-2, clé P-256 propre, lue
+  dans la configuration). Les schémas Zod des formulaires sont dans
   `@lueur/core` (`packages/core/src/auth/schemas.ts`), partagés avec le client.
 - Les emails d'alerte viennent de deux sources : Supabase Auth pour ses alertes natives (mot de
   passe, adresse, facteur MFA ajouté ou retiré ; gabarits dans `supabase/templates/`) et
@@ -897,7 +912,8 @@ pose aucun gel pour l'expéditeur (ADR 0018, D1) : l'aperçu ne fige rien.
 
 Le jour où une case s'ouvre pour lui, un destinataire reçoit au plus **un** email par jour local,
 à texte fixe et sans lien, quel que soit le nombre de cases ou de calendriers. Le web push
-(7b-2) réutilisera la même réservation sur le canal `push`. Décisions :
+(7b-2) réutilise la même réservation sur le canal `push` (voir
+[Notifications web push](#notifications-web-push-étape-7b-2)). Décisions :
 [ADR 0020](docs/adr/0020-notifications-email.md).
 
 ```mermaid
@@ -909,7 +925,7 @@ sequenceDiagram
   C->>R: POST, Authorization: Bearer secret (toutes les 10 min)
   R->>R: variable présente ? secret comparé à temps constant (matchesBearerSecret)
   Note over R: sinon : 404 vide identique, code internal_route_refused
-  R->>DB: claim_due_notifications('email', 200)
+  R->>DB: claim_due_notifications('email', 25), par lots (8 au plus)
   DB->>DB: verrou consultatif par canal, purge des réservations de plus de 7 jours
   DB->>DB: case déjà ouverte aujourd'hui (can_access_item, fuseau effectif), option active, adresse confirmée, pas encore notifié
   DB->>DB: insertion dans private.notification_claims (même transaction)
@@ -930,8 +946,8 @@ sequenceDiagram
    fois » : une panne SMTP fait perdre une notification, jamais en envoyer deux). Le jour local est
    calculé par compte (fuseau effectif) ; un second appel simultané sur le même canal ne renvoie
    rien.
-3. **Envoi** (`features/notifications/application/dispatch.ts`) : un lot de 200 au plus par
-   passage, emails envoyés l'un après l'autre par le même transport SMTP que les emails de
+3. **Envoi** (`features/notifications/application/dispatch.ts`) : lots de 25 réservations, 8 lots
+   (200 notifications) et 4 minutes au plus par passage, emails envoyés l'un après l'autre par le même transport SMTP que les emails de
    sécurité. La route ne renvoie que des compteurs, jamais une adresse ; un passage avec des
    échecs est signalé une fois par `notification_email_failed`.
 4. **Préférence** (D4) : `/reglages/notifications` (gardes : session et étape MFA, pseudo,
@@ -942,6 +958,81 @@ sequenceDiagram
 
 Délai : au plus 10 minutes après l'ouverture. Une case qui s'ouvre dans les 10 dernières minutes
 d'un jour local peut ne pas être notifiée (limite assumée, voir [SECURITY.md](SECURITY.md)).
+
+### Notifications web push (étape 7b-2)
+
+Chaque appareil qui l'a demandé reçoit, le jour où une case s'ouvre, une notification **vide**
+(aucun corps) ; le service worker du site affiche un texte fixe. Décisions :
+[ADR 0021](docs/adr/0021-notifications-web-push.md) ; sécurité :
+[SECURITY.md](SECURITY.md#notifications-web-push-étape-7b-2).
+
+```mermaid
+sequenceDiagram
+  participant N as Navigateur (push-browser.ts)
+  participant SW as Service worker /sw.js
+  participant S as Action serveur
+  participant DB as Postgres (service_role)
+  participant R as Route du planificateur
+  participant P as Service de push (FCM, Mozilla, Apple, Microsoft)
+  N->>N: clic « Activer sur cet appareil », permission
+  N->>SW: register('/sw.js', scope '/')
+  N->>P: pushManager.subscribe(userVisibleOnly, clé publique VAPID)
+  P-->>N: endpoint (adresse de l'abonnement)
+  N->>N: isAllowedPushEndpoint (liste fermée)
+  N->>S: registerPushSubscriptionAction({ endpoint })
+  S->>S: session, MFA, Zod, liste fermée, compteur notification_settings
+  S->>DB: register_push_subscription (appareil vérifié, domaine push_endpoint)
+  Note over R: plus tard, passage du planificateur (après les emails)
+  R->>DB: claim_due_notifications('push', 25), puis push_endpoints_for
+  R->>R: isAllowedPushEndpoint, jeton VAPID ES256 (aud = origine du service)
+  R->>P: POST endpoint, Content-Length 0, TTL, Urgency, Authorization vapid
+  P-->>R: 201, ou 404 / 410 (forget_push_endpoint)
+  P->>SW: push (sans données)
+  SW->>SW: showNotification(texte fixe)
+```
+
+1. **Abonnement** (D4, `features/notifications`) : rien n'est demandé au navigateur sans un clic
+   sur « Activer sur cet appareil » (`PushDeviceForm`). `push-browser.ts` demande la permission,
+   enregistre `/sw.js` (portée `/`), abonne le navigateur avec la clé publique VAPID et ne remet au
+   serveur que l'adresse (`endpoint`) ; les clés `p256dh` et `auth` restent dans le navigateur.
+   L'action serveur (`push-settings.ts`) vérifie session et étape MFA, l'entrée par Zod
+   (`pushEndpointInputSchema`), la liste fermée, puis consomme le compteur `notification_settings`
+   par IP et appelle `public.register_push_subscription` (`service_role`, appareil vérifié). La
+   base garde au plus 10 abonnements par compte, et une adresse n'appartient qu'à un compte
+   (transfert sur un navigateur partagé, voir [DATA_MODEL.md](docs/DATA_MODEL.md)).
+   « Désactiver » supprime l'adresse côté serveur (`remove_push_subscription`), puis désabonne
+   le navigateur.
+2. **Liste fermée des services de push** (D3, `packages/core/src/notifications/schemas.ts`) :
+   `https` sur `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`,
+   `*.push.apple.com` ou `*.notify.windows.com`, lue par expression régulière (sans `URL`, pour le
+   futur mobile). Vérifiée dans le navigateur, à l'enregistrement et à chaque envoi ; le domaine
+   SQL `private.push_endpoint` la répète. Seule exception : `LUEUR_PUSH_TEST_ORIGIN`
+   (`http://127.0.0.1[:port]`, e2e seulement).
+3. **Envoi par le planificateur** (`dispatchPushNotifications`) : la route interne, après les
+   emails, réserve le canal `push` par lots (au plus une notification par jour local et par
+   compte ; un compte avec au moins un abonnement est dû, sans condition sur l'option email), lit
+   les adresses des comptes réservés et envoie une notification par abonnement, l'une après
+   l'autre. Un 404 ou un 410 fait oublier l'abonnement. La réponse cumule les compteurs des deux
+   canaux ; un passage avec des échecs émet `notification_push_failed`.
+4. **Requête vers le service de push** (`server/notifications/push-sender.ts`) : `POST` sans corps
+   (`Content-Length: 0`), `TTL` de 24 h, `Urgency: normal`, en-tête
+   `Authorization: vapid t=<jeton>, k=<clé publique>` ; redirections refusées, délai de 10 s,
+   corps de la réponse ignoré. Aucune adresse n'est journalisée.
+5. **Jeton VAPID** (`@lueur/crypto/server`, `vapid.ts`) : JWT ES256 (audience = origine du service
+   de push, expiration à 12 h, sujet `LUEUR_VAPID_SUBJECT`) signé par `node:crypto`, exception à
+   la règle 2 validée par Thibaut (ADR 0021, D1). L'émetteur est créé une fois
+   (`vapidSigner` de `interface/composition.ts`) ; des clés invalides ou non appariées désactivent
+   le push seul.
+6. **Service worker** (`apps/web/public/sw.js`) : fichier statique de notre origine, sans
+   dépendance, sans cache ni écouteur `fetch`. Il ne lit jamais `event.data`, affiche « Une case
+   de l'un de vos calendriers s'est ouverte aujourd'hui. » (étiquette commune : une notification
+   remplace la précédente) et, au clic, ouvre `/calendriers` en réutilisant une fenêtre du site.
+
+Configuration : `LUEUR_VAPID_PUBLIC_KEY`, `LUEUR_VAPID_PRIVATE_KEY`, `LUEUR_VAPID_SUBJECT`
+(ensemble ou aucune ; absentes, le push est désactivé et la page n'affiche pas le bloc), et
+`LUEUR_PUSH_TEST_ORIGIN` (e2e seulement). Tests e2e : faux service de push local
+(`apps/web/e2e/support/push-stub.mjs`) et clés VAPID tirées à l'exécution (voir le
+[README](README.md#notifications-web-push-étape-7b-2)).
 
 ## Base de données
 
@@ -1006,6 +1097,12 @@ d'un jour local peut ne pas être notifiée (limite assumée, voir [SECURITY.md]
   fonction `public.claim_due_notifications` (`service_role`, seule à lire et écrire cette table,
   par `can_access_item`) et index partiel `items_reveal_local_ready_idx`. Compteur
   `notification_settings` par IP (action serveur des réglages, 50 par 24 h).
+- Abonnements web push (étape 7b-2, [ADR 0021](docs/adr/0021-notifications-web-push.md)) : table
+  `private.push_subscriptions` (compte, adresse unique, dates ; ni `p256dh` ni `auth`), domaine
+  `private.push_endpoint` (liste fermée des services de push en défense en profondeur), écrite et
+  lue par `register_push_subscription`, `remove_push_subscription`, `forget_push_endpoint`,
+  `push_endpoints_for` et `claim_due_notifications` (canal `push`), toutes réservées à
+  `service_role`. Même compteur `notification_settings` par IP.
 - Garde-fous automatiques et retours arrière vérifiés : voir [DATA_MODEL.md](docs/DATA_MODEL.md).
 
 ## Flux principaux (prévus)
@@ -1016,8 +1113,9 @@ base de données (étape 5b) ; les actions serveur et les écrans des calendrier
 depuis 5c-1, ceux des photos depuis 5c-2 ; la livraison des fichiers depuis l'étape 6 ; la vue
 destinataire et le déchiffrement dans le navigateur depuis l'étape 7a ; les notifications par
 email depuis l'étape 7b-1 (voir
-[Notifications du jour de révélation](#notifications-du-jour-de-révélation-étape-7b-1)), le web
-push viendra en 7b-2.
+[Notifications du jour de révélation](#notifications-du-jour-de-révélation-étape-7b-1)) et le web
+push sans contenu depuis l'étape 7b-2 (voir
+[Notifications web push](#notifications-web-push-étape-7b-2)).
 
 **Création d'un calendrier** (5b en base, 5c-1 à l'écran, en place ; détail dans
 [Calendriers et destinataires](#calendriers-et-destinataires-étape-5c-1)) : l'appareil génère
@@ -1076,7 +1174,10 @@ Aucune fonctionnalité propre au cloud Supabase ; infrastructure décrite en Ter
 exigé en production sauf adresse de bouclage), `LUEUR_SMTP_USER`, `LUEUR_SMTP_PASSWORD`
 (facultatives) et `LUEUR_MAIL_FROM` ; depuis 7b-1, `LUEUR_NOTIFICATION_DISPATCH_SECRET`
 (facultative : absente, la route interne du planificateur est désactivée ; base64url de 43 à
-512 caractères, refusée au démarrage sinon). Aucun fichier de secrets :
+512 caractères, refusée au démarrage sinon) ; depuis 7b-2, `LUEUR_VAPID_PUBLIC_KEY`,
+`LUEUR_VAPID_PRIVATE_KEY` et `LUEUR_VAPID_SUBJECT` (facultatives ensemble : absentes, le push est
+désactivé) et `LUEUR_PUSH_TEST_ORIGIN` (tests e2e seulement, `http://127.0.0.1[:port]`, jamais
+posée sur l'hébergeur). Aucun fichier de secrets :
 
 - en local, `pnpm dev` lance `apps/web/scripts/local-supabase-config.mjs`, qui lit
   `supabase status` (URL et clés de développement de la pile locale), fournit un secret de
@@ -1086,6 +1187,9 @@ exigé en production sauf adresse de bouclage), `LUEUR_SMTP_USER`, `LUEUR_SMTP_P
   bouchon de Have I Been Pwned et, depuis 7b-1, un secret de test du planificateur assemblé à
   l'exécution (`apps/web/e2e/support/local-stack.ts`, passé par `playwright.config.ts`) ; `pnpm
 dev` ne fournit pas ce secret : la route interne y reste désactivée sauf variable exportée ;
+  depuis 7b-2, des clés VAPID tirées à l'exécution et un faux service de push local
+  (`apps/web/e2e/support/push-service.ts` et `push-stub.mjs`), désignés par
+  `LUEUR_PUSH_TEST_ORIGIN` ; `pnpm dev` ne fournit ni l'un ni l'autre (push désactivé) ;
 - en bêta et en production, l'hébergeur fournit les variables.
 
 ## Qualité et CI

@@ -5,10 +5,15 @@
  * - une variable manquante ou mal formée empêche de démarrer (pas de mode
  *   dégradé silencieux) ;
  * - l'erreur cite le NOM des variables fautives, jamais leur valeur (règle 5) ;
- * - `LUEUR_TRUST_PROXY` vaut faux par défaut (sinon un client choisirait son IP).
+ * - `LUEUR_TRUST_PROXY` vaut faux par défaut (sinon un client choisirait son IP) ;
+ * - VAPID (7b-2) : les trois variables ensemble ou aucune ; une configuration
+ *   partielle cite les noms manquants, jamais une clé ;
+ * - origine du faux service de push (7b-2) : `http://127.0.0.1[:port]`
+ *   seulement, jamais `localhost`, `https`, un hôte public ou un chemin.
  *
  * Les valeurs ci-dessous sont factices (aucun secret réel).
  */
+import { generateVapidKeys } from '@lueur/crypto/server';
 import { describe, expect, it } from 'vitest';
 
 import { parseServerEnvironment, ServerConfigurationError } from './environment';
@@ -261,4 +266,160 @@ describe('parseServerEnvironment en production', () => {
       ].sort(),
     ).toEqual(['LUEUR_MAIL_FROM', 'LUEUR_SMTP_TLS']);
   });
+});
+
+describe('LUEUR_VAPID_* (étape 7b-2, ADR 0021, D5)', () => {
+  /** Clés VAPID tirées pour ce fichier de test (jamais écrites dans le dépôt). */
+  const KEYS = generateVapidKeys();
+  /** Les trois variables, valides. */
+  const VAPID = {
+    LUEUR_VAPID_PUBLIC_KEY: KEYS.publicKey,
+    LUEUR_VAPID_PRIVATE_KEY: KEYS.privateKey,
+    LUEUR_VAPID_SUBJECT: 'mailto:contact@exemple.test',
+  } as const;
+  /** Noms des trois variables. */
+  const NAMES = Object.keys(VAPID) as (keyof typeof VAPID)[];
+
+  it('sont facultatives ensemble : absentes, le push est désactivé', () => {
+    // Act
+    const environment = parseServerEnvironment(VALID);
+
+    // Assert
+    expect(environment.LUEUR_VAPID_PUBLIC_KEY).toBeUndefined();
+    expect(environment.LUEUR_VAPID_PRIVATE_KEY).toBeUndefined();
+    expect(environment.LUEUR_VAPID_SUBJECT).toBeUndefined();
+  });
+
+  it('accepte les trois ensemble, y compris en production', () => {
+    // Act
+    const environment = parseServerEnvironment({
+      ...VALID,
+      ...VAPID,
+      NODE_ENV: 'production',
+      LUEUR_TRUST_PROXY: 'true',
+    });
+
+    // Assert
+    expect(environment.LUEUR_VAPID_PUBLIC_KEY).toBe(KEYS.publicKey);
+    expect(environment.LUEUR_VAPID_SUBJECT).toBe(VAPID.LUEUR_VAPID_SUBJECT);
+  });
+
+  it('accepte un sujet https:', () => {
+    expect(
+      parseServerEnvironment({ ...VALID, ...VAPID, LUEUR_VAPID_SUBJECT: 'https://lueur.example' })
+        .LUEUR_VAPID_SUBJECT,
+    ).toBe('https://lueur.example');
+  });
+
+  // Toutes les configurations partielles : une ou deux variables sur trois.
+  const PARTIALS = NAMES.flatMap((first, index) => [
+    [first],
+    ...NAMES.slice(index + 1).map((second) => [first, second]),
+  ]);
+
+  it.each(PARTIALS)(
+    'refuse une configuration partielle (%s %s) en citant les noms manquants, jamais les valeurs',
+    (...present) => {
+      // Arrange
+      const source: Record<string, string> = { ...VALID };
+      for (const name of present) {
+        source[name] = VAPID[name];
+      }
+
+      // Act
+      const error = configurationError(source);
+
+      // Assert
+      expect([...error.variableNames].sort()).toEqual(
+        NAMES.filter((name) => !present.includes(name)).sort(),
+      );
+      const exposed = `${error.message} ${String(error.stack)} ${JSON.stringify(error)}`;
+      expect(exposed).not.toContain(KEYS.privateKey);
+      expect(exposed).not.toContain(KEYS.publicKey);
+      expect(exposed).not.toContain('contact@exemple.test');
+    },
+  );
+
+  it.each([
+    ['LUEUR_VAPID_PUBLIC_KEY', 'trop courte', 'A'.repeat(86)],
+    ['LUEUR_VAPID_PUBLIC_KEY', 'base64 classique', `${'A'.repeat(86)}+`],
+    ['LUEUR_VAPID_PRIVATE_KEY', 'trop longue', 'A'.repeat(44)],
+    ['LUEUR_VAPID_PRIVATE_KEY', 'avec remplissage', `${'A'.repeat(42)}=`],
+    ['LUEUR_VAPID_SUBJECT', 'adresse sans schéma', 'contact@exemple.test'],
+    ['LUEUR_VAPID_SUBJECT', 'http en clair', 'http://lueur.example'],
+    ['LUEUR_VAPID_SUBJECT', 'espace', 'mailto:contact @exemple.test'],
+  ] as const)('refuse %s (%s), en ne citant que son nom', (name, _label, value) => {
+    // Act
+    const error = configurationError({ ...VALID, ...VAPID, [name]: value });
+
+    // Assert
+    expect(error.variableNames).toEqual([name]);
+    const exposed = `${error.message} ${String(error.stack)}`;
+    expect(exposed).not.toContain(value);
+    expect(exposed).not.toContain(KEYS.privateKey);
+  });
+});
+
+describe('LUEUR_PUSH_TEST_ORIGIN (faux service de push des e2e, ADR 0021, D3)', () => {
+  it('est facultative et absente par défaut', () => {
+    expect(parseServerEnvironment(VALID).LUEUR_PUSH_TEST_ORIGIN).toBeUndefined();
+  });
+
+  it.each(['http://127.0.0.1:3198', 'http://127.0.0.1'])('accepte le bouclage %s', (origin) => {
+    expect(
+      parseServerEnvironment({ ...VALID, LUEUR_PUSH_TEST_ORIGIN: origin }).LUEUR_PUSH_TEST_ORIGIN,
+    ).toBe(origin);
+  });
+
+  it.each([
+    ['localhost', 'http://localhost:3198'],
+    ['https', 'https://127.0.0.1:3198'],
+    ['un hôte public', 'http://push-factice.example'],
+    ['un hôte public en https', 'https://push-factice.example'],
+    ['une adresse privée', 'http://10.0.0.7:3198'],
+    ['les métadonnées du cloud', 'http://169.254.169.254'],
+    ['le bouclage IPv6', 'http://[::1]:3198'],
+    ['une autre adresse de bouclage', 'http://127.0.0.2:3198'],
+    ['un chemin', 'http://127.0.0.1:3198/push'],
+    ['un autre schéma', 'ftp://127.0.0.1:3198'],
+  ])('refuse %s, en ne citant que le nom de la variable', (_label, origin) => {
+    // Act
+    const error = configurationError({ ...VALID, LUEUR_PUSH_TEST_ORIGIN: origin });
+
+    // Assert
+    expect(error.variableNames).toEqual(['LUEUR_PUSH_TEST_ORIGIN']);
+    expect(`${error.message} ${String(error.stack)}`).not.toContain(origin);
+  });
+
+  // Régressions (rapportées par test-writer en 7b-2, corrigées) : ces cas
+  // échouaient, d'où d'anciens `it.fails`, retirés une fois
+  // environment.ts corrigé ; le test doit alors passer tel quel.
+  //
+  // 1. Une valeur qui n'est pas une URL fait lever un `TypeError` brut par
+  //    `new URL` dans le `superRefine` (Zod l'exécute malgré l'échec de
+  //    `z.url()`), au lieu d'une `ServerConfigurationError` ; ce `TypeError`
+  //    porte la valeur dans sa propriété `input` (règle 5).
+  it('refuse une valeur qui n’est pas une adresse par une erreur de configuration', () => {
+    // Act
+    const error = configurationError({ ...VALID, LUEUR_PUSH_TEST_ORIGIN: 'push-factice' });
+
+    // Assert
+    expect(error.variableNames).toEqual(['LUEUR_PUSH_TEST_ORIGIN']);
+  });
+
+  // 2. La configuration accepte une barre finale, des identifiants ou une
+  //    requête, que `isAllowedPushEndpoint` (@lueur/core) refuse ensuite : le
+  //    faux service est alors coupé sans bruit. Attendu (ADR 0021, D3) :
+  //    `http://127.0.0.1[:port]` exactement, refusé au démarrage sinon.
+  for (const [label, origin] of [
+    ['une barre finale', 'http://127.0.0.1:3198/'],
+    ['des identifiants', 'http://e2e:e2e@127.0.0.1:3198'],
+    ['une requête', 'http://127.0.0.1:3198?x=1'],
+  ] as const) {
+    it(`refuse ${label} (forme que @lueur/core n’accepte pas)`, () => {
+      expect(
+        configurationError({ ...VALID, LUEUR_PUSH_TEST_ORIGIN: origin }).variableNames,
+      ).toEqual(['LUEUR_PUSH_TEST_ORIGIN']);
+    });
+  }
 });

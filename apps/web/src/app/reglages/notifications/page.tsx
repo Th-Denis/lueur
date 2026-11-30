@@ -1,6 +1,8 @@
 /**
  * Page « Réglages > Notifications » (étape 7b-1, ADR 0020, D4) : recevoir ou
- * non un email le jour où une case s'ouvre.
+ * non un email le jour où une case s'ouvre ; depuis l'étape 7b-2 (ADR 0021),
+ * activer les notifications web push sur cet appareil (bloc « Sur cet
+ * appareil », affiché seulement si le serveur a des clés VAPID valides, D5).
  *
  * Gardes : session (et étape MFA), pseudo choisi (sinon « /bienvenue »), puis
  * jeu de clés publié et appareil vérifié (la fonction d'écriture refuse un
@@ -16,7 +18,12 @@ import { requireSignedInPage } from '../../../features/auth/interface/page-guard
 import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
 import { readNotificationSettings } from '../../../features/notifications/application/settings';
 import { NotificationSettingsForm } from '../../../features/notifications/interface/components/notification-settings-form';
-import { createSettingsDependencies } from '../../../features/notifications/interface/composition';
+import { PushDeviceForm } from '../../../features/notifications/interface/components/push-device-form';
+import {
+  createSettingsDependencies,
+  vapidSigner,
+} from '../../../features/notifications/interface/composition';
+import { getServerEnvironment } from '../../../server/config/environment';
 
 /** Titre de l'onglet. */
 export const metadata: Metadata = { title: 'Notifications · Lueur' };
@@ -47,6 +54,9 @@ export default async function NotificationSettingsPage(): Promise<ReactNode> {
   }
   await requireVerifiedDevicePage(session);
   const result = await readNotificationSettings(await createSettingsDependencies());
+  const environment = getServerEnvironment();
+  // Émetteur VAPID : absent si le push n'est pas configuré ou ses clés invalides.
+  const vapid = vapidSigner();
   if (result.outcome !== 'found') {
     throw new NotificationSettingsUnavailableError();
   }
@@ -58,6 +68,14 @@ export default async function NotificationSettingsPage(): Promise<ReactNode> {
         par email.
       </p>
       <NotificationSettingsForm notifyByEmail={result.settings.notifyByEmail} />
+      {/* Web push (7b-2) : seulement si le serveur a des clés VAPID. La clé
+          publique et l'origine de test ne sont pas des secrets. */}
+      {vapid === null ? null : (
+        <PushDeviceForm
+          vapidPublicKey={vapid.publicKey}
+          testOrigin={environment.LUEUR_PUSH_TEST_ORIGIN ?? null}
+        />
+      )}
       <p>
         <Link href="/espace">Retour à mon espace</Link>
       </p>

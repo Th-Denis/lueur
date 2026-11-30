@@ -59,6 +59,37 @@ export type SettingsUpdateOutcome =
   | CalendarRefusal;
 
 /**
+ * Compte une tentative de changement des réglages de notification par IP
+ * (`notification_settings`), de façon atomique, AVANT toute écriture.
+ * Partagé avec les abonnements push (étape 7b-2).
+ *
+ * @param dependencies - Compteurs.
+ * @param context - IP de la requête.
+ * @returns `allowed`, `throttled`, ou `unavailable` si le compteur ne répond
+ *   pas (refus fermé, signalé sans détail).
+ * @throws {Error} toute erreur inattendue du compteur, propagée.
+ */
+export async function consumeSettingsAttempt(
+  dependencies: Pick<SettingsDependencies, 'auth'>,
+  context: RequestContext,
+): Promise<'allowed' | 'throttled' | 'unavailable'> {
+  try {
+    const consumption = await dependencies.auth.limiter.consume(
+      'notification_settings',
+      'ip',
+      dependencies.auth.hasher.hashAttemptSubject('ip', context.clientIp),
+    );
+    return consumption.allowed ? 'allowed' : 'throttled';
+  } catch (error) {
+    if (error instanceof AttemptLimiterError) {
+      reportTechnicalEvent('error', 'attempt_limiter_unavailable');
+      return 'unavailable';
+    }
+    throw error;
+  }
+}
+
+/**
  * Enregistre les préférences du compte.
  *
  * @param dependencies - Ports d'infrastructure.
@@ -83,21 +114,9 @@ export async function updateNotificationSettings(
   if (!parsed.success) {
     return { outcome: 'invalid_input' };
   }
-  try {
-    const consumption = await dependencies.auth.limiter.consume(
-      'notification_settings',
-      'ip',
-      dependencies.auth.hasher.hashAttemptSubject('ip', context.clientIp),
-    );
-    if (!consumption.allowed) {
-      return { outcome: 'throttled' };
-    }
-  } catch (error) {
-    if (error instanceof AttemptLimiterError) {
-      reportTechnicalEvent('error', 'attempt_limiter_unavailable');
-      return { outcome: 'unavailable' };
-    }
-    throw error;
+  const attempt = await consumeSettingsAttempt(dependencies, context);
+  if (attempt !== 'allowed') {
+    return { outcome: attempt };
   }
   const result = await dependencies.settings.write(authorization.session, parsed.data);
   switch (result) {

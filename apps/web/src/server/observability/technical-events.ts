@@ -64,6 +64,8 @@ export type TechnicalEvent =
   | 'notification_store_unavailable'
   /** Un email de notification n'a pas pu partir (étape 7b-1). */
   | 'notification_email_failed'
+  /** Une notification push n'a pas pu partir (étape 7b-2). */
+  | 'notification_push_failed'
   /**
    * Appel refusé d'une route interne (secret absent ou faux, étape 7b-1,
    * relecture N5) : sans en-tête, ni valeur, ni adresse.

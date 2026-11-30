@@ -23,7 +23,9 @@
 --      s'applique) ;
 --   6. au plus un envoi par jour : limite p_limit respectée, second et
 --      troisième appels sans doublon ; canal push indépendant (réservé à part,
---      email NULL, option email sans effet) ;
+--      email NULL, option email sans effet ; depuis 7b-2, migration
+--      20261203090000, il exige un abonnement : baker n'en a pas, voir aussi
+--      038) ;
 --   7. verrou consultatif de transaction pris par l'appel ; purge des
 --      réservations de plus de 7 jours (celles de 6 jours restent) ;
 --   8. set_notification_preferences : paramètres (22023), session non
@@ -280,6 +282,14 @@ select pg_temp.add_item('c-tzq', 'i-tzq', pg_temp.local_day('Etc/GMT+12'), array
 update public.calendars set deleted_at = now() where id = pg_temp.v7('c-del');
 delete from public.calendar_recipients where calendar_id = pg_temp.v7('c-rem') and recipient_id = pg_temp.u('rem');
 
+-- Abonnements web push (7b-2, migration 20261203090000 : le canal push exige
+-- au moins un abonnement) : tous les comptes qui pourraient être dus, sauf
+-- baker (dû par email, jamais par push faute d'abonnement).
+insert into private.push_subscriptions (user_id, endpoint)
+select pg_temp.u(n), 'https://fcm.googleapis.com/fcm/send/' || n
+from unnest(array['today', 'later', 'yest', 'del', 'rem', 'nokey', 'pend', 'off', 'unconf', 'kiri', 'tzp', 'tzq',
+                  'ban', 'gone', 'unban']) as n;
+
 -- Réservations anciennes de zed (purge) : 8 jours (effacée), 6 jours (gardée).
 insert into private.notification_claims (recipient_id, local_date, channel, created_at) values
   (pg_temp.u('zed'), (now() - interval '8 days')::date, 'email', now() - interval '8 days'),
@@ -528,8 +538,9 @@ reset role;
 
 select set_eq(
   $$ select recipient_id from push_first $$,
-  $$ select pg_temp.u(n) from unnest(array['today', 'kiri', 'baker', 'tzp', 'tzq', 'unban', 'off', 'unconf']) as n $$,
-  'push : réservé indépendamment de l''email (option email et confirmation sans effet ; banni et supprimé exclus)');
+  $$ select pg_temp.u(n) from unnest(array['today', 'kiri', 'tzp', 'tzq', 'unban', 'off', 'unconf']) as n $$,
+  'push : réservé indépendamment de l''email (option email et confirmation sans effet ; banni et supprimé exclus ; '
+  'baker, sans abonnement, exclu)');
 select is((select count(*) from push_first where email is not null), 0::bigint, 'push : email NULL');
 select is((select count(*) from push_again), 0::bigint, 'push : un seul envoi par jour local');
 select is(

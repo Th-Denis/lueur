@@ -28,17 +28,22 @@ Exceptions étroites et documentées, toutes dans ce paquet :
 - le coffre local du navigateur chiffre les clés privées par AES-GCM de WebCrypto, seul capable
   de créer une clé non extractable (`src/web/key-vault.ts`,
   [ADR 0011](../../docs/adr/0011-cles-web-coffre-local-et-defi-signe.md)). Le nonce y est tiré
-  par libsodium.
+  par libsodium ;
+- le jeton VAPID du web push est signé ES256 (ECDSA P-256) par `node:crypto`, libsodium n'ayant
+  pas P-256 (`src/server/vapid.ts`, [ADR 0021](../../docs/adr/0021-notifications-web-push.md),
+  D1, validée par Thibaut le 2026-11-30). Portée : tirer une paire de clés, vérifier leur
+  appariement, signer le jeton ; aucun chiffrement de contenu (les notifications sont vides) et
+  aucune donnée d'utilisateur protégée par cette clé.
 
 ## Points d'entrée
 
-| Import                      | Contenu                                                                                         |
-| --------------------------- | ----------------------------------------------------------------------------------------------- |
-| `@lueur/crypto`             | API publique (`loadLueurCrypto`), types, `CryptoError`                                          |
-| `@lueur/crypto/server`      | Serveur Node seulement : pseudonymisation, cookie d'appareil, HIBP, codes MFA, défis d'appareil |
-| `@lueur/crypto/web`         | Navigateur seulement : coffre local des clés privées (`openBrowserKeyVault`, IndexedDB, 3c-1)   |
-| `@lueur/crypto/conformance` | Suite de conformité (`runConformanceSuite`), tests seulement                                    |
-| `@lueur/crypto/csp-nonce`   | `generateCspNonce`, pour le proxy Next.js                                                       |
+| Import                      | Contenu                                                                                                                                         |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@lueur/crypto`             | API publique (`loadLueurCrypto`), types, `CryptoError`                                                                                          |
+| `@lueur/crypto/server`      | Serveur Node seulement : pseudonymisation, cookie d'appareil, HIBP, codes MFA, défis d'appareil, secret des routes internes, jeton VAPID (7b-2) |
+| `@lueur/crypto/web`         | Navigateur seulement : coffre local des clés privées (`openBrowserKeyVault`, IndexedDB, 3c-1)                                                   |
+| `@lueur/crypto/conformance` | Suite de conformité (`runConformanceSuite`), tests seulement                                                                                    |
+| `@lueur/crypto/csp-nonce`   | `generateCspNonce`, pour le proxy Next.js                                                                                                       |
 
 ## API publique
 

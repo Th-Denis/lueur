@@ -16,13 +16,23 @@
  *   d'empreinte ; l'existence de la route se devine donc, mais le secret
  *   reste le seul contrôle et ne fuit pas. Chaque refus est signalé par un
  *   code technique anonyme (N5).
- * - Autorisée : réserve puis envoie les emails dus ; ne renvoie que des
- *   compteurs, jamais une adresse (règle 5). 503 si la base ne répond pas.
+ * - Autorisée : réserve puis envoie les emails dus, puis les notifications
+ *   push vides si VAPID est configuré (7b-2, ADR 0021) ; ne renvoie que des
+ *   compteurs cumulés des deux canaux, jamais une adresse email ni une
+ *   adresse d'abonnement (règle 5). 503 si la base ne répond pas pour l'un
+ *   des deux canaux ; le push est tenté même si l'email a échoué (canaux
+ *   réservés indépendamment).
  */
 import type { NextRequest } from 'next/server';
 
-import { dispatchEmailNotifications } from '../../../../../features/notifications/application/dispatch';
-import { createDispatchDependencies } from '../../../../../features/notifications/interface/composition';
+import {
+  dispatchEmailNotifications,
+  dispatchPushNotifications,
+} from '../../../../../features/notifications/application/dispatch';
+import {
+  createDispatchDependencies,
+  createPushDispatchDependencies,
+} from '../../../../../features/notifications/interface/composition';
 import { getServerEnvironment } from '../../../../../server/config/environment';
 import { reportTechnicalEvent } from '../../../../../server/observability/technical-events';
 import { getServerCrypto } from '../../../../../server/security/server-crypto';
@@ -75,12 +85,20 @@ export async function POST(request: NextRequest): Promise<Response> {
     reportTechnicalEvent('warn', 'internal_route_refused');
     return notFound();
   }
-  const result = await dispatchEmailNotifications(await createDispatchDependencies());
-  if (result.outcome !== 'dispatched') {
+  const email = await dispatchEmailNotifications(await createDispatchDependencies());
+  // Push (7b-2) : seulement si VAPID est configuré et valide ; sinon le
+  // canal compte pour zéro, sans erreur (push désactivé, ADR 0021, D5).
+  const pushDependencies = createPushDispatchDependencies();
+  const push =
+    pushDependencies === null
+      ? ({ outcome: 'dispatched', sent: 0, failed: 0 } as const)
+      : await dispatchPushNotifications(pushDependencies);
+  if (email.outcome !== 'dispatched' || push.outcome !== 'dispatched') {
     return new Response(null, { status: 503, headers: BASE_HEADERS });
   }
+  // Compteurs cumulés des deux canaux, jamais une adresse.
   return Response.json(
-    { sent: result.sent, failed: result.failed },
+    { sent: email.sent + push.sent, failed: email.failed + push.failed },
     { status: 200, headers: BASE_HEADERS },
   );
 }

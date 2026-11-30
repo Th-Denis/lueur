@@ -16,7 +16,8 @@ ce document les rassemble et explique les conventions.
 > ([ADR 0016](adr/0016-ecrans-calendriers-web.md)) ; ceux des photos depuis 5c-2, sans
 > changement de schéma ([ADR 0017](adr/0017-envoi-des-photos-web.md)) ; la révélation (Edge
 > Function, URL signée de 60 s) à l'étape 6 ; les **notifications du jour de révélation** (7b-1,
-> planification et préférence email ; [ADR 0020](adr/0020-notifications-email.md)). Le
+> planification et préférence email ; [ADR 0020](adr/0020-notifications-email.md)) et leurs
+> **abonnements web push** (7b-2, [ADR 0021](adr/0021-notifications-web-push.md)). Le
 > modèle cible est décrit dans [SPECS.md](SPECS.md), section 6.
 
 ## Schémas
@@ -757,6 +758,12 @@ fois ; marge pour un foyer derrière une IP) ; verrou d'1 h doublé jusqu'à 24 
 journalier à faire respecter, une IP partagée ne doit pas être bloquée une journée). La règle par
 identifiant n'est atteinte par aucune enveloppe (invariant du test 007).
 
+Le même compteur `notification_settings` par IP couvre, depuis 7b-2 (migration `20261203090000`,
+[ADR 0021](adr/0021-notifications-web-push.md), D4), l'enregistrement et la suppression d'un
+abonnement web push (`public.register_push_subscription`, `public.remove_push_subscription`) :
+même domaine (réglages des notifications), même risque (martèlement de l'API). Aucune valeur
+d'enum nouvelle, donc aucune reconstruction de type au retour arrière.
+
 Le comptage par compte passe par `private.consume_account_attempt` : contrôle et comptage
 atomiques sous verrou de ligne (même schéma que `consume_auth_attempt`, B2), contrairement à
 `auth_attempt_retry_after` puis `record_auth_attempt` en deux instructions.
@@ -965,30 +972,64 @@ politique. Écrite et purgée par `public.claim_due_notifications` seule.
 - **Index** : clé primaire (« déjà réservé ? », `on conflict`, cascade par le préfixe
   `recipient_id`) ; `notification_claims_created_at_idx` (purge).
 
+### `private.push_subscriptions`
+
+Abonnements **web push** (étape 7b-2, [ADR 0021](adr/0021-notifications-web-push.md), D2 à D4) :
+une adresse de service de push par navigateur, rattachée à **un seul** compte (le dernier qui l'a
+enregistrée), au plus 10 par compte. Jamais exposée ; aucun droit pour les rôles de l'API,
+`service_role` compris ; RLS activée sans politique. Écrite et lue par
+`register_push_subscription`, `remove_push_subscription`, `forget_push_endpoint`,
+`push_endpoints_for` et `claim_due_notifications` seulement.
+
+| Colonne        | Type                    | Contraintes                                                          | Rôle                                                                             |
+| -------------- | ----------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `id`           | `uuid`                  | PK, `DEFAULT private.uuid_generate_v7()`                             | Identifiant de l'abonnement                                                      |
+| `user_id`      | `uuid`                  | `NOT NULL` ; FK `profiles(user_id)` `ON DELETE CASCADE`              | Compte notifié par cette adresse                                                 |
+| `endpoint`     | `private.push_endpoint` | `NOT NULL` ; `UNIQUE` (`push_subscriptions_endpoint_key`)            | Adresse fournie par le navigateur ; secret porteur, jamais renvoyé ni journalisé |
+| `created_at`   | `timestamptz`           | `NOT NULL DEFAULT now()`                                             | Enregistrement pour ce compte (remis au transfert)                               |
+| `last_used_at` | `timestamptz`           | nullable ; `>= created_at` (`push_subscriptions_last_used_at_check`) | Dernier envoi demandé (`push_endpoints_for`) ; NULL si aucun                     |
+
+- **Pourquoi dans `private`** : aucun lecteur client (comme `notification_claims`) ; hors de
+  `public`, PostgREST ne décrit pas la table et une erreur de `GRANT` future ne l'ouvrirait pas.
+- **Minimisation** (ADR 0021, D2 et D3) : ni `p256dh` ni `auth` (push sans contenu, rien à
+  chiffrer), ni appareil, ni agent utilisateur.
+- **Adresse unique globalement** (et non par compte) : un navigateur ne produit qu'une adresse ;
+  elle ne doit notifier que le compte qui l'utilise maintenant (navigateur partagé : transfert,
+  voir « Abonnements web push »).
+- **Pas d'`updated_at`** : la seule colonne modifiée en place est `last_used_at`, qui est
+  elle-même la date de cette modification ; un `updated_at` en serait la copie exacte. Le
+  transfert remet `created_at` (c'est l'enregistrement pour le nouveau compte) et efface
+  `last_used_at`.
+- **Index** : `push_subscriptions_endpoint_key` (recherche par adresse, `on conflict`, suppression
+  et oubli) ; `push_subscriptions_user_id_idx` (clé étrangère et cascade, plafond de 10,
+  `exists` du canal push de `claim_due_notifications`, `user_id = any(...)` de
+  `push_endpoints_for`).
+
 ## Types et domaines
 
-| Type                               | Définition                                                                                                                                                                                                                                                                             |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `public.account_type`              | Enum `personal`, `creator` (8 ter ; `creator` non utilisable en V1)                                                                                                                                                                                                                    |
-| `public.contact_invitation_status` | Enum `pending`, `accepted`, `declined`, `cancelled` (`cancelled` réservé, écrit par aucune fonction en 4a)                                                                                                                                                                             |
-| `public.device_platform`           | Enum `web`, `ios`, `android`                                                                                                                                                                                                                                                           |
-| `public.iana_timezone`             | Domaine `text` : nom présent dans `pg_timezone_names`, casse exacte, hors `posix/`, `right/` et pseudo-fuseaux                                                                                                                                                                         |
-| `public.pseudo`                    | Domaine `text` : `^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$` (ASCII minuscule, 3 à 30 caractères, sans sosie Unicode)                                                                                                                                                                         |
-| `public.argon2id_kdf_params`       | Domaine `jsonb` : exactement `algorithm` (`argon2id13`), `opsLimit` (3 à 10), `memLimitBytes` (64 à 256 Mio), `salt` (32 hex min.)                                                                                                                                                     |
-| `audit.audit_action`               | Enum des événements journalisés (liste ci-dessous)                                                                                                                                                                                                                                     |
-| `private.auth_attempt_action`      | Enum `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `pseudo_change`, `key_backup_delivery`, `device_verification`, `contact_invitation`, `contact_invitation_email`, `contact_change`, `item_upload`, `calendar_change`, `item_download`, `notification_settings` |
-| `public.notification_channel`      | Enum `email`, `push` (7b-1 ; `push` utilisé à 7b-2, créé d'emblée pour ne pas reconstruire le type)                                                                                                                                                                                    |
-| `public.media_type`                | Enum `photo` (5b ; vidéo et message vocal avec un format v2)                                                                                                                                                                                                                           |
-| `public.audience_type`             | Enum `direct` (5b ; abonnés, acheteurs, public avec la monétisation, 8 ter)                                                                                                                                                                                                            |
-| `public.calendar_visibility`       | Enum `private` (5b ; `public` réservé aux publications futures)                                                                                                                                                                                                                        |
-| `public.item_status`               | Enum `pending`, `ready` (5b : envoi en deux temps)                                                                                                                                                                                                                                     |
-| `public.sealed_calendar_title`     | Domaine `bytea` : 304 octets exactement (titre rempli à 256 octets + 48 de scellé)                                                                                                                                                                                                     |
-| `public.ed25519_signature`         | Domaine `bytea` : 64 octets exactement                                                                                                                                                                                                                                                 |
-| `public.blake2b_256_digest`        | Domaine `bytea` : 32 octets exactement                                                                                                                                                                                                                                                 |
-| `public.wrapped_item_key`          | Domaine `bytea` : 80 octets exactement (clé de 32 octets en sealed box)                                                                                                                                                                                                                |
-| `public.media_envelope_size`       | Domaine `bigint` : 41 (contenu vide) à 26 214 441 (25 Mio + 41), comme `MAX_MEDIA_ENVELOPE_BYTES` de `@lueur/crypto`                                                                                                                                                                   |
-| `public.reveal_local_timestamp`    | Domaine `timestamp without time zone` : seconde entière, de 2020-01-01 inclus à 2101-01-01 exclu                                                                                                                                                                                       |
-| `private.auth_attempt_subject`     | Enum `identifier`, `ip`                                                                                                                                                                                                                                                                |
+| Type                               | Définition                                                                                                                                                                                                                                                                                                                |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `public.account_type`              | Enum `personal`, `creator` (8 ter ; `creator` non utilisable en V1)                                                                                                                                                                                                                                                       |
+| `public.contact_invitation_status` | Enum `pending`, `accepted`, `declined`, `cancelled` (`cancelled` réservé, écrit par aucune fonction en 4a)                                                                                                                                                                                                                |
+| `public.device_platform`           | Enum `web`, `ios`, `android`                                                                                                                                                                                                                                                                                              |
+| `public.iana_timezone`             | Domaine `text` : nom présent dans `pg_timezone_names`, casse exacte, hors `posix/`, `right/` et pseudo-fuseaux                                                                                                                                                                                                            |
+| `public.pseudo`                    | Domaine `text` : `^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$` (ASCII minuscule, 3 à 30 caractères, sans sosie Unicode)                                                                                                                                                                                                            |
+| `public.argon2id_kdf_params`       | Domaine `jsonb` : exactement `algorithm` (`argon2id13`), `opsLimit` (3 à 10), `memLimitBytes` (64 à 256 Mio), `salt` (32 hex min.)                                                                                                                                                                                        |
+| `audit.audit_action`               | Enum des événements journalisés (liste ci-dessous)                                                                                                                                                                                                                                                                        |
+| `private.auth_attempt_action`      | Enum `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `pseudo_change`, `key_backup_delivery`, `device_verification`, `contact_invitation`, `contact_invitation_email`, `contact_change`, `item_upload`, `calendar_change`, `item_download`, `notification_settings`                                    |
+| `private.push_endpoint`            | Domaine `text` (7b-2) : 2048 caractères au plus ; `https://` sur `fcm.googleapis.com`, `updates.push.services.mozilla.com`, un sous-domaine de `push.apple.com` ou de `notify.windows.com` (minuscules, sans port ni identifiants), ou `http://127.0.0.1[:port]` (e2e) ; chemin facultatif en ASCII visible (0x21 à 0x7E) |
+| `public.notification_channel`      | Enum `email`, `push` (7b-1 ; `push` utilisé à 7b-2, créé d'emblée pour ne pas reconstruire le type)                                                                                                                                                                                                                       |
+| `public.media_type`                | Enum `photo` (5b ; vidéo et message vocal avec un format v2)                                                                                                                                                                                                                                                              |
+| `public.audience_type`             | Enum `direct` (5b ; abonnés, acheteurs, public avec la monétisation, 8 ter)                                                                                                                                                                                                                                               |
+| `public.calendar_visibility`       | Enum `private` (5b ; `public` réservé aux publications futures)                                                                                                                                                                                                                                                           |
+| `public.item_status`               | Enum `pending`, `ready` (5b : envoi en deux temps)                                                                                                                                                                                                                                                                        |
+| `public.sealed_calendar_title`     | Domaine `bytea` : 304 octets exactement (titre rempli à 256 octets + 48 de scellé)                                                                                                                                                                                                                                        |
+| `public.ed25519_signature`         | Domaine `bytea` : 64 octets exactement                                                                                                                                                                                                                                                                                    |
+| `public.blake2b_256_digest`        | Domaine `bytea` : 32 octets exactement                                                                                                                                                                                                                                                                                    |
+| `public.wrapped_item_key`          | Domaine `bytea` : 80 octets exactement (clé de 32 octets en sealed box)                                                                                                                                                                                                                                                   |
+| `public.media_envelope_size`       | Domaine `bigint` : 41 (contenu vide) à 26 214 441 (25 Mio + 41), comme `MAX_MEDIA_ENVELOPE_BYTES` de `@lueur/crypto`                                                                                                                                                                                                      |
+| `public.reveal_local_timestamp`    | Domaine `timestamp without time zone` : seconde entière, de 2020-01-01 inclus à 2101-01-01 exclu                                                                                                                                                                                                                          |
+| `private.auth_attempt_subject`     | Enum `identifier`, `ip`                                                                                                                                                                                                                                                                                                   |
 
 Valeurs de `audit.audit_action` (cible `target_id` entre parenthèses quand elle est fixée) :
 
@@ -1183,7 +1224,11 @@ Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUT
 | `public.delete_item(uuid, uuid, uuid)`                                                                                | 5b : retire un item fermé et ses clés ; gel ; renvoie la révision retirée (`SECURITY DEFINER`)                                                                                                                                                                                                                                                                        | `service_role`                            |
 | `public.add_item_keys(uuid, uuid, uuid, uuid, uuid[], integer[], bytea[], bytea[])`                                   | 5b : clés d'un destinataire ajouté pour des items existants (révision actuelle) ; renvoie le nombre déposé (`SECURITY DEFINER`)                                                                                                                                                                                                                                       | `service_role`                            |
 | `private.session_satisfies_mfa(uuid, uuid)`                                                                           | 6 (N3) : étape MFA d'une session donnée : aucun facteur vérifié, ou session du compte en `aal2` (`STABLE`)                                                                                                                                                                                                                                                            | Aucun (interne)                           |
-| `public.claim_due_notifications(public.notification_channel, integer)`                                                | 7b-1 : réserve et renvoie (`recipient_id`, `email`) les comptes dont une case s'est ouverte aujourd'hui dans leur fuseau effectif (`can_access_item`), une fois par jour local et par canal ; verrou consultatif par canal ; purge à 7 jours (`SECURITY DEFINER`, `VOLATILE`)                                                                                         | `service_role`                            |
+| `public.claim_due_notifications(public.notification_channel, integer)`                                                | 7b-1 : réserve et renvoie (`recipient_id`, `email`) les comptes dont une case s'est ouverte aujourd'hui dans leur fuseau effectif (`can_access_item`), une fois par jour local et par canal ; verrou consultatif par canal ; purge à 7 jours ; 7b-2 : `push` exige au moins un abonnement (`SECURITY DEFINER`, `VOLATILE`)                                            | `service_role`                            |
+| `public.register_push_subscription(uuid, uuid, text)`                                                                 | 7b-2 : enregistre une adresse web push depuis une session liée à un appareil vérifié ; idempotente ; transfert depuis un autre compte ; au-delà de 10, remplace le moins récemment utilisé (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                           | `service_role`                            |
+| `public.remove_push_subscription(uuid, uuid, text)`                                                                   | 7b-2 : supprime l'abonnement du seul compte appelant (appareil vérifié), sans erreur s'il n'existe pas (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                               | `service_role`                            |
+| `public.forget_push_endpoint(text)`                                                                                   | 7b-2 : supprime une adresse expirée (réponse 404 ou 410 du service de push), quel que soit le compte (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                 | `service_role`                            |
+| `public.push_endpoints_for(uuid[])`                                                                                   | 7b-2 : renvoie (`user_id`, `endpoint`) des comptes réservés (500 au plus) et pose `last_used_at` (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                     | `service_role`                            |
 | `public.set_notification_preferences(uuid, uuid, boolean)`                                                            | 7b-1 : écrit `profiles.notify_by_email` depuis une session liée à un appareil vérifié ; idempotente (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                  | `service_role`                            |
 | `public.authorize_item_delivery(uuid, uuid, uuid, text)`                                                              | 6 : décision de livraison d'un fichier (`photo` ou `thumbnail`) : appareil vérifié, étape MFA (`aal2` si facteur vérifié), compteur `item_download`, `can_access_item` (NULL pour tout refus, compté), gel définitif et `item_first_delivered` à la première livraison à un destinataire ; renvoie le chemin de la révision actuelle (`SECURITY DEFINER`, `VOLATILE`) | `service_role`                            |
 
@@ -1688,8 +1733,10 @@ d'un calendrier non supprimé dont au moins un item prêt, avec sa clé, est **d
 effectif (`private.effective_timezone` : un changement en attente n'a pas encore d'effet) ; compte
 ni supprimé ni banni (`auth.users`) ; pour `email`, `notify_by_email` vrai et adresse confirmée ;
 aucune réservation ce jour local sur ce canal. L'expéditeur n'est jamais notifié de ses propres
-cases (il n'est pas destinataire de son calendrier). Pour `push`, aucune condition de plus en
-7b-1 : 7b-2 ajoutera l'abonnement en remplaçant la fonction (signature inchangée).
+cases (il n'est pas destinataire de son calendrier). Pour `push` (7b-2, migration
+`20261203090000`), au moins un abonnement dans `private.push_subscriptions`, sans condition sur
+l'option email ni sur la confirmation de l'adresse (ADR 0021, D4) ; la fonction a été remplacée
+avec la même signature et le même type de retour.
 
 **Efficacité.** Seuls les items prêts datés dans la fenêtre « minuit UTC − 2 jours » (inclus) à
 « maintenant UTC + 1 jour » (exclu) sont lus (index `items_reveal_local_ready_idx`). Elle
@@ -1717,6 +1764,49 @@ la valeur change.
 | ------------------------------ | ------------------------------- | --------------------- | -------------------------------------------------- |
 | `claim_due_notifications`      | NULL, `p_limit` hors de 1 à 500 | (rôle sans `EXECUTE`) | aucune ligne si un appel simultané tient le verrou |
 | `set_notification_preferences` | NULL                            | sans appareil vérifié | aucune écriture si la valeur est déjà la bonne     |
+
+### Abonnements web push (étape 7b-2)
+
+Migration `20261203090000`, [ADR 0021](adr/0021-notifications-web-push.md). Le push est **vide**
+(aucun corps) : la base ne stocke que l'adresse de l'abonnement. La liste fermée des services de
+push est vérifiée par le serveur web à l'enregistrement et à l'envoi (`isKnownPushServiceUrl` de
+`@lueur/core`) ; le domaine `private.push_endpoint` la répète en **défense en profondeur**
+(expression ancrée : hôte suivi de la fin ou de `/`, ce qui ferme identifiants, suffixes et chemins
+trompeurs) et accepte en plus `http://127.0.0.1[:port]`, le faux service des e2e, que le serveur
+refuse hors e2e (la base ne connaît pas son environnement). Ajouter un service exige de modifier
+les deux listes ensemble.
+
+**Enregistrement.** `public.register_push_subscription(p_user_id, p_session_id, p_endpoint)`,
+appelée par l'action serveur « Activer sur cet appareil » (Zod, session, MFA, compteur
+`notification_settings` par IP) :
+
+- adresse déjà à ce compte : rien n'est écrit (ni `created_at` ni `last_used_at`) ;
+- adresse d'un **autre** compte : **transfert** (navigateur partagé qui change de compte). Garder
+  l'ancien rattachement ferait voir à la nouvelle personne les notifications de l'ancien compte ;
+  refuser la laisserait sans notification. L'adresse est un secret que seul le navigateur
+  détient ;
+- au-delà de **10** : l'abonnement le moins récemment utilisé
+  (`coalesce(last_used_at, created_at)`) est **remplacé**, plutôt qu'un refus `23514` : aucun
+  écran ne liste les abonnements des autres appareils (ADR 0021, D4), un refus serait une
+  impasse, et les plus anciens sont presque toujours morts ;
+- verrou consultatif de transaction par compte, puis profil `FOR KEY SHARE` : deux
+  enregistrements simultanés ne dépassent pas 10 ; insertion en `on conflict` sur l'adresse.
+
+**Suppression.** `public.remove_push_subscription` (« Désactiver sur cet appareil ») ne touche
+que les lignes du compte appelant. `public.forget_push_endpoint` (route de planification, réponse
+404 ou 410 du service de push) supprime l'adresse quel que soit son compte.
+
+**Envoi.** La route appelle `claim_due_notifications('push', n)`, puis
+`public.push_endpoints_for(<comptes réservés>)`, qui renvoie toutes leurs adresses et pose
+`last_used_at = now()`. Un abonnement retiré entre les deux appels ne reçoit rien (« au plus une
+fois », ADR 0020, D2).
+
+| Fonction                     | `22023` `paramètres invalides`                | `42501`               | Autres                                                |
+| ---------------------------- | --------------------------------------------- | --------------------- | ----------------------------------------------------- |
+| `register_push_subscription` | NULL, adresse hors de `private.push_endpoint` | sans appareil vérifié | idempotente ; transfert ; remplacement au-delà de 10  |
+| `remove_push_subscription`   | NULL                                          | sans appareil vérifié | sans erreur si l'adresse n'est pas à ce compte        |
+| `forget_push_endpoint`       | NULL                                          | (rôle sans `EXECUTE`) | sans erreur si l'adresse est inconnue                 |
+| `push_endpoints_for`         | NULL, plus de 500 comptes                     | (rôle sans `EXECUTE`) | éléments NULL ignorés ; par `user_id` puis `endpoint` |
 
 ## Conventions (vérifiées automatiquement)
 
@@ -1788,6 +1878,7 @@ RLS : un utilisateur anonyme pourrait vider une table. La migration de base rév
 | `20261130130000` | `calendars_items`                 | `public.calendars`, `public.calendar_recipients` (destinataire = contact, clés étrangères composites), `public.items`, `public.item_keys` (révision par clé étrangère composite), enums et domaines du format v1, `can_access_item`, gel, RLS en lecture et `calendar_item_slots`, dix fonctions `service_role`, bucket privé `item-media`, huit événements du journal, compteurs `item_upload` (par compte) et `calendar_change` (par IP) ; retour arrière avec reconstruction des enums, refusé s'il reste un événement, un compteur ou un fichier (5b) |
 | `20261201090000` | `item_delivery`                   | Étape MFA en base (`session_satisfies_mfa`), colonne `items.first_delivered_at` (gel définitif à la première livraison, posée une fois, illisible par les clients, sans effet sur `updated_at`), règle du gel étendue, trigger des items, fonction `authorize_item_delivery` (service_role), valeur `item_first_delivered`, compteur `item_download` (2000 par compte en base, 3000 par IP par la route web) ; retour arrière avec reconstruction des enums, refusé s'il reste un événement, un compteur ou une livraison (6)                             |
 | `20261202090000` | `notifications`                   | Colonne `profiles.notify_by_email`, type `public.notification_channel`, table `private.notification_claims` (réservations par compte, jour local et canal, purgées après 7 jours), index `items_reveal_local_ready_idx`, fonctions `claim_due_notifications` et `set_notification_preferences` (service_role), compteur `notification_settings` (par IP) ; retour arrière avec reconstruction de l'enum, refusé s'il reste un compteur ou une réservation (7b-1)                                                                                          |
+| `20261203090000` | `push_subscriptions`              | Domaine `private.push_endpoint` (liste fermée des services de push et bouclage des e2e), table `private.push_subscriptions` (au plus 10 par compte, adresse unique, cascade), fonctions `register_push_subscription`, `remove_push_subscription`, `forget_push_endpoint` et `push_endpoints_for` (service_role), `claim_due_notifications` remplacée (push exige un abonnement, signature inchangée), compteur `notification_settings` réutilisé ; retour arrière refusé s'il reste un abonnement (7b-2)                                                  |
 
 ## Contraintes du format cryptographique
 

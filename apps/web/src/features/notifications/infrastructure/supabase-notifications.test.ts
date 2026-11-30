@@ -13,7 +13,16 @@
  *   et code technique fermé ; écriture par `set_notification_preferences`
  *   avec le compte et la session de la session vérifiée ; 42501 →
  *   `forbidden`, tout autre code → `failed`, sans message de la base dans le
- *   journal (règle 5).
+ *   journal (règle 5) ;
+ * - abonnements push (7b-2, service_role) : `register_push_subscription` et
+ *   `remove_push_subscription` avec le compte et la session de la session
+ *   vérifiée et l'adresse, rien d'autre ; 22023 → `invalid`, 42501 →
+ *   `forbidden`, tout autre code → `failed` sans message ni adresse dans le
+ *   journal ;
+ * - adresses à notifier : `push_endpoints_for` avec les comptes demandés,
+ *   aucune requête pour une liste vide ; erreur ou réponse sans tableau →
+ *   `null` ; ligne mal formée ignorée ; `forget_push_endpoint` avec
+ *   l'adresse seule, une panne signalée sans l'adresse.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
@@ -22,6 +31,8 @@ import type { LueurSupabaseClient } from '../../../server/supabase/clients';
 import {
   createSupabaseNotificationClaimer,
   createSupabaseNotificationSettingsStore,
+  createSupabasePushEndpointDirectory,
+  createSupabasePushSubscriptionStore,
 } from './supabase-notifications';
 
 /** Session de test. */
@@ -314,4 +325,198 @@ describe('createSupabaseNotificationSettingsStore : écriture', () => {
       expect(technicalOutput()).not.toContain(LEAKY_MESSAGE);
     },
   );
+});
+
+/** Adresse d'abonnement factice : ne doit jamais apparaître dans le journal. */
+const PUSH_ENDPOINT = 'https://fcm.googleapis.com/fcm/send/appareil-secret';
+
+describe('createSupabasePushSubscriptionStore', () => {
+  it.each([
+    ['register', 'register_push_subscription'],
+    ['remove', 'remove_push_subscription'],
+  ] as const)(
+    '%s appelle %s avec le compte, la session et l’adresse, sans autre paramètre',
+    async (operation, rpcName) => {
+      // Arrange
+      const { client, calls } = fakeServiceClient({ data: null, error: null });
+
+      // Act
+      const result = await createSupabasePushSubscriptionStore(client)[operation](
+        SESSION,
+        PUSH_ENDPOINT,
+      );
+
+      // Assert
+      expect(result).toBe('done');
+      expect(calls).toEqual([
+        {
+          name: rpcName,
+          args: {
+            p_user_id: SESSION.userId,
+            p_session_id: SESSION.sessionId,
+            p_endpoint: PUSH_ENDPOINT,
+          },
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    ['register', '22023', 'invalid'],
+    ['register', '42501', 'forbidden'],
+    ['remove', '22023', 'invalid'],
+    ['remove', '42501', 'forbidden'],
+  ] as const)(
+    '%s traduit le code %s en %s, sans signalement',
+    async (operation, code, expected) => {
+      // Arrange
+      const { client } = fakeServiceClient({ data: null, error: dbError(code) });
+
+      // Act
+      const result = await createSupabasePushSubscriptionStore(client)[operation](
+        SESSION,
+        PUSH_ENDPOINT,
+      );
+
+      // Assert : refus attendus, pas des pannes.
+      expect(result).toBe(expected);
+      expect(technicalOutput()).toBe('');
+    },
+  );
+
+  it.each([
+    ['register', 'XX000'],
+    ['register', '23505'],
+    ['register', 'PGRST202'],
+    ['remove', '40001'],
+    ['remove', 'PGRST202'],
+  ] as const)(
+    '%s traduit tout autre code (%s) en failed, signalé sans détail ni adresse',
+    async (operation, code) => {
+      // Arrange
+      const { client } = fakeServiceClient({
+        data: null,
+        error: { code, message: `${LEAKY_MESSAGE} ${PUSH_ENDPOINT}` },
+      });
+
+      // Act
+      const result = await createSupabasePushSubscriptionStore(client)[operation](
+        SESSION,
+        PUSH_ENDPOINT,
+      );
+
+      // Assert
+      expect(result).toBe('failed');
+      expect(technicalOutput()).toContain('notification_store_unavailable');
+      expect(technicalOutput()).not.toContain(LEAKY_MESSAGE);
+      expect(technicalOutput()).not.toContain('appareil-secret');
+    },
+  );
+});
+
+describe('createSupabasePushEndpointDirectory : adresses à notifier', () => {
+  it('appelle push_endpoints_for avec les comptes demandés et renvoie les abonnements', async () => {
+    // Arrange
+    const { client, calls } = fakeServiceClient({
+      data: [
+        { user_id: BEA, endpoint: `${PUSH_ENDPOINT}-1` },
+        { user_id: BEA, endpoint: `${PUSH_ENDPOINT}-2` },
+        { user_id: MARC, endpoint: `${PUSH_ENDPOINT}-3` },
+      ],
+      error: null,
+    });
+
+    // Act
+    const endpoints = await createSupabasePushEndpointDirectory(client).endpointsFor([BEA, MARC]);
+
+    // Assert
+    expect(calls).toEqual([{ name: 'push_endpoints_for', args: { p_user_ids: [BEA, MARC] } }]);
+    expect(endpoints).toEqual([
+      { userId: BEA, endpoint: `${PUSH_ENDPOINT}-1` },
+      { userId: BEA, endpoint: `${PUSH_ENDPOINT}-2` },
+      { userId: MARC, endpoint: `${PUSH_ENDPOINT}-3` },
+    ]);
+  });
+
+  it('ne fait aucune requête pour une liste de comptes vide', async () => {
+    // Arrange
+    const { client, calls } = fakeServiceClient({ data: [], error: null });
+
+    // Act
+    const endpoints = await createSupabasePushEndpointDirectory(client).endpointsFor([]);
+
+    // Assert
+    expect(endpoints).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ['erreur de la base', { data: null, error: dbError('XX000') }],
+    ['réponse sans tableau', { data: { endpoint: PUSH_ENDPOINT }, error: null }],
+    ['réponse nulle', { data: null, error: null }],
+  ])('renvoie null (%s), sans détail dans le journal', async (_label, result) => {
+    // Arrange
+    const { client } = fakeServiceClient(result);
+
+    // Act
+    const endpoints = await createSupabasePushEndpointDirectory(client).endpointsFor([BEA]);
+
+    // Assert
+    expect(endpoints).toBeNull();
+    expect(technicalOutput()).not.toContain(LEAKY_MESSAGE);
+    expect(technicalOutput()).not.toContain('appareil-secret');
+  });
+
+  it.each([
+    ['compte absent', { endpoint: PUSH_ENDPOINT }],
+    ['compte non UUID', { user_id: 'pas-un-uuid', endpoint: PUSH_ENDPOINT }],
+    ['compte en majuscules', { user_id: BEA.toUpperCase(), endpoint: PUSH_ENDPOINT }],
+    ['adresse absente', { user_id: BEA }],
+    ['adresse vide', { user_id: BEA, endpoint: '' }],
+    ['adresse non textuelle', { user_id: BEA, endpoint: 42 }],
+  ])('ignore une ligne mal formée (%s) et garde les autres', async (_label, row) => {
+    // Arrange
+    const { client } = fakeServiceClient({
+      data: [row, { user_id: MARC, endpoint: `${PUSH_ENDPOINT}-ok` }],
+      error: null,
+    });
+
+    // Act
+    const endpoints = await createSupabasePushEndpointDirectory(client).endpointsFor([BEA, MARC]);
+
+    // Assert
+    expect(endpoints).toEqual([{ userId: MARC, endpoint: `${PUSH_ENDPOINT}-ok` }]);
+  });
+});
+
+describe('createSupabasePushEndpointDirectory : oubli d’un abonnement expiré', () => {
+  it('appelle forget_push_endpoint avec la seule adresse', async () => {
+    // Arrange
+    const { client, calls } = fakeServiceClient({ data: null, error: null });
+
+    // Act
+    await createSupabasePushEndpointDirectory(client).forget(PUSH_ENDPOINT);
+
+    // Assert
+    expect(calls).toEqual([{ name: 'forget_push_endpoint', args: { p_endpoint: PUSH_ENDPOINT } }]);
+    expect(technicalOutput()).toBe('');
+  });
+
+  it('signale une panne sans l’adresse ni le message de la base, sans lever', async () => {
+    // Arrange
+    const { client } = fakeServiceClient({
+      data: null,
+      error: { code: 'XX000', message: `${LEAKY_MESSAGE} ${PUSH_ENDPOINT}` },
+    });
+
+    // Act
+    await expect(
+      createSupabasePushEndpointDirectory(client).forget(PUSH_ENDPOINT),
+    ).resolves.toBeUndefined();
+
+    // Assert
+    expect(technicalOutput()).toContain('notification_store_unavailable');
+    expect(technicalOutput()).not.toContain('appareil-secret');
+    expect(technicalOutput()).not.toContain(LEAKY_MESSAGE);
+  });
 });

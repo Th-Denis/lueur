@@ -15,18 +15,26 @@
  * - bon secret → 200 `{ sent, failed }` et rien d'autre (aucune adresse) ;
  *   base en panne → 503 vide ;
  * - toute réponse : `Cache-Control: no-store`, `X-Content-Type-Options:
- *   nosniff`.
+ *   nosniff` ;
+ * - push (7b-2, ADR 0021) : non configuré → comportement de 7b-1, aucune
+ *   réservation push ; configuré → email PUIS push, compteurs CUMULÉS, sans
+ *   adresse ; panne de la base d'un côté ou de l'autre → 503 vide ; refus du
+ *   secret → aucune réservation push non plus.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
+import type { PushDispatchDependencies } from '../../../../../features/notifications/application/dispatch';
 import type { DispatchDoubles } from '../../../../../features/notifications/application/test-doubles';
+import type { PushDelivery } from '../../../../../server/notifications/push-sender';
 import { createDispatchDoubles } from '../../../../../features/notifications/application/test-doubles';
 
 /** Configuration renvoyée par la fausse `getServerEnvironment`. */
-const { environment, dependencies } = vi.hoisted(() => {
+const { environment, dependencies, pushDependencies } = vi.hoisted(() => {
   const values: Record<string, string | undefined> = {};
   const holder: { current: unknown } = { current: undefined };
-  return { environment: values, dependencies: holder };
+  // `null` : push non configuré (aucune clé VAPID).
+  const pushHolder: { current: unknown } = { current: null };
+  return { environment: values, dependencies: holder, pushDependencies: pushHolder };
 });
 
 vi.mock('../../../../../server/config/environment', () => ({
@@ -35,6 +43,9 @@ vi.mock('../../../../../server/config/environment', () => ({
 
 vi.mock('../../../../../features/notifications/interface/composition', () => ({
   createDispatchDependencies: () => Promise.resolve(dependencies.current),
+  // Push non configuré par défaut : la route doit se comporter exactement
+  // comme en 7b-1 ; configuré dans le dernier bloc de tests.
+  createPushDispatchDependencies: () => pushDependencies.current,
 }));
 
 import type { NextRequest } from 'next/server';
@@ -56,6 +67,7 @@ let output: MockInstance<typeof console.warn>[];
 beforeEach(() => {
   doubles = createDispatchDoubles();
   dependencies.current = doubles.dependencies;
+  pushDependencies.current = null;
   // Secret du serveur (32 octets en base64) : factice, assemblé ici.
   environment['LUEUR_SERVER_SECRET'] = Buffer.alloc(32, 7).toString('base64');
   environment['LUEUR_NOTIFICATION_DISPATCH_SECRET'] = SECRET;
@@ -205,5 +217,148 @@ describe('POST /api/internal/notifications/dispatch : autorisée', () => {
     const logged = output.flatMap((spy) => spy.mock.calls.map((call) => String(call[0]))).join();
     expect(logged).not.toContain(SECRET.slice(0, 20));
     expect(logged).not.toContain(BEA_EMAIL);
+  });
+});
+
+/** Doublures du push : réservation, adresses et envoi. */
+interface PushRouteDoubles {
+  readonly dependencies: PushDispatchDependencies;
+  readonly claim: DispatchDoubles;
+  readonly sent: string[];
+  readonly deliveries: Map<string, PushDelivery>;
+}
+
+/**
+ * Crée les doublures du push (réservation distincte de celle de l'email).
+ *
+ * @param subscriptions - Abonnements par compte.
+ * @returns Les doublures.
+ */
+function createPushRouteDoubles(subscriptions: Record<string, string[]>): PushRouteDoubles {
+  const claim = createDispatchDoubles();
+  const sent: string[] = [];
+  const deliveries = new Map<string, PushDelivery>();
+  return {
+    claim,
+    sent,
+    deliveries,
+    dependencies: {
+      claimer: claim.dependencies.claimer,
+      directory: {
+        endpointsFor: (userIds) =>
+          Promise.resolve(
+            userIds.flatMap((userId) =>
+              (subscriptions[userId] ?? []).map((endpoint) => ({ userId, endpoint })),
+            ),
+          ),
+        forget: () => Promise.resolve(),
+      },
+      sender: {
+        send: (endpoint) => {
+          sent.push(endpoint);
+          return Promise.resolve(deliveries.get(endpoint) ?? 'delivered');
+        },
+      },
+      now: () => 0,
+    },
+  };
+}
+
+/** Abonnements de Béa (deux appareils). */
+const BEA_ENDPOINTS = [
+  'https://fcm.googleapis.com/fcm/send/bea-telephone',
+  'https://fcm.googleapis.com/fcm/send/bea-ordinateur',
+];
+
+describe('POST /api/internal/notifications/dispatch : push configuré (7b-2)', () => {
+  let push: PushRouteDoubles;
+
+  beforeEach(() => {
+    push = createPushRouteDoubles({ [BEA_ID]: BEA_ENDPOINTS });
+    pushDependencies.current = push.dependencies;
+  });
+
+  it('envoie l’email puis le push et renvoie les compteurs cumulés, sans adresse', async () => {
+    // Arrange : un email réussi ; deux appareils dont un échoue.
+    doubles.claimed = [{ recipientId: BEA_ID, email: BEA_EMAIL }];
+    push.claim.claimed = [{ recipientId: BEA_ID, email: null }];
+    push.deliveries.set(BEA_ENDPOINTS[1] ?? '', 'failed');
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET}`));
+
+    // Assert
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(JSON.parse(body)).toEqual({ sent: 2, failed: 1 });
+    expect(doubles.claims).toEqual([{ channel: 'email', limit: 25 }]);
+    expect(push.claim.claims).toEqual([{ channel: 'push', limit: 25 }]);
+    expect([...push.sent].sort()).toEqual([...BEA_ENDPOINTS].sort());
+    expect(body).not.toContain('fcm.googleapis.com');
+    expect(body).not.toContain(BEA_ID);
+  });
+
+  it('répond 503 vide si la base tombe côté push, même après l’envoi des emails', async () => {
+    // Arrange
+    doubles.claimed = [{ recipientId: BEA_ID, email: BEA_EMAIL }];
+    push.claim.claimed = null;
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET}`));
+
+    // Assert : l'email est parti (au plus une fois), la panne est signalée.
+    expect(await snapshot(response)).toEqual({
+      status: 503,
+      body: '',
+      headers: [
+        ['cache-control', 'no-store'],
+        ['x-content-type-options', 'nosniff'],
+      ],
+    });
+    expect(doubles.sendAttempts).toHaveLength(1);
+  });
+
+  it('répond 503 vide si la base tombe côté email, le push étant tout de même tenté', async () => {
+    // Arrange
+    doubles.claimed = null;
+    push.claim.claimed = [{ recipientId: BEA_ID, email: null }];
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET}`));
+
+    // Assert : un canal en panne n'empêche pas l'autre ; la réponse le dit.
+    expect(response.status).toBe(503);
+    expect(await response.text()).toBe('');
+    expect(push.sent).toHaveLength(2);
+  });
+
+  it('ne réserve ni n’envoie aucun push quand le secret est refusé', async () => {
+    // Arrange
+    push.claim.claimed = [{ recipientId: BEA_ID, email: null }];
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET.slice(0, -1)}`));
+
+    // Assert
+    expect(response.status).toBe(404);
+    expect(push.claim.claims).toEqual([]);
+    expect(push.sent).toEqual([]);
+  });
+
+  it('n’écrit aucune adresse d’abonnement dans le journal technique', async () => {
+    // Arrange : tous les envois échouent.
+    push.claim.claimed = [{ recipientId: BEA_ID, email: null }];
+    for (const endpoint of BEA_ENDPOINTS) {
+      push.deliveries.set(endpoint, 'expired');
+    }
+
+    // Act
+    await POST(request(`Bearer ${SECRET}`));
+
+    // Assert
+    const logged = output.flatMap((spy) => spy.mock.calls.map((call) => String(call[0]))).join();
+    expect(logged).toContain('notification_push_failed');
+    expect(logged).not.toContain('fcm.googleapis.com');
+    expect(logged).not.toContain(BEA_ID);
   });
 });
