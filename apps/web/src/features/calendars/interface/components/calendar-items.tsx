@@ -15,9 +15,12 @@
  * 5. confirmation (action serveur) : l'item est prêt.
  *
  * Le serveur ne voit que des fichiers chiffrés, des empreintes, des tailles,
- * des clés enveloppées et des signatures (règle 1). L'aperçu de ses propres
- * photos viendra avec la révélation (étapes 6 et 7) : aucune photo n'est
- * téléchargée ici.
+ * des clés enveloppées et des signatures (règle 1).
+ *
+ * Depuis l'étape 7a (ADR 0019, D5), une photo prête porte un bouton
+ * « Aperçu » (`owner-preview.tsx`) : elle n'est téléchargée et déchiffrée
+ * qu'au clic, avec l'accès de l'expéditeur, sans rien figer. Aucune photo
+ * n'est téléchargée d'office par cette section.
  */
 import { generateUuidV7, revealLocalSchema } from '@lueur/core';
 import { useRouter } from 'next/navigation';
@@ -41,6 +44,7 @@ import {
   PHOTO_REJECTION_MESSAGES,
 } from './messages';
 import { OwnerKeysUnavailableError, sharedItemRevisionMemory, withOwnerKeys } from './owner-keys';
+import { OwnerPreview } from './owner-preview';
 
 /** Propriétés du composant. */
 export interface CalendarItemsProps {
@@ -79,10 +83,17 @@ const REVEAL_FORMAT = new Intl.DateTimeFormat('fr-FR', {
 });
 
 /**
- * Affiche une date d'ouverture flottante telle qu'elle a été choisie.
+ * Affiche une date d'ouverture flottante telle qu'elle a été choisie, sans
+ * jamais la convertir dans le fuseau de l'appareil. Partagée avec la vue
+ * destinataire depuis l'étape 7a (`received-calendar.tsx`).
  *
  * @param revealLocal - Forme AAAA-MM-JJTHH:MM:SS.
- * @returns La date en français, par exemple « 1 décembre 2026 à 08:00 ».
+ * @returns La date en français, par exemple « 1 décembre 2026 à 08:00 », ou
+ *   le texte reçu tel quel s'il n'est pas une date lisible.
+ * @example
+ * ```ts
+ * formatRevealLocal('2026-12-01T08:00:00'); // « 1 décembre 2026 à 08:00 »
+ * ```
  */
 export function formatRevealLocal(revealLocal: string): string {
   const date = new Date(`${revealLocal}Z`);
@@ -290,6 +301,8 @@ export function CalendarItems({
           {items.map((item) => (
             <ItemRow
               key={item.id}
+              ownerId={ownerId}
+              calendarId={calendarId}
               item={item}
               disabled={busy}
               onReplace={(file) => run(() => sendPhoto(file, { kind: 'replace', item }))}
@@ -398,6 +411,10 @@ function AddPhotoForm({ disabled, onSubmit, onInvalid }: AddPhotoFormProps): Rea
 
 /** Propriétés d'une ligne. */
 interface ItemRowProps {
+  /** Compte de la session (aperçu, étape 7a). */
+  readonly ownerId: string;
+  /** Calendrier affiché (aperçu, étape 7a). */
+  readonly calendarId: string;
   /** Item affiché. */
   readonly item: OwnedItem;
   /** Une opération est en cours. */
@@ -409,12 +426,20 @@ interface ItemRowProps {
 }
 
 /**
- * Ligne d'un item : date, état, remplacement, retrait en deux temps.
+ * Ligne d'un item : date, état, aperçu (photo prête dont l'expéditeur a son
+ * propre accès, étape 7a), remplacement, retrait en deux temps.
  *
- * @param props - Propriétés.
+ * @param props - Voir `ItemRowProps`.
  * @returns La ligne.
  */
-function ItemRow({ item, disabled, onReplace, onDelete }: ItemRowProps): ReactNode {
+function ItemRow({
+  ownerId,
+  calendarId,
+  item,
+  disabled,
+  onReplace,
+  onDelete,
+}: ItemRowProps): ReactNode {
   const replaceId = useId();
   const [confirming, setConfirming] = useState(false);
   const when = formatRevealLocal(item.revealLocal);
@@ -425,6 +450,14 @@ function ItemRow({ item, disabled, onReplace, onDelete }: ItemRowProps): ReactNo
         {item.status === 'ready' ? '(photo envoyée)' : '(envoi inachevé)'}
       </span>
       <div className="item-list__actions">
+        {item.status === 'ready' && item.ownerGrant !== null ? (
+          <OwnerPreview
+            ownerId={ownerId}
+            calendarId={calendarId}
+            item={{ ...item, ownerGrant: item.ownerGrant }}
+            when={when}
+          />
+        ) : null}
         {item.status === 'ready' ? (
           <label htmlFor={replaceId} className="item-list__replace">
             Remplacer la photo du {when}

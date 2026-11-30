@@ -3,7 +3,8 @@
  * clients Supabase, dépendances d'authentification et lecture des contacts ;
  * et, depuis l'étape 5c-2 (ADR 0017), celles des photos (stockage, purges
  * après la réponse) ; depuis l'étape 6 (ADR 0018), celles de la livraison des
- * fichiers chiffrés (Edge Function de révélation).
+ * fichiers chiffrés (Edge Function de révélation) ; depuis l'étape 7a
+ * (ADR 0019), celles de la vue destinataire.
  *
  * Pourquoi la lecture des contacts ici : la page d'un calendrier transmet au
  * navigateur les contacts du compte avec leur jeu de clés actif et leur
@@ -28,6 +29,8 @@ import type { ItemDependencies } from '../application/item-ports';
 import type { RevealDependencies } from '../application/item-reveal';
 import { createEdgeRevealer } from '../infrastructure/edge-revealer';
 import type { CalendarDependencies } from '../application/ports';
+import type { ReceivedDependencies } from '../application/received-calendars';
+import { createSupabaseReceivedDirectory } from '../infrastructure/supabase-received';
 import {
   createSupabaseCalendarDirectory,
   createSupabaseCalendarWriter,
@@ -55,6 +58,27 @@ export async function createCalendarDependencies(): Promise<CalendarDependencies
     auth: await createAuthDependencies(),
     directory: createSupabaseCalendarDirectory(userClient),
     writer: createSupabaseCalendarWriter(createServiceSupabaseClient()),
+    contacts: createSupabaseContactDirectory(userClient),
+  };
+}
+
+/**
+ * Crée les dépendances de la vue destinataire (étape 7a) pour la requête
+ * courante : lectures sous le JWT de l'utilisateur seulement (RLS), aucune
+ * clé service_role.
+ *
+ * @returns Les dépendances.
+ * @throws {ServerConfigurationError} si la configuration du serveur est invalide.
+ * @example
+ * ```ts
+ * const result = await listReceivedCalendars(await createReceivedDependencies());
+ * ```
+ */
+export async function createReceivedDependencies(): Promise<ReceivedDependencies> {
+  const userClient = await createUserSupabaseClient();
+  return {
+    auth: await createAuthDependencies(),
+    received: createSupabaseReceivedDirectory(userClient),
     contacts: createSupabaseContactDirectory(userClient),
   };
 }

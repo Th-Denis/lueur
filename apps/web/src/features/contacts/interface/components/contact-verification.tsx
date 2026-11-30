@@ -9,7 +9,12 @@
  *   (`evaluateVerification`). Le serveur ne dit jamais « vérifié ». Depuis
  *   5c-1, l'état est confronté aux clés épinglées sur cet appareil
  *   (`key-pins.ts`) : une vérification effacée ou une clé changée en silence
- *   donne `changed`.
+ *   donne `changed`. Depuis 7a (relecture de sécurité, N1 ; ADR 0019,
+ *   Conséquences), le résultat est étiqueté par la liste de contacts pour
+ *   laquelle il a été calculé : une nouvelle liste rend `loading` jusqu'au
+ *   nouveau calcul. Le hook sert aussi à l'éditeur de calendrier (5c-1) et à
+ *   la confiance dans les expéditeurs de calendriers reçus
+ *   (`calendars/interface/components/received-trust.ts`).
  * - `signContactVerification` : relit la clé privée de signature dans le
  *   coffre au moment de confirmer, signe, puis l'efface.
  * - `SafetyNumberCheck` : affiche le numéro de sécurité à comparer en personne
@@ -90,12 +95,16 @@ function browserKeyPinStore(ownerId: string): KeyPinStore {
   }
 }
 
+/** État « en cours », partagé : un objet stable n'invalide pas les mémos des appelants. */
+const LOADING_VIEW: VerificationView = { state: 'loading' };
+
 /**
  * Calcule l'état de vérification des contacts, dans le navigateur.
  *
  * @param ownerId - Compte de la session (identifiant, pas un secret).
- * @param contacts - Contacts transmis par le serveur.
- * @returns L'état du calcul.
+ * @param contacts - Contacts transmis par le serveur (liste stable entre deux
+ *   rendus : une nouvelle liste relance le calcul et rend `loading` d'ici là).
+ * @returns L'état du calcul, toujours celui de CETTE liste.
  * @example
  * ```tsx
  * const view = useContactVerification(userId, contacts);
@@ -105,7 +114,17 @@ export function useContactVerification(
   ownerId: string,
   contacts: readonly VerifiableContact[],
 ): VerificationView {
-  const [view, setView] = useState<VerificationView>({ state: 'loading' });
+  // Résultat ÉTIQUETÉ par la liste et le compte pour lesquels il a été
+  // calculé (relecture 7a, N1) : quand le serveur transmet une nouvelle liste
+  // (rafraîchissement, navigation), l'ancien résultat ne doit jamais être
+  // associé aux NOUVELLES clés. Tant que le nouveau calcul n'est pas fini,
+  // l'état redevient `loading` : une clé substituée ne passe pas le contrôle
+  // d'épinglage par décalage.
+  const [computed, setComputed] = useState<{
+    readonly view: VerificationView;
+    readonly ownerId: string;
+    readonly contacts: readonly VerifiableContact[];
+  } | null>(null);
 
   useEffect(() => {
     // Ignore un résultat arrivé après le démontage ou une nouvelle liste.
@@ -120,7 +139,7 @@ export function useContactVerification(
           return;
         }
         if (ownerKeys === null) {
-          setView({ state: 'unavailable' });
+          setComputed({ view: { state: 'unavailable' }, ownerId, contacts });
           return;
         }
         const statuses = new Map<string, VerificationStatus>();
@@ -139,12 +158,12 @@ export function useContactVerification(
           }
           statuses.set(contact.userId, pinned.status);
         }
-        setView({ state: 'ready', crypto, ownerKeys, statuses });
+        setComputed({ view: { state: 'ready', crypto, ownerKeys, statuses }, ownerId, contacts });
       } catch {
         // Coffre ou libsodium indisponible : aucun contact n'apparaît
         // vérifié (échec fermé), sans détail.
         if (!run.cancelled) {
-          setView({ state: 'unavailable' });
+          setComputed({ view: { state: 'unavailable' }, ownerId, contacts });
         }
       }
     })();
@@ -153,7 +172,10 @@ export function useContactVerification(
     };
   }, [ownerId, contacts]);
 
-  return view;
+  if (computed?.ownerId !== ownerId || computed.contacts !== contacts) {
+    return LOADING_VIEW;
+  }
+  return computed.view;
 }
 
 /**

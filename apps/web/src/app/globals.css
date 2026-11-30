@@ -147,8 +147,6 @@
     font-size: 1.15rem;
   }
 
-  /* Titre déchiffré : toujours isolé du texte voisin (relecture 5b, N10),
-     même si l'élément n'est pas un <bdi>. */
   /* Photos d'un calendrier (5c-2) : une ligne par case, actions dessous. */
   .item-list {
     list-style: none;
@@ -175,6 +173,224 @@
     gap: 0.25rem;
   }
 
+  /* Vue destinataire (7a, ADR 0019, D4) : petites portes en carton, piste A.
+     CSS seulement, sans bibliothèque d'animation (dépendance écartée par
+     l'ADR). Grille fluide : 3 colonnes au moins sur un téléphone, plus si la
+     place le permet ; chaque porte reste carrée. */
+  .advent-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+    gap: 0.75rem;
+    margin: 1.5rem 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* Perspective posée sur la cellule (le parent) : sans elle, le pivot
+     rotateY de la porte paraîtrait plat, comme un simple rétrécissement. */
+  .advent-grid__cell {
+    perspective: 40rem;
+  }
+
+  .advent-door {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-height: 100%;
+  }
+
+  .advent-door--locked {
+    box-sizing: border-box;
+    aspect-ratio: 1;
+    align-items: center;
+    justify-content: center;
+    gap: 0.2rem;
+    padding: 0.35rem;
+    overflow: hidden;
+    text-align: center;
+    background: var(--color-surface-muted);
+    border: 2px dashed var(--color-border);
+    border-radius: var(--radius-md);
+    color: var(--color-text-muted);
+  }
+
+  .advent-door__day {
+    font-family: var(--font-display);
+    font-size: 1.6rem;
+    line-height: 1;
+  }
+
+  /* Cadenas dessiné en CSS (anse et corps), aucune image ni police d'icônes. */
+  .advent-door__lock {
+    position: relative;
+    width: 0.8rem;
+    height: 0.6rem;
+    margin-top: 0.45rem;
+    background: currentcolor;
+    border-radius: 0.12rem;
+  }
+
+  .advent-door__lock::before {
+    content: '';
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    box-sizing: border-box;
+    width: 0.55rem;
+    height: 0.45rem;
+    border: 0.12rem solid currentcolor;
+    border-bottom: 0;
+    border-radius: 0.3rem 0.3rem 0 0;
+    transform: translateX(-50%);
+  }
+
+  .advent-door__hint {
+    font-size: 0.7rem;
+    line-height: 1.2;
+  }
+
+  /* Porte ouvrable : carton kraft avec un ruban rouge sapin.
+     La durée de la transition (0,7 s) doit rester égale au délai avant
+     l'affichage de la photo dans received-calendar.tsx (700 ms) : la photo
+     n'apparaît qu'une fois la porte pivotée. */
+  .advent-door__leaf {
+    box-sizing: border-box;
+    width: 100%;
+    aspect-ratio: 1;
+    padding: 0;
+    overflow: hidden;
+    color: var(--color-text);
+    background:
+      linear-gradient(90deg, transparent 45%, var(--color-accent) 45% 55%, transparent 55%),
+      var(--color-border);
+    border: 2px solid var(--color-text-muted);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+    transform-origin: left center;
+    transition:
+      transform 0.7s ease-in-out,
+      opacity 0.7s ease-in-out;
+  }
+
+  /* Numéro et action posés sur une étiquette, au-dessus du ruban. */
+  .advent-door__face {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.15rem;
+    padding: 0.35rem 0.6rem;
+    background: var(--color-surface);
+    border: 1px solid var(--color-text-muted);
+    border-radius: var(--radius-sm);
+  }
+
+  .advent-door__action {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--color-accent);
+  }
+
+  .advent-door--open .advent-door__leaf {
+    background: var(--color-surface);
+  }
+
+  .advent-door__leaf:disabled {
+    cursor: progress;
+  }
+
+  .advent-door__leaf:focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  /* La porte pivote sur sa charnière gauche. */
+  .advent-door__leaf--opening {
+    transform: rotateY(-100deg);
+  }
+
+  .advent-door__thumbnail {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  /* Photo ouverte en Polaroid : cadre blanc cassé, marge basse plus large. */
+  .polaroid {
+    margin: 1.5rem auto;
+    padding: 0.75rem 0.75rem 1.25rem;
+    max-width: 26rem;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    box-shadow: 0 0.5rem 1.5rem rgb(59 42 30 / 25%);
+    transform: rotate(-1.5deg);
+    animation: polaroid-appear 0.6s ease-out;
+    text-align: center;
+  }
+
+  .polaroid img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .polaroid figcaption {
+    margin: 0.75rem 0 0.5rem;
+    font-family: var(--font-display);
+  }
+
+  /* Variante réduite : aperçu de l'expéditeur dans la liste de ses photos
+     (ADR 0019, D5). */
+  .polaroid--small {
+    max-width: 14rem;
+    margin: 0.5rem 0;
+  }
+
+  /* Le bouton de fermeture reste sous la photo, jamais par-dessus. */
+  .polaroid button {
+    margin-top: 0.75rem;
+  }
+
+  @keyframes polaroid-appear {
+    from {
+      opacity: 0;
+      transform: translateY(1rem) rotate(-4deg) scale(0.95);
+    }
+
+    to {
+      opacity: 1;
+      transform: rotate(-1.5deg);
+    }
+  }
+
+  /* Mouvement réduit : plus de pivot ni d'envol, un simple fondu. */
+  @media (prefers-reduced-motion: reduce) {
+    .advent-door__leaf {
+      transition: opacity 0.3s linear;
+    }
+
+    .advent-door__leaf--opening {
+      transform: none;
+      opacity: 0;
+    }
+
+    .polaroid {
+      animation: polaroid-fade 0.3s linear;
+    }
+
+    @keyframes polaroid-fade {
+      from {
+        opacity: 0;
+      }
+
+      to {
+        opacity: 1;
+      }
+    }
+  }
+
+  /* Titre déchiffré : toujours isolé du texte voisin (relecture 5b, N10),
+     même si l'élément n'est pas un <bdi>. */
   .calendar-title {
     unicode-bidi: isolate;
     overflow-wrap: anywhere;

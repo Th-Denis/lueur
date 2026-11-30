@@ -15,7 +15,8 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > 5b ; écrans web des calendriers et des destinataires en place, étape 5c-1 ; envoi des photos
 > chiffrées depuis le web en place, étape 5c-2 ; étape 5 terminée ; livraison des fichiers
 > chiffrés par l'Edge Function de révélation, URL signée de 60 s et gel définitif en place,
-> étape 6).
+> étape 6 ; vue destinataire, ouverture et déchiffrement des photos dans le navigateur et aperçu
+> de l'expéditeur en cours, étape 7a).
 > Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
@@ -58,7 +59,7 @@ informations ; un test de la CI échoue 30 jours avant son expiration pour rappe
 ## Comment
 
 **Chiffrement de bout en bout** — bibliothèque en place (étape 2), branchée sur l'application aux
-étapes 3 à 5. libsodium uniquement, dans `packages/crypto`
+étapes 3 à 5 et, pour l'ouverture des photos, en 7a. libsodium uniquement, dans `packages/crypto`
 ([ADR 0007](docs/adr/0007-format-cryptographique-v1.md)) :
 
 - clés X25519 (chiffrement) et Ed25519 (signature) générées sur l'appareil (dans un Web Worker
@@ -74,7 +75,8 @@ informations ; un test de la CI échoue 30 jours avant son expiration pour rappe
 - ouverture par une fonction unique qui vérifie l'accès, la signature, que l'item signé est
   bien celui de la case affichée (item, calendrier, expéditeur), la révision (refus du rejeu
   d'une version remplacée, voir les limites) et l'empreinte du fichier **avant** tout
-  déchiffrement ;
+  déchiffrement ; appelée dans le navigateur du destinataire et pour l'aperçu de l'expéditeur
+  depuis 7a (voir [Vue destinataire](#vue-destinataire-et-ouverture-des-photos-étape-7a)) ;
 - titre d'un calendrier rempli à une taille fixe, scellé pour chaque membre et signé par le
   propriétaire (étape 5b, voir [Calendriers et photos programmées](#calendriers-et-photos-programmées)) ;
 - phrase de récupération **générée** (12 mots, 132 bits), clé dérivée par Argon2id (3 passes,
@@ -568,11 +570,13 @@ Limites de la vérification (voir aussi [Limites assumées](#limites-assumées))
 Schéma, règles d'accès, stockage et format chiffré des titres en place à l'étape 5b ; écrans,
 actions serveur, schémas Zod et limitation par IP des calendriers et des destinataires en place
 en 5c-1, ceux des photos en 5c-2 ; livraison des fichiers (Edge Function, URL signée de 60 s) et
-gel définitif en place à l'étape 6. Décisions et raisons :
+gel définitif en place à l'étape 6 ; vue destinataire et ouverture des photos dans le navigateur
+à l'étape 7a. Décisions et raisons :
 [ADR 0015](docs/adr/0015-calendriers-items-stockage.md) (base),
 [ADR 0016](docs/adr/0016-ecrans-calendriers-web.md) (écrans web),
-[ADR 0017](docs/adr/0017-envoi-des-photos-web.md) (envoi des photos) et
-[ADR 0018](docs/adr/0018-revelation-et-urls-signees.md) (révélation) ; détail des tables :
+[ADR 0017](docs/adr/0017-envoi-des-photos-web.md) (envoi des photos),
+[ADR 0018](docs/adr/0018-revelation-et-urls-signees.md) (révélation) et
+[ADR 0019](docs/adr/0019-vue-destinataire-web.md) (vue destinataire) ; détail des tables :
 [DATA_MODEL.md](docs/DATA_MODEL.md).
 
 **Titres chiffrés** (`packages/crypto/src/calendar-title.ts`, règle 6) :
@@ -643,11 +647,13 @@ gel définitif en place à l'étape 6. Décisions et raisons :
   vérifiée) ou un renommage réussi depuis cet appareil : une révision forgée par le serveur ne peut
   pas bloquer les titres. Toute copie refusée (révision ancienne, signature fausse, copie d'un
   autre calendrier) s'affiche « Titre illisible », sans détail. Si le stockage est interdit, le
-  plancher n'est gardé qu'en mémoire, jusqu'au rechargement de la page. Limites (plancher propre
-  à chaque navigateur, remis à zéro avec les données du site, destinataires à l'étape 7) : voir
+  plancher n'est gardé qu'en mémoire, jusqu'au rechargement de la page. Le destinataire a le même
+  plancher depuis l'étape 7a. Limites (plancher propre à chaque navigateur, remis à zéro avec les
+  données du site) : voir
   [Limites assumées](#limites-assumées).
 - **Traces locales** (relecture de sécurité 5c-1, N5) : épingles et révisions révèlent
-  l'identifiant du compte et de ses contacts. La déconnexion avec l'option « appareil partagé »
+  l'identifiant du compte et de ses contacts ; depuis 7a, les cases découvertes
+  (`lueur:item-seen:v1`) disent en plus lesquelles ont été vues. La déconnexion avec l'option « appareil partagé »
   les efface avec le coffre ; si l'effacement échoue, la déconnexion n'a pas lieu et un message le
   signale. Sans l'option, elles restent, comme le coffre : elles sont la mémoire qui protège
   l'appareil.
@@ -737,9 +743,8 @@ gel définitif en place à l'étape 6. Décisions et raisons :
   plus le faire repartager depuis cet appareil (relecture 5c-2, N3). Effacé avec l'option
   « appareil partagé ».
 - **Erreurs** : la liste fermée des calendriers, plus `frozen` (case déjà ouverte : ni
-  remplacement ni retrait) et `incomplete` (envoi inachevé). Pas d'aperçu des photos envoyées
-  avant l'étape 7 : il suppose un téléchargement, qui passe par l'Edge Function de révélation
-  (étape 6).
+  remplacement ni retrait) et `incomplete` (envoi inachevé). L'aperçu des photos envoyées existe
+  depuis l'étape 7a (voir [Vue destinataire](#vue-destinataire-et-ouverture-des-photos-étape-7a)).
 
 **Accès aux items par `can_access_item` seulement** :
 
@@ -860,6 +865,77 @@ parcours : [ARCHITECTURE.md](ARCHITECTURE.md#révélation-des-fichiers-chiffrés
   installée, que `deno.json` ne déclare que lui et qu'aucun fichier servi n'importe autre chose
   qu'un chemin relatif ou `zod`.
 
+### Vue destinataire et ouverture des photos (étape 7a)
+
+En cours à l'étape 7a ; décisions : [ADR 0019](docs/adr/0019-vue-destinataire-web.md) ; parcours :
+[ARCHITECTURE.md](ARCHITECTURE.md#vue-destinataire-et-ouverture-des-photos-étape-7a). Pages
+`/calendriers` (section « Calendriers reçus ») et `/recus/[identifiant]`.
+
+- **Aucune migration, lectures sous RLS** : la page serveur lit, sous le JWT de l'utilisateur et
+  sans `service_role`, la ligne `calendar_recipients` du compte (sa copie scellée du titre), les
+  cases par `public.calendar_item_slots` (date et état seulement) et, pour les seules cases déjà
+  ouvertes pour lui, l'item et sa propre clé enveloppée (`items_select_recipient`,
+  `item_keys_select_own`, par `can_access_item`). La RLS rend ces lignes invisibles avant la date :
+  le serveur ne peut pas en envoyer trop par erreur. L'adaptateur écarte en plus tout item que
+  `calendar_item_slots` ne déclare pas ouvert. Un identifiant mal formé, un calendrier absent,
+  supprimé ou dont le compte n'est pas destinataire donnent la même page 404 (pas d'IDOR ni
+  d'énumération).
+- **Vérifications avant tout déchiffrement** (specs, section 4, point 7 ; règle 2) : une photo
+  n'est ouverte que par `openItemMedia` (`packages/crypto`), appelée par `openMedia`
+  (`features/calendars/interface/media-opening.ts`), qui vérifie dans l'ordre l'accès (bien celui
+  du compte), la signature de l'expéditeur, que l'item signé est celui **de la case affichée**
+  (item, calendrier de la page, et propriétaire du calendrier comme expéditeur, jamais
+  l'expéditeur annoncé par le serveur), la révision (au moins égale au plancher local
+  `lueur:item-revision:v1`) et l'empreinte du fichier, puis seulement déchiffre. Le titre reçu est
+  ouvert de même par `openRecipientTitle` (`openCalendarTitle`). Tout refus donne « photo
+  illisible » ou « titre illisible », sans dire quelle vérification a échoué (règle 5). Le
+  plancher ne monte qu'après une ouverture réussie : un fichier forgé ne peut pas bloquer les
+  révisions suivantes.
+- **Clé de l'expéditeur contrôlée sur l'appareil** (`components/received-trust.ts`) : le serveur
+  ne dit jamais « vérifié ». Le navigateur recalcule l'état du propriétaire avec la clé de son
+  coffre local et le confronte aux clés épinglées (ADR 0016, D4) ; la clé publique de signature
+  n'est retenue que pour un contact `verified` ou `unverified` (`canOpenFrom`). Une clé
+  **`changed`** ou illisible, ou un propriétaire qui n'est plus un contact, **bloque tout** :
+  aucun titre, aucune photo, aucune miniature ne s'ouvre, et la page renvoie vers la vérification
+  en personne. Une clé substituée par le serveur ne permet donc pas de faire accepter une photo
+  forgée. Un contact jamais vérifié reste lisible (première clé épinglée, comme à l'envoi).
+- **Correction de `useContactVerification`** (relecture de sécurité 7a, N1) : le résultat du calcul
+  est désormais **étiqueté par la liste de contacts** et le compte pour lesquels il a été calculé.
+  Quand le serveur transmet une nouvelle liste (rafraîchissement, navigation), l'état redevient
+  `loading` jusqu'au nouveau calcul. Avant, une clé substituée reçue lors d'un rafraîchissement
+  pouvait être jugée, le temps d'une lecture du coffre, avec l'état calculé pour l'ancienne liste.
+  La correction couvre aussi `/contacts` et l'éditeur de calendrier (5c-1).
+- **Aucun préchargement** (specs, section 5) : une case fermée n'est jamais demandée au serveur ;
+  une case ouverte mais pas encore découverte n'est téléchargée qu'au clic sur « Ouvrir ». Une case
+  déjà découverte sur cet appareil affiche sa miniature, au plus **25 miniatures chargées d'office
+  par affichage de la page** (relecture 7a, N4) : au-delà, la case montre son numéro et la photo
+  se charge au clic. Ce plafond évite qu'une suite de rechargements épuise vite le compteur
+  quotidien `item_download` (2 000 par compte). Juste après une ouverture, la miniature n'est pas
+  redemandée. Aucune heure de l'appareil n'entre dans le calcul : la date affichée est la date
+  flottante signée, et l'état ouvert ou fermé vient de la base.
+- **Téléchargement borné** (`envelope-fetch.ts`) : même origine seulement (`GET
+/api/item-reveal/…`, CSP `connect-src 'self'`), `cache: 'no-store'`, redirections refusées
+  (`redirect: 'error'`), identifiant revalidé par Zod avant d'entrer dans le chemin, corps lu en
+  flux et refusé au-delà de `MAX_MEDIA_ENVELOPE_BYTES` : `Content-Length` peut être retiré par
+  Next.js et ne sert jamais de borne. `failed` ne distingue pas « pas encore ouverte », « absente »
+  et une panne.
+- **« Découverte » sur l'appareil seulement** (`seen-items.ts`, `lueur:item-seen:v1:<compte>:<item>`)
+  : jamais écrite en base, pour ne donner **aucun accusé de lecture** à l'expéditeur (specs 7 bis,
+  métadonnées) ; le serveur n'apprend rien de plus que la livraison qu'il voit déjà. Ces entrées
+  révèlent ce que l'utilisateur a déjà vu : elles sont **effacées avec l'option « appareil
+  partagé »** de la déconnexion, avec le coffre, les épingles et les planchers.
+- **URL `blob:` et mémoire** (`components/media-loader.ts`) : l'image déchiffrée n'est affichée
+  que par une URL `blob:` (déjà permise par la CSP), jamais écrite ailleurs (ni disque, ni cache,
+  ni serveur). La copie de travail est effacée après la création de la `Blob` (relecture 7a, N3).
+  L'URL est **révoquée** à la fermeture, au remplacement par une autre image et au départ de la
+  page ; une image arrivée après le départ de la page est révoquée aussitôt (relecture 7a, N2).
+- **Aperçu de l'expéditeur** (`components/owner-preview.tsx`) : même route, même fonction
+  d'ouverture, avec l'accès de l'expéditeur (`ownerGrant`) et sa propre clé de signature lue dans
+  son coffre. Rien n'est chargé sans clic. L'Edge Function ne pose aucun gel pour l'expéditeur
+  (ADR 0018, D1) : l'aperçu ne fige rien.
+- **Animation sans dépendance** : CSS seulement (aucune bibliothèque ajoutée), mouvement réduit à
+  un fondu avec `prefers-reduced-motion`.
+
 ## Comptes, appareils et journal de sécurité
 
 Règles imposées en base (RLS, droits par colonne, triggers, fonctions `SECURITY DEFINER`) et
@@ -963,9 +1039,8 @@ Supabase Cloud** (étape 9).
   il est donc propre à chaque navigateur (un appareil neuf part de 1), remis à zéro quand les
   données du site sont effacées ou que l'option « appareil partagé » est cochée à la déconnexion,
   et gardé en mémoire seulement si le stockage est interdit. Dans ces cas, le serveur peut
-  resservir un ancien titre, toujours correctement signé par le propriétaire. Seul le
-  propriétaire a des écrans en 5c-1 : les destinataires auront le même mécanisme avec leurs
-  écrans (étape 7).
+  resservir un ancien titre, toujours correctement signé par le propriétaire. Depuis 7a, les
+  destinataires ont le même mécanisme, avec les mêmes limites.
 - **Suppression d'un calendrier** (relecture 5b, N7, voulu) : le propriétaire peut toujours
   supprimer un calendrier entier, y compris les photos déjà vues par ses destinataires (droit à
   l'effacement, specs 8 bis). Le gel protège une photo contre sa **modification**, pas le
@@ -1014,9 +1089,19 @@ Supabase Cloud** (étape 9).
 - **HEIC hors Safari** : le HEIC n'est décodé que par les navigateurs qui le savent (Safari) ;
   ailleurs, l'utilisateur est invité à convertir la photo en JPEG. Aucune bibliothèque de décodage
   n'est ajoutée (poids, surface d'attaque).
-- **Pas d'aperçu avant l'étape 7** : le propriétaire ne voit de ses photos envoyées que la date
-  d'ouverture et l'état ; l'aperçu passera par l'Edge Function de révélation (en place depuis
-  l'étape 6), sans poser de gel.
+- **« Découverte » propre à chaque navigateur** (7a, ADR 0019, D3) : la mémoire des cases déjà
+  découvertes vit dans le `localStorage`. Un autre navigateur, ou celui-ci après effacement des
+  données du site ou l'option « appareil partagé », rejoue l'animation d'ouverture et ne charge
+  pas les miniatures d'office. Sans l'option, quiconque ouvre ce navigateur peut lire les
+  identifiants des cases vues (pas leur contenu). C'est le prix de l'absence d'accusé de lecture.
+- **Photo lisible tant que la clé de l'expéditeur ne change pas** (7a) : après un changement de
+  clé (`changed`), le destinataire ne peut plus rien ouvrir, y compris les photos déjà vues,
+  jusqu'à une nouvelle vérification en personne. Voulu : une clé substituée ne doit faire
+  accepter aucune photo.
+- **Image déchiffrée en mémoire du navigateur** (7a) : tant qu'elle est affichée, l'image en
+  clair vit dans une `Blob` du navigateur ; l'effacement des copies de travail ne garantit pas
+  l'absence d'autres copies (voir « Effacement de la mémoire »). Lueur ne l'écrit nulle part
+  ailleurs, et le fichier chiffré lui-même n'est pas gardé dans le cache HTTP (`no-store`).
 - **Pas de compteur par compte des dépôts avant l'étape 8** (relecture 5c-2, N2) : les dépôts
   sont bornés par le compteur par IP, les places d'envoi simultanées (par processus) et les
   plafonds de la base (200 items par calendrier, 300 envois par 24 h, deux fichiers par item) ;
