@@ -55,6 +55,7 @@ const crypto = await loadLueurCrypto();
 | `getPublicKeys(keys)`               | Clés publiques à publier dans `user_keys`                                   |
 | `sealItem(input)`                   | Chiffre la photo et la miniature, enveloppe la clé, signe par destinataire  |
 | `openItemMedia(input)`              | Vérifie puis déchiffre la photo ou la miniature                             |
+| `extendItemGrant(input)`            | Donne l'accès à un item existant à un destinataire ajouté (5c-2)            |
 | `computeKeyFingerprint(identity)`   | Empreinte de sécurité : 6 groupes de 5 chiffres                             |
 | `computeSafetyNumber(mine, theirs)` | Numéro de sécurité d'un couple, identique sur les deux appareils            |
 | `generateRecoveryPhrase()`          | 12 mots de la liste française BIP39, générés par l'application              |
@@ -158,11 +159,12 @@ par la sienne, si bien qu'aucune signature ne peut être présentée comme preuv
 | `lueur/contact-verification/v1` | Vérification signée des clés d'un contact (4c) |
 | `lueur/calendar-title/v1`       | Copie signée du titre d'un calendrier (5b)     |
 
-### `sealItem` et `openItemMedia`
+### `sealItem`, `openItemMedia` et `extendItemGrant`
 
-Ce sont les **deux seules** voies offertes aux applications pour chiffrer et déchiffrer un
-contenu. Les fonctions élémentaires (`media.ts`, `key-wrapping.ts`, `signature.ts`) restent
-internes : il est impossible de déchiffrer un fichier non vérifié par oubli.
+Ce sont les **seules** voies offertes aux applications pour chiffrer et déchiffrer un contenu, ou
+en donner l'accès. Les fonctions élémentaires (`media.ts`, `key-wrapping.ts`, `signature.ts`)
+restent internes : il est impossible de déchiffrer un fichier non vérifié, ou d'ouvrir une clé
+de contenu pour un tiers sans vérification préalable, par oubli.
 
 `sealItem` reçoit l'item (identifiant, révision, calendrier, expéditeur, `revealLocal`, type), la
 photo et la miniature **déjà nettoyées des EXIF et redimensionnées**, les destinataires
@@ -186,6 +188,32 @@ Une clé de contenu neuve est tirée à chaque appel ; elle est effacée avant l
    sur l'appareil, à conserver par l'application, ou 1) ;
 6. le fichier téléchargé a l'empreinte signée ;
 7. ouverture de la clé, déchiffrement, effacement de la clé.
+
+`extendItemGrant` (5c-2, `src/item-grant.ts`,
+[ADR 0017](../../docs/adr/0017-envoi-des-photos-web.md), D1) donne l'accès à un item **existant**
+à un destinataire ajouté après coup, sans rechiffrer la photo (ses empreintes ne changent pas).
+Il reçoit l'item attendu (`expected` : `itemId`, `calendarId`, `senderId` = moi), les champs
+signés tels que reçus du serveur (`fields`), mon propre accès (`senderGrant`), mes deux paires de
+clés, `minimumRevision` (obligatoire : plus haute révision vue, ou 1) et le destinataire. Ordre
+imposé :
+
+1. les paramètres de l'application sont bien formés, et le destinataire n'est pas l'expéditeur
+   (`INVALID_INPUT`) ;
+2. l'accès fourni est bien le mien (`recipientId` = `senderId`, sinon `INVALID_SIGNATURE`) ;
+3. **ma propre signature** couvre les champs reçus et ma clé enveloppée, vérifiée avec ma clé
+   publique Ed25519 (`INVALID_SIGNATURE` ; `INVALID_INPUT` si un champ ou une clé est mal
+   formé) : le serveur ne peut ni substituer la clé, ni modifier la date ou les empreintes ;
+4. l'item signé est celui attendu (`INVALID_SIGNATURE`) ;
+5. la révision n'est pas plus ancienne que `minimumRevision` (`STALE_REVISION`) ; après le retrait
+   d'un item, le web pose ce plancher à la plus grande révision possible en base (2^31 − 1) pour
+   qu'il ne puisse plus être repartagé ;
+6. ouverture de ma clé enveloppée (`DECRYPTION_FAILED`) ;
+7. enveloppe (`crypto_box_seal`) pour le destinataire et signature du **même** message que
+   `sealItem` : le destinataire ne distingue pas un accès donné après coup ;
+8. effacement de la clé de contenu, même en cas d'erreur.
+
+Il renvoie `{ recipientId, wrappedKey, signature }`, à déposer par `public.add_item_keys`. Un
+échec inattendu de libsodium donne `OPERATION_FAILED`. Aucune primitive nouvelle.
 
 ### Erreurs
 
@@ -233,7 +261,8 @@ Objectif (plan de développement, étape 2) : prouver que le web et le mobile pr
 - `src/conformance/conformance-suite.ts` : vérifications sans framework de test (vecteurs RFC 8032
   et RFC 7693, clés déterministes, empreinte, Argon2id, ouverture de l'item et de la sauvegarde
   du web, scellement complet, refus des altérations et du rejeu ; depuis 5b, aller-retour du
-  titre d'un calendrier, refus d'un scellé altéré et d'une révision ancienne). Chaque échec ne rapporte qu'un
+  titre d'un calendrier, refus d'un scellé altéré et d'une révision ancienne ; depuis 5c-2, accès
+  donné après coup à un nouveau destinataire et refus de champs altérés). Chaque échec ne rapporte qu'un
   code d'erreur, jamais une donnée.
 
 La même suite s'exécute à trois endroits :
@@ -257,6 +286,7 @@ XChaCha20-Poly1305, Argon2id comparé à `@noble/hashes`) sont dans `src/vectors
 | `src/index.ts`                | Exports publics                                                          |
 | `src/api.ts`                  | `LueurCrypto`, `loadLueurCrypto`, `createLueurCrypto`                    |
 | `src/item.ts`                 | `sealItem`, `openItemMedia`                                              |
+| `src/item-grant.ts`           | `extendItemGrant` : accès d'un destinataire ajouté après coup (5c-2)     |
 | `src/media.ts`                | Chiffrement des fichiers (XChaCha20-Poly1305, format v1)                 |
 | `src/key-wrapping.ts`         | Enveloppement de la clé de contenu (`crypto_box_seal`)                   |
 | `src/signature.ts`            | Message canonique signé et signature Ed25519                             |

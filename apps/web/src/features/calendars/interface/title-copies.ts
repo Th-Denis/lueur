@@ -2,7 +2,9 @@
  * Titres des calendriers dans le navigateur (étape 5c-1, ADR 0016) :
  * scellement des copies, ouverture de la copie du propriétaire, choix des
  * destinataires à qui une copie peut être scellée, et plus haute révision
- * vue.
+ * vue. Depuis l'étape 5c-2 (ADR 0017), la même mémoire des révisions sert aux
+ * items (`ITEM_REVISION_PREFIX`), et `canSealFor` décide aussi à qui une
+ * photo peut être scellée.
  *
  * Fonctions pures (API cryptographique, clés et stockage reçus en
  * paramètre) : testées sans navigateur. Les composants client les appellent
@@ -19,18 +21,26 @@ import type { VerificationStatus } from '../../contacts/interface/verification-s
 
 /** Copie du titre prête à être envoyée à une action serveur (base64url). */
 export interface EncodedTitleCopy {
+  /** Titre scellé pour ce membre (base64url). */
   readonly sealedTitle: string;
+  /** Signature du propriétaire sur cette copie (base64url). */
   readonly titleSignature: string;
 }
 
 /** Copie du titre d'un destinataire, prête à être envoyée. */
 export interface EncodedRecipientTitleCopy extends EncodedTitleCopy {
+  /** Destinataire de la copie. */
   readonly recipientId: string;
 }
 
-/** Destinataire à qui sceller une copie : compte et clés publiques actives. */
+/**
+ * Destinataire à qui sceller une copie : compte et clés publiques actives.
+ * Sert aussi, depuis l'étape 5c-2, de destinataire d'une photo.
+ */
 export interface TitleRecipient {
+  /** Compte du destinataire. */
   readonly userId: string;
+  /** Clés publiques actives, déjà confrontées à l'épinglage local. */
   readonly publicKeys: UserPublicKeys;
 }
 
@@ -112,9 +122,13 @@ export function sealTitleCopies(
 
 /** Copie du propriétaire telle que la page la transmet (base64url). */
 export interface OwnerTitleCopy {
+  /** Identifiant du calendrier. */
   readonly id: string;
+  /** Révision des copies du titre (signée). */
   readonly titleRevision: number;
+  /** Copie scellée du propriétaire (base64url). */
   readonly sealedTitle: string;
+  /** Signature du propriétaire sur sa copie (base64url). */
   readonly titleSignature: string;
 }
 
@@ -184,7 +198,15 @@ export function canSealFor(status: VerificationStatus): boolean {
 
 /** Stockage clé-valeur minimal (sous-ensemble de `Storage`). */
 export interface KeyValueStorage {
+  /**
+   * @param key - Clé de l'entrée.
+   * @returns La valeur, ou `null` si l'entrée est absente.
+   */
   getItem(key: string): string | null;
+  /**
+   * @param key - Clé de l'entrée.
+   * @param value - Valeur à écrire (peut lever si le stockage est plein).
+   */
   setItem(key: string, value: string): void;
 }
 
@@ -213,6 +235,15 @@ export interface TitleRevisionMemory {
 export const TITLE_REVISION_PREFIX = 'lueur:calendar-title-revision:v1';
 
 /**
+ * Préfixe des révisions des items (étape 5c-2, ADR 0017) : même mécanisme,
+ * clé `<préfixe>:<compte>:<item>` ; l'identifiant de calendrier du paramètre
+ * est alors celui de l'item. Après un retrait, le plancher d'un item est posé
+ * au maximum pour qu'un item retiré ne puisse plus être repartagé
+ * (relecture 5c-2, N3).
+ */
+export const ITEM_REVISION_PREFIX = 'lueur:item-revision:v1';
+
+/**
  * Crée la mémoire des révisions sur un stockage clé-valeur (`localStorage`
  * dans le navigateur).
  *
@@ -221,19 +252,26 @@ export const TITLE_REVISION_PREFIX = 'lueur:calendar-title-revision:v1';
  * La protection contre le rejeu est alors seulement celle de la session en
  * cours, limite documentée (ADR 0016, D5).
  *
+ * Depuis l'étape 5c-2, la même mémoire retient aussi la révision des items
+ * (`ITEM_REVISION_PREFIX`).
+ *
  * @param storage - Stockage, ou `null` s'il n'est pas disponible.
+ * @param prefix - Préfixe des entrées (titres par défaut, ou items).
  * @returns La mémoire des révisions.
  * @example
  * ```ts
  * const memory = createTitleRevisionMemory(window.localStorage);
  * ```
  */
-export function createTitleRevisionMemory(storage: KeyValueStorage | null): TitleRevisionMemory {
+export function createTitleRevisionMemory(
+  storage: KeyValueStorage | null,
+  prefix: string = TITLE_REVISION_PREFIX,
+): TitleRevisionMemory {
   // Copie en mémoire : garde la protection pendant la session même si le
   // stockage refuse d'écrire.
   const session = new Map<string, number>();
   const keyOf = (ownerId: string, calendarId: string): string =>
-    `${TITLE_REVISION_PREFIX}:${ownerId}:${calendarId}`;
+    `${prefix}:${ownerId}:${calendarId}`;
   const readStored = (key: string): number => {
     try {
       const raw = storage?.getItem(key) ?? null;

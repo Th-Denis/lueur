@@ -9,8 +9,9 @@
  *
  * Volontairement absent : les fonctions élémentaires (chiffrer un média,
  * ouvrir une clé enveloppée, vérifier une signature). Les applications ne
- * disposent que de `sealItem` et `openItemMedia`, qui imposent l'ordre des
- * vérifications (relecture de sécurité, N2).
+ * disposent que de fonctions composites (`sealItem`, `openItemMedia`,
+ * `extendItemGrant`), qui imposent l'ordre des vérifications (relecture de
+ * sécurité, N2).
  *
  * Étape 3c-1 : `pickRecoveryPhraseCheck` (confirmation de la phrase) et
  * `signDeviceChallenge` (preuve de possession de la clé de signature) sont
@@ -31,6 +32,12 @@
  * aléatoires des identifiants UUID v7 tirés par le client (ADR 0016, D2).
  * Pourquoi ici : la règle 2 réserve tout aléa à `packages/crypto` (l'objet
  * global `crypto` est interdit ailleurs par le lint).
+ *
+ * Étape 5c-2 : `extendItemGrant` (accès à un item existant pour un
+ * destinataire ajouté après coup, ADR 0017) : l'expéditeur vérifie sa propre
+ * signature avant d'ouvrir la clé de contenu, puis l'enveloppe et signe.
+ * Comme `sealItem`, c'est une fonction composite : l'enveloppement et la
+ * vérification élémentaires ne sont toujours pas exposés.
  */
 import { openCalendarTitle, sealCalendarTitle } from './calendar-title';
 import { signContactVerification, verifyContactVerification } from './contact-verification';
@@ -38,6 +45,7 @@ import { signDeviceChallenge } from './device-challenge';
 import { guardRandom } from './errors';
 import { computeKeyFingerprint, computeSafetyNumber } from './fingerprint';
 import { openItemMedia, sealItem } from './item';
+import { extendItemGrant } from './item-grant';
 import { generateUserKeyPairs, getPublicKeys } from './keys';
 import {
   createKeyBackup,
@@ -65,7 +73,7 @@ type Bound<F> = F extends (sodium: SodiumBackend, ...rest: infer A) => infer R
  * l'implémentation libsodium : paramètres, valeur de retour et erreurs
  * (`@throws`) sont documentés sur cette fonction (item.ts, keys.ts,
  * fingerprint.ts, recovery.ts, device-challenge.ts, contact-verification.ts,
- * calendar-title.ts).
+ * calendar-title.ts, item-grant.ts).
  * Les erreurs documentées sont des `CryptoError`.
  */
 export interface LueurCrypto {
@@ -79,6 +87,8 @@ export interface LueurCrypto {
   readonly sealItem: Bound<typeof sealItem>;
   /** Vérifie puis déchiffre la photo ou la miniature d'un item. */
   readonly openItemMedia: Bound<typeof openItemMedia>;
+  /** Donne l'accès à un item existant à un destinataire ajouté après coup (étape 5c-2). */
+  readonly extendItemGrant: Bound<typeof extendItemGrant>;
   /** Empreinte de sécurité d'un utilisateur. */
   readonly computeKeyFingerprint: Bound<typeof computeKeyFingerprint>;
   /** Numéro de sécurité d'un couple d'utilisateurs. */
@@ -145,6 +155,7 @@ export function createLueurCrypto(sodium: SodiumBackend): LueurCrypto {
     getPublicKeys,
     sealItem: (...args) => sealItem(sodium, ...args),
     openItemMedia: (...args) => openItemMedia(sodium, ...args),
+    extendItemGrant: (...args) => extendItemGrant(sodium, ...args),
     computeKeyFingerprint: (...args) => computeKeyFingerprint(sodium, ...args),
     computeSafetyNumber: (...args) => computeSafetyNumber(sodium, ...args),
     generateRecoveryPhrase: () => generateRecoveryPhrase(sodium),

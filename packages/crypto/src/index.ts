@@ -52,6 +52,7 @@ export type {
   SealedItem,
   SealItemInput,
 } from './item';
+export type { ExtendItemGrantInput } from './item-grant';
 export { WRAPPED_KEY_BYTES } from './key-wrapping';
 export type { UserKeyPairs, UserPublicKeys } from './keys';
 export type { MediaPart } from './media';

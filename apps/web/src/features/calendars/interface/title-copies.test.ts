@@ -32,6 +32,7 @@ import {
   type OwnerTitleCopy,
   type SealedTitleCopies,
   type SealTitleCopiesInput,
+  ITEM_REVISION_PREFIX,
   TITLE_REVISION_PREFIX,
 } from './title-copies';
 
@@ -494,5 +495,63 @@ describe('createTitleRevisionMemory', () => {
     // Assert
     expect(memory.get(OWNER_ID, CALENDAR_ID)).toBe(3);
     expect(entries.size).toBe(0);
+  });
+});
+
+describe('createTitleRevisionMemory avec ITEM_REVISION_PREFIX (étape 5c-2)', () => {
+  /** Item de test. */
+  const ITEM_ID = '0190f0f0-0000-7000-8000-0000000000e1';
+
+  it('range la révision d’un item sous sa propre clé versionnée, par compte et par item', () => {
+    // Arrange
+    const { storage, entries } = memoryStorage();
+
+    // Act
+    createTitleRevisionMemory(storage, ITEM_REVISION_PREFIX).remember(OWNER_ID, ITEM_ID, 3);
+
+    // Assert
+    expect(ITEM_REVISION_PREFIX).toBe('lueur:item-revision:v1');
+    expect([...entries]).toEqual([[`lueur:item-revision:v1:${OWNER_ID}:${ITEM_ID}`, '3']]);
+  });
+
+  it('ne mélange pas les révisions des items et celles des titres', () => {
+    // Arrange : même stockage, même identifiant passé aux deux mémoires.
+    const { storage } = memoryStorage();
+    const items = createTitleRevisionMemory(storage, ITEM_REVISION_PREFIX);
+    const titles = createTitleRevisionMemory(storage);
+
+    // Act
+    items.remember(OWNER_ID, CALENDAR_ID, 9);
+
+    // Assert
+    expect(titles.get(OWNER_ID, CALENDAR_ID)).toBe(1);
+    expect(items.get(OWNER_ID, CALENDAR_ID)).toBe(9);
+  });
+
+  it('relit la révision d’un item après rechargement et ne revient jamais en arrière', () => {
+    // Arrange
+    const { storage } = memoryStorage();
+    createTitleRevisionMemory(storage, ITEM_REVISION_PREFIX).remember(OWNER_ID, ITEM_ID, 4);
+
+    // Act
+    const reloaded = createTitleRevisionMemory(storage, ITEM_REVISION_PREFIX);
+    reloaded.remember(OWNER_ID, ITEM_ID, 2);
+
+    // Assert
+    expect(reloaded.get(OWNER_ID, ITEM_ID)).toBe(4);
+  });
+
+  it('retient le plancher d’un item retiré (2^31 − 1, relecture 5c-2, N3)', () => {
+    // Arrange
+    const { storage } = memoryStorage();
+    const memory = createTitleRevisionMemory(storage, ITEM_REVISION_PREFIX);
+
+    // Act
+    memory.remember(OWNER_ID, ITEM_ID, 2_147_483_647);
+
+    // Assert : la valeur survit au rechargement.
+    expect(createTitleRevisionMemory(storage, ITEM_REVISION_PREFIX).get(OWNER_ID, ITEM_ID)).toBe(
+      2_147_483_647,
+    );
   });
 });

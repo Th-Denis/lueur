@@ -11,13 +11,19 @@
  * trouverait plus de clés, et devrait fournir la phrase de récupération.
  *
  * Étape 5c-1 (relecture de sécurité, N5) : l'option efface aussi les traces
- * locales du compte (clés épinglées des contacts, révisions des titres), qui
- * révéleraient l'identifiant du compte et de ses contacts.
+ * locales du compte (clés épinglées des contacts, révisions des titres et,
+ * depuis 5c-2, des photos), qui révéleraient l'identifiant du compte et de
+ * ses contacts. Contrepartie assumée : les planchers de révision des photos,
+ * y compris ceux des photos retirées, sont perdus pour cet appareil (ADR
+ * 0017, relecture 5c-2, N3).
  */
 import { openBrowserKeyVault } from '@lueur/crypto/web';
 import { useId, useState, type ReactNode } from 'react';
 
-import { TITLE_REVISION_PREFIX } from '../../../calendars/interface/title-copies';
+import {
+  ITEM_REVISION_PREFIX,
+  TITLE_REVISION_PREFIX,
+} from '../../../calendars/interface/title-copies';
 import { clearAccountTraces, KEY_PIN_PREFIX } from '../../../contacts/interface/key-pins';
 
 /** Propriétés du formulaire. */
@@ -64,7 +70,11 @@ export function SignOutForm({ userId, signOut }: SignOutFormProps): ReactNode {
         return;
       }
       try {
-        clearAccountTraces(window.localStorage, userId, [KEY_PIN_PREFIX, TITLE_REVISION_PREFIX]);
+        clearAccountTraces(window.localStorage, userId, [
+          KEY_PIN_PREFIX,
+          TITLE_REVISION_PREFIX,
+          ITEM_REVISION_PREFIX,
+        ]);
       } catch {
         // Clés effacées, mais traces locales restées : même refus, message exact.
         setError(

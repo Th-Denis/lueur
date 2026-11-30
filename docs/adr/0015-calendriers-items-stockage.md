@@ -3,6 +3,9 @@
 - Statut : accepté (décisions prises en autonomie par Claude le 2026-11-30, selon la consigne de
   Thibaut du 2026-11-29 : options recommandées, consignées ici)
 - Date : 2026-11-30
+- Remplacé en partie par l'[ADR 0017](0017-envoi-des-photos-web.md), D3 : les fichiers chiffrés ne
+  sont plus déposés par des URL d'envoi signées remises au navigateur, mais par une route de notre
+  origine (`PUT /api/item-media/…`) qui écrit dans le bucket avec `upsert: false`.
 
 ## Contexte
 

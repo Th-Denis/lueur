@@ -19,7 +19,12 @@
  *   d'un contact (4c) ;
  * - `calendars/schemas` : titre d'un calendrier (validé dans le navigateur)
  *   et entrées des actions des calendriers et des destinataires (5c-1) ;
- * - `ids/uuid-v7` : identifiants UUID v7 générés par le client (5c-1).
+ * - `ids/uuid-v7` : identifiants UUID v7 générés par le client (5c-1) ;
+ * - `items/schemas` : entrées des actions des photos (création, remplacement,
+ *   confirmation, retrait, accès d'un destinataire ajouté) et date
+ *   d'ouverture (5c-2) ;
+ * - `media/image-format` : format réel d'une image (signature binaire) et
+ *   dimensions cibles (5c-2).
  */
 export { DomainError } from './errors/domain-error';
 export {
@@ -96,6 +101,42 @@ export {
   type DeviceRevocationInput,
   type ReauthenticationInput,
 } from './devices/schemas';
+export {
+  CALENDAR_MAX_ITEMS,
+  itemConfirmationInputSchema,
+  itemCreationInputSchema,
+  itemDeletionInputSchema,
+  itemGrantSchema,
+  itemIdSchema,
+  itemKeyAdditionSchema,
+  itemKeysAdditionInputSchema,
+  itemReplacementInputSchema,
+  itemRevisionSchema,
+  MAX_MEDIA_BYTES,
+  MAX_MEDIA_ENVELOPE_BYTES,
+  MEDIA_ENVELOPE_OVERHEAD_BYTES,
+  MEDIA_HASH_BYTES,
+  mediaEnvelopeSizeSchema,
+  mediaPartSchema,
+  mediaUploadTargetSchema,
+  revealLocalSchema,
+  WRAPPED_ITEM_KEY_BYTES,
+  type ItemConfirmationInput,
+  type ItemCreationInput,
+  type ItemDeletionInput,
+  type ItemGrantInput,
+  type ItemKeysAdditionInput,
+  type ItemReplacementInput,
+  type MediaPartName,
+  type MediaUploadTarget,
+} from './items/schemas';
+export {
+  detectImageFormat,
+  fitWithin,
+  IMAGE_SIGNATURE_BYTES,
+  type ImageFormat,
+  type ImageSize,
+} from './media/image-format';
 export { generateUuidV7, isUuidV7, UUID_V7_PATTERN, type RandomFill } from './ids/uuid-v7';
 export { base64UrlToBytes, bytesToBase64Url, bytesToHex, hexToBytes } from './encoding/bytes';
 export {

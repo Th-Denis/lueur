@@ -12,8 +12,9 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > réauthentification sans nouvelle session en place, étape 3d ; étapes 1 et 2 terminées ;
 > contacts, invitations et vérification signée des clés en place, étape 4 ; design system, étape
 > 5a ; schéma des calendriers, des items, des clés d'items et du stockage chiffré en place, étape
-> 5b ; écrans web des calendriers et des destinataires en place, étape 5c-1 ; photos à l'écran en
-> 5c-2, livraison des fichiers à l'étape 6).
+> 5b ; écrans web des calendriers et des destinataires en place, étape 5c-1 ; envoi des photos
+> chiffrées depuis le web en place, étape 5c-2 ; étape 5 terminée ; livraison des fichiers à
+> l'étape 6).
 > Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
@@ -564,8 +565,9 @@ Limites de la vérification (voir aussi [Limites assumées](#limites-assumées))
 Schéma, règles d'accès, stockage et format chiffré des titres en place à l'étape 5b ; écrans,
 actions serveur, schémas Zod et limitation par IP des calendriers et des destinataires en place
 en 5c-1, ceux des photos en 5c-2 ; livraison des fichiers (Edge Function, URL signée de 60 s) à
-l'étape 6. Décisions et raisons : [ADR 0015](docs/adr/0015-calendriers-items-stockage.md) (base)
-et [ADR 0016](docs/adr/0016-ecrans-calendriers-web.md) (écrans web) ; détail des tables :
+l'étape 6. Décisions et raisons : [ADR 0015](docs/adr/0015-calendriers-items-stockage.md) (base),
+[ADR 0016](docs/adr/0016-ecrans-calendriers-web.md) (écrans web) et
+[ADR 0017](docs/adr/0017-envoi-des-photos-web.md) (envoi des photos) ; détail des tables :
 [DATA_MODEL.md](docs/DATA_MODEL.md).
 
 **Titres chiffrés** (`packages/crypto/src/calendar-title.ts`, règle 6) :
@@ -659,6 +661,80 @@ et [ADR 0016](docs/adr/0016-ecrans-calendriers-web.md) (écrans web) ; détail d
   base n'atteint le client ni un journal : seul l'événement technique anonyme
   `calendar_store_unavailable` est signalé (règle 5).
 
+**Envoi des photos depuis le web** (5c-2, en place ; section « Photos » de
+`/calendriers/[identifiant]`, [ADR 0017](docs/adr/0017-envoi-des-photos-web.md)) :
+
+- **Préparation sans EXIF, dans le navigateur, avant tout chiffrement**
+  (`features/calendars/interface/components/image-processing.ts`) : 25 Mio au plus ; format
+  **réel** reconnu aux premiers octets (`detectImageFormat`, `@lueur/core` : JPEG, PNG, HEIC ;
+  l'extension et le type annoncé ne comptent pas, un AVIF est refusé) ; décodage par le navigateur,
+  orientation appliquée ; redessin dans un canevas (2 048 px au plus, miniature de 480 px) puis
+  ré-encodage en JPEG. Le canevas ne contient que des pixels : localisation, appareil et date de
+  l'original ne partent jamais. Aucune donnée n'est envoyée avant le chiffrement.
+- **Scellement dans le navigateur** (`sealItem`, `features/calendars/interface/item-sealing.ts`) :
+  clé de contenu enveloppée pour le propriétaire et **tous** les destinataires actuels (la base
+  exige l'ensemble exact), signature de chaque accès ; refusé si un destinataire est à l'état
+  « clé changée » ou a des clés illisibles (même règle que les titres). Clés privées relues du
+  coffre pour l'opération puis effacées ; photo préparée effacée même si le chiffrement échoue
+  (relecture 5c-2, N5). Identifiant UUID v7 tiré avec l'aléa de libsodium. Date d'ouverture saisie
+  à la minute, signée sous la forme `AAAA-MM-JJTHH:MM:SS` (2020 à 2100), affichée sans conversion
+  de fuseau.
+- **Envoi en trois temps** : création de l'item `pending` (action serveur), dépôt des deux
+  fichiers chiffrés par la route de notre origine, confirmation (action serveur, la base vérifie
+  présence et taille). Une coupure réseau ou un refus laisse l'item « envoi inachevé » ; le
+  propriétaire peut le retirer.
+- **Route d'envoi** `PUT /api/item-media/{item}/{révision}/{photo|thumbnail}`
+  (`app/api/item-media/[itemId]/[revision]/[part]/route.ts`), et non des URL d'envoi signées
+  remises au navigateur : le navigateur ne parle jamais à Supabase (CSP `connect-src 'self'`) et
+  une URL signée n'est jamais transmise (règle 11). Contrôles, dans l'ordre :
+  - **origine** (`server/http/same-origin.ts`) : `Origin` obligatoire et égal à l'hôte de la
+    requête, `Sec-Fetch-Site` à `same-origin` s'il est présent ; sinon 403. Une route n'a pas la
+    protection CSRF native des actions serveur ;
+  - corps `application/octet-stream` exigé (400 sinon) ;
+  - session vérifiée et étape MFA (401), segments du chemin revalidés par Zod (400), compteur
+    par IP `calendar_change` (429) ;
+  - item lu **sous RLS** : du compte, dans un calendrier non supprimé (relecture 5c-2, N6), en
+    `pending`, à **cette** révision ; tout autre cas donne le même 400, sans distinction ;
+  - **place d'envoi** (`server/security/upload-slots.ts`, relecture 5c-2, N2) prise **avant** de
+    lire le corps : 2 envois simultanés par compte, 8 en tout par processus (au plus 200 Mio de
+    corps en mémoire), 429 sinon ; rendue à la fin, même en cas d'erreur ;
+  - corps lu par morceaux, jamais au-delà de la taille annoncée à la création, et refusé s'il
+    n'a pas **exactement** cette taille ;
+  - écriture avec le client `service_role` et **`upsert: false`** : un fichier existant n'est
+    jamais remplacé (409 ; relecture 5b, N6, test e2e à l'appui). Le navigateur traite 409 comme
+    « déjà en place » après une reprise : la confirmation revérifie la taille et le destinataire
+    l'empreinte signée.
+
+  Réponses sans corps ni détail, `Cache-Control: no-store` ; seuls les événements techniques
+  anonymes `item_store_unavailable` et `media_upload_failed` sont signalés. La route est exclue
+  du proxy (qui ne garde que les 10 premiers Mo d'un corps et tronquerait une photo) ; elle lit
+  elle-même la session.
+
+- **Purge après confirmation** : après `mark_item_uploaded`, et seulement si l'item est encore à
+  la révision confirmée, les fichiers des révisions **strictement plus anciennes** sont supprimés
+  (révisions lues dans le bucket) ; une révision plus récente, confirmée depuis un autre onglet,
+  n'est jamais touchée (relecture 5c-2, N1). Après un retrait, tous les fichiers de l'item. Purges
+  exécutées après la réponse (`after()`), sans jamais lever ; un échec est signalé par
+  `media_purge_failed` et rattrapé à l'étape 8.
+- **Accès d'un destinataire ajouté** (`extendItemGrant`, `packages/crypto`, règle 6) : la clé de
+  contenu existante est enveloppée pour lui, sans rechiffrer la photo. Avant d'ouvrir la clé, le
+  propriétaire vérifie **sa propre signature** sur les champs de l'item et sur son propre accès,
+  puis que l'item est celui attendu (item, calendrier, expéditeur) et que la révision n'est pas
+  plus ancienne que le plancher de l'appareil : un serveur malveillant ne peut lui faire
+  envelopper ni une clé substituée, ni signer des champs falsifiés (autre date, autres
+  empreintes). Seuls les items prêts sont partagés ; un item refusé à la vérification n'est pas
+  partagé et l'utilisateur en est averti. Le dépôt (`public.add_item_keys`) laisse en place une
+  clé déjà déposée : « Partager les photos » reprend un partage échoué.
+- **Plancher de révision des items** : comme pour les titres, la plus haute révision vue de
+  chaque item est retenue dans `localStorage` (`lueur:item-revision:v1:<compte>:<item>`), relevée
+  après un envoi confirmé ou un accès vérifié. **Item retiré** : le plancher est posé à la plus
+  grande révision possible en base (2^31 − 1) ; un serveur qui resservirait l'item ne pourrait
+  plus le faire repartager depuis cet appareil (relecture 5c-2, N3). Effacé avec l'option
+  « appareil partagé ».
+- **Erreurs** : la liste fermée des calendriers, plus `frozen` (case déjà ouverte : ni
+  remplacement ni retrait) et `incomplete` (envoi inachevé). Pas d'aperçu des photos envoyées :
+  il supposerait un téléchargement, qui passera par l'Edge Function de révélation (étape 6).
+
 **Accès aux items par `can_access_item` seulement** :
 
 - `private.can_access_item(compte, item)` est la **seule** règle d'accès au contenu d'un item
@@ -692,10 +768,13 @@ par compte ; journal des créations, renommages, suppressions, ajouts et retrait
 **Stockage** :
 
 - bucket `item-media` **privé**, **sans aucune politique** sur `storage.objects` pour `anon` et
-  `authenticated` : seul le serveur y accède, par URL signées ; taille maximale d'un fichier égale
+  `authenticated` : seul le serveur y accède (écriture par la route d'envoi avec le client
+  `service_role` depuis 5c-2 ; lecture par une URL signée de 60 s délivrée par l'Edge Function de
+  révélation à l'étape 6) ; taille maximale d'un fichier égale
   à l'enveloppe chiffrée maximale (25 Mio + 41 octets), type `application/octet-stream` seul ;
 - chemins déterministes sans nom lisible (`{calendar_id}/{item_id}/{revision}/photo` et
-  `/thumbnail`) ; une nouvelle révision n'écrase jamais l'ancien fichier ;
+  `/thumbnail`) ; une nouvelle révision n'écrase jamais l'ancien fichier, et un fichier déposé
+  n'est jamais réécrit (`upsert: false`, 5c-2) ;
 - **envoi en deux temps** : l'item est créé `pending` avec ses empreintes, ses tailles et toutes
   ses clés, invisible des destinataires ; il ne passe `ready` qu'après la vérification, en base,
   que les deux fichiers existent avec les tailles annoncées. Les empreintes sont vérifiées par le
@@ -822,9 +901,33 @@ Supabase Cloud** (étape 9).
   jeu (contenu chiffré et signé, nouvelle révision visible comme telle), mais une photo vue ne
   devrait plus changer. L'étape 6 enregistrera la première livraison et rendra le gel définitif ;
   **condition bloquante** avant toute mise en service de l'URL de téléchargement signée.
-- **Items abandonnés et fichiers orphelins** : un item resté `pending` et les fichiers d'une
-  révision remplacée ou d'un calendrier supprimé restent stockés (chiffrés) jusqu'à la purge de
-  l'étape 8.
+- **Items abandonnés et fichiers orphelins** : un item resté `pending` et les fichiers d'un
+  calendrier supprimé restent stockés (chiffrés) jusqu'à la purge de l'étape 8. Depuis 5c-2, les
+  révisions remplacées et les items retirés sont purgés après la confirmation ou le retrait ; une
+  purge échouée laisse aussi ses fichiers jusqu'à l'étape 8.
+- **Repartage d'un item retiré ou d'une ancienne révision depuis un autre appareil**
+  (relecture 5c-2, N3) : le plancher de révision des items est propre à chaque navigateur. Un
+  autre appareil, ou ce navigateur après effacement des données du site ou l'option « appareil
+  partagé », ne sait pas qu'un item a été retiré ou remplacé : un serveur malveillant pourrait
+  le lui resservir et le faire repartager à un destinataire ajouté. La signature vérifiée reste
+  celle du propriétaire : seule une photo qu'il a lui-même envoyée peut être repartagée.
+- **Date d'ouverture reprise au remplacement** (relecture 5c-2, N4) : au remplacement d'une photo,
+  la date vient de la liste du serveur et est signée sans revérifier l'ancienne signature. Un
+  serveur malveillant pourrait faire signer une autre date ; le verrouillage temporel repose de
+  toute façon sur le serveur, et la date signée est celle affichée au propriétaire.
+- **Destinataire ajouté pendant un envoi** : entre la création d'un item et sa confirmation, un
+  destinataire ajouté n'a pas d'accès à cette photo ; « Partager les photos » le lui donne une
+  fois l'item prêt.
+- **HEIC hors Safari** : le HEIC n'est décodé que par les navigateurs qui le savent (Safari) ;
+  ailleurs, l'utilisateur est invité à convertir la photo en JPEG. Aucune bibliothèque de décodage
+  n'est ajoutée (poids, surface d'attaque).
+- **Pas d'aperçu avant l'étape 6** : le propriétaire ne voit de ses photos envoyées que la date
+  d'ouverture et l'état ; un aperçu supposerait un téléchargement, réservé à l'Edge Function de
+  révélation.
+- **Pas de compteur par compte des dépôts avant l'étape 8** (relecture 5c-2, N2) : les dépôts
+  sont bornés par le compteur par IP, les places d'envoi simultanées (par processus) et les
+  plafonds de la base (200 items par calendrier, 300 envois par 24 h, deux fichiers par item) ;
+  un compteur par compte sur 24 h, tenu en base, est reporté au durcissement de l'étape 8.
 - **Date de création des identifiants** : les UUID v7 révèlent leur date de création à la
   milliseconde. Ils ne servent jamais de secret ni de jeton
   ([ADR 0003](docs/adr/0003-uuid-v7-fonction-sql.md)).

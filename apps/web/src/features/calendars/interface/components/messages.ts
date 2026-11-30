@@ -1,9 +1,11 @@
 /**
- * Messages affichés pour les refus des actions des calendriers (étape 5c-1).
+ * Messages affichés pour les refus des actions des calendriers (étape 5c-1)
+ * et des photos (étape 5c-2).
  *
  * Messages neutres : ils ne citent ni la base ni une valeur reçue (règle 5).
  */
 import type { CalendarActionResult } from '../actions';
+import type { ItemActionResult } from '../item-actions';
 
 /** Motif de refus renvoyé par une action serveur. */
 export type CalendarErrorReason = Extract<CalendarActionResult, { status: 'error' }>['reason'];
@@ -47,3 +49,48 @@ export function calendarErrorMessage(reason: CalendarErrorReason): string {
     ? (REFUSAL_MESSAGES[reason] ?? GENERIC_ERROR)
     : GENERIC_ERROR;
 }
+
+/** Motif de refus renvoyé par une action des photos (étape 5c-2). */
+export type ItemErrorReason = Extract<ItemActionResult, { status: 'error' }>['reason'];
+
+/** Messages des refus des actions des photos. */
+const ITEM_REFUSAL_MESSAGES: Partial<Record<ItemErrorReason, string>> = {
+  invalid_input: 'Cette photo n’a pas pu être envoyée. Rechargez la page et réessayez.',
+  not_found: 'Cette photo ou ce calendrier n’existe plus. Rechargez la page.',
+  forbidden: 'Cette action n’est pas possible depuis cet appareil.',
+  stale:
+    'Le calendrier a changé entre-temps (destinataires ou photo). Rechargez la page avant de recommencer.',
+  frozen:
+    'Cette case est déjà ouverte pour au moins un destinataire : sa photo ne peut plus être modifiée ni retirée.',
+  incomplete: 'L’envoi de la photo n’est pas allé jusqu’au bout. Réessayez.',
+  limit_reached: 'Limite atteinte : 200 photos par calendrier, et 300 envois par jour au plus.',
+  throttled: 'Trop de demandes depuis votre connexion. Réessayez plus tard.',
+  not_signed_in: 'Votre session a expiré. Reconnectez-vous.',
+  mfa_required:
+    'Votre compte est protégé par la validation en deux étapes : reconnectez-vous et saisissez un code.',
+};
+
+/**
+ * Message à afficher pour un refus d'une action des photos.
+ *
+ * @param reason - Motif renvoyé par l'action.
+ * @returns Le message.
+ * @example
+ * ```ts
+ * setError(itemErrorMessage(result.reason));
+ * ```
+ */
+export function itemErrorMessage(reason: ItemErrorReason): string {
+  // `Object.hasOwn` : jamais une propriété héritée d'`Object.prototype`.
+  return Object.hasOwn(ITEM_REFUSAL_MESSAGES, reason)
+    ? (ITEM_REFUSAL_MESSAGES[reason] ?? GENERIC_ERROR)
+    : GENERIC_ERROR;
+}
+
+/** Messages des photos refusées avant tout envoi (préparation dans le navigateur). */
+export const PHOTO_REJECTION_MESSAGES = {
+  too_large: 'Cette photo dépasse 25 Mo.',
+  unsupported: 'Choisissez une photo JPEG, PNG ou HEIC.',
+  undecodable:
+    'Ce navigateur ne sait pas lire cette photo (le format HEIC n’est lu que par Safari) : convertissez-la en JPEG.',
+} as const;

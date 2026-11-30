@@ -100,12 +100,20 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 
 /**
  * Requêtes concernées : toutes les pages, sauf les fichiers statiques de
- * Next.js (déjà servis tels quels) et les préchargements de liens.
+ * Next.js (déjà servis tels quels), les préchargements de liens et la route
+ * d'envoi des fichiers chiffrés (`/api/item-media/`, étape 5c-2).
+ *
+ * Pourquoi exclure la route d'envoi : le proxy met en mémoire le corps de la
+ * requête, mais seulement ses 10 premiers Mo (`proxyClientMaxBodySize`) ; une
+ * photo chiffrée (jusqu'à 25 Mio) serait tronquée sans erreur. Relever cette
+ * limite pour tout le site exposerait chaque page à des corps démesurés. La
+ * route lit elle-même la session (cookies), refuse une origine étrangère et
+ * ne renvoie aucun contenu à protéger par la CSP.
  */
 export const config = {
   matcher: [
     {
-      source: '/((?!_next/static|_next/image|favicon.ico).*)',
+      source: '/((?!_next/static|_next/image|favicon.ico|api/item-media/).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },
