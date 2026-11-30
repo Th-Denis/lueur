@@ -35,6 +35,9 @@ const NOTICES: readonly SecurityNotice[] = [
   'mfa_recovery_code_used',
   'unknown_mfa_factor_removed',
   'signed_out_everywhere',
+  'key_backup_delivered',
+  'signup_reset',
+  'key_set_conflict',
 ];
 
 /** Configuration SMTP de test (aucun secret réel). */
@@ -124,6 +127,30 @@ describe('composeSecurityEmail', () => {
     expect(html.replace(/<\/?p>/g, '')).not.toMatch(/[<>]/);
     expect(html.replace(/<\/?p>/g, '').split('\n')).toEqual(text.split('\n\n'));
   });
+
+  it.each(NOTICES)('invite pour %s à taper soi-même l’adresse du site', (notice) => {
+    expect(composeSecurityEmail(notice).text).toContain('en tapant vous-même son adresse');
+  });
+
+  it.each([
+    ['key_backup_delivered', 'Lueur : nouvel appareil'],
+    ['signup_reset', 'Lueur : création de vos clés recommencée'],
+    ['key_set_conflict', 'Lueur : tentative de création de clés'],
+  ] as const)('donne à %s le sujet fixe %j (attendu par les tests e2e)', (notice, subject) => {
+    expect(composeSecurityEmail(notice).subject).toBe(subject);
+  });
+
+  it.each(['key_backup_delivered', 'signup_reset', 'key_set_conflict'] as const)(
+    'ne révèle pour %s ni phrase, ni clé, ni sauvegarde, ni code (règle 10)',
+    (notice) => {
+      // Act
+      const { text } = composeSecurityEmail(notice);
+
+      // Assert : aucune donnée variable (chiffres, base64, hexadécimal long).
+      expect(text).not.toMatch(/\d/);
+      expect(text).not.toMatch(/[A-Za-z0-9_-]{24,}/);
+    },
+  );
 
   it('invite à taper soi-même l’adresse du site plutôt qu’à suivre un lien', () => {
     expect(composeSecurityEmail('mfa_recovery_code_used').text).toContain(

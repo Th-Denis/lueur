@@ -1,6 +1,8 @@
 /**
- * Ports de la couche application des clés (étape 3c-1) : état des clés du
- * compte, publication du premier jeu, défis de vérification de l'appareil.
+ * Ports de la couche application des clés (étapes 3c-1 et 3c-2) : état des
+ * clés du compte, publication du premier jeu, défis de vérification de
+ * l'appareil, remise de la sauvegarde à un nouvel appareil et reprise d'une
+ * inscription abandonnée.
  *
  * Rappel (règle 1) : le serveur ne reçoit jamais de clé privée ; seuls les
  * clés publiques, la sauvegarde CHIFFRÉE (déchiffrable avec la phrase de
@@ -73,6 +75,33 @@ export interface KeyRepository {
  */
 export type ChallengeConsumption = 'consumed' | 'invalid' | 'failed';
 
+/** Sauvegarde chiffrée remise à un nouvel appareil (3c-2), revalidée par Zod. */
+export interface DeliveredKeyBackup {
+  /** Enveloppe chiffrée v1 (169 octets), illisible sans la phrase. */
+  readonly envelope: Uint8Array;
+  /** Paramètres Argon2id, sel en hexadécimal minuscule. */
+  readonly kdfParams: FirstKeySet['kdfParams'];
+}
+
+/**
+ * Résultat de la remise de la sauvegarde (`public.deliver_key_backup`) :
+ * `not_found` regroupe appareil introuvable et sauvegarde absente (P0002),
+ * `limit_reached` la limite de 5 remises par 24 h et par compte (23514).
+ */
+export type BackupDeliveryResult =
+  | { readonly status: 'delivered'; readonly backup: DeliveredKeyBackup }
+  | { readonly status: 'not_found' }
+  | { readonly status: 'limit_reached' }
+  | { readonly status: 'failed' };
+
+/**
+ * Résultat de la réinitialisation d'une inscription abandonnée
+ * (`public.reset_abandoned_signup`) : `refused` (42501) regroupe preuve par
+ * email absente ou trop ancienne, fenêtre encore ouverte et appareil déjà
+ * vérifié, sans les distinguer.
+ */
+export type SignupResetResult = 'reset' | 'refused' | 'failed';
+
 /** Port : défis de vérification de l'appareil (enveloppes service_role). */
 export interface DeviceVerification {
   /** Enregistre un défi pour la session ; `false` si l'appareil est introuvable ou en panne. */
@@ -92,6 +121,16 @@ export interface DeviceVerification {
    * une fenêtre close. `null` : panne.
    */
   activeKeyBackupExists(userId: string): Promise<boolean | null>;
+  /**
+   * Remet la sauvegarde chiffrée du jeu actif à l'appareil de la session
+   * (3c-2). La base compte la remise par compte et la journalise.
+   */
+  deliverKeyBackup(userId: string, sessionId: string): Promise<BackupDeliveryResult>;
+  /**
+   * Réinitialise une inscription abandonnée depuis la session qui a prouvé
+   * l'email (3c-2) ; toutes les conditions sont vérifiées en base.
+   */
+  resetAbandonedSignup(userId: string, sessionId: string): Promise<SignupResetResult>;
 }
 
 /** Port : fonctions crypto du serveur utiles aux clés. */

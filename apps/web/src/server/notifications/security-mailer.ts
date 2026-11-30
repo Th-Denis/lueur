@@ -7,7 +7,13 @@
  *   qui n'envoie aucune alerte) ;
  * - une application de validation en deux étapes ajoutée hors du site a été
  *   retirée (à la connexion, ou au début d'une activation de la MFA) ;
- * - tous les appareils ont été déconnectés.
+ * - tous les appareils ont été déconnectés ;
+ * - un nouvel appareil demande la sauvegarde chiffrée des clés, envoyé AVANT
+ *   la remise (étape 3c-2, ADR 0011, choix B) ;
+ * - la création des clés a été recommencée après une inscription abandonnée
+ *   (3c-2) ;
+ * - un appareil a tenté de publier un autre jeu de clés que le jeu actif
+ *   (premier jeu peut-être usurpé, 3c-2).
  * Les alertes « mot de passe changé », « adresse changée », « MFA ajoutée »
  * et « MFA retirée » sont envoyées par Supabase Auth (supabase/config.jsonc).
  *
@@ -38,7 +44,13 @@ export type SecurityNotice =
   /** Un facteur MFA enregistré hors du site a été retiré à la connexion. */
   | 'unknown_mfa_factor_removed'
   /** Toutes les sessions du compte ont été fermées. */
-  | 'signed_out_everywhere';
+  | 'signed_out_everywhere'
+  /** Un nouvel appareil demande la sauvegarde chiffrée des clés (3c-2). */
+  | 'key_backup_delivered'
+  /** L'inscription a été recommencée : anciennes clés effacées (3c-2). */
+  | 'signup_reset'
+  /** Un appareil a tenté de publier d'autres clés que celles du compte (3c-2). */
+  | 'key_set_conflict';
 
 /** Port de la couche application : envoi d'un email de sécurité. */
 export interface SecurityMailer {
@@ -68,6 +80,21 @@ const NOTICES: Readonly<Record<SecurityNotice, { subject: string; sentence: stri
   signed_out_everywhere: {
     subject: 'Lueur : tous vos appareils ont été déconnectés',
     sentence: 'Tous les appareils connectés à votre compte Lueur viennent d’être déconnectés.',
+  },
+  key_backup_delivered: {
+    subject: 'Lueur : nouvel appareil',
+    sentence:
+      'Un nouvel appareil demande à s’ajouter à votre compte Lueur. La sauvegarde chiffrée de vos clés lui est remise : il ne pourra l’ouvrir qu’avec votre phrase de récupération.',
+  },
+  signup_reset: {
+    subject: 'Lueur : création de vos clés recommencée',
+    sentence:
+      'La création des clés de votre compte Lueur vient d’être recommencée depuis un lien envoyé à cette adresse. Les clés créées auparavant, jamais utilisées, ont été effacées.',
+  },
+  key_set_conflict: {
+    subject: 'Lueur : tentative de création de clés',
+    sentence:
+      'Un appareil connecté à votre compte Lueur a tenté d’enregistrer des clés différentes de celles de votre compte. Cette tentative a été refusée.',
   },
 };
 

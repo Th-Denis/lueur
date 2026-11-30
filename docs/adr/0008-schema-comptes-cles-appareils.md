@@ -133,8 +133,9 @@ et session réservée (application de la décision « amorçage borné à 1 h »
     il y a moins de 10 minutes, d'après `auth.mfa_amr_claims` ;
   - une fenêtre d'amorçage échue ;
   - aucun appareil jamais vérifié (même révoqué).
-- Elle supprime clés et sauvegarde, révoque tous les appareils, supprime les autres sessions sans
-  appareil et rouvre la fenêtre, **réservée à la session qui a fourni la preuve**
+- Elle supprime clés et sauvegarde, révoque tous les appareils sauf celui de la session de preuve
+  (migration `20261129214500`, 3c-2 : le révoquer supprimait la session), supprime les autres
+  sessions sans appareil et rouvre la fenêtre, **réservée à la session qui a fourni la preuve**
   (`profiles.key_bootstrap_session_id`, sans droit client, NULL à la création) : une autre session
   du même compte, ouverte avec un mot de passe volé, ne peut pas publier pendant la fenêtre
   rouverte.
@@ -414,9 +415,8 @@ Reste, avec l'auto-hébergement (avant l'application mobile, étape 10, et toute
 ## À faire en 3c
 
 État au 2026-11-29 : l'étape 3c est découpée en deux PR (décision de Thibaut). 3c-1
-(inscription) est livrée, décisions dans
-l'[ADR 0011](0011-cles-web-coffre-local-et-defi-signe.md) ; 3c-2 (nouvel appareil par la phrase,
-inscription abandonnée, premier jeu usurpé) reste à faire.
+(inscription) et 3c-2 (nouvel appareil par la phrase, inscription abandonnée, premier jeu usurpé)
+sont livrées ; décisions dans l'[ADR 0011](0011-cles-web-coffre-local-et-defi-signe.md).
 
 Fait en 3c-1 (détail et raisons : [ADR 0011](0011-cles-web-coffre-local-et-defi-signe.md)) :
 
@@ -434,7 +434,7 @@ Fait en 3c-1 (détail et raisons : [ADR 0011](0011-cles-web-coffre-local-et-defi
   parcours s'arrête (`key_set_exists`) et un message alerte le titulaire. L'email d'alerte reste
   pour 3c-2.
 
-Reste pour 3c-2 :
+Fait en 3c-2 (détail : [ADR 0011](0011-cles-web-coffre-local-et-defi-signe.md), section 3c-2) :
 
 - **Identité de la requête** (N3), pour `deliver_key_backup` et `reset_abandoned_signup` : même
   règle que ci-dessus.
@@ -446,17 +446,20 @@ Reste pour 3c-2 :
     réinitialisation d'une inscription abandonnée doit faire passer le titulaire par une
     connexion par **lien magique** (ou par code) juste avant, et non par un lien de
     réinitialisation du mot de passe ;
-  - test e2e attendu : « session ouverte par lien magique, renouvelée après 10 minutes :
-    réinitialisation refusée » (le renouvellement ne doit pas rafraîchir
-    `auth.mfa_amr_claims.updated_at`).
+  - « session ouverte par lien magique, renouvelée après 10 minutes : réinitialisation
+    refusée » : couvert par pgTAP (021 : preuve de plus de 10 minutes refusée) et par les e2e de
+    3b-1 (le renouvellement du jeton ne rajeunit pas `amr`) ; un e2e de bout en bout
+    demanderait d'attendre 10 minutes réelles.
 - **Remise de la sauvegarde** (`deliver_key_backup`) : email sans contenu au titulaire avant ou à
   chaque remise ; jamais de log, de Sentry ni de message d'erreur contenant la sauvegarde ou son
   contenu (CLAUDE.md, règle 5) ; comptage par IP dans l'action serveur
-  (`record_auth_attempt('key_backup_delivery', 'ip', …)`).
+  (`consume_auth_attempt('key_backup_delivery', 'ip', …)`).
 - **Inscription abandonnée** (`reset_abandoned_signup`) : email sans contenu au titulaire après la
   réinitialisation.
-- **Premier jeu usurpé** : l'arrêt du parcours et le message sont en place (3c-1) ; reste
-  l'email d'alerte au titulaire et le moyen de reprendre le compte.
+- **Premier jeu usurpé** : l'arrêt du parcours et le message (3c-1), l'email d'alerte et le
+  signal technique `key_set_conflict` (3c-2). Reprendre un compte dont le jeu usurpé a été
+  vérifié reste hors de portée de la reprise par lien (support, puis suppression de compte à une
+  étape ultérieure).
 - **Email « nouvel appareil »** (ADR 0011) : envoyé à la remise de la sauvegarde par la phrase ;
   la vérification automatique d'une nouvelle session par le coffre local du même navigateur
   n'est que journalisée (`device_verified`).

@@ -9,7 +9,10 @@
  * ou un message d'erreur de la base.
  *
  * Ce journal technique est distinct du journal de sécurité (`audit.audit_log`) :
- * il ne sert qu'à la supervision (pannes de services, configuration).
+ * il ne sert qu'à la supervision (pannes de services, configuration, et
+ * signaux anonymes à surveiller comme `key_set_conflict`, étape 3c-2). Les
+ * événements qui concernent un compte précis sont écrits dans le journal de
+ * sécurité, pas ici.
  */
 
 /** Événements techniques connus, sans aucune donnée. */
@@ -32,6 +35,8 @@ export type TechnicalEvent =
   | 'mfa_registry_unavailable'
   /** Les clés ou les défis de vérification d'appareil n'ont pas pu être lus ou écrits. */
   | 'key_store_unavailable'
+  /** Un appareil a tenté de publier un autre jeu de clés que le jeu actif (3c-2). */
+  | 'key_set_conflict'
   /** La configuration du serveur est invalide. */
   | 'server_configuration_invalid';
 

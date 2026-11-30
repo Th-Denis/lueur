@@ -10,6 +10,10 @@
  * - Zod avant toute écriture (tailles exactes des valeurs base64url) ;
  * - publication idempotente du MÊME jeu, refus d'un AUTRE jeu (premier jeu
  *   usurpé ?) sans aucune écriture ; refus RLS = fenêtre d'amorçage close ;
+ * - AUTRE jeu (3c-2) : signalé au journal technique (`key_set_conflict`, sans
+ *   donnée) et au titulaire par email, à l'adresse lue par l'API admin, sur
+ *   les deux chemins (jeu différent lu, conflit d'unicité à l'insertion) ;
+ *   aucune alerte dans les autres cas ;
  * - existence de la sauvegarde tranchée par la base (`activeKeyBackupExists`,
  *   service_role), jamais par la lecture sous RLS qui la cache avant la
  *   vérification de l'appareil (relecture 3c-1, N2) ;
@@ -19,208 +23,59 @@
  *   session (jamais celle du client) et la clé publique ACTIVE ; appareil
  *   marqué seulement si la signature est bonne.
  */
-import { bytesToBase64Url } from '@lueur/core';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import {
-  createAuthDoubles,
   KNOWN_FACTOR_ID,
   lockKey,
   TEST_CONTEXT,
+  TEST_EMAIL,
   TEST_SESSION,
-  type AuthDoubles,
-  type Mocked,
 } from '../../auth/application/test-doubles';
 import {
   completeDeviceVerification,
   publishFirstKeySet,
   requestDeviceChallenge,
 } from './key-setup';
-import type {
-  ChallengeConsumption,
-  ChallengeCrypto,
-  DeviceVerification,
-  KeyDependencies,
-  KeyRepository,
-  KeyStatus,
-  KeyWriteResult,
-} from './ports';
-
-/**
- * Valeur base64url de `length` octets identiques.
- *
- * @param length - Nombre d'octets.
- * @param fill - Valeur de chaque octet.
- * @returns Le texte base64url.
- */
-function encoded(length: number, fill = 7): string {
-  return bytesToBase64Url(new Uint8Array(length).fill(fill));
-}
-
-/** Clé publique de chiffrement du jeu soumis. */
-const ENCRYPTION_KEY = new Uint8Array(32).fill(1);
-/** Clé publique de signature du jeu soumis. */
-const SIGNING_KEY = new Uint8Array(32).fill(2);
-/** Une AUTRE clé publique (jeu déjà publié par quelqu'un d'autre ?). */
-const OTHER_KEY = new Uint8Array(32).fill(9);
-/** Défi tiré par la fausse fonction crypto. */
-const ISSUED_CHALLENGE = new Uint8Array(32).fill(5);
-/** Signature soumise par le navigateur. */
-const SIGNATURE = new Uint8Array(64).fill(6);
-
-/** Formulaire de publication valide (tailles exactes). */
-const VALID_PUBLICATION = {
-  encryptionPublicKey: bytesToBase64Url(ENCRYPTION_KEY),
-  signingPublicKey: bytesToBase64Url(SIGNING_KEY),
-  backupEnvelope: encoded(169, 3),
-  kdfParams: {
-    algorithm: 'argon2id13',
-    opsLimit: 3,
-    memLimitBytes: 67_108_864,
-    salt: '00112233445566778899aabbccddeeff',
-  },
-} as const;
-
-/** Réponse au défi valide. */
-const VALID_RESPONSE = {
-  challenge: bytesToBase64Url(ISSUED_CHALLENGE),
-  signature: bytesToBase64Url(SIGNATURE),
-} as const;
-
-/** Appels attendus des contrôles communs, dans l'ordre. */
-const AUTHORIZE_CALLS = [
-  'auth.getVerifiedSession',
-  'auth.listTotpFactors',
-  `limiter.consume device_verification/ip/ip:${TEST_CONTEXT.clientIp}`,
-  `limiter.consume device_verification/identifier/account:${TEST_SESSION.userId}`,
-] as const;
-
-/** Réglages des doublures propres aux clés. */
-interface KeySettings {
-  /** État renvoyé par `getStatus` (`null` : panne). */
-  status: KeyStatus | null;
-  insertKeySetResult: KeyWriteResult;
-  insertBackupResult: KeyWriteResult;
-  issueResult: boolean;
-  consumeResult: ChallengeConsumption;
-  signatureValid: boolean;
-  markResult: boolean;
-  /** Existence de la sauvegarde du jeu actif, lue en service_role (`null` : panne). */
-  backupExists: boolean | null;
-}
-
-/** Doublures assemblées des cas d'usage des clés. */
-interface KeyDoubles {
-  readonly auth: AuthDoubles;
-  readonly dependencies: KeyDependencies;
-  readonly settings: KeySettings;
-  /** Journal commun (partagé avec les doublures de l'authentification). */
-  readonly calls: string[];
-  readonly keys: Mocked<KeyRepository>;
-  readonly verification: Mocked<DeviceVerification>;
-  readonly challengeCrypto: Mocked<ChallengeCrypto>;
-}
-
-/** État « aucune clé publiée, appareil non vérifié ». */
-const NO_KEYS: KeyStatus = {
-  activeSigningPublicKey: null,
-  activeEncryptionPublicKey: null,
-  backupStored: false,
-  deviceVerified: false,
-};
-
-/**
- * État « jeu publié », par défaut celui que le formulaire soumet.
- *
- * @param override - Champs à remplacer.
- * @returns L'état.
- */
-function publishedStatus(override: Partial<KeyStatus> = {}): KeyStatus {
-  return {
-    activeSigningPublicKey: SIGNING_KEY,
-    activeEncryptionPublicKey: ENCRYPTION_KEY,
-    backupStored: false,
-    deviceVerified: false,
-    ...override,
-  };
-}
-
-/**
- * Crée les doublures, réglées sur le cas nominal (aucune clé publiée).
- *
- * @returns Doublures, réglages et journal.
- */
-function createKeyDoubles(): KeyDoubles {
-  const auth = createAuthDoubles();
-  const { calls } = auth;
-  const settings: KeySettings = {
-    status: NO_KEYS,
-    insertKeySetResult: 'written',
-    insertBackupResult: 'written',
-    issueResult: true,
-    consumeResult: 'consumed',
-    signatureValid: true,
-    markResult: true,
-    backupExists: false,
-  };
-  const keys: Mocked<KeyRepository> = {
-    getStatus: vi.fn(() => {
-      calls.push('keys.getStatus');
-      return Promise.resolve(settings.status);
-    }),
-    insertKeySet: vi.fn(() => {
-      calls.push('keys.insertKeySet');
-      return Promise.resolve(settings.insertKeySetResult);
-    }),
-    insertBackup: vi.fn(() => {
-      calls.push('keys.insertBackup');
-      return Promise.resolve(settings.insertBackupResult);
-    }),
-  };
-  const verification: Mocked<DeviceVerification> = {
-    issueChallenge: vi.fn(() => {
-      calls.push('verification.issueChallenge');
-      return Promise.resolve(settings.issueResult);
-    }),
-    consumeChallenge: vi.fn(() => {
-      calls.push('verification.consumeChallenge');
-      return Promise.resolve(settings.consumeResult);
-    }),
-    markDeviceVerified: vi.fn(() => {
-      calls.push('verification.markDeviceVerified');
-      return Promise.resolve(settings.markResult);
-    }),
-    activeKeyBackupExists: vi.fn(() => {
-      calls.push('verification.activeKeyBackupExists');
-      return Promise.resolve(settings.backupExists);
-    }),
-  };
-  const challengeCrypto: Mocked<ChallengeCrypto> = {
-    generateDeviceChallenge: vi.fn(() => {
-      calls.push('crypto.generateDeviceChallenge');
-      return ISSUED_CHALLENGE;
-    }),
-    verifyDeviceChallenge: vi.fn(() => {
-      calls.push('crypto.verifyDeviceChallenge');
-      return settings.signatureValid;
-    }),
-  };
-  return {
-    auth,
-    dependencies: { auth: auth.dependencies, keys, verification, challengeCrypto },
-    settings,
-    calls,
-    keys,
-    verification,
-    challengeCrypto,
-  };
-}
+import {
+  AUTHORIZE_CALLS,
+  createKeyDoubles,
+  ENCRYPTION_KEY,
+  encoded,
+  ISSUED_CHALLENGE,
+  NO_KEYS,
+  OTHER_KEY,
+  publishedStatus,
+  SIGNATURE,
+  SIGNING_KEY,
+  VALID_PUBLICATION,
+  VALID_RESPONSE,
+  type KeyDoubles,
+} from './test-doubles';
 
 let doubles: KeyDoubles;
+let warnOutput: MockInstance<typeof console.warn>;
 
 beforeEach(() => {
   doubles = createKeyDoubles();
+  // Journal technique (key_set_conflict) capturé : rien sur la sortie du test.
+  warnOutput = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/**
+ * Événements écrits dans le journal technique au niveau `warn`.
+ *
+ * @returns Les codes d'événement, dans l'ordre.
+ */
+function warnedEvents(): string[] {
+  return warnOutput.mock.calls.map(
+    (call) => (JSON.parse(String(call[0])) as { event: string }).event,
+  );
+}
 
 /** Les trois opérations, appelées avec une entrée valide. */
 const OPERATIONS = [
@@ -587,6 +442,162 @@ describe('publishFirstKeySet', () => {
 
     // Assert
     expect(doubles.calls.some((call) => call.startsWith('limiter.clear'))).toBe(false);
+  });
+});
+
+describe('publishFirstKeySet : alerte d’un AUTRE jeu de clés (3c-2)', () => {
+  /**
+   * Publie le formulaire valide.
+   *
+   * @returns Le résultat.
+   */
+  function publish() {
+    return publishFirstKeySet(doubles.dependencies, TEST_CONTEXT, VALID_PUBLICATION);
+  }
+
+  it('jeu différent déjà publié : signale key_set_conflict et prévient le titulaire, sans écriture', async () => {
+    // Arrange
+    doubles.settings.status = publishedStatus({ activeSigningPublicKey: OTHER_KEY });
+
+    // Act
+    const result = await publish();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'key_set_exists' });
+    expect(warnedEvents()).toEqual(['key_set_conflict']);
+    expect(doubles.auth.sentMails).toEqual([{ to: TEST_EMAIL, notice: 'key_set_conflict' }]);
+    expect(doubles.calls.slice(AUTHORIZE_CALLS.length)).toEqual([
+      'keys.getStatus',
+      'admin.getEmail',
+      'mail key_set_conflict',
+    ]);
+    expect(doubles.auth.administration.getEmail).toHaveBeenCalledExactlyOnceWith(
+      TEST_SESSION.userId,
+    );
+  });
+
+  it('conflit d’unicité à l’insertion (course entre deux appareils) : même alerte', async () => {
+    // Arrange
+    doubles.settings.insertKeySetResult = 'conflict';
+
+    // Act
+    const result = await publish();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'key_set_exists' });
+    expect(warnedEvents()).toEqual(['key_set_conflict']);
+    expect(doubles.auth.sentMails).toEqual([{ to: TEST_EMAIL, notice: 'key_set_conflict' }]);
+    expect(doubles.calls.slice(AUTHORIZE_CALLS.length)).toEqual([
+      'keys.getStatus',
+      'keys.insertKeySet',
+      'admin.getEmail',
+      'mail key_set_conflict',
+    ]);
+    expect(doubles.keys.insertBackup).not.toHaveBeenCalled();
+  });
+
+  it('la ligne du journal technique ne contient que le niveau, le code et la date', async () => {
+    // Arrange
+    doubles.settings.status = publishedStatus({ activeEncryptionPublicKey: OTHER_KEY });
+
+    // Act
+    await publish();
+
+    // Assert : ni compte, ni session, ni adresse, ni clé.
+    const line = String(warnOutput.mock.calls[0]?.[0]);
+    expect(Object.keys(JSON.parse(line) as object).sort()).toEqual(['at', 'event', 'level']);
+    expect(line).not.toContain(TEST_SESSION.userId);
+    expect(line).not.toContain(TEST_EMAIL);
+  });
+
+  it('adresse illisible : signale quand même et refuse, sans email, avec security_mail_unavailable (N4)', async () => {
+    // Arrange
+    doubles.settings.status = publishedStatus({ activeSigningPublicKey: OTHER_KEY });
+    doubles.auth.settings.email = null;
+
+    // Act
+    const result = await publish();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'key_set_exists' });
+    expect(warnedEvents()).toEqual(['key_set_conflict', 'security_mail_unavailable']);
+    for (const call of warnOutput.mock.calls) {
+      expect(String(call[0])).not.toContain(TEST_SESSION.userId);
+    }
+    expect(doubles.auth.sentMails).toEqual([]);
+  });
+
+  it('échec de l’envoi de l’email : le refus reste key_set_exists (jamais bloquant)', async () => {
+    // Arrange
+    doubles.settings.insertKeySetResult = 'conflict';
+    const send = vi.spyOn(doubles.dependencies.auth.mailer, 'send').mockResolvedValueOnce(false);
+
+    // Act
+    const result = await publish();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'key_set_exists' });
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it.each<[string, () => void]>([
+    ['publication nominale', () => undefined],
+    [
+      'même jeu déjà publié',
+      () => {
+        doubles.settings.status = publishedStatus();
+        doubles.settings.backupExists = true;
+      },
+    ],
+    [
+      'fenêtre d’amorçage close',
+      () => {
+        doubles.settings.insertKeySetResult = 'refused';
+      },
+    ],
+    [
+      'panne de l’insertion',
+      () => {
+        doubles.settings.insertKeySetResult = 'failed';
+      },
+    ],
+    [
+      'entrée invalide',
+      () => {
+        doubles.settings.status = publishedStatus({ activeSigningPublicKey: OTHER_KEY });
+      },
+    ],
+  ])('aucune alerte ni email dans le cas « %s »', async (label, arrange) => {
+    // Arrange
+    arrange();
+
+    // Act
+    await publishFirstKeySet(
+      doubles.dependencies,
+      TEST_CONTEXT,
+      label === 'entrée invalide'
+        ? { ...VALID_PUBLICATION, signingPublicKey: encoded(31) }
+        : VALID_PUBLICATION,
+    );
+
+    // Assert
+    expect(warnedEvents()).toEqual([]);
+    expect(doubles.auth.sentMails).toEqual([]);
+    expect(doubles.auth.administration.getEmail).not.toHaveBeenCalled();
+  });
+
+  it('jeu différent mais session refusée (MFA) : aucune alerte', async () => {
+    // Arrange
+    doubles.settings.status = publishedStatus({ activeSigningPublicKey: OTHER_KEY });
+    doubles.auth.settings.totpFactors = [{ id: KNOWN_FACTOR_ID, verified: true }];
+
+    // Act
+    const result = await publish();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'mfa_required' });
+    expect(warnedEvents()).toEqual([]);
+    expect(doubles.auth.sentMails).toEqual([]);
   });
 });
 

@@ -24,6 +24,7 @@ import {
   newTestPseudo,
   openOtherDevice,
   readAccessToken,
+  RESTORE_PHRASE_LABEL,
   setUpKeys,
   signOut,
   signUpAndConfirm,
@@ -162,7 +163,7 @@ test.describe('mise en place des clés', () => {
 
     // Même navigateur, coffre vidé : l'appareil ne peut plus se vérifier seul.
     expect(await attemptSignIn(page, email, TEST_PASSWORD)).toBeNull();
-    await expect(page.getByRole('main')).toContainText('La restauration avec votre phrase');
+    await expect(page.getByLabel(RESTORE_PHRASE_LABEL, { exact: true })).toBeVisible();
   });
 
   test('autre navigateur sans coffre : écran de restauration, espace fermé', async ({
@@ -175,7 +176,7 @@ test.describe('mise en place des clés', () => {
 
     const other = await openOtherDevice(browser, baseURL);
     expect(await attemptSignIn(other.page, email, TEST_PASSWORD)).toBeNull();
-    await expect(other.page.getByRole('main')).toContainText('La restauration avec votre phrase');
+    await expect(other.page.getByLabel(RESTORE_PHRASE_LABEL, { exact: true })).toBeVisible();
     await other.page.goto('/espace');
     await expect(other.page).toHaveURL(/\/bienvenue\/cles$/);
     await other.context.close();

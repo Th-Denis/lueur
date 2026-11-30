@@ -1,9 +1,9 @@
 'use client';
 
 /**
- * Mise en place des clés d'un nouveau compte (étape 3c-1, composant client).
+ * Mise en place des clés (étapes 3c-1 et 3c-2, composant client).
  *
- * Étapes :
+ * Nouveau compte, étapes :
  * 1. génération, dans un Web Worker, des clés, de la phrase de récupération
  *    (12 mots) et de la sauvegarde chiffrée (Argon2id) ;
  * 2. affichage de la phrase, puis ressaisie de 3 mots tirés au hasard
@@ -16,24 +16,38 @@
  *    n'écrase jamais les clés actives de l'appareil) ;
  * 4. signature du défi du serveur : l'appareil devient vérifié.
  *
+ * Nouvel appareil d'un compte qui a déjà des clés, mais pas dans le coffre
+ * de ce navigateur (3c-2) : saisie de la phrase, remise de la sauvegarde
+ * CHIFFRÉE par le serveur (une fois, gardée en mémoire pour les essais
+ * suivants : la base limite les remises), déchiffrement dans le Worker,
+ * coffre, puis défi signé. Une phrase fausse échoue dans le Worker, sans
+ * aucun échange avec le serveur.
+ *
+ * Délai de mise en place dépassé (3c-2) : proposition d'un lien de reprise,
+ * envoyé à l'adresse du compte, qui mène à « /bienvenue/reprise ».
+ *
  * Règle 1 : ni la phrase ni une clé privée ne quittent le navigateur ; les
  * actions serveur ne reçoivent que des clés publiques, la sauvegarde chiffrée
  * et une signature. Rien n'est journalisé. Les clés privées en mémoire sont
  * effacées (`wipe`) dès la vérification terminée (N3).
  */
-import { bytesToBase64Url, bytesToHex, base64UrlToBytes } from '@lueur/core';
+import { base64UrlToBytes, bytesToBase64Url, bytesToHex, hexToBytes } from '@lueur/core';
 import { loadLueurCrypto, type UserKeyPairs } from '@lueur/crypto';
 import { openBrowserKeyVault } from '@lueur/crypto/web';
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 
 import {
+  deliverBackupAction,
   publishKeysAction,
+  reportUnrecognizedKeysAction,
   requestChallengeAction,
+  requestResumeLinkAction,
   verifyDeviceAction,
+  type BackupActionResult,
   type KeyActionResult,
 } from '../actions';
-import type { GenerationResponse } from '../key-generation.worker';
+import type { WorkerResponse } from '../key-generation.worker';
 
 /** Propriétés du composant. */
 export interface KeySetupProps {
@@ -60,7 +74,13 @@ type Step =
   | { readonly name: 'confirm'; readonly generated: Generated }
   | { readonly name: 'working' }
   | { readonly name: 'restore_needed' }
+  | { readonly name: 'restoring' }
+  | { readonly name: 'resume_offer'; readonly reason: 'expired' | 'unrecognized' }
+  | { readonly name: 'resume_sent' }
   | { readonly name: 'failed'; readonly message: string };
+
+/** Sauvegarde chiffrée reçue du serveur (pas un secret sans la phrase). */
+type DeliveredBackup = Extract<BackupActionResult, { status: 'ok' }>;
 
 /** Messages des refus du serveur (liste fermée). */
 const REASON_MESSAGES: Readonly<
@@ -70,10 +90,13 @@ const REASON_MESSAGES: Readonly<
   key_set_exists:
     'Des clés existent déjà pour ce compte, et ce ne sont pas celles de cet appareil. Si ce n’est pas vous, changez votre mot de passe sans attendre et contactez-nous.',
   bootstrap_closed:
-    'Le délai de mise en place de vos clés (une heure après la confirmation de votre adresse) est dépassé. Cette situation sera bientôt prise en charge : contactez-nous.',
+    'Le délai de mise en place de vos clés (une heure après la confirmation de votre adresse) est dépassé.',
   expired: 'La vérification a expiré. Rechargez la page pour recommencer.',
   rejected: 'La vérification de cet appareil a échoué. Rechargez la page pour recommencer.',
   no_keys: 'Aucune clé n’est encore publiée pour ce compte. Rechargez la page.',
+  no_backup:
+    'La sauvegarde de vos clés est introuvable. Ouvrez Lueur sur l’appareil où vous avez créé votre compte.',
+  not_allowed: 'Cette opération n’est pas possible pour ce compte.',
   already_verified: 'Cet appareil est déjà vérifié.',
   not_signed_in: 'Votre session a expiré. Reconnectez-vous.',
   mfa_required:
@@ -113,22 +136,22 @@ async function wipeKeys(keys: UserKeyPairs): Promise<void> {
 }
 
 /**
- * Lance le Worker de génération et attend sa réponse.
+ * Lance le Worker des clés et attend sa réponse.
  *
  * Pourquoi un Worker neuf, terminé après la réponse : aucun état (ni clé, ni
- * phrase) ne survit à la génération hors de la page.
+ * phrase) ne survit à la demande hors de la page.
  *
- * @param userId - Compte.
+ * @param request - Demande (`generate` ou `restore`, voir le Worker).
  * @returns La réponse du Worker ; `failed` si le Worker échoue (jamais de rejet).
  */
-function generateInWorker(userId: string): Promise<GenerationResponse> {
+function runInWorker(request: Readonly<Record<string, unknown>>): Promise<WorkerResponse> {
   return new Promise((resolve) => {
     // `new URL(…, import.meta.url)` : forme reconnue par le bundler de Next.js,
     // qui émet le Worker comme un fichier de notre origine (`worker-src 'self'`).
     const worker = new Worker(new URL('../key-generation.worker.ts', import.meta.url), {
       type: 'module',
     });
-    worker.onmessage = (event: MessageEvent<GenerationResponse>) => {
+    worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
       worker.terminate();
       resolve(event.data);
     };
@@ -136,8 +159,26 @@ function generateInWorker(userId: string): Promise<GenerationResponse> {
       worker.terminate();
       resolve({ status: 'failed' });
     };
-    worker.postMessage({ userId });
+    worker.postMessage(request);
   });
+}
+
+/**
+ * Remet en forme les clés transférées par le Worker.
+ *
+ * @param response - Réponse `generated` ou `restored`.
+ * @returns Les paires de clés.
+ */
+function keysFrom(
+  response: Extract<WorkerResponse, { status: 'generated' | 'restored' }>,
+): UserKeyPairs {
+  return {
+    encryption: {
+      publicKey: response.encryptionPublicKey,
+      privateKey: response.encryptionPrivateKey,
+    },
+    signing: { publicKey: response.signingPublicKey, privateKey: response.signingPrivateKey },
+  };
 }
 
 /**
@@ -184,7 +225,9 @@ async function verifyThisDevice(
  *
  * Au montage : si le compte a déjà des clés publiées, tente de vérifier cet
  * appareil avec le coffre local (clés actives, puis clés en attente) ; sans
- * coffre, annonce la restauration (3c-2). Sinon, propose de créer les clés.
+ * clés utilisables dans le coffre, demande la phrase de récupération (3c-2).
+ * Sinon, propose de créer les clés ; si la publication est refusée parce que
+ * le délai d'une heure est dépassé, propose le lien de reprise (3c-2).
  *
  * @param props - Voir `KeySetupProps`.
  * @returns Le parcours de mise en place des clés.
@@ -197,6 +240,10 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
   const router = useRouter();
   const [step, setStep] = useState<Step>({ name: 'checking' });
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  // Sauvegarde reçue, gardée pour les essais suivants : chaque remise est
+  // comptée (5 par 24 h et par compte) et annoncée par email au titulaire.
+  const [deliveredBackup, setDeliveredBackup] = useState<DeliveredBackup | null>(null);
   const idPrefix = useId();
 
   /**
@@ -222,7 +269,7 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
   }
 
   // Au chargement : des clés publiées et présentes dans le coffre ? On
-  // vérifie l'appareil. Publiées mais absentes : restauration (3c-2).
+  // vérifie l'appareil. Publiées mais absentes : saisie de la phrase (3c-2).
   useEffect(() => {
     // Objet muté par le nettoyage : l'effet abandonne s'il est démonté.
     const lifecycle = { cancelled: false };
@@ -280,18 +327,12 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
   /** Génère les clés, la phrase et la sauvegarde. */
   async function generate(): Promise<void> {
     setStep({ name: 'generating' });
-    const response = await generateInWorker(userId);
-    if (response.status === 'failed') {
+    const response = await runInWorker({ kind: 'generate', userId });
+    if (response.status !== 'generated') {
       setStep({ name: 'failed', message: REASON_MESSAGES.unavailable });
       return;
     }
-    const keys: UserKeyPairs = {
-      encryption: {
-        publicKey: response.encryptionPublicKey,
-        privateKey: response.encryptionPrivateKey,
-      },
-      signing: { publicKey: response.signingPublicKey, privateKey: response.signingPrivateKey },
-    };
+    const keys = keysFrom(response);
     setStep({
       name: 'phrase',
       generated: {
@@ -342,7 +383,11 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
       if (published.status === 'error') {
         await vault.discardPending(userId);
         await wipeKeys(generated.keys);
-        setStep({ name: 'failed', message: REASON_MESSAGES[published.reason] });
+        setStep(
+          published.reason === 'bootstrap_closed'
+            ? { name: 'resume_offer', reason: 'expired' }
+            : { name: 'failed', message: REASON_MESSAGES[published.reason] },
+        );
         return;
       }
       // Les clés PUBLIÉES par cet onglet deviennent actives (celles en
@@ -356,6 +401,108 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
       return;
     }
     await finish(generated.keys);
+  }
+
+  /**
+   * Restaure les clés avec la phrase saisie, puis vérifie l'appareil.
+   *
+   * La phrase ne quitte jamais le navigateur : elle part dans le Worker, avec
+   * la sauvegarde chiffrée remise par le serveur.
+   *
+   * @param formData - Phrase saisie (`phrase`).
+   */
+  async function restore(formData: FormData): Promise<void> {
+    const phrase = formData.get('phrase');
+    if (typeof phrase !== 'string' || phrase.trim().length === 0) {
+      setRestoreError('Saisissez les 12 mots de votre phrase de récupération.');
+      return;
+    }
+    setRestoreError(null);
+    setStep({ name: 'restoring' });
+    let backup = deliveredBackup;
+    if (backup === null) {
+      const delivered = await deliverBackupAction();
+      if (delivered.status === 'error') {
+        setStep(
+          delivered.reason === 'already_verified'
+            ? { name: 'working' }
+            : { name: 'failed', message: REASON_MESSAGES[delivered.reason] },
+        );
+        if (delivered.reason === 'already_verified') {
+          router.replace('/espace');
+          router.refresh();
+        }
+        return;
+      }
+      backup = delivered;
+      setDeliveredBackup(delivered);
+    }
+    const envelope = base64UrlToBytes(backup.envelope);
+    const salt = hexToBytes(backup.kdfParams.salt);
+    if (envelope === null || salt === null) {
+      setStep({ name: 'failed', message: REASON_MESSAGES.unavailable });
+      return;
+    }
+    const response = await runInWorker({
+      kind: 'restore',
+      userId,
+      recoveryPhrase: phrase,
+      envelope,
+      kdf: {
+        opsLimit: backup.kdfParams.opsLimit,
+        memLimitBytes: backup.kdfParams.memLimitBytes,
+        salt,
+      },
+    });
+    if (response.status === 'invalid_phrase' || response.status === 'wrong_phrase') {
+      setRestoreError(
+        response.status === 'invalid_phrase'
+          ? 'Cette phrase n’est pas valide : elle compte 12 mots de la liste de Lueur. Vérifiez votre saisie.'
+          : 'Cette phrase ne correspond pas à vos clés. Vérifiez chaque mot et leur ordre.',
+      );
+      setStep({ name: 'restore_needed' });
+      return;
+    }
+    if (response.status !== 'restored') {
+      setStep({ name: 'failed', message: REASON_MESSAGES.unavailable });
+      return;
+    }
+    const keys = keysFrom(response);
+    try {
+      // Coffre d'abord : la vérification qui suit utilise ces clés, et une
+      // nouvelle visite les retrouvera sans redemander la phrase.
+      await (await openBrowserKeyVault()).save(userId, keys);
+    } catch {
+      await wipeKeys(keys);
+      setStep({ name: 'failed', message: REASON_MESSAGES.unavailable });
+      return;
+    }
+    await finish(keys);
+  }
+
+  /**
+   * « Je n'ai jamais créé de phrase » : alerte le titulaire (clés publiées
+   * par quelqu'un d'autre ?), puis propose le lien de reprise.
+   */
+  async function reportUnrecognized(): Promise<void> {
+    setStep({ name: 'working' });
+    const result = await reportUnrecognizedKeysAction();
+    setStep(
+      result.status === 'ok'
+        ? { name: 'resume_offer', reason: 'unrecognized' }
+        : { name: 'failed', message: REASON_MESSAGES[result.reason] },
+    );
+  }
+
+  /** Demande l'envoi du lien de reprise à l'adresse du compte. */
+  async function requestResumeLink(): Promise<void> {
+    setStep({ name: 'working' });
+    const result = await requestResumeLinkAction();
+    setStep(
+      result.status === 'ok'
+        ? { name: 'resume_sent' }
+        : { name: 'failed', message: REASON_MESSAGES[result.reason] },
+    );
   }
 
   switch (step.name) {
@@ -455,9 +602,78 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
       );
     case 'restore_needed':
       return (
+        <form
+          className="auth-form"
+          noValidate
+          action={(formData) => {
+            void restore(formData);
+          }}
+        >
+          <p>
+            Votre compte a déjà des clés, mais ce navigateur ne les a pas encore. Saisissez votre
+            phrase de récupération de 12 mots pour les y retrouver. Elle reste sur cet appareil :
+            elle n’est jamais envoyée à Lueur.
+          </p>
+          <div className="auth-form__field">
+            <label htmlFor={`${idPrefix}-phrase-input`}>Phrase de récupération</label>
+            <textarea
+              id={`${idPrefix}-phrase-input`}
+              name="phrase"
+              rows={3}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
+            />
+          </div>
+          <button type="submit">Retrouver mes clés</button>
+          <button
+            type="button"
+            onClick={() => {
+              void reportUnrecognized();
+            }}
+          >
+            Je n’ai jamais créé de phrase
+          </button>
+          {restoreError === null ? null : (
+            <p className="auth-form__message auth-form__message--error" role="alert">
+              {restoreError}
+            </p>
+          )}
+        </form>
+      );
+    case 'restoring':
+      return (
+        <p role="status" aria-live="polite">
+          Ouverture de la sauvegarde de vos clés… Cela peut prendre quelques secondes.
+        </p>
+      );
+    case 'resume_offer':
+      return (
+        <section>
+          <p>
+            {step.reason === 'expired'
+              ? 'Le délai de mise en place de vos clés (une heure après la confirmation de votre adresse) est dépassé.'
+              : 'Des clés ont été créées pour votre compte sans votre phrase : si ce n’est pas vous, changez votre mot de passe sans attendre. Nous vous avons prévenu par email.'}{' '}
+            Pour recommencer la création de vos clés, nous envoyons un lien à l’adresse de votre
+            compte : il prouve que c’est bien vous. Ce n’est possible que si aucun appareil n’a
+            encore été vérifié.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              void requestResumeLink();
+            }}
+          >
+            Recevoir le lien
+          </button>
+        </section>
+      );
+    case 'resume_sent':
+      return (
         <p role="status">
-          Ce compte a déjà des clés, mais cet appareil ne les a pas. La restauration avec votre
-          phrase de récupération arrive bientôt.
+          Un lien vient d’être envoyé à l’adresse de votre compte. Ouvrez-le dans ce navigateur,
+          dans les 10 minutes, pour recommencer la création de vos clés.
         </p>
       );
     case 'failed':

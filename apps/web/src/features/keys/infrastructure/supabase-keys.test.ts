@@ -12,7 +12,13 @@
  *   l'événement fermé `key_store_unavailable`, sans le message de la base
  *   (règle 5) ;
  * - défis : consommation booléenne stricte, toute autre réponse est une panne
- *   (jamais un défi « consommé » par défaut).
+ *   (jamais un défi « consommé » par défaut) ;
+ * - remise de la sauvegarde (3c-2) : P0002 = introuvable, 23514 = limite du
+ *   compte, toute autre erreur ou toute ligne de forme inattendue (enveloppe
+ *   qui n'est pas un bytea de 169 octets, paramètres Argon2id hors bornes,
+ *   zéro ou plusieurs lignes) = panne : rien de douteux ne part vers le
+ *   navigateur ;
+ * - reprise d'une inscription abandonnée (3c-2) : 42501 = refus générique.
  * Les tests d'accès réels (RLS, enveloppes) sont en pgTAP.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
@@ -635,5 +641,153 @@ describe('createSupabaseDeviceVerification', () => {
       ).resolves.toBe(false);
       expectReportedWithoutDetail();
     });
+  });
+
+  describe('deliverKeyBackup', () => {
+    /** Paramètres Argon2id valides, tels que renvoyés par la base (jsonb). */
+    const KDF_PARAMS = {
+      algorithm: 'argon2id13',
+      opsLimit: 3,
+      memLimitBytes: 67_108_864,
+      salt: '00112233445566778899aabbccddeeff',
+    } as const;
+
+    /** Ligne renvoyée par `deliver_key_backup` (fonction SETOF : un tableau). */
+    const ROW = { encrypted_private_key_backup: bytea('03', 169), kdf_params: KDF_PARAMS };
+
+    it('remet l’enveloppe relue du bytea et les paramètres, pour le compte et la session donnés', async () => {
+      // Arrange
+      const { verification, rpc } = fakeServiceClient({ data: [ROW], error: null });
+
+      // Act
+      const delivery = await verification.deliverKeyBackup(SESSION.userId, SESSION.sessionId);
+
+      // Assert
+      expect(delivery).toEqual({
+        status: 'delivered',
+        backup: { envelope: new Uint8Array(169).fill(0x03), kdfParams: KDF_PARAMS },
+      });
+      expect(rpc).toHaveBeenCalledExactlyOnceWith('deliver_key_backup', {
+        p_user_id: SESSION.userId,
+        p_session_id: SESSION.sessionId,
+      });
+      expect(errorOutput).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['P0002', 'not_found'],
+      ['23514', 'limit_reached'],
+    ] as const)('traduit %s en %s, sans signaler de panne', async (code, status) => {
+      // Arrange : même avec une ligne, l'erreur l'emporte.
+      const { verification } = fakeServiceClient({ data: [ROW], error: dbError(code) });
+
+      // Act
+      const delivery = await verification.deliverKeyBackup(SESSION.userId, SESSION.sessionId);
+
+      // Assert
+      expect(delivery).toEqual({ status });
+      expect(errorOutput).not.toHaveBeenCalled();
+    });
+
+    it.each(['42501', '08006', '22023', 'PGRST116'])(
+      'traduit toute autre erreur (%s) en panne, signalée sans détail ni sauvegarde',
+      async (code) => {
+        // Arrange
+        const { verification } = fakeServiceClient({ data: [ROW], error: dbError(code) });
+
+        // Act
+        const delivery = await verification.deliverKeyBackup(SESSION.userId, SESSION.sessionId);
+
+        // Assert
+        expect(delivery).toEqual({ status: 'failed' });
+        expectReportedWithoutDetail();
+      },
+    );
+
+    it.each<[string, unknown]>([
+      ['aucune ligne', []],
+      ['deux lignes', [ROW, ROW]],
+      ['null', null],
+      ['objet seul au lieu d’un tableau', ROW],
+      ['ligne null', [null]],
+      ['ligne texte', ['texte']],
+      ['enveloppe absente', [{ kdf_params: KDF_PARAMS }]],
+      ['enveloppe de 168 octets', [{ ...ROW, encrypted_private_key_backup: bytea('03', 168) }]],
+      ['enveloppe de 170 octets', [{ ...ROW, encrypted_private_key_backup: bytea('03', 170) }]],
+      ['enveloppe sans préfixe \\x', [{ ...ROW, encrypted_private_key_backup: '03'.repeat(169) }]],
+      [
+        'enveloppe en hexadécimal majuscule',
+        [{ ...ROW, encrypted_private_key_backup: `\\x${'AB'.repeat(169)}` }],
+      ],
+      [
+        'enveloppe hexadécimale impaire',
+        [{ ...ROW, encrypted_private_key_backup: `${bytea('03', 169)}0` }],
+      ],
+      ['enveloppe en tableau d’octets', [{ ...ROW, encrypted_private_key_backup: [3, 3, 3] }]],
+      ['paramètres absents', [{ encrypted_private_key_backup: ROW.encrypted_private_key_backup }]],
+      ['paramètres en texte JSON', [{ ...ROW, kdf_params: JSON.stringify(KDF_PARAMS) }]],
+      ['opsLimit affaibli', [{ ...ROW, kdf_params: { ...KDF_PARAMS, opsLimit: 1 } }]],
+      ['mémoire affaiblie', [{ ...ROW, kdf_params: { ...KDF_PARAMS, memLimitBytes: 8_388_608 } }]],
+      ['autre algorithme', [{ ...ROW, kdf_params: { ...KDF_PARAMS, algorithm: 'scrypt' } }]],
+      ['sel trop court', [{ ...ROW, kdf_params: { ...KDF_PARAMS, salt: '0011' } }]],
+      ['champ inconnu', [{ ...ROW, kdf_params: { ...KDF_PARAMS, extra: true } }]],
+    ])(
+      'refuse une ligne de forme inattendue (%s) : panne, aucune sauvegarde remise',
+      async (_label, data) => {
+        // Arrange
+        const { verification } = fakeServiceClient({ data, error: null });
+
+        // Act
+        const delivery = await verification.deliverKeyBackup(SESSION.userId, SESSION.sessionId);
+
+        // Assert
+        expect(delivery).toEqual({ status: 'failed' });
+        expect(delivery).not.toHaveProperty('backup');
+        expectReportedWithoutDetail();
+      },
+    );
+  });
+
+  describe('resetAbandonedSignup', () => {
+    it('réinitialise pour le compte et la session donnés', async () => {
+      // Arrange
+      const { verification, rpc } = fakeServiceClient({ data: null, error: null });
+
+      // Act
+      const reset = await verification.resetAbandonedSignup(SESSION.userId, SESSION.sessionId);
+
+      // Assert
+      expect(reset).toBe('reset');
+      expect(rpc).toHaveBeenCalledExactlyOnceWith('reset_abandoned_signup', {
+        p_user_id: SESSION.userId,
+        p_session_id: SESSION.sessionId,
+      });
+      expect(errorOutput).not.toHaveBeenCalled();
+    });
+
+    it('traduit 42501 en refus, sans signaler de panne', async () => {
+      // Arrange
+      const { verification } = fakeServiceClient({ data: null, error: dbError('42501') });
+
+      // Act + Assert
+      await expect(
+        verification.resetAbandonedSignup(SESSION.userId, SESSION.sessionId),
+      ).resolves.toBe('refused');
+      expect(errorOutput).not.toHaveBeenCalled();
+    });
+
+    it.each(['P0002', '23514', '08006'])(
+      'traduit toute autre erreur (%s) en panne, signalée sans détail',
+      async (code) => {
+        // Arrange
+        const { verification } = fakeServiceClient({ data: null, error: dbError(code) });
+
+        // Act + Assert
+        await expect(
+          verification.resetAbandonedSignup(SESSION.userId, SESSION.sessionId),
+        ).resolves.toBe('failed');
+        expectReportedWithoutDetail();
+      },
+    );
   });
 });

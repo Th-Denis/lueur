@@ -106,6 +106,26 @@ export async function countEmails(email: string): Promise<number> {
   return messages.length;
 }
 
+/**
+ * Compte les emails reçus par une adresse dont le sujet contient un fragment.
+ *
+ * @param email - Destinataire.
+ * @param subjectFragment - Fragment du sujet.
+ * @returns Le nombre d'emails correspondants dans Mailpit.
+ */
+export async function countEmailsWithSubject(
+  email: string,
+  subjectFragment: string,
+): Promise<number> {
+  const search = await fetch(
+    `${MAILPIT_URL}/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`,
+  );
+  const { messages } = (await search.json()) as {
+    messages: (MailpitSummary & { Subject: string })[];
+  };
+  return messages.filter((message) => message.Subject.includes(subjectFragment)).length;
+}
+
 /** Email de Mailpit : sujet et corps. */
 export interface ReceivedEmail {
   readonly subject: string;

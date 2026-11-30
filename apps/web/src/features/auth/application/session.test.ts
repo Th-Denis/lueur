@@ -64,8 +64,23 @@ beforeEach(() => {
 });
 
 describe('resolveNextPage', () => {
-  it.each(['/espace', '/mot-de-passe/nouveau'])('accepte la page autorisée %j', (next) => {
-    expect(resolveNextPage(next)).toBe(next);
+  it.each(['/espace', '/mot-de-passe/nouveau', '/bienvenue/reprise'])(
+    'accepte la page autorisée %j',
+    (next) => {
+      expect(resolveNextPage(next)).toBe(next);
+    },
+  );
+
+  it.each([
+    '/bienvenue/reprise/',
+    '/bienvenue/reprise?x=1',
+    '/Bienvenue/Reprise',
+    '/bienvenue/reprise/../../connexion',
+    '%2Fbienvenue%2Freprise',
+    '/bienvenue',
+    '/bienvenue/cles',
+  ])('ramène la variante %j de la page de reprise à la page par défaut', (next) => {
+    expect(resolveNextPage(next)).toBe(DEFAULT_NEXT_PAGE);
   });
 
   it.each([
@@ -206,6 +221,21 @@ describe('completeEmailCallback', () => {
 
     // Assert
     expect(result).toEqual({ outcome: 'signed_in', redirectTo: '/mot-de-passe/nouveau' });
+  });
+
+  it('mène à la reprise d’une inscription abandonnée même sans pseudo', async () => {
+    // Arrange : le compte qui reprend son inscription n'a souvent pas de pseudo.
+    doubles.settings.pseudo = null;
+
+    // Act
+    const result = await completeEmailCallback(
+      doubles.dependencies,
+      TEST_CONTEXT,
+      callback('code', '/bienvenue/reprise'),
+    );
+
+    // Assert
+    expect(result).toEqual({ outcome: 'signed_in', redirectTo: '/bienvenue/reprise' });
   });
 
   it('ne redirige jamais vers un site tiers', async () => {
@@ -628,6 +658,12 @@ describe('mfaPageFor', () => {
     );
   });
 
+  it('garde la page de reprise d’une inscription abandonnée, encodée, dans next', () => {
+    expect(mfaPageFor('/bienvenue/reprise')).toBe(
+      '/connexion/verification?next=%2Fbienvenue%2Freprise',
+    );
+  });
+
   it.each(['//evil.example', 'https://evil.example/', '/connexion', ''])(
     'ramène %j à l’étape MFA sans next (aucune redirection ouverte)',
     (next) => {
@@ -655,6 +691,7 @@ describe('completeEmailCallback : étape MFA (3b-2)', () => {
     [null, '/connexion/verification'],
     ['/espace', '/connexion/verification'],
     ['/mot-de-passe/nouveau', '/connexion/verification?next=%2Fmot-de-passe%2Fnouveau'],
+    ['/bienvenue/reprise', '/connexion/verification?next=%2Fbienvenue%2Freprise'],
     ['//evil.example/espace', '/connexion/verification'],
   ])('redirige une session aal1 vers l’étape MFA (next %j → %s)', async (next, expected) => {
     // Act

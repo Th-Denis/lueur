@@ -22,8 +22,14 @@ import type { AuthDependencies, RequestContext, VerifiedSession } from './ports'
  * Pages autorisées après un lien reçu par email.
  * Pourquoi une liste fermée : `next` vient de l'URL, donc du client ; sans
  * liste, le lien servirait de redirection ouverte vers un site tiers.
+ *
+ * - `/espace` : destination par défaut d'une connexion par lien magique ;
+ * - `/mot-de-passe/nouveau` : lien de réinitialisation du mot de passe ;
+ * - `/bienvenue/reprise` : lien de reprise d'une inscription abandonnée
+ *   (3c-2, ADR 0011). La page n'efface rien à l'ouverture : la reprise est
+ *   une action serveur déclenchée par un bouton.
  */
-const ALLOWED_NEXT_PAGES = new Set(['/espace', '/mot-de-passe/nouveau']);
+const ALLOWED_NEXT_PAGES = new Set(['/espace', '/mot-de-passe/nouveau', '/bienvenue/reprise']);
 
 /** Page par défaut après une connexion. */
 export const DEFAULT_NEXT_PAGE = '/espace';
