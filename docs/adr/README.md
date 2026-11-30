@@ -17,6 +17,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0010](0010-mfa-codes-de-secours-et-alertes.md)             | MFA TOTP, codes de secours, réglages de sécurité et alertes          | Accepté |
 | [0011](0011-cles-web-coffre-local-et-defi-signe.md)         | Clés sur le web : coffre local, phrase de récupération et défi signé | Accepté |
 | [0012](0012-gestion-des-appareils-et-reauthentification.md) | Gestion des appareils et réauthentification sans nouvelle session    | Accepté |
+| [0013](0013-contacts-et-invitations.md)                     | Contacts et invitations                                              | Accepté |
 
 ## Modèle
 

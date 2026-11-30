@@ -7,10 +7,10 @@ ce document les rassemble et explique les conventions.
 > État actuel : **comptes, clés et appareils** (étape 3a,
 > [ADR 0008](adr/0008-schema-comptes-cles-appareils.md)), enveloppes des actions serveur (3b-1) et
 > **MFA TOTP avec codes de secours** (3b-2), **défis de vérification des appareils** (3c-1),
-> reprise d'une inscription abandonnée qui conserve l'appareil de la session de preuve (3c-2). Les
-> tables des étapes 4 à 6 (contacts,
-> calendriers, items) n'existent pas encore. Le modèle cible est décrit dans [SPECS.md](SPECS.md),
-> section 6.
+> reprise d'une inscription abandonnée qui conserve l'appareil de la session de preuve (3c-2),
+> réauthentification sans nouvelle session (3d), **contacts et invitations** (4a, schéma seul). Les
+> tables des étapes 5 et 6 (calendriers, items) n'existent pas encore. Le modèle cible est décrit
+> dans [SPECS.md](SPECS.md), section 6.
 
 ## Schémas
 
@@ -24,19 +24,22 @@ ce document les rassemble et explique les conventions.
 
 Décidés à l'étape 3a ([ADR 0008](adr/0008-schema-comptes-cles-appareils.md)) :
 
-| Specs                              | Schéma réel                                       | Raison                                                                                              |
-| ---------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `profiles.id`                      | `profiles.user_id`                                | Identifiant attribué par Supabase Auth (UUID v4), pas par `uuid_generate_v7()`                      |
-| `profiles.pseudo` (obligatoire)    | `profiles.pseudo` NULL jusqu'au choix             | Écrit uniquement par `public.set_pseudo` (action serveur), après la création du profil              |
-| (aucun champ prévu)                | `profiles.timezone_requested_at`                  | Limite d'une demande de fuseau par heure, qui doit survivre à une annulation                        |
-| `profiles.avatar_chiffré`          | Reporté                                           | Aucun format chiffré ni destinataire défini pour un avatar ; ajout additif plus tard                |
-| `user_keys` (une table)            | `user_keys` (clés publiques) + `user_key_backups` | Lecteurs différents : contacts pour les clés publiques, propriétaire seul pour la sauvegarde        |
-| `user_keys` : une ligne par compte | `user_keys.id`, un seul jeu actif par compte      | Historique des jeux remplacés : les signatures déjà émises restent vérifiables                      |
-| `audit_log.target`                 | `audit_log.target_id` (UUID)                      | Un texte libre pourrait recevoir une donnée sensible                                                |
-| (aucune table prévue)              | `private.auth_attempts`                           | Verrouillage progressif et limitation de débit implémentés par Lueur (7 bis)                        |
-| (aucune table prévue)              | `private.released_pseudos`                        | Gel de 30 jours d'un pseudo libéré, contre l'usurpation d'un pseudo connu des proches (invitations) |
-| (aucune table prévue)              | `private.mfa_enrollments`                         | Facteurs TOTP enrôlés par le parcours de Lueur ; tout autre facteur vérifié est inconnu (3b-2)      |
-| (aucune table prévue)              | `private.mfa_recovery_codes`                      | Codes de secours MFA (10 par enrôlement), empreintes à clé seulement (3b-2)                         |
+| Specs                              | Schéma réel                                       | Raison                                                                                                |
+| ---------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `profiles.id`                      | `profiles.user_id`                                | Identifiant attribué par Supabase Auth (UUID v4), pas par `uuid_generate_v7()`                        |
+| `profiles.pseudo` (obligatoire)    | `profiles.pseudo` NULL jusqu'au choix             | Écrit uniquement par `public.set_pseudo` (action serveur), après la création du profil                |
+| (aucun champ prévu)                | `profiles.timezone_requested_at`                  | Limite d'une demande de fuseau par heure, qui doit survivre à une annulation                          |
+| `profiles.avatar_chiffré`          | Reporté                                           | Aucun format chiffré ni destinataire défini pour un avatar ; ajout additif plus tard                  |
+| `user_keys` (une table)            | `user_keys` (clés publiques) + `user_key_backups` | Lecteurs différents : contacts pour les clés publiques, propriétaire seul pour la sauvegarde          |
+| `user_keys` : une ligne par compte | `user_keys.id`, un seul jeu actif par compte      | Historique des jeux remplacés : les signatures déjà émises restent vérifiables                        |
+| `audit_log.target`                 | `audit_log.target_id` (UUID)                      | Un texte libre pourrait recevoir une donnée sensible                                                  |
+| (aucune table prévue)              | `private.auth_attempts`                           | Verrouillage progressif et limitation de débit implémentés par Lueur (7 bis)                          |
+| (aucune table prévue)              | `private.released_pseudos`                        | Gel de 30 jours d'un pseudo libéré, contre l'usurpation d'un pseudo connu des proches (invitations)   |
+| (aucune table prévue)              | `private.mfa_enrollments`                         | Facteurs TOTP enrôlés par le parcours de Lueur ; tout autre facteur vérifié est inconnu (3b-2)        |
+| (aucune table prévue)              | `private.mfa_recovery_codes`                      | Codes de secours MFA (10 par enrôlement), empreintes à clé seulement (3b-2)                           |
+| `contacts.status`                  | `public.contact_invitations` (statut, expiration) | Seules les relations acceptées sont des contacts ; l'attente est une invitation orientée (4a)         |
+| `contacts.verified_fingerprint`    | Reporté à 4c (migration additive)                 | Vérification de l'empreinte avec la crypto ; forme retenue (référence au jeu de clés) justifiée en 4c |
+| (aucune vue prévue)                | `public.contact_profiles` (user_id, pseudo)       | Les autres comptes ne voient que le pseudo, jamais le fuseau : la RLS filtre des lignes (4a)          |
 
 ## Session liée à un appareil actif et vérifié (B1, N7)
 
@@ -62,7 +65,9 @@ pas expiré (sa session est supprimée) ; une session ouverte mais non enregistr
 d'appareil, ce qui est journalisé et limité à 10 par 24 h.
 
 Elle est exigée par la RLS de `user_key_backups` (lecture, écriture), de `devices` (lecture,
-modification), de l'écriture de `user_keys` et de la modification de `profiles` (N3). **Les
+modification), de l'écriture de `user_keys` et de la modification de `profiles` (N3), et depuis 4a
+par la lecture de `contact_invitations`, de `contacts`, de la vue `contact_profiles` et des clés des
+contacts (`user_keys_select_contacts`). **Les
 tables de photos des étapes 5 et 6 (`items`, `item_keys`, `calendars`…) devront l'exiger
 aussi**, à côté de `can_access_item`.
 
@@ -177,11 +182,22 @@ Jeux de clés publiques (X25519 et Ed25519). Un seul jeu actif par compte ; immu
 | `superseded_at`          | `timestamptz` | ≥ `created_at` ; un seul jeu à NULL par compte (index unique)          | Mise à la retraite lors d'une rotation                                                         |
 | `published_by_device_id` | `uuid`        | FK `devices(id)` `ON DELETE NO ACTION` ; imposé par trigger ; immuable | Appareil publieur (amorçage : seul lui dépose la sauvegarde) ; NULL hors requête d'utilisateur |
 
-- **Droits** (`authenticated`) : `SELECT` ; `INSERT (user_id, enc_public_key, sign_public_key)`.
-  Ni `UPDATE` ni `DELETE`.
+- **Droits** (`authenticated`) : `SELECT (id, user_id, enc_public_key, sign_public_key,
+created_at, superseded_at)` (depuis 4a : `published_by_device_id` n'est plus lisible par les
+  clients, voir ci-dessous) ; `INSERT (user_id, enc_public_key, sign_public_key)`. Ni `UPDATE` ni
+  `DELETE`.
 - **RLS** : `user_keys_select_own` (propriétaire, sans condition d'appareil : clés non secrètes),
   `user_keys_insert_own` (propriétaire, **depuis un appareil vérifié**, ou premier jeu par
-  amorçage). La lecture par les contacts sera une politique ajoutée à l'étape 4.
+  amorçage), `user_keys_select_contacts` (4a : jeux actifs **et remplacés** des contacts acceptés,
+  depuis un appareil vérifié).
+- **Pourquoi les jeux remplacés aussi** (4a) : ils restent nécessaires pour vérifier les
+  signatures émises avant une rotation (raison de leur conservation, ADR 0008) et, en 4c, pour
+  afficher l'empreinte vérifiée précédemment à côté de la nouvelle lors d'une alerte de changement
+  de clé. Coût : un contact voit les dates de rotation (`created_at`, `superseded_at`).
+- **`published_by_device_id` illisible par les clients** (4a) : lue par les contacts, elle
+  révélerait l'identifiant d'un appareil d'un autre compte ; aucun client n'en a l'usage (seules
+  les fonctions de l'amorçage la lisent, avec les droits de leur propriétaire). Conséquence : une
+  requête `select *` sur `user_keys` est refusée (42501) ; l'application nomme ses colonnes.
 - **`ON DELETE NO ACTION`** sur `published_by_device_id` : un appareil n'est supprimé que par la
   cascade de la suppression du compte, qui supprime aussi les clés ; NO ACTION n'est vérifié qu'en
   fin d'instruction (SET NULL serait refusé par l'immuabilité, RESTRICT dépendrait de l'ordre des
@@ -274,6 +290,131 @@ Appareils d'un compte, chacun lié à vie à la session Supabase Auth qui l'a en
 - **Limite** : le jeton d'accès déjà émis pour une session supprimée reste valable jusqu'à son
   expiration (`jwt_expiry`), mais ne donne plus accès aux données sensibles (B1).
 
+### `public.contact_invitations`
+
+Invitations de contact orientées (invitant → invité), étape 4a. Écrites uniquement par les
+fonctions `service_role` (voir « Contacts et invitations (étape 4a) »).
+
+| Colonne        | Type                               | Contraintes                                                  | Rôle                                           |
+| -------------- | ---------------------------------- | ------------------------------------------------------------ | ---------------------------------------------- |
+| `id`           | `uuid`                             | PK, `uuid_generate_v7()`                                     | Identifiant                                    |
+| `inviter_id`   | `uuid`                             | FK `profiles(user_id)` `ON DELETE CASCADE` ; ≠ `invitee_id`  | Invitant (pseudo et appareil vérifié exigés)   |
+| `invitee_id`   | `uuid`                             | FK `profiles(user_id)` `ON DELETE CASCADE`                   | Invité (désigné par email confirmé ou pseudo)  |
+| `status`       | `public.contact_invitation_status` | `NOT NULL DEFAULT 'pending'`                                 | `pending`, `accepted`, `declined`, `cancelled` |
+| `created_at`   | `timestamptz`                      | `NOT NULL`, imposé à `now()` par trigger                     | Envoi                                          |
+| `expires_at`   | `timestamptz`                      | `= created_at + contact_invitation_lifetime()` (720 h)       | Fin de validité (30 jours)                     |
+| `responded_at` | `timestamptz`                      | NULL si et seulement si `pending` ; ≥ `created_at` ; trigger | Réponse (unique)                               |
+
+- **Pas d'`updated_at`** : la seule modification est la réponse, datée par `responded_at`.
+- **Dénormalisation assumée** : `expires_at` se déduit de `created_at` ; gardée pour que la
+  condition « non expirée » se lise et s'indexe directement, et figée par
+  `contact_invitations_expires_at_check`. 720 heures et non 30 jours : ajouter des jours à un
+  `timestamptz` dépend du fuseau de la session (changement d'heure), et la contrainte est
+  réévaluée à chaque modification de la ligne.
+- **Trigger** `apply_rules` (tous rôles, propriétaire compris) : insertion en `pending`, sans
+  réponse, dates du serveur ; ensuite seule la réponse (passage de `pending` à un statut final,
+  une fois) est permise ; une invitation close est définitive (42501).
+- **Expirée = absente** : invisible sous RLS, ni acceptable ni refusable (P0002), supprimée à
+  l'envoi suivant pour le même couple (elle occupe sinon l'index unique partiel) et par la purge.
+- **Invitation close** (acceptée, refusée, annulée) : plus lue par aucune règle (le délai après un
+  refus est dans `private.contact_invitation_cooldowns`) ; purgée quel que soit son âge.
+- **`cancelled`** : déclaré dès 4a (une valeur d'enum ajoutée plus tard ne se retire pas par un
+  retour arrière), écrit par aucune fonction. Réservé à une annulation par l'invitant, qui n'est
+  pas ouverte (il ne voit pas ses invitations envoyées). La suppression d'un compte n'en a pas
+  besoin : ses invitations disparaissent en cascade.
+- **Droits** (`authenticated`) : `SELECT` seulement. Aucun droit pour `service_role`.
+- **RLS** : `contact_invitations_select_received` (invité, `pending`, non expirée, appareil
+  vérifié, invitant invitable). **Aucune politique pour l'invitant** : il ne voit pas ses
+  invitations envoyées (anti-énumération).
+- **Invitant invitable dans la RLS** (relecture 4a, N1) : la politique s'évalue en
+  `authenticated`, sans droit sur `auth.users` ; elle appelle
+  `private.received_invitation_inviter_is_invitable(inviter_id)`, `SECURITY DEFINER` minimale,
+  vraie seulement si ce compte a une invitation en attente vers `auth.uid()` **et** est invitable
+  (fausse pour tout autre compte : pas d'oracle « ce compte est-il banni ? »).
+- **Index** :
+  - `contact_invitations_inviter_id_invitee_id_pending_key` (unique partiel
+    `WHERE status = 'pending'`) : au plus une invitation en attente par couple orienté ; recherche d'une
+    invitation en attente ou réciproque ;
+  - `contact_invitations_inviter_id_invitee_id_idx` : clé étrangère `inviter_id`,
+    suppression des invitations expirées du couple ;
+  - `contact_invitations_invitee_id_idx` : clé étrangère `invitee_id`, liste des invitations
+    reçues ;
+  - `contact_invitations_expires_at_pending_idx` et `contact_invitations_responded_at_idx`
+    (partiels) : les deux conditions de la purge.
+
+### `public.contacts`
+
+Relations de contact acceptées, **une ligne par sens** : (A, B) et (B, A).
+
+| Colonne      | Type          | Contraintes                                                          | Rôle                       |
+| ------------ | ------------- | -------------------------------------------------------------------- | -------------------------- |
+| `owner_id`   | `uuid`        | PK (1/2) ; FK `profiles(user_id)` `ON DELETE CASCADE`                | Compte qui voit ce contact |
+| `contact_id` | `uuid`        | PK (2/2) ; FK `profiles(user_id)` `ON DELETE CASCADE` ; ≠ `owner_id` | Compte en contact          |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()`                                             | Acceptation                |
+
+- **Dénormalisation assumée** (une relation symétrique en deux lignes) : en 4c, l'état de
+  vérification de l'empreinte est propre à chaque sens (A a vérifié la clé de B sans que B ait
+  vérifié celle de A) ; la RLS se lit simplement (`owner_id = auth.uid()`).
+- **Symétrie imposée en base** : clé étrangère réflexive `contacts_contact_id_owner_id_fkey`
+  (`(contact_id, owner_id)` → `contacts(owner_id, contact_id)`, `ON DELETE CASCADE`). La ligne
+  (A, B) exige la ligne (B, A) : les deux sont insérées dans la même instruction ; supprimer l'une
+  supprime l'autre, quel que soit l'auteur.
+- **Pas d'`updated_at`** : aucune ligne n'est modifiée en 4a.
+- **Droits** (`authenticated`) : `SELECT` seulement. **RLS** : `contacts_select_own` (propriétaire,
+  appareil vérifié).
+- **Index** : clé primaire (liste, existence d'une relation, clé étrangère `owner_id`, ligne
+  inverse de la clé réflexive) ; `contacts_contact_id_idx` (clé étrangère `contact_id`, cascade).
+- **À venir en 4c** (migration additive) : colonnes de vérification par sens. Écart nommé avec
+  `verified_fingerprint` des specs : une référence au jeu de clés vérifié (clé étrangère vers
+  `user_keys`) plutôt qu'une empreinte en texte est envisagée ; la décision et sa justification
+  seront prises en 4c avec le format de l'empreinte.
+
+### `private.contact_invitation_cooldowns`
+
+Délais de réinvitation **orientés** (4a, décision du 2026-11-30) : `inviter_id` ne peut pas
+inviter `invitee_id` pendant 30 jours (`private.contact_invitation_cooldown()`, 720 h) à compter
+de `started_at`. Une seule règle pour deux causes. Jamais exposé : aucun droit pour les rôles de
+l'API, `service_role` compris ; RLS activée sans politique.
+
+| Colonne      | Type          | Contraintes                                                            | Rôle                                            |
+| ------------ | ------------- | ---------------------------------------------------------------------- | ----------------------------------------------- |
+| `inviter_id` | `uuid`        | PK (1/2) ; FK `profiles(user_id)` `ON DELETE CASCADE` ; ≠ `invitee_id` | Compte retenu                                   |
+| `invitee_id` | `uuid`        | PK (2/2) ; FK `profiles(user_id)` `ON DELETE CASCADE`                  | Compte protégé (qui a refusé ou retiré)         |
+| `started_at` | `timestamptz` | `NOT NULL DEFAULT now()`                                               | Début du délai, relancé à chaque nouvelle cause |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()`                                               | Création                                        |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()`, trigger `set_updated_at`                     | Dernière modification                           |
+
+- **Causes** : un **refus** ouvre le délai de l'invitant refusé envers l'invité ; un **retrait**
+  par A de B ouvre celui de B envers A (A, qui a choisi, peut réinviter B tout de suite).
+- **Pendant le délai**, l'envoi est silencieux (NULL), identique aux autres cas et compté comme
+  eux. L'invitation réciproque reste examinée **avant** le délai : si le compte protégé invite
+  lui-même, l'invitation en retour par pseudo vaut acceptation (par email, elle est silencieuse
+  et l'invitation du compte protégé reste en attente).
+- **Effacé** dans les deux sens à la création d'une relation (`private.create_contact_pair`) ;
+  **purgé** une fois échu (`private.purge_contact_invitation_cooldowns`).
+- **Pourquoi une table** plutôt que relire les invitations refusées : un retrait n'a pas
+  d'invitation à relire ; une seule source de vérité pour les deux causes (3NF), et les
+  invitations closes n'ont plus à être conservées (purgées quel que soit leur âge). Pas de
+  colonne de cause : aucune règle n'en dépend ; le journal garde la trace.
+- **Index** : clé primaire (contrôle à l'envoi, `on conflict`, effacement du couple, clé
+  étrangère `inviter_id`) ; `contact_invitation_cooldowns_invitee_id_idx` (cascade) ;
+  `contact_invitation_cooldowns_started_at_idx` (purge).
+
+### Vue `public.contact_profiles`
+
+`user_id` et `pseudo` (seulement) des comptes visibles par l'utilisateur : ses contacts et les
+invitants **invitables** (non bannis, non supprimés, N1) de ses invitations reçues en attente et
+non expirées, depuis un appareil vérifié (aucune ligne sinon). Vue `security_invoker` sur `private.visible_contact_profiles()` (`SECURITY DEFINER`,
+`STABLE`, `EXECUTE` pour `authenticated`). `SELECT` pour `authenticated`.
+
+Pourquoi ce mécanisme : la RLS filtre des lignes et non des colonnes, et un `GRANT` par colonne
+vaut pour toutes les lignes (le propriétaire doit, lui, lire son fuseau). Écartés : une politique
+`SELECT` sur `profiles` pour les contacts (exposerait `timezone`, `timezone_pending`…), une table de
+profils publics (pseudo recopié : deux sources de vérité), une vue `SECURITY DEFINER` (contourne la
+RLS, signalée par le linter de Supabase), une fonction RPC `SECURITY DEFINER` de `public` exécutable
+par `authenticated` (contraire à la règle « `SECURITY DEFINER` dans `private` »). L'invitant ne voit
+jamais le profil d'un compte qu'il a invité tant que l'invitation n'est pas acceptée.
+
 ### `audit.audit_log`
 
 Journal de sécurité en ajout seul. Aucun droit pour `anon`, `authenticated` ni `service_role` ;
@@ -317,15 +458,17 @@ débit. Jamais exposé ; aucun droit pour les rôles de l'API ; RLS activée san
 
 Règles (`private.auth_attempt_policy`, valeurs fixées à l'étape 3a, ajustables après la bêta) :
 
-| Opération               | Identifiant                                          | IP                                          |
-| ----------------------- | ---------------------------------------------------- | ------------------------------------------- |
-| `sign_in`, `mfa_verify` | 5 par 15 min ; 1 min, doublé, plafond 1 h            | 30 par 15 min ; 15 min, doublé, plafond 1 h |
-| `sign_up`               | 3 par heure ; 1 h, doublé, plafond 24 h              | 10 par heure ; 1 h, doublé, plafond 24 h    |
-| `magic_link`            | 3 par heure ; 1 h, plafond 1 h                       | 10 par heure ; 1 h, doublé, plafond 24 h    |
-| `password_reset`        | 3 par heure ; 1 h, plafond 1 h                       | 10 par heure ; 1 h, plafond 1 h             |
-| `pseudo_change`         | 5 par 24 h (compte) ; verrou de 24 h                 | 20 par 24 h ; verrou de 24 h                |
-| `key_backup_delivery`   | 5 par 24 h (compte) ; verrou de 24 h                 | 20 par 24 h ; verrou de 24 h                |
-| `device_verification`   | 10 par 15 min (compte) ; 15 min, doublé, plafond 1 h | 30 par 15 min ; 15 min, doublé, plafond 1 h |
+| Opération                  | Identifiant                                                   | IP                                            |
+| -------------------------- | ------------------------------------------------------------- | --------------------------------------------- |
+| `sign_in`, `mfa_verify`    | 5 par 15 min ; 1 min, doublé, plafond 1 h                     | 30 par 15 min ; 15 min, doublé, plafond 1 h   |
+| `sign_up`                  | 3 par heure ; 1 h, doublé, plafond 24 h                       | 10 par heure ; 1 h, doublé, plafond 24 h      |
+| `magic_link`               | 3 par heure ; 1 h, plafond 1 h                                | 10 par heure ; 1 h, doublé, plafond 24 h      |
+| `password_reset`           | 3 par heure ; 1 h, plafond 1 h                                | 10 par heure ; 1 h, plafond 1 h               |
+| `pseudo_change`            | 5 par 24 h (compte) ; verrou de 24 h                          | 20 par 24 h ; verrou de 24 h                  |
+| `key_backup_delivery`      | 5 par 24 h (compte) ; verrou de 24 h                          | 20 par 24 h ; verrou de 24 h                  |
+| `device_verification`      | 10 par 15 min (compte) ; 15 min, doublé, plafond 1 h          | 30 par 15 min ; 15 min, doublé, plafond 1 h   |
+| `contact_invitation`       | 20 par 24 h (compte invitant) ; verrou de 24 h                | 50 par 24 h ; verrou de 24 h                  |
+| `contact_invitation_email` | 1 email de synthèse par 24 h (compte invité) ; verrou de 24 h | (règle gardée pour l'invariant, non atteinte) |
 
 Plafond de 1 h par identifiant pour `password_reset` et `magic_link` : un tiers qui connaît
 l'email d'un compte peut retarder sa réinitialisation ou sa connexion par lien d'au plus 1 h.
@@ -336,6 +479,26 @@ publication du premier jeu de clés, chaque émission de défi et chaque répons
 compteur du compte après une vérification réussie. Le compteur par compte n'est alimenté que pour
 le compte de la session authentifiée : il ne gêne que son titulaire, au plus 1 h. Valeur ajoutée
 par la migration `20261129193216` (voir « Types et domaines »).
+
+`contact_invitation` et `contact_invitation_email` (4a, migration `20261130100000`) :
+
+- par compte invitant, 20 envois par 24 h : une personne qui invite sa famille en bêta en envoie
+  une dizaine ; au-delà, l'usage ressemble à une collecte ou à du harcèlement. Compté **en base**
+  par `public.send_contact_invitation` à **chaque appel valide**, silencieux compris : le
+  verrouillage ne dépend que du nombre d'appels, jamais de l'existence des comptes visés ;
+- par IP, 50 par 24 h (plusieurs membres d'un foyer partagent une IP), compté par l'action
+  serveur (`consume_auth_attempt('contact_invitation', 'ip', …)`) ;
+- par compte invité, **un seul email de synthèse par 24 h** (relecture de sécurité 4a, N2) : la
+  première invitation de la fenêtre est permise et verrouille 24 h ; les suivantes sont créées
+  (visibles dans l'application) mais la fonction renvoie NULL. Contre l'inondation d'une adresse
+  par plusieurs comptes, et pour qu'un email par invitation ne dise pas combien de personnes
+  invitent. Compté en base seulement. La règle par IP n'est atteinte par aucune enveloppe ; elle
+  est gardée parce que `record_auth_attempt` lit la règle en `into strict` (un couple sans règle
+  ferait échouer tout appel futur au lieu de le limiter), invariant vérifié par le test 007.
+
+Le comptage par compte passe par `private.consume_account_attempt` : contrôle et comptage
+atomiques sous verrou de ligne (même schéma que `consume_auth_attempt`, B2), contrairement à
+`auth_attempt_retry_after` puis `record_auth_attempt` en deux instructions.
 
 - **Oubli** : un compteur est remis à zéro (et purgeable) seulement quand
   `greatest(last_attempt_at, locked_until) <= now() - 24 h` (`private.auth_attempt_is_forgotten`).
@@ -513,26 +676,28 @@ preuve **en base**, supprime la session jetable et enregistre la preuve pour la 
 
 ## Types et domaines
 
-| Type                           | Définition                                                                                                                             |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `public.account_type`          | Enum `personal`, `creator` (8 ter ; `creator` non utilisable en V1)                                                                    |
-| `public.device_platform`       | Enum `web`, `ios`, `android`                                                                                                           |
-| `public.iana_timezone`         | Domaine `text` : nom présent dans `pg_timezone_names`, casse exacte, hors `posix/`, `right/` et pseudo-fuseaux                         |
-| `public.pseudo`                | Domaine `text` : `^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$` (ASCII minuscule, 3 à 30 caractères, sans sosie Unicode)                         |
-| `public.argon2id_kdf_params`   | Domaine `jsonb` : exactement `algorithm` (`argon2id13`), `opsLimit` (3 à 10), `memLimitBytes` (64 à 256 Mio), `salt` (32 hex min.)     |
-| `audit.audit_action`           | Enum des événements journalisés (liste ci-dessous)                                                                                     |
-| `private.auth_attempt_action`  | Enum `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `pseudo_change`, `key_backup_delivery`, `device_verification` |
-| `private.auth_attempt_subject` | Enum `identifier`, `ip`                                                                                                                |
+| Type                               | Définition                                                                                                                                                                               |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `public.account_type`              | Enum `personal`, `creator` (8 ter ; `creator` non utilisable en V1)                                                                                                                      |
+| `public.contact_invitation_status` | Enum `pending`, `accepted`, `declined`, `cancelled` (`cancelled` réservé, écrit par aucune fonction en 4a)                                                                               |
+| `public.device_platform`           | Enum `web`, `ios`, `android`                                                                                                                                                             |
+| `public.iana_timezone`             | Domaine `text` : nom présent dans `pg_timezone_names`, casse exacte, hors `posix/`, `right/` et pseudo-fuseaux                                                                           |
+| `public.pseudo`                    | Domaine `text` : `^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$` (ASCII minuscule, 3 à 30 caractères, sans sosie Unicode)                                                                           |
+| `public.argon2id_kdf_params`       | Domaine `jsonb` : exactement `algorithm` (`argon2id13`), `opsLimit` (3 à 10), `memLimitBytes` (64 à 256 Mio), `salt` (32 hex min.)                                                       |
+| `audit.audit_action`               | Enum des événements journalisés (liste ci-dessous)                                                                                                                                       |
+| `private.auth_attempt_action`      | Enum `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `pseudo_change`, `key_backup_delivery`, `device_verification`, `contact_invitation`, `contact_invitation_email` |
+| `private.auth_attempt_subject`     | Enum `identifier`, `ip`                                                                                                                                                                  |
 
 Valeurs de `audit.audit_action` (cible `target_id` entre parenthèses quand elle est fixée) :
 
-| Famille          | Valeurs                                                                                                                                                                           | Écrites par                                                                              |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Authentification | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_removed` | Actions serveur (`public.record_auth_event`), à partir de 3b                             |
-| MFA (base)       | `mfa_factor_enrolled` (facteur), `mfa_recovery_code_used` (facteur)                                                                                                               | `register_mfa_enrollment`, `consume_mfa_recovery_code` (refusés par `record_auth_event`) |
-| Appareils        | `device_registered` (appareil), `device_revoked` (appareil), `device_verified` (appareil)                                                                                         | Triggers de `devices`, `mark_device_verified`                                            |
-| Clés             | `user_keys_published` (jeu de clés), `key_backup_stored` (jeu de clés), `key_backup_delivered` (appareil), `signup_reset` (compte)                                                | Triggers, `deliver_key_backup`, `reset_abandoned_signup`                                 |
-| Profil           | `timezone_change_requested` (compte), `timezone_change_cancelled` (compte), `pseudo_changed` (compte, sans le pseudo)                                                             | Trigger de `profiles`, `set_pseudo`                                                      |
+| Famille          | Valeurs                                                                                                                                                                           | Écrites par                                                                                            |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Authentification | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_removed` | Actions serveur (`public.record_auth_event`), à partir de 3b                                           |
+| MFA (base)       | `mfa_factor_enrolled` (facteur), `mfa_recovery_code_used` (facteur)                                                                                                               | `register_mfa_enrollment`, `consume_mfa_recovery_code` (refusés par `record_auth_event`)               |
+| Appareils        | `device_registered` (appareil), `device_revoked` (appareil), `device_verified` (appareil)                                                                                         | Triggers de `devices`, `mark_device_verified`                                                          |
+| Clés             | `user_keys_published` (jeu de clés), `key_backup_stored` (jeu de clés), `key_backup_delivered` (appareil), `signup_reset` (compte)                                                | Triggers, `deliver_key_backup`, `reset_abandoned_signup`                                               |
+| Profil           | `timezone_change_requested` (compte), `timezone_change_cancelled` (compte), `pseudo_changed` (compte, sans le pseudo)                                                             | Trigger de `profiles`, `set_pseudo`                                                                    |
+| Contacts         | `contact_invitation_sent` (invitation), `contact_invitation_accepted` (invitation), `contact_invitation_declined` (invitation), `contact_removed` (l'autre compte)                | `send_contact_invitation`, `accept_contact_invitation`, `decline_contact_invitation`, `remove_contact` |
 
 Les valeurs d'enum de l'étape 3a ont été créées d'emblée, car une valeur ajoutée par
 `ALTER TYPE ... ADD VALUE` ne peut pas être retirée. Exception (3b-2) : `mfa_recovery_code_used`,
@@ -553,6 +718,14 @@ retour arrière **reconstruit** `private.auth_attempt_action` à l'identique (7 
 (`auth_attempt_policy`, `auth_attempt_retry_after`, `record_auth_attempt`, `clear_auth_attempts`)
 et restaure la liste fermée des enveloppes ; il **refuse** de s'exécuter s'il existe un compteur
 `device_verification` (l'effacer lèverait en silence un verrouillage peut-être actif).
+
+Exception (4a) : `contact_invitation_sent`, `contact_invitation_accepted`,
+`contact_invitation_declined` et `contact_removed` de `audit.audit_action`, `contact_invitation` et
+`contact_invitation_email` de `private.auth_attempt_action`, ajoutées par la migration
+`20261130100000`. Même technique (`check_function_bodies = off` pour `auth_attempt_policy`). Le
+retour arrière reconstruit les deux types à l'identique (21 et 8 valeurs), recrée
+`record_audit_event` et les quatre fonctions des compteurs, et **refuse** de s'exécuter si le
+journal contient un événement `contact_*` ou s'il existe un compteur `contact_invitation*`.
 
 ## Fonctions
 
@@ -614,6 +787,23 @@ Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUT
 | `public.issue_device_challenge(uuid, uuid, bytea)`            | 3c-1 : enregistre le défi (32 octets) de l'appareil de la session ; remplace le défi ouvert ; purge le compte (`SECURITY DEFINER`)                                                                                 | `service_role`                  |
 | `public.consume_device_challenge(uuid, uuid, bytea)`          | 3c-1 : usage unique atomique d'un défi ouvert, non expiré, du compte et de la session ; `true` ou `false` (`SECURITY DEFINER`)                                                                                     | `service_role`                  |
 | `public.active_key_backup_exists(uuid)`                       | 3c-1 (N2) : la sauvegarde du jeu actif est-elle déposée ? `false` sans jeu ou compte inconnu ; 22023 si NULL (`SECURITY DEFINER`, `STABLE`)                                                                        | `service_role`                  |
+| `private.consume_account_attempt(auth_attempt_action, uuid)`  | 4a : contrôle et comptage atomiques d'une tentative par compte (SHA-256 du compte) ; `false` si verrouillé                                                                                                         | Aucun (interne)                 |
+| `private.contact_invitation_lifetime()`                       | Validité d'une invitation (720 h, `IMMUTABLE`) ; utilisée par une contrainte `CHECK`                                                                                                                               | Aucun (interne)                 |
+| `private.contact_invitation_cooldown()`                       | Durée d'un délai de réinvitation après un refus ou un retrait (720 h, `IMMUTABLE`)                                                                                                                                 | Aucun (interne)                 |
+| `private.start_contact_invitation_cooldown(uuid, uuid)`       | 4a : ouvre ou relance le délai de réinvitation d'un couple orienté                                                                                                                                                 | Aucun (interne)                 |
+| `private.create_contact_pair(uuid, uuid)`                     | 4a : deux lignes de contacts et effacement des délais du couple                                                                                                                                                    | Aucun (interne)                 |
+| `private.contact_invitations_apply_rules()`                   | Trigger de `contact_invitations` : statut et dates imposés, réponse unique                                                                                                                                         | Aucun (trigger)                 |
+| `private.visible_contact_profiles()`                          | 4a : `(user_id, pseudo)` des contacts et des invitants invitables d'invitations reçues en attente, appareil vérifié (`SECURITY DEFINER`, `STABLE`)                                                                 | `authenticated` (vue)           |
+| `private.received_invitation_inviter_is_invitable(uuid)`      | 4a (N1) : pour la RLS des invitations reçues, vrai si ce compte a une invitation en attente vers `auth.uid()` et est invitable (`SECURITY DEFINER`, `STABLE`)                                                      | `authenticated` (RLS)           |
+| `private.session_has_verified_device(uuid, uuid)`             | 4a : session du compte, non échue, liée à un appareil actif et vérifié                                                                                                                                             | Aucun (interne)                 |
+| `private.lock_contact_pair(uuid, uuid)`                       | 4a : verrou consultatif de transaction de la paire non orientée, puis les deux profils `FOR KEY SHARE` dans l'ordre des `user_id`                                                                                  | Aucun (interne)                 |
+| `private.account_is_invitable(uuid)`                          | 4a (N3, N1) : email confirmé, non supprimé, non anonyme, hors SSO, non banni ; appliquée à l'invité (deux voies) et à l'invitant                                                                                   | Aucun (interne)                 |
+| `public.send_contact_invitation(uuid, uuid, text, text)`      | 4a : invitation par email ou pseudo ; compte à prévenir (un email de synthèse par 24 h) ou NULL (cas silencieux) ; réciproque = acceptation par la voie pseudo seulement (`SECURITY DEFINER`)                      | `service_role`                  |
+| `public.accept_contact_invitation(uuid, uuid, uuid)`          | 4a : acceptation par l'invité (pseudo exigé), deux lignes de contacts ; renvoie l'invitant (`SECURITY DEFINER`)                                                                                                    | `service_role`                  |
+| `public.decline_contact_invitation(uuid, uuid, uuid)`         | 4a : refus par l'invité ; délai de 30 jours pour le même invitant (`SECURITY DEFINER`)                                                                                                                             | `service_role`                  |
+| `public.remove_contact(uuid, uuid, uuid)`                     | 4a : retrait dans les deux sens par l'un ou l'autre ; délai de 30 jours du contact retiré envers celui qui retire ; `true` ou `false` (`SECURITY DEFINER`)                                                         | `service_role`                  |
+| `private.purge_contact_invitations()`                         | 4a : purge des invitations expirées et de toutes les invitations closes (`SECURITY DEFINER`)                                                                                                                       | `service_role`                  |
+| `private.purge_contact_invitation_cooldowns()`                | 4a : purge des délais de réinvitation échus (`SECURITY DEFINER`)                                                                                                                                                   | `service_role`                  |
 
 ### Enveloppes des actions serveur (étape 3b)
 
@@ -625,13 +815,13 @@ liste fermée **avant** leur conversion vers l'enum (une conversion directe d'un
 lèverait `22P02` avec la valeur en écho). Toute valeur hors liste, tout argument NULL et toute
 empreinte qui n'a pas 32 octets lèvent `22023` avec le même message neutre, `paramètres invalides`.
 
-| Enveloppe                  | Couples (opération, sujet) ou événements acceptés                                                                                                                                                               |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth_attempt_retry_after` | `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `device_verification` × (`identifier`, `ip`) ; `pseudo_change` et `key_backup_delivery` × `ip` seulement                                    |
-| `record_auth_attempt`      | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                    |
-| `consume_auth_attempt`     | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                    |
-| `clear_auth_attempts`      | `sign_in`, `mfa_verify`, `password_reset`, `magic_link`, `device_verification` × `identifier` seulement                                                                                                         |
-| `record_auth_event`        | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_removed` ; `ip_hash` NULL ou 32 octets |
+| Enveloppe                  | Couples (opération, sujet) ou événements acceptés                                                                                                                                                                                      |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth_attempt_retry_after` | `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `device_verification` × (`identifier`, `ip`) ; `pseudo_change`, `key_backup_delivery` et `contact_invitation` × `ip` seulement ; jamais `contact_invitation_email` |
+| `record_auth_attempt`      | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                           |
+| `consume_auth_attempt`     | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                           |
+| `clear_auth_attempts`      | `sign_in`, `mfa_verify`, `password_reset`, `magic_link`, `device_verification` × `identifier` seulement                                                                                                                                |
+| `record_auth_event`        | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_removed` ; `ip_hash` NULL ou 32 octets                        |
 
 Pourquoi ces listes (défense en profondeur, même si la clé `service_role` reste côté serveur) :
 
@@ -827,6 +1017,97 @@ Points de conception :
 - **Contrat GoTrue** : `auth.sessions.aal` (type `auth.aal_level`, valeur `aal2`) est ajouté aux
   vérifications de `000_schema_guards`.
 
+### Contacts et invitations (étape 4a)
+
+Schéma seul (migration `20261130100000`) ; l'interface et les actions serveur viennent en 4b, la
+vérification des empreintes en 4c. Décisions prises en autonomie (options recommandées,
+2026-11-30).
+
+Parcours prévu de l'action serveur (4b ; `user_id` et `session_id` tirés du JWT vérifié, jamais du
+client) :
+
+1. **Envoi** : validation Zod (email normalisé en minuscules, ou pseudo), réservation
+   `consume_auth_attempt('contact_invitation', 'ip', …)`, puis
+   `send_contact_invitation(p_inviter_id, p_session_id, p_invitee_email, p_invitee_pseudo)`
+   (exactement une cible). Si un identifiant est renvoyé, l'action serveur lit elle-même l'adresse
+   du compte (API d'administration de GoTrue) et envoie l'email de synthèse, au **texte fixe**
+   « vous avez de nouvelles invitations » (ni nom, ni pseudo, ni nombre, ni lien d'aperçu,
+   règle 10) ; au plus un par invité et par 24 h. La réponse au client est **identique** dans tous les cas,
+   avec un **plancher de durée** (les cas silencieux sont plus rapides qu'une création suivie d'un
+   email). Le message d'erreur 23514 (plafond de l'invitant) ne dépend que du nombre d'appels.
+2. **Acceptation / refus** : `accept_contact_invitation` ou `decline_contact_invitation`
+   (`p_user_id`, `p_session_id`, `p_invitation_id`) ; l'interface demande d'abord un pseudo si le
+   compte n'en a pas (l'acceptation l'exige).
+3. **Retrait** : `remove_contact(p_user_id, p_session_id, p_contact_id)`.
+4. **Lecture** (client, sous RLS) : `contact_invitations` (reçues), `contacts`,
+   `contact_profiles` (pseudos), `user_keys` (clés des contacts, colonnes nommées).
+
+Cas de `send_contact_invitation` (tous renvoient NULL sauf la création avec email permis) :
+
+| Situation                                                                                                                       | Effet                                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Compte inconnu ou sans profil, ou non invitable (email non confirmé, supprimé, anonyme, SSO, banni), par email comme par pseudo | Rien                                                                                                                                             |
+| Soi-même                                                                                                                        | Rien                                                                                                                                             |
+| Déjà contacts                                                                                                                   | Rien                                                                                                                                             |
+| Invitation déjà en attente dans ce sens                                                                                         | Rien                                                                                                                                             |
+| Invitation réciproque en attente (la cible avait invité l'invitant), voie **pseudo**                                            | Acceptée : contacts créés, `contact_invitation_accepted` ; pas d'email                                                                           |
+| Invitation réciproque en attente, voie **email**                                                                                | Rien (B1) : l'invitation de la cible reste en attente                                                                                            |
+| Délai de réinvitation en cours : la cible a refusé l'invitant, ou l'a retiré de ses contacts, il y a moins de 30 jours          | Rien (examiné après l'invitation réciproque)                                                                                                     |
+| Sinon                                                                                                                           | Invitation créée, `contact_invitation_sent` ; identifiant de l'invité si aucun email de synthèse ne lui a été attribué dans les 24 h, NULL sinon |
+
+Points de conception :
+
+- **Anti-énumération** : la valeur renvoyée est réservée au serveur ; le client ne voit ni ses
+  invitations envoyées, ni le profil, ni les clés d'un compte invité tant qu'il n'a pas accepté.
+  Le compteur de l'invitant est consommé à chaque appel valide.
+- **Invitation réciproque, voie pseudo seulement** (relecture de sécurité 4a, B1) : par pseudo,
+  l'invitant ne vise que l'auteur dont il voit déjà le pseudo ; par email, l'acceptation ferait
+  apparaître un contact dès que l'adresse essayée est la bonne, et l'invitant apprendrait l'email
+  d'un compte en essayant des adresses (oracle email → compte). La voie email est donc
+  silencieuse ; l'invitant accepte l'invitation reçue ou invite par pseudo.
+- **Délais de réinvitation orientés** (`private.contact_invitation_cooldowns`) : après un refus,
+  seul l'invitant refusé est retenu 30 jours ; après un retrait de B par A, seul B est retenu
+  envers A. Le compte protégé peut inviter à tout moment (il a changé d'avis), et l'invitation en
+  retour par pseudo vaut alors acceptation.
+- **Concurrence** : envoi, acceptation, refus et retrait prennent, avant leurs contrôles, le verrou
+  consultatif de transaction de la paire **non orientée** (`private.lock_contact_pair`). Deux
+  invitations croisées simultanées : la seconde voit la première et devient acceptation par pseudo
+  (silencieuse par email). Double
+  acceptation : la seconde trouve l'invitation close (P0002). Retrait concurrent d'une acceptation
+  ou d'un autre retrait : chacun voit l'état validé. Un seul verrou de paire par transaction : pas
+  d'interblocage entre couples. Dans les **quatre** fonctions, `private.lock_contact_pair`
+  verrouille ensuite les **deux** profils du couple en partage (`FOR KEY SHARE`), dans l'ordre des
+  `user_id`, avant toute écriture qui les référence (invitations, contacts, délais) : une
+  suppression de compte concurrente attend, sans interblocage ni échec 23503.
+- **Aucune erreur ne dépend de la cible** après le contrôle de l'invitant (22023, 42501, 23514) :
+  la clé étrangère est protégée par le verrou des profils, l'index unique par le verrou de paire.
+- **Comptes invitables** (relecture de sécurité 4a, N3) : même règle par les deux voies,
+  `private.account_is_invitable` (email confirmé, `deleted_at` nul, non anonyme, hors SSO, non
+  banni : `banned_until` nul ou passé). Sinon la voie pseudo dirait qu'un compte non invitable
+  existe sous ce pseudo. Contrat vérifié par `000_schema_guards`.
+- **Compte non invitable inerte côté contacts** (relecture 4a, N1) : la même règle s'applique à
+  l'**invitant** : il ne peut plus envoyer (42501, comme une session sans appareil vérifié, avant
+  tout comptage) ; ses invitations en attente sont invisibles (RLS et `contact_profiles`) et non
+  acceptables (P0002, comme une invitation inconnue) ; l'inviter en retour par pseudo ne crée
+  rien. Tout se rétablit dès que le ban expire (avant `expires_at`). Ses contacts existants ne
+  sont pas touchés.
+- **Recherche par email** : égalité exacte sur `auth.users.email` (GoTrue stocke les emails en
+  minuscules, constaté sur le GoTrue local), servie par l'index `users_email_partial_key` (hors
+  SSO).
+- **Pas d'email à l'acceptation** en 4a (ni par `accept_contact_invitation`, ni par l'invitation
+  réciproque) : seule l'invitation reçue est notifiée.
+- **Suppression du compte** : invitations envoyées et reçues, et les deux sens de chaque contact,
+  disparaissent en cascade ; le journal reste (1 an).
+
+Erreurs (messages neutres, sans écho des valeurs) :
+
+| Fonction                     | `22023` `paramètres invalides`                                               | `42501` `opération non autorisée`                            | Autres                                                                                                 |
+| ---------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `send_contact_invitation`    | argument NULL, zéro ou deux cibles, email non normalisé, pseudo hors domaine | invitant sans pseudo, sans appareil vérifié ou non invitable | `23514` `trop d'invitations` (20 par 24 h) ; sinon NULL ou l'invité                                    |
+| `accept_contact_invitation`  | argument NULL                                                                | invité sans pseudo ou sans appareil vérifié                  | `P0002` `invitation introuvable` (inconnue, d'un autre invité, close, expirée, invitant non invitable) |
+| `decline_contact_invitation` | argument NULL                                                                | sans appareil vérifié                                        | `P0002` (mêmes cas)                                                                                    |
+| `remove_contact`             | argument NULL                                                                | sans appareil vérifié                                        | `false` si aucune relation                                                                             |
+
 ## Conventions (vérifiées automatiquement)
 
 Les règles ci-dessous sont contrôlées sur **toute** table ou fonction, présente ou future, des
@@ -852,7 +1133,8 @@ Le même fichier vérifie aussi le **contrat avec GoTrue** (Supabase Auth), pour
 `ON DELETE CASCADE`, `auth.mfa_amr_claims`
 (`session_id`, `authentication_method`, `updated_at`, unique par session et méthode, supprimée avec
 sa session), `auth.users.email_confirmed_at` et `created_at` (ancres de la fenêtre d'amorçage),
-clé étrangère `auth.refresh_tokens.session_id` en `ON DELETE CASCADE`, et `devices.session_id`
+`auth.users.email` (`character varying(255)`), `is_sso_user`, `is_anonymous`, `deleted_at`, `banned_until` et
+l'index unique `users_email_partial_key` (recherche d'un invité par email, 4a), clé étrangère `auth.refresh_tokens.session_id` en `ON DELETE CASCADE`, et `devices.session_id`
 en `ON DELETE SET NULL`. `008_anon_access` tient la liste blanche des fonctions internes exécutables
 par `authenticated`.
 
@@ -881,15 +1163,16 @@ RLS : un utilisateur anonyme pourrait vider une table. La migration de base rév
 - `pnpm db:check-rollbacks` vérifie que chaque retour arrière remet la base **exactement** dans
   l'état d'avant sa migration (comparaison `pg_dump --schema-only`).
 
-| Version          | Nom                               | Contenu                                                                                                                                                                                                                                                                                                                                              |
-| ---------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `20261126131836` | `base_schemas`                    | Schémas `private` et `audit`, révocation des droits par défaut, UUID v7, trigger d'horodatage                                                                                                                                                                                                                                                        |
-| `20261128214349` | `accounts_keys_devices_audit`     | `profiles`, `devices`, `user_keys`, `user_key_backups`, `audit.audit_log`, `private.auth_attempts`, `private.released_pseudos` (étape 3a)                                                                                                                                                                                                            |
-| `20261129135755` | `auth_server_wrappers`            | Enveloppes RPC `public` (service_role) des compteurs de tentatives et du journal, listes fermées (étape 3b)                                                                                                                                                                                                                                          |
-| `20261129163213` | `mfa_recovery_codes`              | `private.mfa_enrollments`, `private.mfa_recovery_codes`, `private.mfa_totp_codes_used`, cinq enveloppes MFA dont `claim_totp_code` (service_role), valeur `mfa_recovery_code_used`, `mfa_factor_enrolled` retiré de la liste fermée du journal (3b-2)                                                                                                |
-| `20261129193216` | `device_challenges`               | `private.device_challenges`, `private.device_challenge_lifetime()`, enveloppes `issue_device_challenge` et `consume_device_challenge` (service_role), valeur `device_verification` de `private.auth_attempt_action` avec sa politique et ses couples dans la liste fermée des enveloppes, enveloppe `active_key_backup_exists` (service_role) (3c-1) |
-| `20261129214500` | `signup_reset_keeps_proof_device` | `public.reset_abandoned_signup` redéfinie : l'appareil de la session qui a prouvé l'email n'est plus révoqué (sa session n'est plus supprimée) ; conditions, suppressions, journal et droits inchangés ; retour arrière à la définition d'origine (3c-2)                                                                                             |
-| `20261130090000` | `session_reauthentication`        | `private.session_reauthentications`, enveloppe `record_session_reauthentication` (service_role, preuve vérifiée en base sur une session jetable, supprimée), `private.request_is_recently_authenticated` redéfinie (amr récent OU preuve de la session ; `aal2` si MFA inchangé) ; retour arrière à la définition d'origine (3d)                     |
+| Version          | Nom                               | Contenu                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `20261126131836` | `base_schemas`                    | Schémas `private` et `audit`, révocation des droits par défaut, UUID v7, trigger d'horodatage                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `20261128214349` | `accounts_keys_devices_audit`     | `profiles`, `devices`, `user_keys`, `user_key_backups`, `audit.audit_log`, `private.auth_attempts`, `private.released_pseudos` (étape 3a)                                                                                                                                                                                                                                                                                                                                                                 |
+| `20261129135755` | `auth_server_wrappers`            | Enveloppes RPC `public` (service_role) des compteurs de tentatives et du journal, listes fermées (étape 3b)                                                                                                                                                                                                                                                                                                                                                                                               |
+| `20261129163213` | `mfa_recovery_codes`              | `private.mfa_enrollments`, `private.mfa_recovery_codes`, `private.mfa_totp_codes_used`, cinq enveloppes MFA dont `claim_totp_code` (service_role), valeur `mfa_recovery_code_used`, `mfa_factor_enrolled` retiré de la liste fermée du journal (3b-2)                                                                                                                                                                                                                                                     |
+| `20261129193216` | `device_challenges`               | `private.device_challenges`, `private.device_challenge_lifetime()`, enveloppes `issue_device_challenge` et `consume_device_challenge` (service_role), valeur `device_verification` de `private.auth_attempt_action` avec sa politique et ses couples dans la liste fermée des enveloppes, enveloppe `active_key_backup_exists` (service_role) (3c-1)                                                                                                                                                      |
+| `20261129214500` | `signup_reset_keeps_proof_device` | `public.reset_abandoned_signup` redéfinie : l'appareil de la session qui a prouvé l'email n'est plus révoqué (sa session n'est plus supprimée) ; conditions, suppressions, journal et droits inchangés ; retour arrière à la définition d'origine (3c-2)                                                                                                                                                                                                                                                  |
+| `20261130090000` | `session_reauthentication`        | `private.session_reauthentications`, enveloppe `record_session_reauthentication` (service_role, preuve vérifiée en base sur une session jetable, supprimée), `private.request_is_recently_authenticated` redéfinie (amr récent OU preuve de la session ; `aal2` si MFA inchangé) ; retour arrière à la définition d'origine (3d)                                                                                                                                                                          |
+| `20261130100000` | `contacts_invitations`            | `public.contact_invitations`, `public.contacts` (symétrie par clé étrangère réflexive), vue `public.contact_profiles`, politique `user_keys_select_contacts` et lecture de `user_keys` par colonne (sans `published_by_device_id`), `private.contact_invitation_cooldowns` (délais après refus et retrait), quatre fonctions `service_role` (envoi, acceptation, refus, retrait) et deux purges, valeurs `contact_*` des deux enums avec leurs règles ; retour arrière avec reconstruction des enums (4a) |
 
 ## Contraintes du format cryptographique sur les tables futures
 

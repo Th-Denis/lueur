@@ -3,10 +3,12 @@
 Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffrées de bout en bout :
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
-> Projet en cours de construction (étape 3 du plan de développement : authentification et
-> appareils ; schéma de la base, authentification web, MFA TOTP, clés générées dans le navigateur
-> avec vérification de l'appareil et restauration par la phrase, et gestion des appareils
-> connectés en place ; étapes 1 et 2 terminées). Les spécifications complètes sont dans
+> Projet en cours de construction (étape 4 du plan de développement : contacts et invitations ;
+> schéma de la base en place, étape 4a, sans interface ni action serveur, qui viennent en 4b, ni
+> vérification des empreintes, en 4c). Étapes 1 à 3 terminées : fondations, bibliothèque
+> cryptographique, puis authentification et appareils (schéma de la base, authentification web,
+> MFA TOTP, clés générées dans le navigateur avec vérification de l'appareil et restauration par
+> la phrase, et gestion des appareils connectés). Les spécifications complètes sont dans
 > [docs/SPECS.md](docs/SPECS.md).
 
 ## Prérequis

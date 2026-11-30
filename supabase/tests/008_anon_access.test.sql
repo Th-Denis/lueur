@@ -1,19 +1,22 @@
 -- =============================================================================
 -- Tests du visiteur anonyme (pgTAP) : aucun accès, ni en lecture ni en
 -- écriture, aux tables de l'étape 3 (profiles, user_keys, user_key_backups,
--- devices), et aucune fonction des schémas private et audit exécutable par
--- anon (CLAUDE.md, règles 4 et 14).
+-- devices) et de l'étape 4a (contact_invitations, contacts, vue
+-- contact_profiles), aucune fonction service_role exécutable, et aucune
+-- fonction des schémas private et audit exécutable par anon (CLAUDE.md,
+-- règles 4 et 14).
 --
 -- Les fonctions sont énumérées depuis pg_proc : une fonction ajoutée par une
 -- migration future est couverte sans modifier ce fichier.
 --
--- Utilisateur fictif : A (aaaa…). Transaction annulée à la fin.
+-- Utilisateurs fictifs : A (aaaa…), et B (bbbb…), contact de A et auteur
+-- d'une invitation en attente vers A (étape 4a). Transaction annulée à la fin.
 -- =============================================================================
 begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(24);
+select plan(38);
 
 -- Arrange : un compte complet (profil, clés, sauvegarde, appareil), pour que
 -- chaque refus porte sur des lignes existantes et pas sur une table vide.
@@ -34,6 +37,20 @@ select set_config('request.jwt.claims', '{"session_id":"a1a1a1a1-a1a1-4a1a-8a1a-
 insert into public.devices (id, user_id, name, platform, session_id) values
   ('d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Ordinateur', 'web',
    'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1');
+-- Étape 4a : B, contact de A (les deux sens), et C, auteur d'une invitation
+-- en attente vers A (écritures directes du propriétaire de la base).
+insert into auth.users (id, email) values
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'b@example.test'),
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'c@example.test');
+insert into public.profiles (user_id, pseudo, timezone) values
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'bea', 'Europe/Paris'),
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'chloe', 'Europe/Paris');
+insert into public.contacts (owner_id, contact_id) values
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+insert into public.contact_invitations (id, inviter_id, invitee_id) values
+  ('0c0c0c0c-0000-7000-8000-000000000001', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+   'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
 
 -- Un jeton anonyme (clé anon) porte le rôle anon et aucun sub.
 set local role anon;
@@ -116,7 +133,60 @@ select throws_ok(
   'anon ne peut pas appeler mark_device_verified (réservée à service_role)'
 );
 
+-- -----------------------------------------------------------------------------
+-- Étape 4a : public.contact_invitations, public.contacts, public.contact_profiles
+-- -----------------------------------------------------------------------------
+
+select throws_ok('select * from public.contact_invitations', '42501', null,
+  'anon ne lit pas les invitations de contact');
+select throws_ok(
+  $$ insert into public.contact_invitations (inviter_id, invitee_id)
+     values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc') $$,
+  '42501', null, 'anon ne crée pas d''invitation');
+select throws_ok($$ update public.contact_invitations set status = 'accepted' $$, '42501', null,
+  'anon n''accepte pas une invitation en la modifiant');
+select throws_ok('delete from public.contact_invitations', '42501', null,
+  'anon ne supprime pas d''invitation');
+select throws_ok('select * from public.contacts', '42501', null,
+  'anon ne lit pas les contacts');
+select throws_ok(
+  $$ insert into public.contacts (owner_id, contact_id)
+     values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc') $$,
+  '42501', null, 'anon ne crée pas de contact');
+select throws_ok($$ update public.contacts set created_at = now() $$, '42501', null,
+  'anon ne modifie pas les contacts');
+select throws_ok('delete from public.contacts', '42501', null,
+  'anon ne retire pas de contact');
+select throws_ok('select * from public.contact_profiles', '42501', null,
+  'anon ne lit pas les profils des contacts (vue contact_profiles)');
+
+-- Fonctions des contacts (réservées à service_role).
+select throws_ok(
+  $$ select public.send_contact_invitation('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+       'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', null, 'chloe') $$,
+  '42501', null, 'anon ne peut pas appeler send_contact_invitation');
+select throws_ok(
+  $$ select public.accept_contact_invitation('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+       'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', '0c0c0c0c-0000-7000-8000-000000000001') $$,
+  '42501', null, 'anon ne peut pas appeler accept_contact_invitation');
+select throws_ok(
+  $$ select public.decline_contact_invitation('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+       'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', '0c0c0c0c-0000-7000-8000-000000000001') $$,
+  '42501', null, 'anon ne peut pas appeler decline_contact_invitation');
+select throws_ok(
+  $$ select public.remove_contact('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+       'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb') $$,
+  '42501', null, 'anon ne peut pas appeler remove_contact');
+
 reset role;
+
+select results_eq(
+  $$ select (select count(*) from public.contacts),
+            (select count(*) from public.contact_invitations where status = 'pending'),
+            (select count(*) from audit.audit_log where action::text like 'contact_%') $$,
+  $$ values (2::bigint, 1::bigint, 0::bigint) $$,
+  'aucun contact ni aucune invitation n''a été lu, créé, modifié ou supprimé par anon'
+);
 
 -- Les refus ci-dessus n'ont rien changé (contrôle en tant que propriétaire).
 select results_eq(
@@ -221,6 +291,10 @@ select set_eq(
     'private.current_session_may_bootstrap_keys(p_max_key_sets integer)',
     -- N7 : révocation de son propre appareil non vérifié (politique de lecture de devices).
     'private.request_device_id()',
+    -- Étape 4a : profils des contacts (user_id et pseudo), vue security_invoker contact_profiles.
+    'private.visible_contact_profiles()',
+    -- Étape 4a (N1) : éligibilité de l'invitant d'une invitation reçue (politique RLS).
+    'private.received_invitation_inviter_is_invitable(p_inviter_id uuid)',
     'private.effective_timezone(p_timezone text, p_timezone_pending text, p_timezone_effective_at timestamp with time zone)',
     'private.is_iana_timezone(p_name text)',
     'private.uuid_generate_v7()'

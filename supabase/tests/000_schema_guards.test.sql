@@ -9,7 +9,7 @@
 -- Structure :
 --   1. chaque garde-fou est une vue temporaire listant les objets fautifs ;
 --   2. on vérifie que chaque liste est vide sur le schéma réel ;
---   2 bis. on vérifie le contrat avec Supabase Auth (GoTrue) : colonnes et
+--   2 bis. on vérifie le contrat avec Supabase Auth (GoTrue) : colonnes, index et
 --      clés étrangères de auth.sessions, auth.refresh_tokens, auth.mfa_factors,
 --      auth.mfa_amr_claims et auth.users dont dépend le schéma (ADR 0008).
 --      Pourquoi : ces tables ne sont pas à nous ; une mise à jour de Supabase
@@ -22,7 +22,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(47);
+select plan(52);
 
 -- -----------------------------------------------------------------------------
 -- 1. Garde-fous (vues temporaires : évaluées à chaque lecture)
@@ -250,6 +250,31 @@ select col_type_is('auth', 'users', 'email_confirmed_at', 'timestamp with time z
   'GoTrue : auth.users.email_confirmed_at existe (ancre de la fenêtre d''amorçage)');
 select col_type_is('auth', 'users', 'created_at', 'timestamp with time zone',
   'GoTrue : auth.users.created_at existe (ancre de repli de la fenêtre d''amorçage)');
+-- auth.users : recherche d'un invité par email (public.send_contact_invitation,
+-- étape 4a) : égalité exacte sur l'email (GoTrue le stocke en minuscules),
+-- servie par l'index unique partiel hors SSO ; compte invitable par les deux
+-- voies (private.account_is_invitable) : confirmé, non supprimé, non anonyme,
+-- hors SSO, non banni.
+select col_type_is('auth', 'users', 'email', 'character varying(255)',
+  'GoTrue : auth.users.email est un character varying(255) (recherche d''un invité par email)');
+select ok(
+  (select bool_and(c.data_type = 'boolean') and count(*) = 2
+   from information_schema.columns as c
+   where c.table_schema = 'auth' and c.table_name = 'users' and c.column_name in ('is_sso_user', 'is_anonymous')),
+  'GoTrue : auth.users.is_sso_user et is_anonymous sont des booléens (filtres de la recherche par email)'
+);
+select col_type_is('auth', 'users', 'deleted_at', 'timestamp with time zone',
+  'GoTrue : auth.users.deleted_at existe (compte supprimé exclu de la recherche par email)');
+select col_type_is('auth', 'users', 'banned_until', 'timestamp with time zone',
+  'GoTrue : auth.users.banned_until existe (compte banni non invitable, private.account_is_invitable)');
+select ok(
+  exists (
+    select 1 from pg_indexes as i
+    where i.schemaname = 'auth' and i.tablename = 'users' and i.indexname = 'users_email_partial_key'
+      and i.indexdef like 'CREATE UNIQUE INDEX % USING btree (email) WHERE (is_sso_user = false)'
+  ),
+  'GoTrue : auth.users a l''index unique users_email_partial_key sur email hors SSO (au plus un compte par email)'
+);
 
 -- auth.mfa_amr_claims : preuve d'une authentification par email récente
 -- (public.reset_abandoned_signup) ; une ligne par session et par méthode,
