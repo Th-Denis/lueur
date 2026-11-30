@@ -11,6 +11,11 @@
  * `supabase status`, sans aucun fichier de secrets. Have I Been Pwned est
  * remplacé par un bouchon local (e2e/support/hibp-stub.mjs).
  *
+ * Web push (étape 7b-2) : le service de push du navigateur est remplacé par
+ * un faux service local (e2e/support/push-stub.mjs), et le serveur testé
+ * reçoit des clés VAPID tirées à l'exécution (e2e/support/push-service.ts),
+ * sans aucun fichier de secrets.
+ *
  * Pourquoi 127.0.0.1 et non localhost : l'URL de retour des liens reçus par
  * email doit correspondre exactement à celle autorisée dans
  * supabase/config.jsonc, et les cookies sont propres à un nom d'hôte.
@@ -18,12 +23,20 @@
 import { defineConfig, devices } from '@playwright/test';
 
 import { NOTIFICATION_DISPATCH_SECRET } from './e2e/support/local-stack';
+import {
+  E2E_VAPID_SUBJECT,
+  e2eVapidKeys,
+  PUSH_STUB_ORIGIN,
+  PUSH_STUB_PORT,
+} from './e2e/support/push-service';
 import { localSupabaseEnvironment } from './scripts/local-supabase-config.mjs';
 
 const PORT = 3100;
 const HIBP_STUB_PORT = 3199;
 const BASE_URL = `http://127.0.0.1:${String(PORT)}`;
 const isCi = process.env['CI'] === 'true';
+/** Clés VAPID de ce lancement (tirées une fois, partagées avec les tests). */
+const VAPID_KEYS = e2eVapidKeys();
 
 /**
  * Variables du serveur testé. Sans pile Supabase locale, seuls les tests qui
@@ -61,6 +74,11 @@ export default defineConfig({
       reuseExistingServer: !isCi,
     },
     {
+      command: `node e2e/support/push-stub.mjs ${String(PUSH_STUB_PORT)}`,
+      port: PUSH_STUB_PORT,
+      reuseExistingServer: !isCi,
+    },
+    {
       command: `pnpm build && pnpm start --hostname 127.0.0.1 --port ${String(PORT)}`,
       url: BASE_URL,
       reuseExistingServer: !isCi,
@@ -71,6 +89,12 @@ export default defineConfig({
         // avec un secret de test assemblé à l'exécution (aucun fichier de
         // configuration secrète).
         LUEUR_NOTIFICATION_DISPATCH_SECRET: NOTIFICATION_DISPATCH_SECRET,
+        // Active le web push (7b-2) avec des clés de test tirées à
+        // l'exécution, et le faux service de push local.
+        LUEUR_VAPID_PUBLIC_KEY: VAPID_KEYS.publicKey,
+        LUEUR_VAPID_PRIVATE_KEY: VAPID_KEYS.privateKey,
+        LUEUR_VAPID_SUBJECT: E2E_VAPID_SUBJECT,
+        LUEUR_PUSH_TEST_ORIGIN: PUSH_STUB_ORIGIN,
       },
     },
   ],

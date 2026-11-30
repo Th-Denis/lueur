@@ -3,10 +3,11 @@
 Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffrées de bout en bout :
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
-> Projet en cours de construction. Étape 7b-1 en cours : notifications du jour de révélation par
-> email (au plus un email par jour local, sans contenu ni lien, préférence dans « Réglages >
-> Notifications » ; [ADR 0020](docs/adr/0020-notifications-email.md)) ; le web push viendra en
-> 7b-2. Étape 7a terminée : vue destinataire, ouverture et déchiffrement des photos dans le
+> Projet en cours de construction. Étape 7b-2 en cours : notifications web push sans contenu,
+> activées appareil par appareil dans « Réglages > Notifications » (texte fixe affiché par le
+> service worker du site ; [ADR 0021](docs/adr/0021-notifications-web-push.md)). Étape 7b-1
+> terminée : notifications du jour de révélation par email (au plus un email par jour local, sans
+> contenu ni lien ; [ADR 0020](docs/adr/0020-notifications-email.md)). Étape 7a terminée : vue destinataire, ouverture et déchiffrement des photos dans le
 > navigateur, animation d'ouverture et aperçu de l'expéditeur
 > ([ADR 0019](docs/adr/0019-vue-destinataire-web.md)). Étape 6 terminée : révélation des fichiers chiffrés par l'Edge Function `reveal-item` et une
 > URL signée de 60 s, gel définitif d'une photo à sa première livraison
@@ -47,7 +48,8 @@ Pages principales du site en local : `/inscription`, `/connexion`, `/connexion/v
 phrase sur un nouvel appareil), `/bienvenue/reprise` (reprise d'une inscription abandonnée, par
 le lien reçu par email), `/espace`, `/reglages/securite` (validation en deux étapes, codes de
 secours, mot de passe, déconnexion de tous les appareils), `/reglages/notifications` (recevoir ou
-non l'email du jour où une case s'ouvre, depuis un appareil vérifié) et `/reglages/appareils` (appareils
+non l'email du jour où une case s'ouvre, et depuis 7b-2 les notifications web push de cet
+appareil, depuis un appareil vérifié) et `/reglages/appareils` (appareils
 connectés au compte, déconnexion d'un autre appareil, suivie d'un email « appareil déconnecté »
 dans Mailpit ; le mot de passe, plus le code TOTP si la validation en deux étapes est active, est
 redemandé si la dernière authentification par mot de passe ou lien email a plus de 10 minutes,
@@ -108,6 +110,64 @@ Sous PowerShell : `$env:LUEUR_NOTIFICATION_DISPATCH_SECRET = '<valeur>'` avant `
 leur propre secret de test, assemblé à l'exécution dans `apps/web/e2e/support/local-stack.ts` et
 passé au serveur testé par `apps/web/playwright.config.ts` ; il n'est jamais écrit d'un seul
 tenant dans le dépôt (gitleaks). Ne réutilisez jamais un secret de test ailleurs qu'en local.
+
+### Notifications web push (étape 7b-2)
+
+Sur `/reglages/notifications`, le bloc **« Sur cet appareil »** propose « Activer sur cet
+appareil » : rien n'est demandé au navigateur avant ce clic. Le clic demande la permission des
+notifications, enregistre le service worker `/sw.js` (fichier `apps/web/public/sw.js`, de notre
+origine), abonne le navigateur auprès de son service de push avec la clé publique VAPID du
+serveur, puis enregistre la seule adresse de l'abonnement. « Désactiver sur cet appareil » la
+supprime côté serveur, puis désabonne le navigateur. Le bloc n'apparaît que si le serveur a des
+clés VAPID valides ; il affiche « Ce navigateur ne permet pas les notifications de Lueur » sur un
+navigateur sans Push API (sur iPhone et iPad, seul un site ajouté à l'écran d'accueil la reçoit).
+
+Le jour où une case s'ouvre, le passage du planificateur (même route interne que l'email) envoie
+à chaque appareil abonné un push **vide** ; le service worker affiche le texte fixe « Une case de
+l'un de vos calendriers s'est ouverte aujourd'hui. », et un clic ouvre `/calendriers`. Au plus
+une notification par jour local et par appareil, indépendamment de l'option email.
+
+Variables du serveur, **facultatives ensemble** : les trois, ou aucune (sinon la configuration est
+refusée au démarrage). Absentes, le push est désactivé et la page n'en parle pas ; `pnpm dev` ne
+les définit pas.
+
+- `LUEUR_VAPID_PUBLIC_KEY` : clé publique, point P-256 non compressé de 65 octets en base64url
+  (87 caractères) ; pas un secret, elle est donnée au navigateur ;
+- `LUEUR_VAPID_PRIVATE_KEY` : clé privée, scalaire de 32 octets en base64url (43 caractères) ;
+  **secret**, à poser seulement dans l'hébergeur, jamais dans un fichier ni dans les logs ;
+- `LUEUR_VAPID_SUBJECT` : contact de l'émetteur exigé par les services de push, `mailto:…` ou
+  `https://…`.
+
+Une valeur de mauvaise longueur ou hors de l'alphabet base64url fait refuser la configuration au
+démarrage ; des clés de bonne forme mais invalides ou non appariées ne bloquent pas le site : le
+push seul est coupé et le code technique `server_configuration_invalid` est émis.
+
+Générer une paire : la fonction de référence est `generateVapidKeys` de `@lueur/crypto/server`
+(`packages/crypto/src/server/vapid.ts`). Le paquet étant consommé en TypeScript source, Node ne
+peut pas l'importer seul et le dépôt n'a pas encore de script dédié ; la commande suivante fait
+exactement les mêmes appels à `node:crypto` (P-256, scalaire complété à 32 octets) :
+
+```sh
+node --input-type=module -e "import { createECDH } from 'node:crypto'; const ecdh = createECDH('prime256v1'); ecdh.generateKeys(); const scalar = Buffer.alloc(32); const raw = ecdh.getPrivateKey(); raw.copy(scalar, 32 - raw.length); console.log('LUEUR_VAPID_PUBLIC_KEY=' + ecdh.getPublicKey().toString('base64url')); console.log('LUEUR_VAPID_PRIVATE_KEY=' + scalar.toString('base64url'));"
+```
+
+Une paire par environnement, jamais réutilisée ailleurs ; changer de paire invalide tous les
+abonnements existants (voir la rotation dans [SECURITY.md](SECURITY.md)). Ne collez la clé privée
+que dans le gestionnaire de secrets de l'hébergeur, et effacez-la de l'historique du terminal.
+
+`LUEUR_PUSH_TEST_ORIGIN` est **réservée aux tests e2e** : elle permet, en plus de la liste fermée
+des services de push, un faux service local, et n'accepte que `http://127.0.0.1[:port]`. Les e2e
+tournant sur un build de production, elle n'est pas liée à `NODE_ENV` : **ne la posez jamais sur
+l'hébergeur**.
+
+Tests e2e (`apps/web/e2e/push.spec.ts`) : Chromium sans tête ne joint pas les vrais services de
+push. Playwright lance donc un **faux service de push** local
+(`apps/web/e2e/support/push-stub.mjs`, port 3198), qui enregistre la méthode, les en-têtes et la
+taille du corps de chaque envoi et répond 201, ou 410 pour une adresse en `/push/gone-…`. Le
+serveur testé reçoit `LUEUR_PUSH_TEST_ORIGIN` vers ce faux service et des clés VAPID tirées à
+l'exécution par `generateVapidKeys` (`apps/web/e2e/support/push-service.ts`), jamais écrites dans
+le dépôt ; le `PushManager` du navigateur est remplacé pour renvoyer une adresse de ce faux
+service.
 
 Parcours d'une inscription : `/inscription` → lien de confirmation reçu par email (dans Mailpit)
 → `/bienvenue` (pseudo) → `/bienvenue/cles` (12 mots à noter, 3 à ressaisir) → `/espace`. Les
@@ -209,17 +269,19 @@ le navigateur et aperçu de l'expéditeur depuis 7a), route d'envoi des fichiers
 reçu dans `app/recus/` (7a), notifications du jour de révélation dans
 `features/notifications/{application,infrastructure,interface}` avec leur page
 `app/reglages/notifications/` et la route interne du planificateur
-`app/api/internal/notifications/dispatch/` (7b-1), services du serveur dans
-`server/{config,http,security,supabase,notifications,observability}` (détail dans
-[ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-7b-1)).
+`app/api/internal/notifications/dispatch/` (7b-1), puis les abonnements web push et leur envoi
+(7b-2 : `server/notifications/push-sender.ts`, service worker `apps/web/public/sw.js`), services
+du serveur dans `server/{config,http,security,supabase,notifications,observability}` (détail dans
+[ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-7b-2)).
 
 Points d'entrée de `packages/crypto` : `@lueur/crypto` (partout), `@lueur/crypto/server`
-(serveur seulement), `@lueur/crypto/web` (navigateur seulement : coffre local des clés),
+(serveur seulement ; dont le jeton VAPID du web push depuis 7b-2), `@lueur/crypto/web` (navigateur seulement : coffre local des clés),
 `@lueur/crypto/csp-nonce` et `@lueur/crypto/conformance`. Dans `packages/core` : schémas Zod de
 l'authentification (`auth/schemas.ts`), des échanges de clés (`keys/schemas.ts`), de la
 gestion des appareils (`devices/schemas.ts`), des contacts (`contacts/schemas.ts`) et des
 calendriers (`calendars/schemas.ts`, dont la validation du titre) et des photos
-(`items/schemas.ts`, dont la date d'ouverture), format réel d'une image
+(`items/schemas.ts`, dont la date d'ouverture), des notifications (`notifications/schemas.ts`,
+dont la liste fermée des services de push depuis 7b-2), format réel d'une image
 (`media/image-format.ts`), encodage base64url et hexadécimal strict (`encoding/bytes.ts`),
 identifiants UUID v7 générés par le client (`ids/uuid-v7.ts`, avec l'aléa de `@lueur/crypto`).
 

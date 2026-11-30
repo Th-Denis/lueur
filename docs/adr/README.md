@@ -25,6 +25,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0018](0018-revelation-et-urls-signees.md)                  | Révélation des photos : Edge Function, URL signées et gel définitif  | Accepté                                   |
 | [0019](0019-vue-destinataire-web.md)                        | Vue destinataire, ouverture des photos et aperçu de l'expéditeur     | Accepté                                   |
 | [0020](0020-notifications-email.md)                         | Notifications du jour de révélation par email (étape 7b-1)           | Accepté                                   |
+| [0021](0021-notifications-web-push.md)                      | Notifications web push sans contenu (étape 7b-2)                     | Accepté                                   |
 
 ## Modèle
 

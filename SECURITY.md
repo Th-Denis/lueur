@@ -16,8 +16,8 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > chiffrées depuis le web en place, étape 5c-2 ; étape 5 terminée ; livraison des fichiers
 > chiffrés par l'Edge Function de révélation, URL signée de 60 s et gel définitif en place,
 > étape 6 ; vue destinataire, ouverture et déchiffrement des photos dans le navigateur et aperçu
-> de l'expéditeur en place, étape 7a ; notifications du jour de révélation par email en cours,
-> étape 7b-1).
+> de l'expéditeur en place, étape 7a ; notifications du jour de révélation par email en place,
+> étape 7b-1 ; notifications web push sans contenu en cours, étape 7b-2).
 > Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
@@ -95,6 +95,13 @@ au contenu d'un item décidé par la seule fonction `can_access_item`, avec l'ho
 dans le fuseau effectif du destinataire ; fichier livré uniquement par l'Edge Function de
 révélation, via une URL signée de 60 secondes jamais journalisée ni remise au navigateur.
 Détail : [Révélation et livraison des fichiers](#révélation-et-livraison-des-fichiers-étape-6).
+
+**Notifications sans contenu** (email en place, étape 7b-1 ; web push en cours, étape 7b-2) —
+texte fixe, sans titre, expéditeur ni nombre ; l'email n'a ni lien ni image, le push n'a aucun
+corps. Seule exception à « libsodium uniquement » ajoutée pour cela : la signature VAPID du push
+par `node:crypto`, validée par Thibaut, qui ne protège aucune donnée d'utilisateur. Détail :
+[Notifications du jour de révélation](#notifications-du-jour-de-révélation-étape-7b-1) et
+[Notifications web push](#notifications-web-push-étape-7b-2).
 
 **Base de données** (en place) :
 
@@ -1016,6 +1023,81 @@ par l'action serveur de `/reglages/notifications` : session et étape MFA, Zod d
 session liée à un appareil vérifié exigée par la base (42501 sinon). Le compte et la session
 viennent du JWT vérifié, jamais du formulaire.
 
+### Notifications web push (étape 7b-2)
+
+En cours à l'étape 7b-2 ; décisions : [ADR 0021](docs/adr/0021-notifications-web-push.md) ;
+parcours : [ARCHITECTURE.md](ARCHITECTURE.md#notifications-web-push-étape-7b-2) ; table et
+fonctions : [DATA_MODEL.md](docs/DATA_MODEL.md). Même réservation « au plus une fois » que
+l'email, sur le canal `push` (voir la section précédente).
+
+**Exception à la règle 2 : signature VAPID par `node:crypto`** (D1, **validée par Thibaut le
+2026-11-30**) :
+
+- **Pourquoi** : le Web Push (RFC 8030) exige que le serveur s'authentifie auprès du service de
+  push par VAPID (RFC 8292), un jeton JWT signé ECDSA P-256 (ES256). libsodium ne fournit pas
+  P-256.
+- **Portée exacte** : le seul fichier `packages/crypto/src/server/vapid.ts`, point d'entrée
+  `@lueur/crypto/server` (serveur Node, jamais importé par le navigateur ni par le mobile) ; trois
+  usages seulement : tirer une paire de clés (`generateVapidKeys`), vérifier au démarrage que la
+  clé privée correspond à la clé publique, et signer le jeton d'un envoi (`createVapidSigner`).
+  Implémentation standard de Node (OpenSSL) : aucune primitive maison, aucune dépendance ajoutée
+  (la bibliothèque `web-push` a été écartée), et la cryptographie reste dans `packages/crypto`.
+- **Hors de la portée** : aucun chiffrement de contenu (RFC 8291 : ECDH P-256, HKDF, AES-GCM n'est
+  pas implémenté), aucune autre donnée signée. Toute extension exigerait un nouvel ADR.
+- **Enjeu** : la clé VAPID ne protège aucune donnée d'utilisateur. Elle prouve seulement au
+  service de push que l'envoi vient de Lueur. Volée, elle permettrait d'envoyer des notifications
+  **vides** aux abonnés dont on connaît l'adresse (le texte affiché reste celui du service worker),
+  sans rien lire.
+
+**Aucun contenu** (D2, règle 10) : le serveur envoie un push **vide** (`Content-Length: 0`) ; il
+n'y a donc rien à chiffrer et rien qui puisse fuiter vers le service de push. Le service worker
+(`/sw.js`, script de notre origine, sans dépendance, sans cache ni écouteur `fetch`) ne lit jamais
+`event.data` et affiche un texte fixe : « Une case de l'un de vos calendriers s'est ouverte
+aujourd'hui. », sans titre, expéditeur, nombre ni date ; un contenu reçu malgré tout ne serait pas
+affiché (vérifié en e2e avec un contenu piège). Un clic ouvre `/calendriers`, adresse construite
+sur notre origine. Les clés `p256dh` et `auth` de l'abonnement, inutiles sans contenu, ne quittent
+pas le navigateur.
+
+**SSRF et liste fermée** (D3) : l'adresse d'un abonnement est une URL fournie par le navigateur, à
+laquelle le serveur envoie une requête. Elle doit être en `https`, sans port ni identifiants, sur
+un service de push connu : `fcm.googleapis.com`, `updates.push.services.mozilla.com`,
+`web.push.apple.com` et `*.push.apple.com`, `*.notify.windows.com`
+(`packages/core/src/notifications/schemas.ts`, expression ancrée : l'hôte doit être suivi de la
+fin ou d'un `/`). Elle est vérifiée dans le navigateur, par l'action serveur avant tout compteur et
+toute écriture, par le domaine SQL `private.push_endpoint` (défense en profondeur), puis **de
+nouveau à chaque envoi** (`push-sender.ts`). L'envoi refuse les redirections (`redirect: 'error'`)
+et s'arrête après 10 s ; la réponse n'est pas lue. Seule exception : `LUEUR_PUSH_TEST_ORIGIN`, qui
+n'accepte que `http://127.0.0.1[:port]` et ne peut donc joindre que la machine elle-même. Les e2e
+tournant sur un build de production, elle n'est pas liée à `NODE_ENV` : elle ne doit **jamais**
+être posée sur l'hébergeur. Ajouter un service de push exige de modifier la liste de
+`@lueur/core` et le domaine SQL ensemble.
+
+**Abonnements** (D3, D4) : `private.push_subscriptions` ne garde que le compte, l'adresse et deux
+dates, au plus 10 par compte ; aucun droit pour les rôles de l'API, lue et écrite par des fonctions
+réservées à `service_role`. L'enregistrement et la suppression passent par une action serveur :
+session et étape MFA, Zod, liste fermée, compteur `notification_settings` par IP (50 par 24 h),
+puis session liée à un appareil vérifié exigée par la base. Le compte et la session viennent du
+JWT vérifié. Rien n'est demandé au navigateur sans un clic sur « Activer sur cet appareil ».
+L'adresse d'abonnement est un secret porteur et un identifiant d'appareil : jamais journalisée,
+jamais renvoyée au navigateur par le serveur, jamais dans un message d'erreur.
+
+**Configuration** (D5) : `LUEUR_VAPID_PUBLIC_KEY`, `LUEUR_VAPID_PRIVATE_KEY` et
+`LUEUR_VAPID_SUBJECT`, ensemble ou aucune. La forme est vérifiée au démarrage, l'appariement à la
+création de l'émetteur ; des clés invalides désactivent le push seul et émettent
+`server_configuration_invalid`, sans aucune valeur. La clé privée n'est jamais journalisée ; la
+clé publique n'est pas un secret (elle est donnée à chaque navigateur).
+
+**Rotation des clés VAPID** : chaque abonnement est lié à la clé publique avec laquelle le
+navigateur s'est abonné. Changer de paire **invalide tous les abonnements** : les services de push
+refusent les envois signés par la nouvelle clé, et chaque personne doit réactiver les
+notifications sur chacun de ses appareils. Pas de rotation périodique, donc ; rotation **seulement
+en cas de compromission** supposée de la clé privée (fuite, départ d'une personne qui y avait
+accès). Procédure : générer une nouvelle paire (voir le [README](README.md#notifications-web-push-étape-7b-2)),
+remplacer les trois variables dans l'hébergeur et redémarrer le site. Les envois vers les anciens
+abonnements échouent ensuite ; ceux pour lesquels le service répond 404 ou 410 sont oubliés, les
+autres restent en base jusque-là. Une clé de test (e2e) est tirée à chaque lancement et n'est
+jamais réutilisée.
+
 ## Comptes, appareils et journal de sécurité
 
 Règles imposées en base (RLS, droits par colonne, triggers, fonctions `SECURITY DEFINER`) et
@@ -1089,7 +1171,8 @@ défis de vérification des appareils et reprise d'une inscription abandonnée c
 appareils comptées sur `sign_in` et, si MFA, `mfa_verify`, comme une connexion (3d) ;
 téléchargements des fichiers chiffrés comptés par `item_download`, refus compris (par compte en
 base, par IP dans la route web, étape 6) ; changements des préférences de notification comptés
-par `notification_settings` (par IP dans l'action serveur, 50 par 24 h, étape 7b-1). La route
+par `notification_settings` (par IP dans l'action serveur, 50 par 24 h, étape 7b-1), comme, depuis
+7b-2, l'activation et la désactivation des notifications push d'un appareil. La route
 interne du planificateur n'a pas de compteur : seule l'entropie de son secret la protège (voir
 [Notifications du jour de révélation](#notifications-du-jour-de-révélation-étape-7b-1)).
 
@@ -1391,6 +1474,34 @@ Supabase Cloud** (étape 9).
   « aucun lien ».
 - **Existence de la route interne devinable** (7b-1, relecture N4) : voir
   [Notifications du jour de révélation](#notifications-du-jour-de-révélation-étape-7b-1).
+- **Métadonnées des notifications push chez les services de push** (7b-2, ADR 0021 ; specs
+  7 bis) : chaque push passe par le service de push du navigateur, exploité par son éditeur :
+  Google (FCM, Chrome et la plupart des navigateurs Chromium), Mozilla (Firefox), Apple (Safari)
+  ou Microsoft (Edge sous Windows). Même vide, il lui apprend que **cet appareil est abonné à
+  Lueur** (le jeton VAPID nomme l'origine du service et le sujet `LUEUR_VAPID_SUBJECT`), **quand**
+  une notification part (moins de 10 minutes après l'ouverture d'une case, au plus une par jour,
+  donc le rythme d'un calendrier et, par l'heure, le fuseau du destinataire), et l'adresse IP de
+  l'appareil qui la reçoit, qu'il connaît déjà par la connexion permanente du navigateur. Il voit
+  aussi l'adresse IP du serveur de Lueur. Il n'apprend jamais pourquoi : ni titre, ni expéditeur, ni nombre de cases. Accepté comme pour
+  l'email (relecture 7b-1, question 3) : la notification est attendue, l'activation est un choix
+  explicite par appareil, et « Désactiver sur cet appareil » y met fin.
+- **Révoquer un appareil ne coupe pas ses notifications push** (7b-2, ADR 0021) : un abonnement
+  n'est rattaché qu'au compte, pas à un appareil vérifié. Un appareil révoqué (ou perdu) continue
+  donc de recevoir les notifications du compte jusqu'à ce que son service de push réponde 404 ou
+  410 (abonnement expiré, données du navigateur effacées) ; la désactivation ne se fait que depuis
+  l'appareil lui-même. Limite assumée : la notification est vide, à texte fixe, et ne donne accès à
+  rien (ouvrir `/calendriers` exige toujours une session sur un appareil vérifié). Elle révèle
+  seulement à qui tient l'appareil qu'une case s'est ouverte ce jour-là. À reprendre si une liste
+  des abonnements apparaît dans les réglages.
+- **Navigateur partagé entre deux comptes** (7b-2, ADR 0021, choix de data-architect) : un
+  navigateur n'a qu'une adresse d'abonnement. Si un second compte l'active sur le même navigateur,
+  l'abonnement est **transféré** au nouveau compte : le premier ne reçoit plus de notification sur
+  ce navigateur, sans en être averti, et le nouveau ne reçoit jamais celles de l'ancien. Garder
+  l'ancien rattachement ferait voir à la nouvelle personne les notifications de l'autre compte ;
+  refuser la laisserait sans notification. Au-delà de 10 abonnements par compte, le moins
+  récemment utilisé est remplacé sans avertissement (aucun écran ne les liste).
+- **Abonnements morts après une rotation des clés VAPID** (7b-2) : voir
+  [Notifications web push](#notifications-web-push-étape-7b-2), rotation.
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
   accidents mais ne résiste pas à un contournement volontaire.
 

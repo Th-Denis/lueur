@@ -50,6 +50,9 @@ export {
   normalizeMfaRecoveryCode,
 } from './mfa-recovery-codes';
 export { SERVER_SECRET_BYTES } from './server-keys';
+// Jeton VAPID du web push (7b-2, ADR 0021) : exception à la règle 2 validée
+// par Thibaut (ES256 par node:crypto, libsodium n'ayant pas P-256).
+export { createVapidSigner, generateVapidKeys, type VapidKeys, type VapidSigner } from './vapid';
 export type { AttemptSubjectKind, DeviceCookieVerification, HibpRangeQuery };
 
 /** Fonctions cryptographiques du serveur, liées à ses clés. */

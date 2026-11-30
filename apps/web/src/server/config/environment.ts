@@ -33,6 +33,12 @@ const booleanFlag = z
 /** Hôtes locaux : seuls autorisés en http (bouchon des tests e2e). */
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
+/**
+ * Forme de l'origine du faux service de push des tests e2e (étape 7b-2) :
+ * identique à celle qu'accepte `isAllowedPushEndpoint` de `@lueur/core`.
+ */
+const PUSH_TEST_ORIGIN_FORM = /^http:\/\/127\.0\.0\.1(:\d{1,5})?$/;
+
 /** Schéma des variables d'environnement du serveur web. */
 const environmentSchema = z
   .object({
@@ -124,14 +130,79 @@ const environmentSchema = z
       .string()
       .regex(/^[A-Za-z0-9_-]{43,512}$/)
       .optional(),
+    /**
+     * Clés VAPID du web push (étape 7b-2, ADR 0021, D5) : point P-256 non
+     * compressé et scalaire, en base64url. Facultatives ENSEMBLE (avec le
+     * sujet) : absentes, le push est désactivé. Leur forme et leur
+     * appariement sont vérifiés par `@lueur/crypto/server`
+     * (`createVapidSigner`). La clé privée n'est jamais journalisée.
+     */
+    LUEUR_VAPID_PUBLIC_KEY: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{87}$/)
+      .optional(),
+    LUEUR_VAPID_PRIVATE_KEY: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{43}$/)
+      .optional(),
+    /** Contact de l'émetteur, exigé par les services de push (`mailto:` ou `https:`). */
+    LUEUR_VAPID_SUBJECT: z
+      .string()
+      .regex(/^(mailto:[^\s@]+@[^\s@]+|https:\/\/\S+)$/)
+      .optional(),
+    /**
+     * Origine d'un faux service de push, permise EN PLUS de la liste fermée
+     * (tests e2e seulement, ADR 0021, D3) : `http://127.0.0.1[:port]` exigé,
+     * jamais un hôte public. À ne JAMAIS poser sur l'hébergeur : elle ne peut
+     * joindre que la machine elle-même, mais n'a rien à y faire.
+     */
+    LUEUR_PUSH_TEST_ORIGIN: z.url().optional(),
     /** Mode d'exécution de Node.js (`production` pour un build servi). */
     NODE_ENV: z.string().optional(),
   })
   .superRefine((environment, context) => {
+    // VAPID : les trois variables ensemble, ou aucune.
+    const vapid = [
+      environment.LUEUR_VAPID_PUBLIC_KEY,
+      environment.LUEUR_VAPID_PRIVATE_KEY,
+      environment.LUEUR_VAPID_SUBJECT,
+    ];
+    if (vapid.some((value) => value !== undefined) && vapid.some((value) => value === undefined)) {
+      for (const name of [
+        'LUEUR_VAPID_PUBLIC_KEY',
+        'LUEUR_VAPID_PRIVATE_KEY',
+        'LUEUR_VAPID_SUBJECT',
+      ] as const) {
+        if (environment[name] === undefined) {
+          context.addIssue({ code: 'custom', path: [name], message: 'requise avec VAPID' });
+        }
+      }
+    }
+    // Faux service de push : `http://127.0.0.1[:port]` exactement, la forme
+    // que `isAllowedPushEndpoint` (@lueur/core) et la base acceptent. Une
+    // autre forme (barre finale, identifiants, requête) couperait le faux
+    // service sans bruit (relecture des tests 7b-2, bug 2). Expression
+    // régulière plutôt que `new URL` : une valeur invalide ne doit jamais
+    // lever une erreur qui la contiendrait (bug 1, règle 5).
+    if (
+      environment.LUEUR_PUSH_TEST_ORIGIN !== undefined &&
+      !PUSH_TEST_ORIGIN_FORM.test(environment.LUEUR_PUSH_TEST_ORIGIN)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['LUEUR_PUSH_TEST_ORIGIN'],
+        message: 'http://127.0.0.1[:port] seulement',
+      });
+    }
     if (environment.NODE_ENV !== 'production') {
       return;
     }
-    // Have I Been Pwned : https, sauf bouchon local des tests e2e.
+    // Have I Been Pwned : https, sauf bouchon local des tests e2e. Une valeur
+    // invalide est déjà signalée par `z.url()` : elle n'est pas analysée ici,
+    // pour ne jamais lever une erreur qui la contiendrait (bug 1, règle 5).
+    if (!URL.canParse(environment.LUEUR_HIBP_API_URL)) {
+      return;
+    }
     const hibp = new URL(environment.LUEUR_HIBP_API_URL);
     if (hibp.protocol !== 'https:' && !LOOPBACK_HOSTS.has(hibp.hostname)) {
       context.addIssue({ code: 'custom', path: ['LUEUR_HIBP_API_URL'], message: 'https requis' });

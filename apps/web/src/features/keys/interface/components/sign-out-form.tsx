@@ -26,6 +26,11 @@ import {
 } from '../../../calendars/interface/title-copies';
 import { ITEM_SEEN_PREFIX } from '../../../calendars/interface/seen-items';
 import { clearAccountTraces, KEY_PIN_PREFIX } from '../../../contacts/interface/key-pins';
+import { removePushSubscriptionAction } from '../../../notifications/interface/actions';
+import {
+  currentPushEndpoint,
+  unsubscribeThisDevice,
+} from '../../../notifications/interface/push-browser';
 
 /** Propriétés du formulaire. */
 export interface SignOutFormProps {
@@ -85,6 +90,20 @@ export function SignOutForm({ userId, signOut }: SignOutFormProps): ReactNode {
         );
         return;
       }
+    }
+    // Web push (7b-2, relecture N2) : un navigateur déconnecté ne reçoit
+    // plus les notifications de ce compte, même si la personne suivante
+    // n'active rien. Suppression côté serveur d'abord, puis désabonnement ;
+    // un échec n'empêche pas la déconnexion (le service de push finira par
+    // répondre 410, et la notification est vide).
+    try {
+      const endpoint = await currentPushEndpoint();
+      if (endpoint !== null) {
+        await removePushSubscriptionAction({ endpoint });
+        await unsubscribeThisDevice();
+      }
+    } catch {
+      // Déconnexion malgré tout.
     }
     await signOut();
   }

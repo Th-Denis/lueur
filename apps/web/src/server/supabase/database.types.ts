@@ -623,6 +623,7 @@ export type Database = {
           user_key_id: string;
         }[];
       };
+      forget_push_endpoint: { Args: { p_endpoint: string }; Returns: undefined };
       issue_device_challenge: {
         Args: { p_challenge: string; p_session_id: string; p_user_id: string };
         Returns: undefined;
@@ -634,6 +635,13 @@ export type Database = {
       mark_item_uploaded: {
         Args: { p_item_id: string; p_revision: number; p_session_id: string; p_user_id: string };
         Returns: boolean;
+      };
+      push_endpoints_for: {
+        Args: { p_user_ids: string[] };
+        Returns: {
+          endpoint: string;
+          user_id: string;
+        }[];
       };
       record_auth_attempt: {
         Args: { p_action: string; p_subject_hash: string; p_subject_kind: string };
@@ -651,6 +659,10 @@ export type Database = {
         Args: { p_code_hashes: string[]; p_factor_id: string; p_user_id: string };
         Returns: undefined;
       };
+      register_push_subscription: {
+        Args: { p_endpoint: string; p_session_id: string; p_user_id: string };
+        Returns: undefined;
+      };
       remaining_mfa_recovery_codes: { Args: { p_user_id: string }; Returns: number };
       remove_calendar_recipient: {
         Args: {
@@ -664,6 +676,10 @@ export type Database = {
       remove_contact: {
         Args: { p_contact_id: string; p_session_id: string; p_user_id: string };
         Returns: boolean;
+      };
+      remove_push_subscription: {
+        Args: { p_endpoint: string; p_session_id: string; p_user_id: string };
+        Returns: undefined;
       };
       replace_item_media: {
         Args: {

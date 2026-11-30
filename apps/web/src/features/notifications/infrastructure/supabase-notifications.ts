@@ -8,6 +8,15 @@
  *   seulement) ; écriture par `public.set_notification_preferences`
  *   (`service_role`), qui exige une session liée à un appareil vérifié. Le
  *   compte et la session viennent du JWT vérifié, jamais du formulaire.
+ * - Abonnements web push (étape 7b-2, ADR 0021) : `register_push_subscription`
+ *   et `remove_push_subscription` (`service_role`, appareil vérifié exigé,
+ *   compte et session tirés du JWT) ; `push_endpoints_for` et
+ *   `forget_push_endpoint` pour le planificateur. La table
+ *   `private.push_subscriptions` n'est jamais lue ni écrite directement.
+ *   Les adresses d'abonnement ne sont jamais journalisées (règle 5).
+ *
+ * Toute réponse de la base est revalidée (UUID, texte non vide) : une ligne
+ * mal formée est écartée plutôt que de servir d'adresse.
  */
 // Fait échouer le build si ce module est importé côté client (relecture 3b, N5).
 import 'server-only';
@@ -18,6 +27,10 @@ import type {
   ClaimedNotification,
   NotificationClaimer,
   NotificationSettingsStore,
+  PushEndpoint,
+  PushEndpointDirectory,
+  PushSubscriptionStore,
+  PushWriteResult,
 } from '../application/ports';
 
 /** UUID canonique (identifiant de compte renvoyé par la base). */
@@ -111,6 +124,116 @@ export function createSupabaseNotificationSettingsStore(
       }
       reportTechnicalEvent('error', 'notification_store_unavailable');
       return 'failed';
+    },
+  };
+}
+
+/**
+ * Traduit l'erreur d'une fonction d'abonnement en liste fermée. Seul le code
+ * SQLSTATE est lu, jamais le message (qui pourrait citer l'adresse).
+ *
+ * @param code - Code SQLSTATE, ou `undefined` sans erreur.
+ * @returns L'issue fermée.
+ */
+function toPushWriteResult(code: string | undefined): PushWriteResult {
+  switch (code) {
+    case undefined:
+      return 'done';
+    case '22023':
+      // Adresse hors du domaine `private.push_endpoint` (défense en profondeur).
+      return 'invalid';
+    case '42501':
+      return 'forbidden';
+    default:
+      reportTechnicalEvent('error', 'notification_store_unavailable');
+      return 'failed';
+  }
+}
+
+/**
+ * Crée le port des abonnements web push (étape 7b-2, ADR 0021, D3 et D4).
+ *
+ * @param serviceClient - Client `service_role`.
+ * @returns Le port `PushSubscriptionStore`.
+ * @example
+ * ```ts
+ * const store = createSupabasePushSubscriptionStore(createServiceSupabaseClient());
+ * ```
+ */
+export function createSupabasePushSubscriptionStore(
+  serviceClient: LueurSupabaseClient,
+): PushSubscriptionStore {
+  return {
+    async register(session, endpoint) {
+      const { error } = await serviceClient.rpc('register_push_subscription', {
+        p_user_id: session.userId,
+        p_session_id: session.sessionId,
+        p_endpoint: endpoint,
+      });
+      return toPushWriteResult(error?.code);
+    },
+    async remove(session, endpoint) {
+      const { error } = await serviceClient.rpc('remove_push_subscription', {
+        p_user_id: session.userId,
+        p_session_id: session.sessionId,
+        p_endpoint: endpoint,
+      });
+      return toPushWriteResult(error?.code);
+    },
+  };
+}
+
+/**
+ * Crée le port des adresses à notifier (planificateur, étape 7b-2).
+ *
+ * @param serviceClient - Client `service_role`.
+ * @returns Le port `PushEndpointDirectory`.
+ * @example
+ * ```ts
+ * const directory = createSupabasePushEndpointDirectory(createServiceSupabaseClient());
+ * ```
+ */
+export function createSupabasePushEndpointDirectory(
+  serviceClient: LueurSupabaseClient,
+): PushEndpointDirectory {
+  return {
+    async endpointsFor(userIds) {
+      // Aucun compte : aucun appel (la fonction poserait `last_used_at` sur
+      // rien).
+      if (userIds.length === 0) {
+        return [];
+      }
+      const { data, error } = await serviceClient.rpc('push_endpoints_for', {
+        p_user_ids: [...userIds],
+      });
+      // Réponse sans tableau traitée comme une panne, comme pour la
+      // réservation.
+      if (error !== null || !Array.isArray(data)) {
+        return null;
+      }
+      const endpoints: PushEndpoint[] = [];
+      // Lignes relues comme inconnues : une ligne mal formée est écartée,
+      // jamais envoyée. L'adresse sera de toute façon revérifiée par
+      // `push-sender.ts` contre la liste fermée avant toute requête.
+      for (const row of data as readonly { user_id: unknown; endpoint: unknown }[]) {
+        if (
+          typeof row.user_id === 'string' &&
+          UUID_PATTERN.test(row.user_id) &&
+          typeof row.endpoint === 'string' &&
+          row.endpoint !== ''
+        ) {
+          endpoints.push({ userId: row.user_id, endpoint: row.endpoint });
+        }
+      }
+      return endpoints;
+    },
+    async forget(endpoint) {
+      const { error } = await serviceClient.rpc('forget_push_endpoint', { p_endpoint: endpoint });
+      if (error !== null) {
+        // Sans détail ni adresse (règle 5) ; l'abonnement sera oublié au
+        // prochain 404 ou 410.
+        reportTechnicalEvent('error', 'notification_store_unavailable');
+      }
     },
   };
 }
