@@ -394,6 +394,27 @@ describe('signOutEverywhere', () => {
     expect(doubles.auditEntries).toHaveLength(1);
     expect(doubles.sentMails).toEqual([]);
   });
+
+  it('ferme les sessions et journalise quand le plafond de l’alerte est atteint, sans email (ADR 0023, D1)', async () => {
+    // Arrange
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const alertSubject = `account:${TEST_SESSION.userId}:signed_out_everywhere`;
+    doubles.settings.locked.add(lockKey('security_email', 'identifier', alertSubject));
+
+    // Act
+    const done = await signOutEverywhere(doubles.dependencies, TEST_CONTEXT);
+
+    // Assert : l'action est faite, le compteur de l'alerte consulté après le
+    // journal, et rien n'est parti.
+    expect(done).toBe('signed_out');
+    expect(doubles.authProvider.signOut).toHaveBeenCalledExactlyOnceWith('global');
+    expectInOrder(doubles.calls, [
+      'auth.signOut',
+      'audit sign_out',
+      `limiter.consume security_email/identifier/${alertSubject}`,
+    ]);
+    expect(doubles.sentMails).toEqual([]);
+  });
 });
 
 describe('réglages de sécurité : second facteur exigé (D3)', () => {

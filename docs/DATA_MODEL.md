@@ -691,23 +691,24 @@ débit. Jamais exposé ; aucun droit pour les rôles de l'API ; RLS activée san
 
 Règles (`private.auth_attempt_policy`, valeurs fixées à l'étape 3a, ajustables après la bêta) :
 
-| Opération                  | Identifiant                                                   | IP                                            |
-| -------------------------- | ------------------------------------------------------------- | --------------------------------------------- |
-| `sign_in`, `mfa_verify`    | 5 par 15 min ; 1 min, doublé, plafond 1 h                     | 30 par 15 min ; 15 min, doublé, plafond 1 h   |
-| `sign_up`                  | 3 par heure ; 1 h, doublé, plafond 24 h                       | 10 par heure ; 1 h, doublé, plafond 24 h      |
-| `magic_link`               | 3 par heure ; 1 h, plafond 1 h                                | 10 par heure ; 1 h, doublé, plafond 24 h      |
-| `password_reset`           | 3 par heure ; 1 h, plafond 1 h                                | 10 par heure ; 1 h, plafond 1 h               |
-| `pseudo_change`            | 5 par 24 h (compte) ; verrou de 24 h                          | 20 par 24 h ; verrou de 24 h                  |
-| `key_backup_delivery`      | 5 par 24 h (compte) ; verrou de 24 h                          | 20 par 24 h ; verrou de 24 h                  |
-| `device_verification`      | 10 par 15 min (compte) ; 15 min, doublé, plafond 1 h          | 30 par 15 min ; 15 min, doublé, plafond 1 h   |
-| `contact_invitation`       | 20 par 24 h (compte invitant) ; verrou de 24 h                | 50 par 24 h ; verrou de 24 h                  |
-| `contact_invitation_email` | 1 email de synthèse par 24 h (compte invité) ; verrou de 24 h | (règle gardée pour l'invariant, non atteinte) |
-| `contact_change`           | (règle déclarée, non atteinte : invariant du test 007)        | 200 par 24 h ; 1 h, doublé, plafond 24 h      |
-| `item_upload`              | 300 par 24 h (compte, tenu en base) ; verrou de 24 h          | (règle gardée pour l'invariant, non atteinte) |
-| `calendar_change`          | (règle déclarée, non atteinte : invariant du test 007)        | 1000 par 24 h ; 1 h, doublé, plafond 24 h     |
-| `item_download`            | 2000 par 24 h (compte, tenu en base) ; verrou de 24 h         | 3000 par 24 h ; verrou de 24 h                |
-| `notification_settings`    | (règle déclarée, non atteinte : invariant du test 007)        | 50 par 24 h ; 1 h, doublé, plafond 24 h       |
-| `media_upload`             | 800 par 24 h (compte, compté par la route) ; verrou de 24 h   | (règle gardée pour l'invariant, non atteinte) |
+| Opération                  | Identifiant                                                                  | IP                                            |
+| -------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------- |
+| `sign_in`, `mfa_verify`    | 5 par 15 min ; 1 min, doublé, plafond 1 h                                    | 30 par 15 min ; 15 min, doublé, plafond 1 h   |
+| `sign_up`                  | 3 par heure ; 1 h, doublé, plafond 24 h                                      | 10 par heure ; 1 h, doublé, plafond 24 h      |
+| `magic_link`               | 3 par heure ; 1 h, plafond 1 h                                               | 10 par heure ; 1 h, doublé, plafond 24 h      |
+| `password_reset`           | 3 par heure ; 1 h, plafond 1 h                                               | 10 par heure ; 1 h, plafond 1 h               |
+| `pseudo_change`            | 5 par 24 h (compte) ; verrou de 24 h                                         | 20 par 24 h ; verrou de 24 h                  |
+| `key_backup_delivery`      | 5 par 24 h (compte) ; verrou de 24 h                                         | 20 par 24 h ; verrou de 24 h                  |
+| `device_verification`      | 10 par 15 min (compte) ; 15 min, doublé, plafond 1 h                         | 30 par 15 min ; 15 min, doublé, plafond 1 h   |
+| `contact_invitation`       | 20 par 24 h (compte invitant) ; verrou de 24 h                               | 50 par 24 h ; verrou de 24 h                  |
+| `contact_invitation_email` | Retirée (8b-1) : plus consommée ; règle gardée (1 par 24 h)                  | (règle gardée pour l'invariant, non atteinte) |
+| `contact_change`           | (règle déclarée, non atteinte : invariant du test 007)                       | 200 par 24 h ; 1 h, doublé, plafond 24 h      |
+| `item_upload`              | 300 par 24 h (compte, tenu en base) ; verrou de 24 h                         | (règle gardée pour l'invariant, non atteinte) |
+| `calendar_change`          | (règle déclarée, non atteinte : invariant du test 007)                       | 1000 par 24 h ; 1 h, doublé, plafond 24 h     |
+| `item_download`            | 2000 par 24 h (compte, tenu en base) ; verrou de 24 h                        | 3000 par 24 h ; verrou de 24 h                |
+| `notification_settings`    | (règle déclarée, non atteinte : invariant du test 007)                       | 50 par 24 h ; 1 h, doublé, plafond 24 h       |
+| `media_upload`             | 800 par 24 h (compte, compté par la route) ; verrou de 24 h                  | (règle gardée pour l'invariant, non atteinte) |
+| `security_email`           | 5 par 24 h (compte et type d'alerte, compté par le serveur) ; verrou de 24 h | (règle gardée pour l'invariant, non atteinte) |
 
 Plafond de 1 h par identifiant pour `password_reset` et `magic_link` : un tiers qui connaît
 l'email d'un compte peut retarder sa réinitialisation ou sa connexion par lien d'au plus 1 h.
@@ -727,13 +728,14 @@ par la migration `20261129193216` (voir « Types et domaines »).
   verrouillage ne dépend que du nombre d'appels, jamais de l'existence des comptes visés ;
 - par IP, 50 par 24 h (plusieurs membres d'un foyer partagent une IP), compté par l'action
   serveur (`consume_auth_attempt('contact_invitation', 'ip', …)`) ;
-- par compte invité, **un seul email de synthèse par 24 h** (relecture de sécurité 4a, N2) : la
-  première invitation de la fenêtre est permise et verrouille 24 h ; les suivantes sont créées
-  (visibles dans l'application) mais la fonction renvoie NULL. Contre l'inondation d'une adresse
-  par plusieurs comptes, et pour qu'un email par invitation ne dise pas combien de personnes
-  invitent. Compté en base seulement. La règle par IP n'est atteinte par aucune enveloppe ; elle
-  est gardée parce que `record_auth_attempt` lit la règle en `into strict` (un couple sans règle
-  ferait échouer tout appel futur au lieu de le limiter), invariant vérifié par le test 007.
+- par compte invité, **un seul email de synthèse par 24 h** (relecture de sécurité 4a, N2) :
+  `contact_invitation_email`, **retirée depuis 8b-1** (migration `20261205090000`,
+  [ADR 0023](adr/0023-emails-plafond-et-invitations-differees.md), D2). Elle n'est plus consommée :
+  l'email d'invitation est réservé par `public.claim_due_invitation_emails` (voir
+  `private.contact_invitation_email_state`), toujours au plus un par invité et par 24 h, mais
+  différé et regroupé. La valeur d'enum et ses deux règles restent en base (une valeur d'enum ne
+  se retire pas simplement ; `record_auth_attempt` lit la règle en `into strict`, invariant vérifié
+  par le test 007) ; aucune enveloppe ne l'atteint.
 
 `contact_change` (4b, migration `20261130110000`, relecture de sécurité 4b, N1) : l'action
 serveur appelle `consume_auth_attempt('contact_change', 'ip', …)` avant chaque acceptation, refus
@@ -790,6 +792,24 @@ comptage seulement (jamais effacé : un dépôt réussi ne rend pas de budget). 
 boguée pourrait gonfler ce compteur, pas l'effacer. L'IP de la route reste comptée par
 `calendar_change` ; la règle par IP de `media_upload` n'est atteinte par aucune enveloppe
 (invariant du test 007).
+
+`security_email` (8b-1, migration `20261205090000`,
+[ADR 0023](adr/0023-emails-plafond-et-invitations-differees.md), D1 ; relecture 3c-2, N1) :
+plafond commun des alertes de sécurité envoyées par le serveur web, **par compte et par type
+d'alerte** : le serveur appelle
+`consume_auth_attempt('security_email', 'identifier', <empreinte à clé de « {compte}:{type} »>)`
+(`hashAttemptSubject('account', …)` ; un identifiant de compte est un UUID, sans deux-points, donc
+sans ambiguïté) avant chaque alerte, dans `sendSecurityAlert` (sauf `key_backup_delivered`, jamais
+plafonnée : chaque remise est déjà bornée par `deliver_key_backup` ; relecture 8b-1, N1). 5 par
+24 h et par type (au plus
+5 remises de la sauvegarde par 24 h, quelques déconnexions d'appareils), verrou de 24 h d'emblée
+(budget journalier d'emails). Par type : une rafale d'un type ne fait pas taire une alerte d'un
+autre type. Plafond atteint : l'email ne part pas, l'action continue ; compteur en panne : l'email
+part (échec ouvert, ADR 0023). Couple ('security_email', 'identifier') dans la liste fermée des
+enveloppes, en **comptage seulement** (jamais effacé : un email envoyé ne rend pas de budget) ;
+la règle par IP n'est atteinte par aucune enveloppe (invariant du test 007). Pourquoi par le
+serveur et non en base : plusieurs alertes suivent des opérations qui ne passent par aucune
+fonction de la base (déconnexion générale, facteur MFA retiré par Supabase Auth).
 
 Le comptage par compte passe par `private.consume_account_attempt` : contrôle et comptage
 atomiques sous verrou de ligne (même schéma que `consume_auth_attempt`, B2), contrairement à
@@ -999,6 +1019,45 @@ politique. Écrite et purgée par `public.claim_due_notifications` seule.
 - **Index** : clé primaire (« déjà réservé ? », `on conflict`, cascade par le préfixe
   `recipient_id`) ; `notification_claims_created_at_idx` (purge).
 
+### `private.contact_invitation_email_state`
+
+Emails d'invitation **réservés** (étape 8b-1,
+[ADR 0023](adr/0023-emails-plafond-et-invitations-differees.md), D2) : au plus une ligne par
+invité, celle de son **dernier** email d'invitation. Réservé **avant** l'envoi, comme
+`notification_claims`. Jamais exposée ; aucun droit pour les rôles de l'API, `service_role`
+compris ; RLS activée sans politique. Écrite et purgée par `public.claim_due_invitation_emails`
+seule.
+
+| Colonne            | Type          | Contraintes                                     | Rôle                                                                     |
+| ------------------ | ------------- | ----------------------------------------------- | ------------------------------------------------------------------------ |
+| `invitee_id`       | `uuid`        | PK ; FK `profiles(user_id)` `ON DELETE CASCADE` | Invité prévenu                                                           |
+| `last_email_at`    | `timestamptz` | `NOT NULL DEFAULT now()` ; ≥ `created_at`       | Réservation du dernier email ; aucun autre avant 24 h                    |
+| `notified_through` | `timestamptz` | `NOT NULL`                                      | `created_at` de la plus récente invitation couverte par ce dernier email |
+| `created_at`       | `timestamptz` | `NOT NULL DEFAULT now()`                        | Premier email réservé pour cet invité                                    |
+
+- **Pourquoi `notified_through`** (précision de l'ADR, qui ne parle que de la date du dernier
+  email) : `contact_invitations.created_at` vaut `now()` de la transaction d'envoi, c'est-à-dire
+  son **début**. Une invitation validée juste **après** une réservation qui ne l'a pas vue aurait
+  un `created_at` antérieur à `last_email_at` et ne déclencherait jamais d'email. La comparaison
+  porte donc sur la plus récente invitation **vue** ; une invitation invisible à ce moment-là est
+  plus récente que toutes celles-ci (sauf validation croisée de deux invitations du même invité
+  au même instant, couvertes alors par le même email au texte fixe).
+- **Pourquoi dans `private`** : aucun lecteur client (comme `notification_claims`).
+- **Minimisation** : ni invitant, ni invitation, ni nombre.
+- **Pas d'`updated_at`** : la seule modification, la réservation d'un nouvel email, pose
+  `last_email_at = now()` ; une colonne `updated_at` la répéterait (même choix que
+  `contact_invitations.responded_at`).
+- **Purge** (à chaque appel de `claim_due_invitation_emails`, sous son verrou) : états dont
+  `notified_through` et `last_email_at` datent de plus de 30 jours
+  (`private.contact_invitation_lifetime`). Sans effet sur les emails : une invitation couverte a
+  expiré, et sans état seule une invitation plus récente déclenche un email. Pourquoi pas dans
+  `run_maintenance_purges` : sa réponse a des colonnes fixes (il faudrait la supprimer et la
+  recréer avec la route) ; la purge des `notification_claims` se fait déjà ainsi.
+- **Reprise de l'ancien régime** (migration) : chaque compteur `contact_invitation_email` présent
+  devient un état (dernier email et couverture à `last_attempt_at`).
+- **Index** : clé primaire (jointure, `on conflict`, cascade) ;
+  `contact_invitation_email_state_notified_through_idx` (purge).
+
 ### `private.push_subscriptions`
 
 Abonnements **web push** (étape 7b-2, [ADR 0021](adr/0021-notifications-web-push.md), D2 à D4) :
@@ -1034,29 +1093,29 @@ enregistrée), au plus 10 par compte. Jamais exposée ; aucun droit pour les rô
 
 ## Types et domaines
 
-| Type                               | Définition                                                                                                                                                                                                                                                                                                                |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `public.account_type`              | Enum `personal`, `creator` (8 ter ; `creator` non utilisable en V1)                                                                                                                                                                                                                                                       |
-| `public.contact_invitation_status` | Enum `pending`, `accepted`, `declined`, `cancelled` (`cancelled` réservé, écrit par aucune fonction en 4a)                                                                                                                                                                                                                |
-| `public.device_platform`           | Enum `web`, `ios`, `android`                                                                                                                                                                                                                                                                                              |
-| `public.iana_timezone`             | Domaine `text` : nom présent dans `pg_timezone_names`, casse exacte, hors `posix/`, `right/` et pseudo-fuseaux                                                                                                                                                                                                            |
-| `public.pseudo`                    | Domaine `text` : `^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$` (ASCII minuscule, 3 à 30 caractères, sans sosie Unicode)                                                                                                                                                                                                            |
-| `public.argon2id_kdf_params`       | Domaine `jsonb` : exactement `algorithm` (`argon2id13`), `opsLimit` (3 à 10), `memLimitBytes` (64 à 256 Mio), `salt` (32 hex min.)                                                                                                                                                                                        |
-| `audit.audit_action`               | Enum des événements journalisés (liste ci-dessous)                                                                                                                                                                                                                                                                        |
-| `private.auth_attempt_action`      | Enum `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `pseudo_change`, `key_backup_delivery`, `device_verification`, `contact_invitation`, `contact_invitation_email`, `contact_change`, `item_upload`, `calendar_change`, `item_download`, `notification_settings`, `media_upload`                    |
-| `private.push_endpoint`            | Domaine `text` (7b-2) : 2048 caractères au plus ; `https://` sur `fcm.googleapis.com`, `updates.push.services.mozilla.com`, un sous-domaine de `push.apple.com` ou de `notify.windows.com` (minuscules, sans port ni identifiants), ou `http://127.0.0.1[:port]` (e2e) ; chemin facultatif en ASCII visible (0x21 à 0x7E) |
-| `public.notification_channel`      | Enum `email`, `push` (7b-1 ; `push` utilisé à 7b-2, créé d'emblée pour ne pas reconstruire le type)                                                                                                                                                                                                                       |
-| `public.media_type`                | Enum `photo` (5b ; vidéo et message vocal avec un format v2)                                                                                                                                                                                                                                                              |
-| `public.audience_type`             | Enum `direct` (5b ; abonnés, acheteurs, public avec la monétisation, 8 ter)                                                                                                                                                                                                                                               |
-| `public.calendar_visibility`       | Enum `private` (5b ; `public` réservé aux publications futures)                                                                                                                                                                                                                                                           |
-| `public.item_status`               | Enum `pending`, `ready` (5b : envoi en deux temps)                                                                                                                                                                                                                                                                        |
-| `public.sealed_calendar_title`     | Domaine `bytea` : 304 octets exactement (titre rempli à 256 octets + 48 de scellé)                                                                                                                                                                                                                                        |
-| `public.ed25519_signature`         | Domaine `bytea` : 64 octets exactement                                                                                                                                                                                                                                                                                    |
-| `public.blake2b_256_digest`        | Domaine `bytea` : 32 octets exactement                                                                                                                                                                                                                                                                                    |
-| `public.wrapped_item_key`          | Domaine `bytea` : 80 octets exactement (clé de 32 octets en sealed box)                                                                                                                                                                                                                                                   |
-| `public.media_envelope_size`       | Domaine `bigint` : 41 (contenu vide) à 26 214 441 (25 Mio + 41), comme `MAX_MEDIA_ENVELOPE_BYTES` de `@lueur/crypto`                                                                                                                                                                                                      |
-| `public.reveal_local_timestamp`    | Domaine `timestamp without time zone` : seconde entière, de 2020-01-01 inclus à 2101-01-01 exclu                                                                                                                                                                                                                          |
-| `private.auth_attempt_subject`     | Enum `identifier`, `ip`                                                                                                                                                                                                                                                                                                   |
+| Type                               | Définition                                                                                                                                                                                                                                                                                                                                                            |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `public.account_type`              | Enum `personal`, `creator` (8 ter ; `creator` non utilisable en V1)                                                                                                                                                                                                                                                                                                   |
+| `public.contact_invitation_status` | Enum `pending`, `accepted`, `declined`, `cancelled` (`cancelled` réservé, écrit par aucune fonction en 4a)                                                                                                                                                                                                                                                            |
+| `public.device_platform`           | Enum `web`, `ios`, `android`                                                                                                                                                                                                                                                                                                                                          |
+| `public.iana_timezone`             | Domaine `text` : nom présent dans `pg_timezone_names`, casse exacte, hors `posix/`, `right/` et pseudo-fuseaux                                                                                                                                                                                                                                                        |
+| `public.pseudo`                    | Domaine `text` : `^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$` (ASCII minuscule, 3 à 30 caractères, sans sosie Unicode)                                                                                                                                                                                                                                                        |
+| `public.argon2id_kdf_params`       | Domaine `jsonb` : exactement `algorithm` (`argon2id13`), `opsLimit` (3 à 10), `memLimitBytes` (64 à 256 Mio), `salt` (32 hex min.)                                                                                                                                                                                                                                    |
+| `audit.audit_action`               | Enum des événements journalisés (liste ci-dessous)                                                                                                                                                                                                                                                                                                                    |
+| `private.auth_attempt_action`      | Enum `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `pseudo_change`, `key_backup_delivery`, `device_verification`, `contact_invitation`, `contact_invitation_email`, `contact_change`, `item_upload`, `calendar_change`, `item_download`, `notification_settings`, `media_upload`, `security_email` (`contact_invitation_email` retirée en 8b-1) |
+| `private.push_endpoint`            | Domaine `text` (7b-2) : 2048 caractères au plus ; `https://` sur `fcm.googleapis.com`, `updates.push.services.mozilla.com`, un sous-domaine de `push.apple.com` ou de `notify.windows.com` (minuscules, sans port ni identifiants), ou `http://127.0.0.1[:port]` (e2e) ; chemin facultatif en ASCII visible (0x21 à 0x7E)                                             |
+| `public.notification_channel`      | Enum `email`, `push` (7b-1 ; `push` utilisé à 7b-2, créé d'emblée pour ne pas reconstruire le type)                                                                                                                                                                                                                                                                   |
+| `public.media_type`                | Enum `photo` (5b ; vidéo et message vocal avec un format v2)                                                                                                                                                                                                                                                                                                          |
+| `public.audience_type`             | Enum `direct` (5b ; abonnés, acheteurs, public avec la monétisation, 8 ter)                                                                                                                                                                                                                                                                                           |
+| `public.calendar_visibility`       | Enum `private` (5b ; `public` réservé aux publications futures)                                                                                                                                                                                                                                                                                                       |
+| `public.item_status`               | Enum `pending`, `ready` (5b : envoi en deux temps)                                                                                                                                                                                                                                                                                                                    |
+| `public.sealed_calendar_title`     | Domaine `bytea` : 304 octets exactement (titre rempli à 256 octets + 48 de scellé)                                                                                                                                                                                                                                                                                    |
+| `public.ed25519_signature`         | Domaine `bytea` : 64 octets exactement                                                                                                                                                                                                                                                                                                                                |
+| `public.blake2b_256_digest`        | Domaine `bytea` : 32 octets exactement                                                                                                                                                                                                                                                                                                                                |
+| `public.wrapped_item_key`          | Domaine `bytea` : 80 octets exactement (clé de 32 octets en sealed box)                                                                                                                                                                                                                                                                                               |
+| `public.media_envelope_size`       | Domaine `bigint` : 41 (contenu vide) à 26 214 441 (25 Mio + 41), comme `MAX_MEDIA_ENVELOPE_BYTES` de `@lueur/crypto`                                                                                                                                                                                                                                                  |
+| `public.reveal_local_timestamp`    | Domaine `timestamp without time zone` : seconde entière, de 2020-01-01 inclus à 2101-01-01 exclu                                                                                                                                                                                                                                                                      |
+| `private.auth_attempt_subject`     | Enum `identifier`, `ip`                                                                                                                                                                                                                                                                                                                                               |
 
 Valeurs de `audit.audit_action` (cible `target_id` entre parenthèses quand elle est fixée) :
 
@@ -1147,6 +1206,15 @@ objet qui utilise la valeur). Le retour arrière reconstruit le type à l'identi
 recrée les cinq fonctions des compteurs, restaure la liste fermée des enveloppes, et **refuse** de
 s'exécuter s'il existe un compteur `media_upload`.
 
+Exception (8b-1) : `security_email` de `private.auth_attempt_action`, ajoutée par la migration
+`20261205090000`. Même technique (`check_function_bodies = off` pour `auth_attempt_policy`, seul
+objet qui utilise la valeur). Le retour arrière reconstruit le type à l'identique (16 valeurs),
+recrée les cinq fonctions des compteurs, restaure la liste fermée des enveloppes et
+`send_contact_invitation` (version 4a), et **refuse** de s'exécuter s'il existe un compteur
+`security_email`. Avant de supprimer `private.contact_invitation_email_state`, il consomme un
+compteur `contact_invitation_email` pour chaque invité prévenu depuis moins de 24 h (l'ancien
+régime ne lui renverra pas d'email avant 24 h).
+
 ## Fonctions
 
 Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUTE` pour `PUBLIC` ni
@@ -1218,7 +1286,7 @@ Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUT
 | `private.session_has_verified_device(uuid, uuid)`                                                                     | 4a : session du compte, non échue, liée à un appareil actif et vérifié                                                                                                                                                                                                                                                                                                | Aucun (interne)                           |
 | `private.lock_contact_pair(uuid, uuid)`                                                                               | 4a : verrou consultatif de transaction de la paire non orientée, puis les deux profils `FOR KEY SHARE` dans l'ordre des `user_id`                                                                                                                                                                                                                                     | Aucun (interne)                           |
 | `private.account_is_invitable(uuid)`                                                                                  | 4a (N3, N1) : email confirmé, non supprimé, non anonyme, hors SSO, non banni ; appliquée à l'invité (deux voies) et à l'invitant                                                                                                                                                                                                                                      | Aucun (interne)                           |
-| `public.send_contact_invitation(uuid, uuid, text, text)`                                                              | 4a : invitation par email ou pseudo ; compte à prévenir (un email de synthèse par 24 h) ou NULL (cas silencieux) ; réciproque = acceptation par la voie pseudo seulement (`SECURITY DEFINER`)                                                                                                                                                                         | `service_role`                            |
+| `public.send_contact_invitation(uuid, uuid, text, text)`                                                              | 4a : invitation par email ou pseudo ; réciproque = acceptation par la voie pseudo seulement ; depuis 8b-1, renvoie toujours NULL et ne consomme aucun compteur d'email (`SECURITY DEFINER`)                                                                                                                                                                           | `service_role`                            |
 | `public.accept_contact_invitation(uuid, uuid, uuid)`                                                                  | 4a : acceptation par l'invité (pseudo exigé), deux lignes de contacts ; renvoie l'invitant (`SECURITY DEFINER`)                                                                                                                                                                                                                                                       | `service_role`                            |
 | `public.decline_contact_invitation(uuid, uuid, uuid)`                                                                 | 4a : refus par l'invité ; délai de 30 jours pour le même invitant (`SECURITY DEFINER`)                                                                                                                                                                                                                                                                                | `service_role`                            |
 | `public.remove_contact(uuid, uuid, uuid)`                                                                             | 4a : retrait dans les deux sens par l'un ou l'autre ; délai de 30 jours du contact retiré envers celui qui retire ; `true` ou `false` (`SECURITY DEFINER`)                                                                                                                                                                                                            | `service_role`                            |
@@ -1263,6 +1331,7 @@ Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUT
 | `public.forget_push_endpoint(text)`                                                                                   | 7b-2 : supprime une adresse expirée (réponse 404 ou 410 du service de push), quel que soit le compte (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                 | `service_role`                            |
 | `public.push_endpoints_for(uuid[])`                                                                                   | 7b-2 : renvoie (`user_id`, `endpoint`) des comptes réservés (500 au plus) et pose `last_used_at` (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                     | `service_role`                            |
 | `public.set_notification_preferences(uuid, uuid, boolean)`                                                            | 7b-1 : écrit `profiles.notify_by_email` depuis une session liée à un appareil vérifié ; idempotente (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                  | `service_role`                            |
+| `public.claim_due_invitation_emails(integer)`                                                                         | 8b-1 : réserve et renvoie (`recipient_id`, `email`) des invités à prévenir (invitation en attente et visible créée après le dernier email, aucun email depuis 24 h, adresse confirmée) ; purge les états de plus de 30 jours ; verrou consultatif (`SECURITY DEFINER`, `VOLATILE`)                                                                                    | `service_role`                            |
 | `public.authorize_item_delivery(uuid, uuid, uuid, text)`                                                              | 6 : décision de livraison d'un fichier (`photo` ou `thumbnail`) : appareil vérifié, étape MFA (`aal2` si facteur vérifié), compteur `item_download`, `can_access_item` (NULL pour tout refus, compté), gel définitif et `item_first_delivered` à la première livraison à un destinataire ; renvoie le chemin de la révision actuelle (`SECURITY DEFINER`, `VOLATILE`) | `service_role`                            |
 | `public.run_maintenance_purges()`                                                                                     | 8a : purges de lignes de la tâche horaire (cinq purges existantes, calendriers supprimés depuis plus de 24 h, items en attente depuis plus de 24 h) ; une ligne de comptes par catégorie ; verrou consultatif (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                        | `service_role`                            |
 | `public.list_orphan_media(integer)`                                                                                   | 8a : noms des fichiers orphelins du bucket `item-media` (1 à 500) ; `SECURITY DEFINER`, `STABLE`                                                                                                                                                                                                                                                                      | `service_role`                            |
@@ -1280,13 +1349,13 @@ liste fermée **avant** leur conversion vers l'enum (une conversion directe d'un
 lèverait `22P02` avec la valeur en écho). Toute valeur hors liste, tout argument NULL et toute
 empreinte qui n'a pas 32 octets lèvent `22023` avec le même message neutre, `paramètres invalides`.
 
-| Enveloppe                  | Couples (opération, sujet) ou événements acceptés                                                                                                                                                                                                                                                                                                                                     |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth_attempt_retry_after` | `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `device_verification` × (`identifier`, `ip`) ; `pseudo_change`, `key_backup_delivery`, `contact_invitation`, `contact_change`, `calendar_change`, `item_download` et `notification_settings` × `ip` seulement ; `media_upload` × `identifier` seulement (8a) ; jamais `contact_invitation_email` ni `item_upload` |
-| `record_auth_attempt`      | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                                                                                                                                                                          |
-| `consume_auth_attempt`     | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                                                                                                                                                                          |
-| `clear_auth_attempts`      | `sign_in`, `mfa_verify`, `password_reset`, `magic_link`, `device_verification` × `identifier` seulement                                                                                                                                                                                                                                                                               |
-| `record_auth_event`        | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_removed` ; `ip_hash` NULL ou 32 octets                                                                                                                                                                       |
+| Enveloppe                  | Couples (opération, sujet) ou événements acceptés                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth_attempt_retry_after` | `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `device_verification` × (`identifier`, `ip`) ; `pseudo_change`, `key_backup_delivery`, `contact_invitation`, `contact_change`, `calendar_change`, `item_download` et `notification_settings` × `ip` seulement ; `media_upload` (8a) et `security_email` (8b-1) × `identifier` seulement ; jamais `contact_invitation_email` ni `item_upload` |
+| `record_auth_attempt`      | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                                                                                                                                                                                                     |
+| `consume_auth_attempt`     | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                                                                                                                                                                                                     |
+| `clear_auth_attempts`      | `sign_in`, `mfa_verify`, `password_reset`, `magic_link`, `device_verification` × `identifier` seulement                                                                                                                                                                                                                                                                                                          |
+| `record_auth_event`        | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_removed` ; `ip_hash` NULL ou 32 octets                                                                                                                                                                                                  |
 
 Pourquoi ces listes (défense en profondeur, même si la clé `service_role` reste côté serveur) :
 
@@ -1495,12 +1564,14 @@ tirés du JWT vérifié, jamais du client) :
 1. **Envoi** : validation Zod (email normalisé en minuscules, ou pseudo mis en minuscules),
    réservation `consume_auth_attempt('contact_invitation', 'ip', …)`, puis
    `send_contact_invitation(p_inviter_id, p_session_id, p_invitee_email, p_invitee_pseudo)`
-   (exactement une cible). Si un identifiant est renvoyé, l'action serveur planifie l'email de
-   synthèse **après la réponse** (`after()` de Next.js) : elle lit elle-même l'adresse du compte
-   (API d'administration de GoTrue) et envoie un **texte fixe** « vous avez reçu une ou plusieurs
-   invitations » (ni nom, ni pseudo, ni nombre, ni lien, règle 10) ; au plus un par invité et par
-   24 h. La réponse au client est **identique** dans tous les cas, d'une **durée constante d'1 s
-   au moins**, refus et exception compris (les cas silencieux sont plus rapides qu'une création).
+   (exactement une cible). Depuis 8b-1 (ADR 0023, D2), la fonction renvoie **toujours NULL** et
+   l'action serveur n'envoie plus rien : l'email à **texte fixe** « vous avez reçu une ou
+   plusieurs invitations » (ni nom, ni pseudo, ni nombre, ni lien, règle 10) est réservé par
+   `claim_due_invitation_emails` et envoyé par la route du planificateur des notifications, au
+   plus un par invité et par 24 h (de 4b à 8a : identifiant renvoyé et envoi après la réponse,
+   `after()`). La réponse au client est **identique** dans tous les cas, d'une **durée constante
+   d'1 s au moins**, refus et exception compris (les cas silencieux sont plus rapides qu'une
+   création).
    Le message d'erreur 23514 (plafond de l'invitant) ne dépend que du nombre d'appels.
 2. **Acceptation / refus** : réservation `consume_auth_attempt('contact_change', 'ip', …)`, puis
    `accept_contact_invitation` ou `decline_contact_invitation` (`p_user_id`, `p_session_id`,
@@ -1522,22 +1593,23 @@ tirés du JWT vérifié, jamais du client) :
    sur les clés d'un compte qui n'est pas un contact). Rotation concurrente : la vérification
    désigne alors un jeu remplacé, état exact que le client affiche « clé changée ».
 
-Cas de `send_contact_invitation` (tous renvoient NULL sauf la création avec email permis) :
+Cas de `send_contact_invitation` (tous renvoient NULL, création comprise depuis 8b-1) :
 
-| Situation                                                                                                                       | Effet                                                                                                                                            |
-| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Compte inconnu ou sans profil, ou non invitable (email non confirmé, supprimé, anonyme, SSO, banni), par email comme par pseudo | Rien                                                                                                                                             |
-| Soi-même                                                                                                                        | Rien                                                                                                                                             |
-| Déjà contacts                                                                                                                   | Rien                                                                                                                                             |
-| Invitation déjà en attente dans ce sens                                                                                         | Rien                                                                                                                                             |
-| Invitation réciproque en attente (la cible avait invité l'invitant), voie **pseudo**                                            | Acceptée : contacts créés, `contact_invitation_accepted` ; pas d'email                                                                           |
-| Invitation réciproque en attente, voie **email**                                                                                | Rien (B1) : l'invitation de la cible reste en attente                                                                                            |
-| Délai de réinvitation en cours : la cible a refusé l'invitant, ou l'a retiré de ses contacts, il y a moins de 30 jours          | Rien (examiné après l'invitation réciproque)                                                                                                     |
-| Sinon                                                                                                                           | Invitation créée, `contact_invitation_sent` ; identifiant de l'invité si aucun email de synthèse ne lui a été attribué dans les 24 h, NULL sinon |
+| Situation                                                                                                                       | Effet                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Compte inconnu ou sans profil, ou non invitable (email non confirmé, supprimé, anonyme, SSO, banni), par email comme par pseudo | Rien                                                                                                                  |
+| Soi-même                                                                                                                        | Rien                                                                                                                  |
+| Déjà contacts                                                                                                                   | Rien                                                                                                                  |
+| Invitation déjà en attente dans ce sens                                                                                         | Rien                                                                                                                  |
+| Invitation réciproque en attente (la cible avait invité l'invitant), voie **pseudo**                                            | Acceptée : contacts créés, `contact_invitation_accepted` ; pas d'email                                                |
+| Invitation réciproque en attente, voie **email**                                                                                | Rien (B1) : l'invitation de la cible reste en attente                                                                 |
+| Délai de réinvitation en cours : la cible a refusé l'invitant, ou l'a retiré de ses contacts, il y a moins de 30 jours          | Rien (examiné après l'invitation réciproque)                                                                          |
+| Sinon                                                                                                                           | Invitation créée, `contact_invitation_sent` ; NULL (l'invité est prévenu plus tard par `claim_due_invitation_emails`) |
 
 Points de conception :
 
-- **Anti-énumération** : la valeur renvoyée est réservée au serveur ; le client ne voit ni ses
+- **Anti-énumération** : la valeur renvoyée est toujours NULL depuis 8b-1 (avant : réservée au
+  serveur) ; le client ne voit ni ses
   invitations envoyées, ni le profil, ni les clés d'un compte invité tant qu'il n'a pas accepté.
   Le compteur de l'invitant est consommé à chaque appel valide.
 - **Invitation réciproque, voie pseudo seulement** (relecture de sécurité 4a, B1) : par pseudo,
@@ -1583,7 +1655,7 @@ Erreurs (messages neutres, sans écho des valeurs) :
 
 | Fonction                     | `22023` `paramètres invalides`                                               | `42501` `opération non autorisée`                            | Autres                                                                                                 |
 | ---------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| `send_contact_invitation`    | argument NULL, zéro ou deux cibles, email non normalisé, pseudo hors domaine | invitant sans pseudo, sans appareil vérifié ou non invitable | `23514` `trop d'invitations` (20 par 24 h) ; sinon NULL ou l'invité                                    |
+| `send_contact_invitation`    | argument NULL, zéro ou deux cibles, email non normalisé, pseudo hors domaine | invitant sans pseudo, sans appareil vérifié ou non invitable | `23514` `trop d'invitations` (20 par 24 h) ; sinon NULL                                                |
 | `accept_contact_invitation`  | argument NULL                                                                | invité sans pseudo ou sans appareil vérifié                  | `P0002` `invitation introuvable` (inconnue, d'un autre invité, close, expirée, invitant non invitable) |
 | `decline_contact_invitation` | argument NULL                                                                | sans appareil vérifié                                        | `P0002` (mêmes cas)                                                                                    |
 | `remove_contact`             | argument NULL                                                                | sans appareil vérifié                                        | `false` si aucune relation                                                                             |
@@ -1803,6 +1875,38 @@ la valeur change.
 | `claim_due_notifications`      | NULL, `p_limit` hors de 1 à 500 | (rôle sans `EXECUTE`) | aucune ligne si un appel simultané tient le verrou |
 | `set_notification_preferences` | NULL                            | sans appareil vérifié | aucune écriture si la valeur est déjà la bonne     |
 
+### Emails d'invitation différés (étape 8b-1)
+
+Migration `20261205090000`, [ADR 0023](adr/0023-emails-plafond-et-invitations-differees.md), D2.
+La route `POST /api/internal/notifications/dispatch` (toutes les 10 minutes) appelle aussi
+`public.claim_due_invitation_emails(p_limit)` (`service_role`), qui renvoie
+`(recipient_id uuid, email text)`, puis envoie à chacun l'email à texte fixe
+`contact_invitation_received`.
+
+**Qui est dû.** À `now()` : au moins une invitation **en attente et visible** (même règle que la
+lecture des invitations reçues : `status = 'pending'`, `expires_at > now()`, invitant invitable
+selon `private.account_is_invitable`) créée après les invitations couvertes par son dernier email
+(`created_at > notified_through`), ou aucun email encore ; aucun email d'invitation depuis 24 h ;
+adresse lue dans `auth.users` ; invité lui-même invitable selon `private.account_is_invitable`
+(email confirmé, non supprimé, non anonyme, hors SSO, non banni ; relecture 8b-1, N3).
+`notify_by_email` ne s'applique pas (elle porte sur les cases ouvertes).
+
+**Une fois.** L'état est inséré ou mis à jour (`last_email_at = now()`, `notified_through` = date
+de la plus récente invitation couverte) dans la même transaction, avant l'envoi : une panne SMTP
+fait perdre un email, jamais en envoyer deux. Au plus `p_limit` (1 à 500), la plus ancienne
+invitation due d'abord puis `recipient_id` ; les autres attendent l'appel suivant. Verrou
+consultatif de transaction (`hashtextextended('lueur.claim_due_invitation_emails', 0)`) : un appel
+simultané ne renvoie rien. Les états de plus de 30 jours sont effacés au passage.
+
+**Effet.** Les invitations d'une fenêtre de 10 minutes donnent un seul email ; celles des 24 h
+suivantes, un email au bout des 24 h (au lieu d'aucun sous l'ancien régime). Une invitation
+redevenue visible (ban de l'invitant échu) déclenche un email si elle est plus récente que les
+invitations couvertes.
+
+| Fonction                      | `22023` `paramètres invalides`  | `42501`               | Autres                                             |
+| ----------------------------- | ------------------------------- | --------------------- | -------------------------------------------------- |
+| `claim_due_invitation_emails` | NULL, `p_limit` hors de 1 à 500 | (rôle sans `EXECUTE`) | aucune ligne si un appel simultané tient le verrou |
+
 ### Abonnements web push (étape 7b-2)
 
 Migration `20261203090000`, [ADR 0021](adr/0021-notifications-web-push.md). Le push est **vide**
@@ -1969,6 +2073,7 @@ RLS : un utilisateur anonyme pourrait vider une table. La migration de base rév
 | `20261202090000` | `notifications`                   | Colonne `profiles.notify_by_email`, type `public.notification_channel`, table `private.notification_claims` (réservations par compte, jour local et canal, purgées après 7 jours), index `items_reveal_local_ready_idx`, fonctions `claim_due_notifications` et `set_notification_preferences` (service_role), compteur `notification_settings` (par IP) ; retour arrière avec reconstruction de l'enum, refusé s'il reste un compteur ou une réservation (7b-1)                                                                                          |
 | `20261203090000` | `push_subscriptions`              | Domaine `private.push_endpoint` (liste fermée des services de push et bouclage des e2e), table `private.push_subscriptions` (au plus 10 par compte, adresse unique, cascade), fonctions `register_push_subscription`, `remove_push_subscription`, `forget_push_endpoint` et `push_endpoints_for` (service_role), `claim_due_notifications` remplacée (push exige un abonnement, signature inchangée), compteur `notification_settings` réutilisé ; retour arrière refusé s'il reste un abonnement (7b-2)                                                  |
 | `20261204090000` | `data_hygiene`                    | Valeur `media_upload` de `private.auth_attempt_action` (par compte, 800 par 24 h, verrou de 24 h) et couple ('media_upload', 'identifier') dans la liste fermée (comptage seulement), index partiels `calendars_deleted_at_idx` et `items_pending_updated_at_idx`, purges `private.purge_deleted_calendars` et `private.purge_abandoned_items`, `public.run_maintenance_purges` et `public.list_orphan_media` (service_role) ; retour arrière avec reconstruction de l'enum (8a)                                                                          |
+| `20261205090000` | `email_hardening`                 | Valeur `security_email` de `private.auth_attempt_action` (par compte et type d'alerte, 5 par 24 h, verrou de 24 h) et couple ('security_email', 'identifier') dans la liste fermée (comptage seulement) ; `send_contact_invitation` sans compteur d'email (toujours NULL) ; table `private.contact_invitation_email_state` (reprise des compteurs `contact_invitation_email`) et `public.claim_due_invitation_emails` (service_role) ; `contact_invitation_email` retirée ; retour arrière avec reconstruction de l'enum (8b-1)                           |
 
 ## Contraintes du format cryptographique
 

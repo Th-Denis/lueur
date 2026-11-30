@@ -6,6 +6,9 @@
  *   qui notifier (case déjà ouverte aujourd'hui dans le fuseau effectif,
  *   option active, pas encore notifié ce jour-là) et enregistre l'envoi dans
  *   la même transaction : au plus une notification par jour et par canal.
+ *   Depuis l'étape 8b-1 (ADR 0023, D2), il réserve aussi les emails
+ *   d'invitation différés (`public.claim_due_invitation_emails`) : au plus un
+ *   par invité et par 24 h, réservé avant l'envoi.
  * - `NotificationSettingsStore` : préférence de la personne (lecture sous
  *   RLS, écriture par une fonction `service_role`).
  *
@@ -49,6 +52,17 @@ export interface NotificationClaimer {
     channel: NotificationChannel,
     limit: number,
   ): Promise<readonly ClaimedNotification[] | null>;
+  /**
+   * Réserve jusqu'à `limit` emails d'invitation dus
+   * (`public.claim_due_invitation_emails`, étape 8b-1, ADR 0023, D2) : un par
+   * invité ayant une invitation en attente et visible reçue depuis son
+   * dernier email, au plus un par 24 h.
+   *
+   * @param limit - Nombre maximal (1 à 500).
+   * @returns Les invités réservés (déjà enregistrés comme prévenus), avec
+   *   leur adresse confirmée, ou `null` si la base ne répond pas.
+   */
+  claimDueInvitationEmails(limit: number): Promise<readonly ClaimedNotification[] | null>;
 }
 
 /** Préférences de notification d'un compte. */

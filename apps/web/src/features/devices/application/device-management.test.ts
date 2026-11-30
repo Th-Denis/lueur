@@ -389,7 +389,12 @@ describe('reauthenticateWithPassword : compte sans MFA', () => {
 
     // Assert
     expect(result).toEqual({ outcome: 'unavailable' });
-    expect(doubles.calls.some((call) => call.startsWith('limiter.'))).toBe(false);
+    // Aucun compteur de l'action ; seul celui de l'alerte (ADR 0023, D1).
+    expect(
+      doubles.calls.some(
+        (call) => call.startsWith('limiter.') && !call.includes('security_email/'),
+      ),
+    ).toBe(false);
     expect(doubles.proofSessions.open).not.toHaveBeenCalled();
   });
 
@@ -635,6 +640,40 @@ describe('revokeOtherDevice', () => {
     expect(doubles.calls).not.toContain('admin.getEmail');
   });
 
+  it('plafond de l’alerte atteint : revoked quand même, aucun email (ADR 0023, D1)', async () => {
+    // Arrange
+    const alertSubject = `account:${TEST_SESSION.userId}:device_revoked`;
+    doubles.auth.settings.locked.add(lockKey('security_email', 'identifier', alertSubject));
+
+    // Act
+    const result = await revokeOtherDevice(doubles.dependencies, { deviceId: OTHER_DEVICE_ID });
+
+    // Assert : la déconnexion est faite ; le compteur est consulté après la
+    // base, et rien ne part.
+    expect(result).toEqual({ outcome: 'revoked' });
+    expectInOrder(doubles.calls, [
+      'devices.revokeOther',
+      'admin.getEmail',
+      `limiter.consume security_email/identifier/${alertSubject}`,
+    ]);
+    expect(doubles.calls.some((call) => call.startsWith('mail '))).toBe(false);
+    expect(doubles.auth.sentMails).toEqual([]);
+    expect(technicalEvents()).toEqual(['security_mail_capped']);
+  });
+
+  it('compteur de l’alerte en panne : revoked et email envoyé quand même (échec ouvert)', async () => {
+    // Arrange : seul le compteur de l'alerte est appelé dans ce parcours.
+    doubles.auth.settings.limiterFailsOn = 'consume';
+
+    // Act
+    const result = await revokeOtherDevice(doubles.dependencies, { deviceId: OTHER_DEVICE_ID });
+
+    // Assert
+    expect(result).toEqual({ outcome: 'revoked' });
+    expect(doubles.auth.sentMails).toEqual([{ to: TEST_EMAIL, notice: 'device_revoked' }]);
+    expect(technicalEvents()).toEqual(['attempt_limiter_unavailable']);
+  });
+
   it('email illisible : revoked quand même, code technique security_mail_unavailable sans donnée', async () => {
     // Arrange
     doubles.auth.settings.email = null;
@@ -656,7 +695,12 @@ describe('revokeOtherDevice', () => {
     await revokeOtherDevice(doubles.dependencies, { deviceId: OTHER_DEVICE_ID });
 
     // Assert
-    expect(doubles.calls.some((call) => call.startsWith('limiter.'))).toBe(false);
+    // Aucun compteur de l'action ; seul celui de l'alerte (ADR 0023, D1).
+    expect(
+      doubles.calls.some(
+        (call) => call.startsWith('limiter.') && !call.includes('security_email/'),
+      ),
+    ).toBe(false);
     expect(doubles.proofSessions.open).not.toHaveBeenCalled();
   });
 });

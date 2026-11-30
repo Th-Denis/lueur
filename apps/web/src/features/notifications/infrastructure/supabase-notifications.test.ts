@@ -226,6 +226,95 @@ describe('createSupabaseNotificationClaimer', () => {
   );
 });
 
+describe('createSupabaseNotificationClaimer : emails d’invitation (étape 8b-1, ADR 0023, D2)', () => {
+  it('appelle claim_due_invitation_emails avec la seule limite', async () => {
+    // Arrange
+    const { client, calls } = fakeServiceClient({ data: [], error: null });
+
+    // Act
+    await createSupabaseNotificationClaimer(client).claimDueInvitationEmails(25);
+
+    // Assert
+    expect(calls).toEqual([{ name: 'claim_due_invitation_emails', args: { p_limit: 25 } }]);
+  });
+
+  it('renvoie les invités et adresses réservés, dans l’ordre de la base', async () => {
+    // Arrange
+    const { client } = fakeServiceClient({
+      data: [
+        { recipient_id: BEA, email: 'bea@exemple.test' },
+        { recipient_id: MARC, email: 'marc@exemple.test' },
+      ],
+      error: null,
+    });
+
+    // Act
+    const claimed = await createSupabaseNotificationClaimer(client).claimDueInvitationEmails(25);
+
+    // Assert
+    expect(claimed).toEqual([
+      { recipientId: BEA, email: 'bea@exemple.test' },
+      { recipientId: MARC, email: 'marc@exemple.test' },
+    ]);
+  });
+
+  it.each([
+    ['identifiant absent', { email: 'x@exemple.test' }],
+    ['identifiant non UUID', { recipient_id: 'pas-un-uuid', email: 'x@exemple.test' }],
+    [
+      'UUID suivi d’un texte',
+      {
+        recipient_id: `${BEA}
+`,
+        email: 'x@exemple.test',
+      },
+    ],
+  ])('ignore une ligne mal formée (%s) et garde les autres', async (_label, row) => {
+    // Arrange
+    const { client } = fakeServiceClient({
+      data: [row, { recipient_id: MARC, email: 'marc@exemple.test' }],
+      error: null,
+    });
+
+    // Act
+    const claimed = await createSupabaseNotificationClaimer(client).claimDueInvitationEmails(25);
+
+    // Assert
+    expect(claimed).toEqual([{ recipientId: MARC, email: 'marc@exemple.test' }]);
+  });
+
+  it.each([
+    ['NULL', null],
+    ['vide', ''],
+    ['non textuelle', 42],
+  ])('lit une adresse %s comme null (comptée en échec, jamais envoyée)', async (_label, email) => {
+    // Arrange
+    const { client } = fakeServiceClient({ data: [{ recipient_id: BEA, email }], error: null });
+
+    // Act
+    const claimed = await createSupabaseNotificationClaimer(client).claimDueInvitationEmails(25);
+
+    // Assert
+    expect(claimed).toEqual([{ recipientId: BEA, email: null }]);
+  });
+
+  it.each([
+    ['une erreur 42501', { data: null, error: dbError('42501') }],
+    ['une erreur PGRST202 (fonction absente)', { data: null, error: dbError('PGRST202') }],
+    ['une réponse sans tableau', { data: { recipient_id: BEA }, error: null }],
+  ])('renvoie null pour %s, sans le message de la base', async (_label, result) => {
+    // Arrange
+    const { client } = fakeServiceClient(result);
+
+    // Act
+    const claimed = await createSupabaseNotificationClaimer(client).claimDueInvitationEmails(25);
+
+    // Assert
+    expect(claimed).toBeNull();
+    expect(technicalOutput()).not.toContain(LEAKY_MESSAGE);
+  });
+});
+
 describe('createSupabaseNotificationSettingsStore : lecture', () => {
   it('lit la seule colonne notify_by_email du profil du compte de la session', async () => {
     // Arrange

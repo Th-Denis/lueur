@@ -15,9 +15,14 @@
  * délais de 30 jours, plafonds par compte et par invité) sont prises par les
  * fonctions de la base. Ces cas d'usage ajoutent ce que la base ne peut pas
  * faire : session et étape MFA, validation Zod (règle 13), compteur par IP,
- * durée de réponse constante et envoi de l'email après la réponse, et un
- * compteur par IP `contact_change` pour accepter, refuser, retirer et
- * vérifier (relecture de sécurité 4b, N1).
+ * durée de réponse constante, et un compteur par IP `contact_change` pour
+ * accepter, refuser, retirer et vérifier (relecture de sécurité 4b, N1).
+ *
+ * Aucun email ne part d'ici : depuis l'étape 8b-1 (ADR 0023, D2), l'email
+ * d'invitation est différé et regroupé par le planificateur des
+ * notifications (`features/notifications/application/dispatch.ts`). Pourquoi :
+ * un envoi à la première invitation pouvait être consommé d'avance par un
+ * compte malveillant, ou perdu si le processus s'arrêtait après la réponse.
  *
  * Aucun journal ici ne contient d'email, de pseudo ni d'identifiant de compte
  * visé (règle 5) ; la base journalise elle-même les événements de contacts.
@@ -45,7 +50,8 @@ import type {
  * Durée fixe de la réponse à un envoi d'invitation, en millisecondes.
  *
  * Pourquoi 1 s : la base répond en quelques dizaines de millisecondes dans
- * tous les cas, et l'email part après la réponse ; 1 s couvre largement le
+ * tous les cas, et aucun email ne part pendant la requête (il est envoyé par
+ * le planificateur, ADR 0023, D2) ; 1 s couvre largement le
  * chemin le plus long (compteur par IP puis fonction de la base) sans gêner
  * l'utilisateur. Un dépassement est signalé (`auth_timing_floor_exceeded`) :
  * la durée redevient alors mesurable.
@@ -178,9 +184,11 @@ export type InvitationOutcome =
  * Invite un proche par son email ou son pseudo.
  *
  * La réponse dure toujours au moins `CONTACT_INVITATION_RESPONSE_MS`, quelle
- * que soit l'issue (exception comprise), et l'email de synthèse éventuel part
- * APRÈS la réponse : ni le contenu ni la durée de la réponse ne dépendent du
- * compte visé (relecture de sécurité 4a, N1).
+ * que soit l'issue (exception comprise), et aucun email n'est envoyé pendant
+ * la requête : ni le contenu ni la durée de la réponse ne dépendent du compte
+ * visé (relecture de sécurité 4a, N1). L'invité éventuel est prévenu plus tard,
+ * par le planificateur des notifications : un email au plus par 24 h, au plus
+ * 10 minutes après l'invitation (ADR 0023, D2).
  *
  * @param dependencies - Ports d'infrastructure.
  * @param context - IP de la requête.
@@ -242,35 +250,9 @@ async function attemptInvitation(
   if (result.outcome !== 'processed') {
     return { outcome: result.outcome };
   }
-  if (result.notifyUserId !== null) {
-    scheduleInvitationEmail(dependencies, result.notifyUserId);
-  }
+  // Aucun email ici : l'email de synthèse est différé et regroupé par le
+  // planificateur (étape 8b-1, ADR 0023, D2).
   return { outcome: 'processed' };
-}
-
-/**
- * Planifie l'email de synthèse « nouvelles invitations » après la réponse.
- * L'adresse est lue dans Supabase Auth (jamais dans la saisie de
- * l'invitant), et n'est ni journalisée ni renvoyée (règle 5).
- *
- * @param dependencies - Ports d'infrastructure.
- * @param userId - Compte à prévenir, désigné par la base.
- */
-function scheduleInvitationEmail(dependencies: ContactDependencies, userId: string): void {
-  dependencies.background.schedule(async () => {
-    try {
-      const email = await dependencies.auth.administration.getEmail(userId);
-      if (email === null) {
-        reportTechnicalEvent('warn', 'security_mail_unavailable');
-        return;
-      }
-      await dependencies.auth.mailer.send(email, 'contact_invitation_received');
-    } catch {
-      // Tâche après la réponse : rien ne doit remonter, et aucun détail de
-      // l'erreur (qui pourrait contenir l'adresse) n'est journalisé.
-      reportTechnicalEvent('warn', 'security_mail_unavailable');
-    }
-  });
 }
 
 /** Résultat d'une réponse à une invitation ou d'un retrait de contact. */

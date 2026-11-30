@@ -12,14 +12,14 @@
  *   sur le sujet de l'IP de la requête ; IP verrouillée → `throttled` ;
  *   compteur indisponible → `unavailable` (refus fermé) ; chaque résultat de
  *   la base traduit en issue fermée ;
- * - non-énumération (règle 12, relecture 4a N1) : MÊME issue `processed`, que
- *   la base désigne un compte à prévenir ou non ; durée CONSTANTE
- *   (`CONTACT_INVITATION_RESPONSE_MS`) dans tous les cas, refus et exception
- *   compris ; l'email de synthèse est PLANIFIÉ après la réponse, jamais envoyé
- *   pendant ;
- * - tâche planifiée : adresse lue par l'API admin pour le compte désigné par
- *   la base ; adresse introuvable ou erreur → code technique anonyme, jamais
- *   d'exception ni de détail (règle 5) ;
+ * - non-énumération (règle 12, relecture 4a N1) : MÊME issue `processed`,
+ *   même suite d'appels et même durée totale quel que soit le compte visé
+ *   (existant, inexistant, par pseudo ou par email), même si la base met plus
+ *   de temps pour l'un ; durée CONSTANTE (`CONTACT_INVITATION_RESPONSE_MS`)
+ *   dans tous les cas, refus et exception compris ;
+ * - aucun email à l'invitation (étape 8b-1, ADR 0023, D2) : l'action ne lit
+ *   aucune adresse, n'envoie rien et ne consomme aucun autre compteur que
+ *   celui de l'IP ; l'email de synthèse part du planificateur ;
  * - acceptation, refus, retrait : Zod strict, puis compteur `contact_change`
  *   par IP AVANT la base (verrouillé → `throttled`, en panne → `unavailable`),
  *   mapping des résultats de la base, aucun email (ADR 0013) ;
@@ -51,7 +51,6 @@ import {
   CONTACT_USER_ID,
   createContactDoubles,
   INVITATION_ID,
-  NOTIFIED_USER_ID,
   type ContactDoubles,
 } from './test-doubles';
 
@@ -60,9 +59,11 @@ const IP_SUBJECT = `ip:${TEST_CONTEXT.clientIp}`;
 /** Réservation attendue sur le compteur des invitations. */
 const CONSUME_INVITATION_IP = `limiter.consume contact_invitation/ip/${IP_SUBJECT}`;
 /** Appels des ports propres aux contacts (aucun ne doit suivre un refus commun). */
-const CONTACT_PORT_CALLS = /^(directory\.|writer\.|background\.|limiter\.|mail |admin\.)/;
+const CONTACT_PORT_CALLS = /^(directory\.|writer\.|limiter\.|mail |admin\.)/;
 /** Cible d'invitation d'un test (jamais réelle) : ne doit apparaître dans aucun log. */
 const TARGET_EMAIL = 'bea.martin@exemple.test';
+/** Appels qui trahiraient un email envoyé ou préparé pendant l'invitation. */
+const EMAIL_CALLS = /^(mail |admin\.)/;
 
 let doubles: ContactDoubles;
 let technicalOutput: MockInstance<typeof console.warn>[];
@@ -306,7 +307,7 @@ describe('inviteContact : validation et compteur par IP', () => {
     // Assert
     expect(result).toEqual({ outcome: 'throttled' });
     expect(doubles.writer.sendInvitation).not.toHaveBeenCalled();
-    expect(doubles.background.schedule).not.toHaveBeenCalled();
+    expect(doubles.auth.sentMails).toEqual([]);
   });
 
   it('refuse (unavailable) si le compteur ne répond pas : refus fermé, base jamais appelée', async () => {
@@ -342,53 +343,86 @@ describe('inviteContact : résultats de la base', () => {
     ['forbidden', { outcome: 'forbidden' }],
     ['throttled', { outcome: 'throttled' }],
     ['failed', { outcome: 'unavailable' }],
-  ] as const)(
-    'traduit le résultat %s de la base, sans planifier d’email',
-    async (base, expected) => {
-      // Arrange
-      doubles.settings.sendResult = { outcome: base };
+  ] as const)('traduit le résultat %s de la base, sans email', async (base, expected) => {
+    // Arrange
+    doubles.settings.sendResult = { outcome: base };
+
+    // Act
+    const result = await inviteContact(doubles.dependencies, TEST_CONTEXT, { target: 'bea' });
+
+    // Assert
+    expect(result).toEqual(expected);
+    expect(doubles.calls.filter((call) => EMAIL_CALLS.test(call))).toEqual([]);
+  });
+
+  it.each([
+    ['un pseudo existant', 'bea', 'pseudo:bea'],
+    ['un pseudo inconnu', 'personne', 'pseudo:personne'],
+    ['un email inconnu', 'inconnu@exemple.test', 'email:inconnu@exemple.test'],
+    ['l’email d’un compte existant', TARGET_EMAIL, `email:${TARGET_EMAIL}`],
+    ['un compte déjà contact', 'zoe', 'pseudo:zoe'],
+    ['un compte en délai de réinvitation (refus récent)', 'marc', 'pseudo:marc'],
+    ['son propre pseudo', 'alice', 'pseudo:alice'],
+    ['sa propre adresse', TEST_EMAIL, `email:${TEST_EMAIL}`],
+  ])(
+    'renvoie EXACTEMENT la même réponse et la même suite d’appels pour %s',
+    async (_label, target, written) => {
+      // Arrange : réponse et journal de référence, sur un pseudo existant.
+      const reference = createContactDoubles();
+      const expected = await inviteContact(reference.dependencies, TEST_CONTEXT, {
+        target: 'bea',
+      });
 
       // Act
-      const result = await inviteContact(doubles.dependencies, TEST_CONTEXT, { target: 'bea' });
+      const result = await inviteContact(doubles.dependencies, TEST_CONTEXT, { target });
 
-      // Assert
-      expect(result).toEqual(expected);
-      expect(doubles.background.schedule).not.toHaveBeenCalled();
+      // Assert : même sérialisation, mêmes appels (cible mise à part), même
+      // attente ; jamais d'adresse lue ni d'email envoyé.
+      expect(JSON.stringify(result)).toBe(JSON.stringify(expected));
+      expect(result).toEqual({ outcome: 'processed' });
+      const normalize = (calls: readonly string[], written: string) =>
+        calls.map((call) => call.replace(written, '<cible>'));
+      expect(normalize(doubles.calls, written)).toEqual(normalize(reference.calls, 'pseudo:bea'));
+      expect(doubles.auth.sleeps).toEqual(reference.auth.sleeps);
+      expect(doubles.calls.filter((call) => EMAIL_CALLS.test(call))).toEqual([]);
     },
   );
 
-  it('renvoie EXACTEMENT la même réponse que la base désigne un compte à prévenir ou non', async () => {
-    // Arrange : compte existant (email à envoyer).
-    const existing = await inviteContact(doubles.dependencies, TEST_CONTEXT, { target: 'bea' });
-    const existingSleeps = [...doubles.auth.sleeps];
-
-    // Arrange : cas silencieux (compte inexistant, soi-même, déjà contact…).
-    const silent = createContactDoubles();
-    silent.settings.sendResult = { outcome: 'processed', notifyUserId: null };
+  it('dure EXACTEMENT autant que la base réponde vite (compte inconnu) ou lentement (compte existant)', async () => {
+    // Arrange : la base met 5 ms pour un compte inconnu, 250 ms pour un
+    // compte existant (création de l'invitation, journal).
+    const fast = createContactDoubles();
+    fast.writer.sendInvitation.mockImplementationOnce(() => {
+      fast.auth.advanceClock(5);
+      return Promise.resolve({ outcome: 'processed' });
+    });
+    doubles.writer.sendInvitation.mockImplementationOnce(() => {
+      doubles.auth.advanceClock(250);
+      return Promise.resolve({ outcome: 'processed' });
+    });
+    const fastStart = fast.auth.dependencies.timing.now();
+    const slowStart = doubles.auth.dependencies.timing.now();
 
     // Act
-    const unknown = await inviteContact(silent.dependencies, TEST_CONTEXT, { target: 'bea' });
+    const unknown = await inviteContact(fast.dependencies, TEST_CONTEXT, { target: 'personne' });
+    const existing = await inviteContact(doubles.dependencies, TEST_CONTEXT, { target: 'bea' });
 
-    // Assert : mêmes réponse, sérialisation et durée ; aucun identifiant du
-    // compte visé dans la réponse.
-    expect(existing).toEqual({ outcome: 'processed' });
+    // Assert : même réponse, même durée totale vue par l'invitant.
     expect(unknown).toEqual(existing);
-    expect(JSON.stringify(unknown)).toBe(JSON.stringify(existing));
-    expect(JSON.stringify(existing)).not.toContain(NOTIFIED_USER_ID);
-    expect(silent.auth.sleeps).toEqual(existingSleeps);
-    expect(doubles.background.schedule).toHaveBeenCalledOnce();
-    expect(silent.background.schedule).not.toHaveBeenCalled();
+    expect(fast.auth.dependencies.timing.now() - fastStart).toBe(CONTACT_INVITATION_RESPONSE_MS);
+    expect(doubles.auth.dependencies.timing.now() - slowStart).toBe(CONTACT_INVITATION_RESPONSE_MS);
   });
 
-  it('ne journalise ni la cible, ni le compte à prévenir', async () => {
+  it('ne journalise pas la cible, même quand la base tombe', async () => {
+    // Arrange : panne de la base, cas le plus bavard.
+    doubles.settings.sendResult = { outcome: 'failed' };
+
     // Act
     await inviteContact(doubles.dependencies, TEST_CONTEXT, { target: TARGET_EMAIL });
-    await doubles.runScheduledTasks();
 
     // Assert
     const output = rawTechnicalOutput();
     expect(output).not.toContain(TARGET_EMAIL);
-    expect(output).not.toContain(NOTIFIED_USER_ID);
     expect(output).not.toContain(TEST_EMAIL);
   });
 });
@@ -415,12 +449,8 @@ describe('inviteContact : durée constante', () => {
       { target: 'bea' },
     ],
     ['panne de la base', (d) => (d.settings.sendResult = { outcome: 'failed' }), { target: 'bea' }],
-    [
-      'compte inexistant (cas silencieux)',
-      (d) => (d.settings.sendResult = { outcome: 'processed', notifyUserId: null }),
-      { target: 'bea' },
-    ],
-    ['invitation créée, email à envoyer', () => undefined, { target: 'bea' }],
+    ['compte inexistant (cas silencieux)', () => undefined, { target: 'inconnu@exemple.test' }],
+    ['invitation créée', () => undefined, { target: 'bea' }],
   ];
 
   it.each(CASES)('attend la durée constante (%s)', async (_label, arrange, input) => {
@@ -449,7 +479,7 @@ describe('inviteContact : durée constante', () => {
     // Arrange : la base met 300 ms à répondre.
     doubles.writer.sendInvitation.mockImplementationOnce(() => {
       doubles.auth.advanceClock(300);
-      return Promise.resolve({ outcome: 'processed', notifyUserId: null });
+      return Promise.resolve({ outcome: 'processed' });
     });
 
     // Act
@@ -463,7 +493,7 @@ describe('inviteContact : durée constante', () => {
     // Arrange
     doubles.writer.sendInvitation.mockImplementationOnce(() => {
       doubles.auth.advanceClock(CONTACT_INVITATION_RESPONSE_MS + 1);
-      return Promise.resolve({ outcome: 'processed', notifyUserId: null });
+      return Promise.resolve({ outcome: 'processed' });
     });
 
     // Act
@@ -475,82 +505,41 @@ describe('inviteContact : durée constante', () => {
   });
 });
 
-describe('inviteContact : email de synthèse après la réponse', () => {
-  it('planifie l’email sans l’envoyer pendant la réponse', async () => {
+describe('inviteContact : aucun email à l’invitation (étape 8b-1, ADR 0023, D2)', () => {
+  it('n’envoie aucun email, ne lit aucune adresse et ne consomme que le compteur de l’IP', async () => {
     // Act
-    const result = await inviteContact(doubles.dependencies, TEST_CONTEXT, { target: 'bea' });
+    const result = await inviteContact(doubles.dependencies, TEST_CONTEXT, {
+      target: TARGET_EMAIL,
+    });
 
-    // Assert : réponse rendue, une tâche planifiée, rien d'envoyé ni lu.
+    // Assert : réponse rendue ; seuls la session, la MFA, le compteur de
+    // l'IP et la base ont été appelés (plus l'attente constante).
     expect(result).toEqual({ outcome: 'processed' });
-    expect(doubles.scheduledTasks).toHaveLength(1);
     expect(doubles.auth.sentMails).toEqual([]);
     expect(doubles.auth.administration.getEmail).not.toHaveBeenCalled();
-  });
-
-  it('envoie, une fois la tâche lancée, l’email au compte désigné par la base', async () => {
-    // Arrange
-    await inviteContact(doubles.dependencies, TEST_CONTEXT, { target: TARGET_EMAIL });
-
-    // Act
-    await doubles.runScheduledTasks();
-
-    // Assert : adresse lue par l'API admin (jamais la saisie de l'invitant).
-    expect(doubles.auth.administration.getEmail).toHaveBeenCalledExactlyOnceWith(NOTIFIED_USER_ID);
-    expect(doubles.auth.sentMails).toEqual([
-      { to: TEST_EMAIL, notice: 'contact_invitation_received' },
+    expect(doubles.calls.filter((call) => !call.startsWith('timing.'))).toEqual([
+      'auth.getVerifiedSession',
+      'auth.listTotpFactors',
+      CONSUME_INVITATION_IP,
+      `writer.sendInvitation email:${TARGET_EMAIL}`,
     ]);
-    expect(technicalEvents()).toEqual([]);
   });
 
-  it('n’envoie rien quand la base ne désigne aucun compte (cas silencieux ou email déjà parti)', async () => {
-    // Arrange
-    doubles.settings.sendResult = { outcome: 'processed', notifyUserId: null };
+  it('ne planifie rien après la réponse : les dépendances n’ont plus de port de tâches', () => {
+    // Assert : un `after()` réintroduit ici perdrait l'email si le processus
+    // s'arrête (ADR 0023) ; le port a été retiré des contacts.
+    expect(Object.keys(doubles.dependencies).sort()).toEqual(['auth', 'directory', 'writer']);
+  });
 
-    // Act
-    await inviteContact(doubles.dependencies, TEST_CONTEXT, { target: 'bea' });
-    await doubles.runScheduledTasks();
+  it('n’envoie rien non plus quand dix invitations se suivent', async () => {
+    // Act : rafale d'invitations (le regroupement est fait par le planificateur).
+    for (let index = 0; index < 10; index += 1) {
+      await inviteContact(doubles.dependencies, TEST_CONTEXT, { target: `invite${String(index)}` });
+    }
 
     // Assert
-    expect(doubles.background.schedule).not.toHaveBeenCalled();
-    expect(doubles.auth.administration.getEmail).not.toHaveBeenCalled();
-    expect(doubles.auth.sentMails).toEqual([]);
-  });
-
-  it('signale sans détail une adresse introuvable, sans lever', async () => {
-    // Arrange
-    doubles.auth.settings.email = null;
-    await inviteContact(doubles.dependencies, TEST_CONTEXT, { target: 'bea' });
-
-    // Act + Assert
-    await expect(doubles.runScheduledTasks()).resolves.toBeUndefined();
-    expect(doubles.auth.sentMails).toEqual([]);
-    expect(technicalEvents()).toEqual(['security_mail_unavailable']);
-  });
-
-  it('signale sans détail une erreur de lecture de l’adresse, sans lever', async () => {
-    // Arrange : le message de l'erreur cite l'adresse et le compte.
-    doubles.settings.getEmailThrows = new Error(`échec pour ${TEST_EMAIL} (${NOTIFIED_USER_ID})`);
-    await inviteContact(doubles.dependencies, TEST_CONTEXT, { target: 'bea' });
-
-    // Act + Assert
-    await expect(doubles.runScheduledTasks()).resolves.toBeUndefined();
-    expect(doubles.auth.sentMails).toEqual([]);
-    expect(technicalEvents()).toEqual(['security_mail_unavailable']);
-    expect(rawTechnicalOutput()).not.toContain(TEST_EMAIL);
-    expect(rawTechnicalOutput()).not.toContain(NOTIFIED_USER_ID);
-  });
-
-  it('ne lève pas si l’envoi lui-même lève', async () => {
-    // Arrange
-    vi.spyOn(doubles.auth.dependencies.mailer, 'send').mockRejectedValue(
-      new Error(`550 <${TEST_EMAIL}>`),
-    );
-    await inviteContact(doubles.dependencies, TEST_CONTEXT, { target: 'bea' });
-
-    // Act + Assert
-    await expect(doubles.runScheduledTasks()).resolves.toBeUndefined();
-    expect(technicalEvents()).toEqual(['security_mail_unavailable']);
-    expect(rawTechnicalOutput()).not.toContain(TEST_EMAIL);
+    expect(doubles.writer.sendInvitation).toHaveBeenCalledTimes(10);
+    expect(doubles.calls.filter((call) => EMAIL_CALLS.test(call))).toEqual([]);
   });
 });
 
@@ -692,14 +681,13 @@ describe.each(CHANGES)('%s', (_name, run, validInput, setting, method, targetId,
     expect(result).toEqual(expected);
   });
 
-  it('n’envoie aucun email et ne planifie rien (ADR 0013)', async () => {
+  it('n’envoie aucun email et ne lit aucune adresse (ADR 0013)', async () => {
     // Act
     await run(validInput);
 
     // Assert
-    expect(doubles.background.schedule).not.toHaveBeenCalled();
     expect(doubles.auth.sentMails).toEqual([]);
-    expect(doubles.auth.administration.getEmail).not.toHaveBeenCalled();
+    expect(doubles.calls.filter((call) => EMAIL_CALLS.test(call))).toEqual([]);
   });
 });
 
@@ -829,12 +817,12 @@ describe('verifyContact (étape 4c)', () => {
     expect(output).not.toContain(KEY_ID);
   });
 
-  it('n’envoie aucun email et ne planifie rien (ADR 0013)', async () => {
+  it('n’envoie aucun email et ne lit aucune adresse (ADR 0013)', async () => {
     // Act
     await run(VERIFICATION_INPUT);
 
     // Assert
-    expect(doubles.background.schedule).not.toHaveBeenCalled();
     expect(doubles.auth.sentMails).toEqual([]);
+    expect(doubles.calls.filter((call) => EMAIL_CALLS.test(call))).toEqual([]);
   });
 });

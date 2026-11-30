@@ -1,19 +1,13 @@
 /**
- * Assemblage des dépendances des contacts (étape 4b) : clients Supabase,
- * dépendances d'authentification et tâches après la réponse.
+ * Assemblage des dépendances des contacts (étape 4b) : clients Supabase et
+ * dépendances d'authentification.
  *
- * Pourquoi `after()` de Next.js pour les tâches : l'email de synthèse doit
- * partir APRÈS la réponse à l'invitant, pour que la durée de cette réponse ne
- * dépende pas de l'existence du compte visé (relecture de sécurité 4a, N1).
- * Contrairement au lien magique (ADR 0009), aucun cookie n'est posé par cet
- * envoi : `after()` convient donc ici.
- *
- * Documentation : https://nextjs.org/docs/app/api-reference/functions/after
+ * Depuis l'étape 8b-1 (ADR 0023, D2), l'email de synthèse des invitations
+ * n'est plus envoyé après la réponse (`after()`) : il est différé et regroupé
+ * par le planificateur des notifications.
  */
 // Fait échouer le build si ce module est importé côté client (relecture 3b, N5).
 import 'server-only';
-
-import { after } from 'next/server';
 
 import {
   createServiceSupabaseClient,
@@ -41,10 +35,5 @@ export async function createContactDependencies(): Promise<ContactDependencies> 
     auth: await createAuthDependencies(),
     directory: createSupabaseContactDirectory(await createUserSupabaseClient()),
     writer: createSupabaseContactWriter(createServiceSupabaseClient()),
-    background: {
-      schedule: (task) => {
-        after(task);
-      },
-    },
   };
 }

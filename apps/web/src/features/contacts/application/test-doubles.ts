@@ -1,17 +1,16 @@
 /**
  * Doublures des ports de la gestion des contacts (étapes 4b et 4c), pour les tests
  * unitaires des cas d'usage (jamais importées par le code livré) : aucun
- * réseau, aucune base, aucun appel à Supabase Auth, aucun `after()` réel.
+ * réseau, aucune base, aucun appel à Supabase Auth.
  *
  * Chaque appel est consigné dans le journal commun aux doublures de
  * l'authentification (`calls`), pour vérifier l'ORDRE des contrôles (compteur
- * par IP avant la base, réponse avant l'email…) et l'absence d'appel après un
- * refus.
+ * par IP avant la base) et l'absence d'appel après un refus.
  *
- * Tâches après la réponse : `background.schedule` NE LES EXÉCUTE PAS ; il les
- * range dans `scheduledTasks`. Le test les lance lui-même (`runScheduledTasks`)
- * après avoir obtenu la réponse, comme le fait `after()` de Next.js : on
- * vérifie ainsi qu'aucun email ne part pendant la réponse.
+ * Depuis l'étape 8b-1 (ADR 0023, D2), les contacts n'ont plus de port de
+ * tâches après la réponse : l'email de synthèse des invitations part du
+ * planificateur des notifications. Les tests vérifient donc, par le journal
+ * commun, qu'aucune adresse n'est lue et qu'aucun email ne part.
  */
 import type { InvitationTarget } from '@lueur/core';
 import { vi } from 'vitest';
@@ -23,7 +22,6 @@ import {
 } from '../../auth/application/test-doubles';
 import type { VerifiedSession } from '../../auth/application/ports';
 import type {
-  BackgroundTasks,
   ContactDependencies,
   ContactDirectory,
   ContactOverview,
@@ -32,8 +30,6 @@ import type {
   InvitationSendResult,
 } from './ports';
 
-/** Compte à prévenir désigné par la fausse base (invité existant). */
-export const NOTIFIED_USER_ID = '0190f0f0-0000-7000-8000-0000000000c2';
 /** Invitation reçue. */
 export const INVITATION_ID = '0190f0f0-0000-7000-8000-0000000000e1';
 /** Compte d'un contact. */
@@ -72,8 +68,6 @@ export interface ContactSettings {
   removeResult: ContactWriteResult;
   /** Résultat de l'enregistrement d'une vérification (étape 4c). */
   verifyResult: ContactWriteResult;
-  /** Exception levée par la lecture de l'email dans la tâche planifiée. */
-  getEmailThrows: Error | null;
 }
 
 /** Doublures assemblées des cas d'usage des contacts. */
@@ -85,16 +79,11 @@ export interface ContactDoubles {
   readonly calls: string[];
   readonly directory: Mocked<ContactDirectory>;
   readonly writer: Mocked<ContactWriter>;
-  readonly background: Mocked<BackgroundTasks>;
-  /** Tâches planifiées, non encore exécutées. */
-  readonly scheduledTasks: (() => Promise<void>)[];
-  /** Exécute (et vide) les tâches planifiées, comme `after()` après la réponse. */
-  readonly runScheduledTasks: () => Promise<void>;
 }
 
 /**
  * Crée les doublures, réglées sur le cas nominal (compte sans MFA, session
- * `aal1`, base qui accepte, invitation créée avec email à envoyer).
+ * `aal1`, base qui accepte, invitation traitée).
  *
  * @returns Doublures, réglages et journal.
  */
@@ -103,25 +92,13 @@ export function createContactDoubles(): ContactDoubles {
   const { calls } = auth;
   const settings: ContactSettings = {
     overview: OVERVIEW,
-    sendResult: { outcome: 'processed', notifyUserId: NOTIFIED_USER_ID },
+    sendResult: { outcome: 'processed' },
     sendThrows: null,
     acceptResult: 'done',
     declineResult: 'done',
     removeResult: 'done',
     verifyResult: 'done',
-    getEmailThrows: null,
   };
-
-  // La lecture de l'email peut lever dans la tâche planifiée : on enveloppe la
-  // doublure de l'authentification sans changer son journal.
-  const getEmail = auth.administration.getEmail.getMockImplementation();
-  auth.administration.getEmail.mockImplementation((userId: string) => {
-    if (settings.getEmailThrows !== null) {
-      calls.push('admin.getEmail');
-      return Promise.reject(settings.getEmailThrows);
-    }
-    return getEmail === undefined ? Promise.resolve(null) : getEmail(userId);
-  });
 
   const directory: Mocked<ContactDirectory> = {
     readOverview: vi.fn(() => {
@@ -158,29 +135,12 @@ export function createContactDoubles(): ContactDoubles {
     }),
   };
 
-  const scheduledTasks: (() => Promise<void>)[] = [];
-  const background: Mocked<BackgroundTasks> = {
-    schedule: vi.fn((task: () => Promise<void>) => {
-      calls.push('background.schedule');
-      scheduledTasks.push(task);
-    }),
-  };
-
   return {
     auth,
-    dependencies: { auth: auth.dependencies, directory, writer, background },
+    dependencies: { auth: auth.dependencies, directory, writer },
     settings,
     calls,
     directory,
     writer,
-    background,
-    scheduledTasks,
-    runScheduledTasks: async () => {
-      const tasks = scheduledTasks.splice(0);
-      for (const task of tasks) {
-        calls.push('background.run');
-        await task();
-      }
-    },
   };
 }

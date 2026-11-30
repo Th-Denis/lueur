@@ -152,6 +152,8 @@ describe('deliverKeyBackupToDevice', () => {
     await deliver();
 
     // Assert
+    // Seul compteur : l'IP. L'alerte de remise n'est jamais plafonnée
+    // (relecture 8b-1, N1) : aucun compteur `security_email` non plus.
     const consumed = doubles.calls.filter((call) => call.startsWith('limiter.'));
     expect(consumed).toEqual([
       `limiter.consume key_backup_delivery/ip/ip:${TEST_CONTEXT.clientIp}`,
@@ -609,6 +611,7 @@ describe('restartAbandonedSignup', () => {
       ...AUTHORIZE_CALLS,
       'verification.resetAbandonedSignup',
       'admin.getEmail',
+      `limiter.consume security_email/identifier/account:${TEST_SESSION.userId}:signup_reset`,
       'mail signup_reset',
     ]);
     expect(doubles.auth.sentMails).toEqual([{ to: TEST_EMAIL, notice: 'signup_reset' }]);
@@ -779,6 +782,7 @@ describe('reportUnrecognizedKeys (N2)', () => {
       ...AUTHORIZE_CALLS,
       'keys.getStatus',
       'admin.getEmail',
+      `limiter.consume security_email/identifier/account:${TEST_SESSION.userId}:key_set_conflict`,
       'mail key_set_conflict',
     ]);
     expect(warnedEvents()).toEqual(['key_set_conflict']);
@@ -916,5 +920,77 @@ describe('reportUnrecognizedKeys (N2)', () => {
 
     // Act + Assert
     await expect(report()).rejects.toThrow('inattendue');
+  });
+});
+
+describe('plafond des alertes de sécurité (étape 8b-1, ADR 0023, D1)', () => {
+  /**
+   * Verrouille le plafond d'un type d'alerte pour le compte de la session.
+   *
+   * @param alert - Type d'alerte.
+   * @returns L'appel attendu au compteur de l'alerte.
+   */
+  function capAlert(alert: string): string {
+    const subject = `account:${TEST_SESSION.userId}:${alert}`;
+    doubles.auth.settings.locked.add(lockKey('security_email', 'identifier', subject));
+    return `limiter.consume security_email/identifier/${subject}`;
+  }
+
+  it('une remise acceptée produit toujours son email, même compteur security_email verrouillé pour ce type (N1)', async () => {
+    // Arrange
+    doubles.settings.status = publishedStatus();
+    const consume = capAlert('key_backup_delivered');
+
+    // Act
+    const result = await deliverKeyBackupToDevice(doubles.dependencies, TEST_CONTEXT);
+
+    // Assert : sauvegarde remise et titulaire prévenu, sans consulter le plafond.
+    expect(result).toEqual({ outcome: 'delivered', backup: DELIVERED_BACKUP });
+    expect(doubles.auth.sentMails).toEqual([{ to: TEST_EMAIL, notice: 'key_backup_delivered' }]);
+    expect(doubles.calls).not.toContain(consume);
+    expect(warnedEvents()).toEqual([]);
+  });
+
+  it('recommence quand même l’inscription quand le plafond de signup_reset est atteint, sans email', async () => {
+    // Arrange
+    const consume = capAlert('signup_reset');
+
+    // Act
+    const result = await restartAbandonedSignup(doubles.dependencies, TEST_CONTEXT);
+
+    // Assert
+    expect(result).toEqual({ outcome: 'restarted' });
+    expect(doubles.calls.slice(-3)).toEqual([
+      'verification.resetAbandonedSignup',
+      'admin.getEmail',
+      consume,
+    ]);
+    expect(doubles.auth.sentMails).toEqual([]);
+  });
+
+  it('signale quand même les clés inconnues quand le plafond de key_set_conflict est atteint, sans email', async () => {
+    // Arrange
+    doubles.settings.status = publishedStatus();
+    const consume = capAlert('key_set_conflict');
+
+    // Act
+    const result = await reportUnrecognizedKeys(doubles.dependencies, TEST_CONTEXT);
+
+    // Assert : le signalement au journal reste fait.
+    expect(result).toEqual({ outcome: 'reported' });
+    expect(doubles.calls.at(-1)).toBe(consume);
+    expect(doubles.auth.sentMails).toEqual([]);
+    expect(warnedEvents()).toEqual(['key_set_conflict', 'security_mail_capped']);
+  });
+
+  it('plafond d’un type sans effet sur un autre : key_set_conflict plafonné, signup_reset part', async () => {
+    // Arrange
+    capAlert('key_set_conflict');
+
+    // Act
+    await restartAbandonedSignup(doubles.dependencies, TEST_CONTEXT);
+
+    // Assert
+    expect(doubles.auth.sentMails).toEqual([{ to: TEST_EMAIL, notice: 'signup_reset' }]);
   });
 });

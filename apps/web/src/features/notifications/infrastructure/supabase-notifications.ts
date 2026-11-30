@@ -1,7 +1,8 @@
 /**
  * Adaptateurs Supabase des notifications (étape 7b-1, ADR 0020).
  *
- * - Réservation : `public.claim_due_notifications`, avec le client
+ * - Réservation : `public.claim_due_notifications` et, depuis l'étape 8b-1
+ *   (ADR 0023, D2), `public.claim_due_invitation_emails`, avec le client
  *   `service_role` (route interne du planificateur seulement). Les adresses
  *   reçues ne sont jamais journalisées (règle 5).
  * - Préférences : lecture sous le JWT de l'utilisateur (RLS : son profil
@@ -37,7 +38,7 @@ import type {
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
- * Crée le port de réservation des notifications.
+ * Crée le port de réservation des notifications et des emails d'invitation.
  *
  * @param serviceClient - Client `service_role`.
  * @returns Le port `NotificationClaimer`.
@@ -55,28 +56,48 @@ export function createSupabaseNotificationClaimer(
         p_channel: channel,
         p_limit: limit,
       });
-      // Réponse sans erreur mais sans tableau : traitée comme une panne
-      // (relecture des tests 7b-1, bug 2).
-      if (error !== null || !Array.isArray(data)) {
-        return null;
-      }
-      const claimed: ClaimedNotification[] = [];
-      // Le type généré déclare `email: string`, mais la base renvoie NULL pour
-      // un canal sans adresse (push) : la valeur est relue comme inconnue.
-      for (const row of data as readonly { recipient_id: unknown; email: unknown }[]) {
-        // Ligne mal formée : écartée sans envoi (sa réservation est perdue,
-        // jamais rejouée), plutôt que d'écrire à une adresse douteuse.
-        if (typeof row.recipient_id !== 'string' || !UUID_PATTERN.test(row.recipient_id)) {
-          continue;
-        }
-        claimed.push({
-          recipientId: row.recipient_id,
-          email: typeof row.email === 'string' && row.email !== '' ? row.email : null,
-        });
-      }
-      return claimed;
+      return readClaimedRows(error, data);
+    },
+
+    async claimDueInvitationEmails(limit) {
+      // Emails d'invitation différés (étape 8b-1, ADR 0023, D2) : même forme
+      // de réponse, même revalidation.
+      const { data, error } = await serviceClient.rpc('claim_due_invitation_emails', {
+        p_limit: limit,
+      });
+      return readClaimedRows(error, data);
     },
   };
+}
+
+/**
+ * Revalide les lignes réservées renvoyées par la base.
+ *
+ * @param error - Erreur de l'appel, ou `null`.
+ * @param data - Données renvoyées.
+ * @returns Les réservations bien formées, ou `null` si la base n'a pas
+ *   répondu (erreur, ou réponse sans tableau : relecture des tests 7b-1,
+ *   bug 2).
+ */
+function readClaimedRows(error: unknown, data: unknown): ClaimedNotification[] | null {
+  if (error !== null || !Array.isArray(data)) {
+    return null;
+  }
+  const claimed: ClaimedNotification[] = [];
+  // Le type généré déclare `email: string`, mais la base renvoie NULL pour
+  // un canal sans adresse (push) : la valeur est relue comme inconnue.
+  for (const row of data as readonly { recipient_id: unknown; email: unknown }[]) {
+    // Ligne mal formée : écartée sans envoi (sa réservation est perdue,
+    // jamais rejouée), plutôt que d'écrire à une adresse douteuse.
+    if (typeof row.recipient_id !== 'string' || !UUID_PATTERN.test(row.recipient_id)) {
+      continue;
+    }
+    claimed.push({
+      recipientId: row.recipient_id,
+      email: typeof row.email === 'string' && row.email !== '' ? row.email : null,
+    });
+  }
+  return claimed;
 }
 
 /**

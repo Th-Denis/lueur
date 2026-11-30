@@ -1823,3 +1823,67 @@ describe('anti-rejeu des codes TOTP', () => {
     });
   });
 });
+
+describe('plafond des alertes de sécurité (étape 8b-1, ADR 0023, D1)', () => {
+  /** Codes techniques écrits pendant le test. */
+  let warnings: MockInstance<typeof console.warn>;
+
+  beforeEach(() => {
+    warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('retire quand même le facteur inconnu quand le plafond de son alerte est atteint, sans email', async () => {
+    // Arrange
+    doubles.settings.totpFactors = [{ id: UNKNOWN_FACTOR_ID, verified: true }];
+    doubles.settings.unknownFactors = [UNKNOWN_FACTOR_ID];
+    doubles.settings.locked.add(
+      lockKey('security_email', 'identifier', `${ACCOUNT_SUBJECT}:unknown_mfa_factor_removed`),
+    );
+
+    // Act
+    const gate = await evaluateMfaGate(doubles.dependencies, TEST_CONTEXT, TEST_SESSION);
+
+    // Assert : l'action de sécurité est faite et journalisée, l'email ne part pas.
+    expect(gate).toBe('not_required');
+    expect(doubles.administration.deleteFactor).toHaveBeenCalledExactlyOnceWith(
+      TEST_SESSION.userId,
+      UNKNOWN_FACTOR_ID,
+    );
+    expect(doubles.auditEntries.map((entry) => entry.event)).toEqual(['mfa_factor_removed']);
+    expect(doubles.sentMails).toEqual([]);
+    expect(warnings.mock.calls.map((call) => String(call[0]))).toEqual([
+      expect.stringContaining('security_mail_capped'),
+    ]);
+  });
+
+  it('accepte quand même le code de secours quand le plafond de son alerte est atteint, sans email', async () => {
+    // Arrange
+    doubles.settings.totpFactors = [{ id: KNOWN_FACTOR_ID, verified: true }];
+    doubles.settings.locked.add(
+      lockKey('security_email', 'identifier', `${ACCOUNT_SUBJECT}:mfa_recovery_code_used`),
+    );
+
+    // Act
+    const result = await redeemRecoveryCodeAtSignIn(doubles.dependencies, TEST_CONTEXT, {
+      code: RECOVERY_CODE,
+    });
+
+    // Assert : MFA retirée, compteur effacé et session renouvelée ; aucun email.
+    expect(result).toEqual({ outcome: 'recovered' });
+    expectInOrder(doubles.calls, [
+      'mfa.consumeRecoveryCode',
+      'admin.deleteFactor',
+      'audit mfa_factor_removed',
+      'admin.getEmail',
+      `limiter.consume security_email/identifier/${ACCOUNT_SUBJECT}:mfa_recovery_code_used`,
+      CLEAR_ACCOUNT,
+      'auth.refreshSession',
+    ]);
+    expect(doubles.sentMails).toEqual([]);
+    expect(doubles.calls.some((call) => call.startsWith('mail '))).toBe(false);
+  });
+});

@@ -12,8 +12,10 @@
  * - écritures (service_role) : identité et session tirées de la session
  *   vérifiée ; voie email OU pseudo, jamais les deux ; codes SQLSTATE 42501 →
  *   `forbidden`, 23514 → `throttled` (envoi), P0002 → `not_found` (réponses),
- *   tout autre code → panne signalée sans détail ; NULL renvoyé par l'envoi →
- *   aucun compte à prévenir ; retrait `false` → `not_found` ;
+ *   tout autre code → panne signalée sans détail ; l'envoi renvoie toujours
+ *   `processed` seul, quelle que soit la valeur renvoyée par la base (aucun
+ *   compte à prévenir depuis l'étape 8b-1, ADR 0023, D2) ; retrait `false` →
+ *   `not_found` ;
  * - étape 4c : jeu de clés ACTIF du contact et vérification stockée convertis
  *   de `\x` hexadécimal en base64url ; toute valeur de forme ou de taille
  *   inattendue devient `null` (jamais envoyée telle quelle au navigateur) ;
@@ -270,8 +272,10 @@ describe('createSupabaseContactWriter : envoi', () => {
       pseudo: 'bea',
     });
 
-    // Assert
-    expect(result).toEqual({ outcome: 'processed', notifyUserId: BEA });
+    // Assert : aucun identifiant du compte visé dans le résultat, même si la
+    // base en renvoyait un (anti-énumération, ADR 0023, D2).
+    expect(result).toEqual({ outcome: 'processed' });
+    expect(JSON.stringify(result)).not.toContain(BEA);
     expect(calls).toEqual([
       {
         name: 'send_contact_invitation',
@@ -303,9 +307,10 @@ describe('createSupabaseContactWriter : envoi', () => {
   });
 
   it.each([
-    ['NULL (cas silencieux ou email déjà attribué)', null],
+    ['NULL (toujours renvoyé depuis l’étape 8b-1)', null],
     ['une valeur qui n’est pas un texte', 42],
-  ])('traite %s comme « aucun compte à prévenir »', async (_label, data) => {
+    ['un identifiant de compte (ancienne forme)', BEA],
+  ])('renvoie processed seul quand la base renvoie %s', async (_label, data) => {
     // Arrange
     const { client } = fakeServiceClient({ data, error: null });
 
@@ -316,7 +321,7 @@ describe('createSupabaseContactWriter : envoi', () => {
     });
 
     // Assert
-    expect(result).toEqual({ outcome: 'processed', notifyUserId: null });
+    expect(result).toEqual({ outcome: 'processed' });
   });
 
   it.each([

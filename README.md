@@ -3,7 +3,10 @@
 Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffrées de bout en bout :
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
-> Projet en cours de construction. Étape 8a en cours : hygiène des données (route interne de
+> Projet en cours de construction. Étape 8b-1 en cours : emails (plafond commun des alertes de
+> sécurité, 5 par 24 h par compte et par type ; email d'invitation différé et regroupé par le
+> planificateur ; [ADR 0023](docs/adr/0023-emails-plafond-et-invitations-differees.md)). Étape 8a
+> terminée : hygiène des données (route interne de
 > maintenance appelée chaque heure : purges des données échues, des calendriers supprimés et des
 > envois abandonnés, nettoyage des fichiers chiffrés orphelins ; compteur par compte des dépôts ;
 > [ADR 0022](docs/adr/0022-hygiene-des-donnees.md)). Étape 7b-2 terminée : notifications web push
@@ -96,9 +99,16 @@ de l'hébergeur toutes les 10 minutes (étape 9) ; en local, à la main. La rout
 `LUEUR_NOTIFICATION_DISPATCH_SECRET` est définie (sinon, et pour tout appel refusé, elle répond un
 404 vide) ; `pnpm dev` ne la définit pas.
 
+Depuis l'étape 8b-1, la même route envoie aussi les **emails d'invitation** (« Lueur : nouvelle
+invitation », sans pseudo ni nombre) : l'invitation sur `/contacts` n'envoie plus rien
+elle-même, l'invité est prévenu au passage suivant de la route (au plus 10 minutes en bêta), au
+plus une fois par 24 h ([ADR 0023](docs/adr/0023-emails-plafond-et-invitations-differees.md)).
+Sans la variable, aucun email d'invitation ne part en local.
+
 Pour essayer en local : générer un secret, lancer le site avec, puis appeler la route avec ce
-secret. La réponse ne contient que des compteurs (`{"sent":1,"failed":0}`), l'email arrive dans
-Mailpit. Un second appel le même jour n'envoie rien pour le même destinataire.
+secret. La réponse ne contient que des compteurs cumulés (`{"sent":1,"failed":0}`), l'email
+arrive dans Mailpit. Un second appel le même jour n'envoie rien pour le même destinataire (ni,
+pendant 24 h, de nouvel email d'invitation au même invité).
 
 ```sh
 export LUEUR_NOTIFICATION_DISPATCH_SECRET="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
@@ -218,7 +228,8 @@ bêta et en production, l'hébergeur les fournit. Les variables SMTP des emails 
 (`LUEUR_SMTP_HOST`, `LUEUR_SMTP_PORT`, `LUEUR_SMTP_TLS`, `LUEUR_SMTP_USER`,
 `LUEUR_SMTP_PASSWORD`, `LUEUR_MAIL_FROM`) sont remplies en local pour Mailpit ; en production,
 `LUEUR_SMTP_TLS` doit valoir `implicit` ou `starttls`. Elles servent aussi aux notifications du
-jour de révélation (7b-1).
+jour de révélation (7b-1) et aux emails d'invitation (envoyés par la route des notifications
+depuis 8b-1 ; aucune nouvelle variable).
 
 `LUEUR_NOTIFICATION_DISPATCH_SECRET` (7b-1, facultative) : secret que le planificateur présente
 aux **deux** routes internes, celle des notifications et, depuis 8a, celle de la maintenance
@@ -298,8 +309,11 @@ le navigateur et aperçu de l'expéditeur depuis 7a), route d'envoi des fichiers
 reçu dans `app/recus/` (7a), notifications du jour de révélation dans
 `features/notifications/{application,infrastructure,interface}` avec leur page
 `app/reglages/notifications/` et la route interne du planificateur
-`app/api/internal/notifications/dispatch/` (7b-1), puis les abonnements web push et leur envoi
-(7b-2 : `server/notifications/push-sender.ts`, service worker `apps/web/public/sw.js`), maintenance
+`app/api/internal/notifications/dispatch/` (7b-1 ; emails d'invitation différés en plus depuis
+8b-1), puis les abonnements web push et leur envoi
+(7b-2 : `server/notifications/push-sender.ts`, service worker `apps/web/public/sw.js`), point
+d'envoi unique et plafonné des alertes de sécurité dans
+`features/auth/application/security-alerts.ts` (8b-1), maintenance
 planifiée dans `features/maintenance/{application,infrastructure,interface}` avec sa route
 interne `app/api/internal/maintenance/` (8a), services du serveur dans
 `server/{config,http,security,supabase,notifications,observability}` (dont le contrôle partagé des

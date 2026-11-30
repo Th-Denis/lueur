@@ -89,8 +89,18 @@ export interface DispatchDoubles {
   clock: number;
   /** Adresses pour lesquelles le faux SMTP échoue. */
   readonly failingAddresses: Set<string>;
-  /** Appels de réservation (canal et limite). */
-  readonly claims: { channel: NotificationChannel; limit: number }[];
+  /**
+   * Emails d'invitation réservés (8b-1, ADR 0023, D2 ; `null` : base en
+   * panne). Indépendants de `claimed` et `batches`.
+   */
+  invitationClaimed: readonly ClaimedNotification[] | null;
+  /**
+   * Lots d'invitations renvoyés l'un après l'autre (prioritaires sur
+   * `invitationClaimed` tant qu'il en reste) ; épuisés, lot vide.
+   */
+  invitationBatches: (readonly ClaimedNotification[] | null)[] | null;
+  /** Appels de réservation (canal, ou `invitation`, et limite). */
+  readonly claims: { channel: NotificationChannel | 'invitation'; limit: number }[];
   /** Emails « envoyés » (destinataire et événement), y compris ceux qui échouent. */
   readonly sendAttempts: { to: string; notice: SecurityNotice }[];
 }
@@ -105,6 +115,8 @@ export function createDispatchDoubles(): DispatchDoubles {
     dependencies?: DispatchDependencies;
   } = {
     claimed: [],
+    invitationClaimed: [],
+    invitationBatches: null,
     batches: null,
     clock: 0,
     failingAddresses: new Set(),
@@ -121,6 +133,14 @@ export function createDispatchDoubles(): DispatchDoubles {
         return Promise.resolve(next === undefined ? [] : next);
       }
       return Promise.resolve(doubles.claimed);
+    },
+    claimDueInvitationEmails(limit) {
+      doubles.claims.push({ channel: 'invitation', limit });
+      if (doubles.invitationBatches !== null) {
+        const next = doubles.invitationBatches.shift();
+        return Promise.resolve(next === undefined ? [] : next);
+      }
+      return Promise.resolve(doubles.invitationClaimed);
     },
   };
   const mailer: SecurityMailer = {

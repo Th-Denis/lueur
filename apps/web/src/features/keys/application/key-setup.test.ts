@@ -469,6 +469,7 @@ describe('publishFirstKeySet : alerte d’un AUTRE jeu de clés (3c-2)', () => {
     expect(doubles.calls.slice(AUTHORIZE_CALLS.length)).toEqual([
       'keys.getStatus',
       'admin.getEmail',
+      `limiter.consume security_email/identifier/account:${TEST_SESSION.userId}:key_set_conflict`,
       'mail key_set_conflict',
     ]);
     expect(doubles.auth.administration.getEmail).toHaveBeenCalledExactlyOnceWith(
@@ -491,6 +492,7 @@ describe('publishFirstKeySet : alerte d’un AUTRE jeu de clés (3c-2)', () => {
       'keys.getStatus',
       'keys.insertKeySet',
       'admin.getEmail',
+      `limiter.consume security_email/identifier/account:${TEST_SESSION.userId}:key_set_conflict`,
       'mail key_set_conflict',
     ]);
     expect(doubles.keys.insertBackup).not.toHaveBeenCalled();
@@ -508,6 +510,27 @@ describe('publishFirstKeySet : alerte d’un AUTRE jeu de clés (3c-2)', () => {
     expect(Object.keys(JSON.parse(line) as object).sort()).toEqual(['at', 'event', 'level']);
     expect(line).not.toContain(TEST_SESSION.userId);
     expect(line).not.toContain(TEST_EMAIL);
+  });
+
+  it('plafond de l’alerte atteint : signale quand même au journal et refuse, sans email (ADR 0023, D1)', async () => {
+    // Arrange
+    doubles.settings.status = publishedStatus({ activeSigningPublicKey: OTHER_KEY });
+    const alertSubject = `account:${TEST_SESSION.userId}:key_set_conflict`;
+    doubles.auth.settings.locked.add(lockKey('security_email', 'identifier', alertSubject));
+
+    // Act
+    const result = await publish();
+
+    // Assert : le refus et le signalement ne dépendent pas de l'alerte.
+    expect(result).toEqual({ outcome: 'key_set_exists' });
+    expect(warnedEvents()).toEqual(['key_set_conflict', 'security_mail_capped']);
+    expect(doubles.calls.slice(AUTHORIZE_CALLS.length)).toEqual([
+      'keys.getStatus',
+      'admin.getEmail',
+      `limiter.consume security_email/identifier/${alertSubject}`,
+    ]);
+    expect(doubles.auth.sentMails).toEqual([]);
+    expect(doubles.keys.insertKeySet).not.toHaveBeenCalled();
   });
 
   it('adresse illisible : signale quand même et refuse, sans email, avec security_mail_unavailable (N4)', async () => {

@@ -462,3 +462,33 @@ describe('dispatchPushNotifications : aucune donnée sensible', () => {
     expect(JSON.stringify(result)).not.toContain('bea-tel');
   });
 });
+
+describe('dispatchPushNotifications : budget commun au passage (relecture 8b-1, N4)', () => {
+  it('ne réserve rien quand le budget du passage est déjà consommé par les emails', async () => {
+    // Arrange : passage commencé il y a plus que le budget.
+    dispatch.clock = DISPATCH_TIME_BUDGET_MS + 1;
+    dispatch.claimed = [claimOf(ALICE)];
+    push.subscriptions.set(ALICE, [endpointOf('alice')]);
+
+    // Act
+    const result = await dispatchPushNotifications({ ...push.dependencies, passStartedAt: 0 });
+
+    // Assert : aucune réservation, donc aucun push perdu (resté dû).
+    expect(dispatch.claims).toEqual([]);
+    expect(push.sent).toEqual([]);
+    expect(result).toEqual({ outcome: 'dispatched', sent: 0, failed: 0 });
+  });
+
+  it('réserve normalement quand il reste du budget au passage', async () => {
+    // Arrange
+    dispatch.clock = DISPATCH_TIME_BUDGET_MS - 1;
+    dispatch.claimed = [claimOf(ALICE)];
+    push.subscriptions.set(ALICE, [endpointOf('alice')]);
+
+    // Act
+    const result = await dispatchPushNotifications({ ...push.dependencies, passStartedAt: 0 });
+
+    // Assert
+    expect(result).toEqual({ outcome: 'dispatched', sent: 1, failed: 0 });
+  });
+});

@@ -548,6 +548,13 @@ export type Database = {
           reveal_local: string;
         }[];
       };
+      claim_due_invitation_emails: {
+        Args: { p_limit: number };
+        Returns: {
+          email: string;
+          recipient_id: string;
+        }[];
+      };
       claim_due_notifications: {
         Args: { p_channel: Database['public']['Enums']['notification_channel']; p_limit: number };
         Returns: {

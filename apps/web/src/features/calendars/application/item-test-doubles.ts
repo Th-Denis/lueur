@@ -23,7 +23,7 @@ import {
   type Mocked,
 } from '../../auth/application/test-doubles';
 import type { VerifiedSession } from '../../auth/application/ports';
-import type { BackgroundTasks } from '../../contacts/application/ports';
+import type { BackgroundTasks } from './item-ports';
 import type { UploadSlots } from '../../../server/security/upload-slots';
 import type {
   ItemDependencies,

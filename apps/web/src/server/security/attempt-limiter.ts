@@ -55,7 +55,10 @@ export type AttemptAction =
   // Dépôts de fichiers chiffrés, comptés PAR COMPTE par la route d'envoi
   // (étape 8a, ADR 0022, D4) : 800 par 24 h (seuils tenus par la base) ;
   // l'IP reste comptée par `calendar_change`, et d'abord.
-  | 'media_upload';
+  | 'media_upload'
+  // Alertes de sécurité par email, comptées par compte ET par type d'alerte
+  // (étape 8b-1, ADR 0023, D1) : 5 par 24 h et par type.
+  | 'security_email';
 
 /** Nature du sujet compté. */
 export type AttemptSubjectKind = 'identifier' | 'ip';
