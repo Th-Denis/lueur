@@ -14,8 +14,11 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource-variable/fraunces": "catalog:",
+    "@fontsource-variable/nunito": "catalog:",
     "@lueur/core": "workspace:*",
     "@lueur/crypto": "workspace:*",
+    "@lueur/design-tokens": "workspace:*",
     "@supabase/ssr": "catalog:",
     "@supabase/supabase-js": "catalog:",
     "next": "catalog:",
@@ -28,11 +31,13 @@
   "devDependencies": {
     "@noble/hashes": "catalog:",
     "@playwright/test": "catalog:",
+    "@tailwindcss/postcss": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "eslint": "catalog:",
     "eslint-config-next": "catalog:",
+    "tailwindcss": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

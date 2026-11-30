@@ -4,14 +4,13 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **étape 4** (contacts et invitations ; schéma de la base, étape 4a, page `/contacts`
-> avec ses actions serveur, étape 4b, et vérification signée des clés des contacts, étape 4c, en
-> place), après les étapes 1
-> (fondations), 2 (bibliothèque cryptographique) et 3 (authentification et appareils : schéma,
-> étape 3a ; authentification web, 3b-1 ; MFA, 3b-2 ; clés générées dans le navigateur et
-> vérification des appareils, 3c-1 ; nouvel appareil par la phrase et reprise d'une inscription
-> abandonnée, 3c-2 ; gestion des appareils et réauthentification sans nouvelle session, 3d). Les
-> sections
+> État : **étape 5** (création de calendriers et envoi de photos ; design system de la piste A,
+> étape 5a, en place), après les étapes 1 (fondations), 2 (bibliothèque cryptographique),
+> 3 (authentification et appareils : schéma, étape 3a ; authentification web, 3b-1 ; MFA, 3b-2 ;
+> clés générées dans le navigateur et vérification des appareils, 3c-1 ; nouvel appareil par la
+> phrase et reprise d'une inscription abandonnée, 3c-2 ; gestion des appareils et
+> réauthentification sans nouvelle session, 3d) et 4 (contacts et invitations : schéma, 4a ; page
+> `/contacts`, 4b ; vérification signée des clés des contacts, 4c). Les sections
 > marquées « prévu » décrivent la cible des [spécifications](docs/SPECS.md) et seront complétées
 > au fil des étapes.
 
@@ -51,18 +50,19 @@ Le serveur ne reçoit que des données chiffrées sur l'appareil ; il connaît l
 
 ## Organisation du dépôt
 
-| Dossier           | Rôle                                                                    |
-| ----------------- | ----------------------------------------------------------------------- |
-| `apps/web`        | Site web responsive (Next.js, App Router), CSP stricte à nonce          |
-| `apps/mobile`     | Application Expo, squelette développé après la bêta                     |
-| `packages/crypto` | **Toute** la cryptographie (libsodium) ; interdite ailleurs par le lint |
-| `packages/core`   | Types du domaine, schémas Zod, erreurs métier, client API               |
-| `supabase/`       | Configuration locale, migrations, retours arrière, tests pgTAP          |
-| `docs/`           | Spécifications, modèle de données, ADR, documents légaux                |
-| `.github/`        | CI, analyses de sécurité, Dependabot                                    |
-| `.claude/`        | Sous-agents, hooks et permissions de Claude Code                        |
+| Dossier                  | Rôle                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------ |
+| `apps/web`               | Site web responsive (Next.js, App Router), CSP stricte à nonce                       |
+| `apps/mobile`            | Application Expo, squelette développé après la bêta                                  |
+| `packages/crypto`        | **Toute** la cryptographie (libsodium) ; interdite ailleurs par le lint              |
+| `packages/core`          | Types du domaine, schémas Zod, erreurs métier, client API                            |
+| `packages/design-tokens` | Jetons de design (piste A) : couleurs par rôle, polices, arrondis ; thème Tailwind 4 |
+| `supabase/`              | Configuration locale, migrations, retours arrière, tests pgTAP                       |
+| `docs/`                  | Spécifications, modèle de données, ADR, documents légaux                             |
+| `.github/`               | CI, analyses de sécurité, Dependabot                                                 |
+| `.claude/`               | Sous-agents, hooks et permissions de Claude Code                                     |
 
-Paquets prévus par les specs : `packages/design-tokens`, `packages/ui-web`, `packages/ui-native`.
+Paquets prévus par les specs : `packages/ui-web`, `packages/ui-native`.
 
 ### Dépendances entre paquets
 
@@ -70,13 +70,16 @@ Paquets prévus par les specs : `packages/design-tokens`, `packages/ui-web`, `pa
 flowchart TD
   web["@lueur/web"] --> core["@lueur/core"]
   web --> crypto["@lueur/crypto"]
+  web --> tokens["@lueur/design-tokens"]
   mobile["@lueur/mobile"] --> core
   mobile --> crypto
+  mobile -.->|étape 10| tokens
 ```
 
 Les paquets partagés sont consommés directement en TypeScript (sans étape de build) et ne
 dépendent d'aucune API propre à une plateforme. Seule exception assumée : `@lueur/crypto` a deux
 implémentations de libsodium, choisies à la compilation (voir ci-dessous).
+`@lueur/design-tokens` ne dépend d'aucun autre paquet.
 
 Dépendances externes ajoutées à l'étape 3b-2
 ([ADR 0010](docs/adr/0010-mfa-codes-de-secours-et-alertes.md)), versions figées dans le catalogue
@@ -87,6 +90,14 @@ de `pnpm-workspace.yaml` :
 - `@noble/hashes` (dépendance de **développement** du web) : HMAC du calcul TOTP des tests e2e.
   Il n'est jamais importé par le code livré, où toute la cryptographie passe par libsodium
   (règle 2).
+
+Dépendances externes ajoutées à l'étape 5a
+([ADR 0014](docs/adr/0014-design-system-piste-a.md)), même catalogue :
+
+- `tailwindcss` et `@tailwindcss/postcss` (dépendances de **développement** du web) : compilation
+  de la feuille de style, rien n'est livré au navigateur en dehors du CSS produit ;
+- `@fontsource-variable/fraunces` et `@fontsource-variable/nunito` (dépendances du web) : fichiers
+  de polices et feuille `@font-face`, sans code exécuté.
 
 ## Paquet `@lueur/crypto` (étape 2)
 
@@ -133,6 +144,41 @@ Points d'entrée du paquet, chacun réservé à son environnement :
   AES-GCM de WebCrypto pour le coffre local (`web/key-vault.ts`, ADR 0011), seul WebCrypto
   sachant créer une clé non extractable. `web/indexeddb-storage.ts` n'est testé que dans Chromium
   et exclu de la couverture Node, comme `backend.native.ts`.
+
+## Design system (étape 5a)
+
+Détail et ajout d'un jeton : [packages/design-tokens/README.md](packages/design-tokens/README.md) ;
+décisions : [ADR 0014](docs/adr/0014-design-system-piste-a.md).
+
+```mermaid
+flowchart LR
+  Tokens["tokens.ts<br/>palette · colors · fonts · radii"] -.-|test de cohérence| Theme["theme.css<br/>@theme Tailwind 4"]
+  Theme --> Globals["apps/web globals.css<br/>@import tailwindcss + thème"]
+  Globals --> PostCSS["postcss.config.mjs<br/>@tailwindcss/postcss"]
+  PostCSS --> CSS["Feuille de style statique<br/>servie par le site"]
+  Fonts["@fontsource-variable<br/>fraunces · nunito"] --> Layout["layout.tsx"]
+  Layout --> Files["Fichiers WOFF2<br/>copiés dans le build"]
+  Tokens -.->|étape 10| Native["NativeWind (mobile)"]
+```
+
+- **Source unique** : `tokens.ts` (TypeScript, pour le mobile) et `theme.css` (thème Tailwind 4,
+  pour le web) portent les mêmes valeurs ; `tokens.test.ts` fait échouer la CI à la moindre
+  divergence et vérifie le contraste AA (4,5:1) de chaque couple texte / fond utilisé.
+- **Rôles, pas teintes** : les composants n'utilisent que les rôles (`background`, `surface`,
+  `text`, `accent`, `link`…) ; la palette par défaut de Tailwind est retirée.
+- **Chaîne de compilation** : Next.js passe `globals.css` à PostCSS, dont le seul greffon est
+  `@tailwindcss/postcss` ; le résultat est une feuille de style statique servie par le site.
+  Aucun style en ligne ni CSS-in-JS : la CSP de production (`style-src 'self' 'nonce-…'`) est
+  inchangée. `tailwindcss` et `@tailwindcss/postcss` sont des dépendances de développement : rien
+  d'autre que le CSS produit n'arrive au navigateur.
+- **Polices auto-hébergées** : les paquets Fontsource (Fraunces et Nunito variables, licence OFL)
+  sont importés dans `layout.tsx` ; Next.js copie leurs fichiers dans son build. Aucune requête
+  vers Google Fonts, `font-src 'self'` inchangée.
+- **Lisibilité** : texte de base à 18 px (`font-size: 112.5%` sur `:root`), tailles relatives,
+  focus visible ; thème clair seulement pour la bêta.
+- **Pages existantes** : leurs classes historiques (`auth-page`, `auth-form`…) sont restylées
+  avec les jetons dans `globals.css` (`@layer components`) ; les nouveaux composants utilisent
+  directement les classes Tailwind.
 
 ## Couches
 
@@ -187,7 +233,8 @@ vérification des clés d'un contact s'y ajoute : signature et revérification p
 | `server/observability/`             | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                                                                                                                                                                                                                                    |
 | `security/`, `proxy.ts`             | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page                                                                                                                                                                                                                                      |
 
-- Les pages sont sobres et provisoires : le design system viendra plus tard.
+- Depuis 5a, les pages sont stylées par le design system (voir
+  [Design system](#design-system-étape-5a)) ; leur structure et leurs classes n'ont pas changé.
 - Les cas d'usage ne dépendent que des ports (`features/auth/application/ports.ts`,
   `features/keys/application/ports.ts`, `features/devices/application/ports.ts`,
   `features/contacts/application/ports.ts`) : ils se testent en unitaire avec des doublures,

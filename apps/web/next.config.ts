@@ -14,7 +14,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
   // Les paquets internes sont livrés en TypeScript : Next.js les compile.
-  transpilePackages: ['@lueur/core', '@lueur/crypto'],
+  transpilePackages: ['@lueur/core', '@lueur/crypto', '@lueur/design-tokens'],
   // Aucune source map exposée en production : elles révèlent le code source.
   productionBrowserSourceMaps: false,
   headers: () =>

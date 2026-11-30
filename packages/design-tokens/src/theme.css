@@ -1,0 +1,37 @@
+/*
+ * Thème Tailwind 4 de Lueur, piste A « Chaleureux et nostalgique » (ADR 0014).
+ *
+ * Reprend exactement les jetons de `tokens.ts` (vérifié par tokens.test.ts) :
+ * tout ajout ou changement se fait dans les deux fichiers. Les couleurs sont
+ * en minuscules ici ; le test compare sans tenir compte de la casse.
+ * Le nom CSS d'un rôle est son nom TypeScript en kebab-case
+ * (`surfaceMuted` → `--color-surface-muted`).
+ * `--color-*: initial` retire la palette par défaut de Tailwind : seules les
+ * couleurs de Lueur existent, aucune classe `bg-blue-500` égarée.
+ * Tailwind expose chaque variable en CSS (`var(--color-accent)`) et en classe
+ * (`bg-accent`, `text-text-muted`, `font-display`…).
+ */
+@theme {
+  --color-*: initial;
+  --color-background: #f6efe3;
+  --color-surface: #fbf7f0;
+  --color-surface-muted: #e8dcc6;
+  --color-text: #3b2a1e;
+  --color-text-muted: #76573a;
+  --color-border: #c9a27e;
+  --color-accent: #9e2a2b;
+  --color-accent-hover: #7e2021;
+  --color-on-accent: #fbf7f0;
+  --color-link: #2f5d50;
+  --color-link-hover: #22463c;
+  --color-focus: #2f5d50;
+  --color-danger: #9e2a2b;
+  --color-success: #2f5d50;
+
+  --font-display: 'Fraunces Variable', Georgia, serif;
+  --font-body: 'Nunito Variable', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', Menlo, monospace;
+
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+}
