@@ -13,6 +13,97 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export type Database = {
   public: {
     Tables: {
+      calendar_recipients: {
+        Row: {
+          calendar_id: string;
+          created_at: string;
+          owner_id: string;
+          recipient_id: string;
+          sealed_title: string;
+          title_signature: string;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          calendar_id: string;
+          created_at?: string;
+          owner_id: string;
+          recipient_id: string;
+          sealed_title: string;
+          title_signature: string;
+          updated_at?: string;
+        };
+        Update: {
+          calendar_id?: string;
+          created_at?: string;
+          owner_id?: string;
+          recipient_id?: string;
+          sealed_title?: string;
+          title_signature?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'calendar_recipients_calendar_id_owner_id_fkey';
+            columns: ['calendar_id', 'owner_id'];
+            isOneToOne: false;
+            referencedRelation: 'calendars';
+            referencedColumns: ['id', 'owner_id'];
+          },
+          {
+            foreignKeyName: 'calendar_recipients_owner_id_recipient_id_fkey';
+            columns: ['owner_id', 'recipient_id'];
+            isOneToOne: false;
+            referencedRelation: 'contacts';
+            referencedColumns: ['owner_id', 'contact_id'];
+          },
+        ];
+      };
+      calendars: {
+        Row: {
+          created_at: string;
+          deleted_at: string | null;
+          id: string;
+          owner_id: string;
+          owner_sealed_title: string;
+          owner_title_signature: string;
+          title_revision: number;
+          updated_at: string;
+          visibility: Database['public']['Enums']['calendar_visibility'];
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          deleted_at?: string | null;
+          id?: string;
+          owner_id: string;
+          owner_sealed_title: string;
+          owner_title_signature: string;
+          title_revision?: number;
+          updated_at?: string;
+          visibility?: Database['public']['Enums']['calendar_visibility'];
+        };
+        Update: {
+          created_at?: string;
+          deleted_at?: string | null;
+          id?: string;
+          owner_id?: string;
+          owner_sealed_title?: string;
+          owner_title_signature?: string;
+          title_revision?: number;
+          updated_at?: string;
+          visibility?: Database['public']['Enums']['calendar_visibility'];
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'calendars_owner_id_fkey';
+            columns: ['owner_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['user_id'];
+          },
+        ];
+      };
       contact_invitations: {
         Row: {
           created_at: string;
@@ -167,6 +258,109 @@ export type Database = {
           },
         ];
       };
+      item_keys: {
+        Row: {
+          created_at: string;
+          item_id: string;
+          item_revision: number;
+          recipient_id: string;
+          signature: string;
+          wrapped_key: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          item_id: string;
+          item_revision: number;
+          recipient_id: string;
+          signature: string;
+          wrapped_key: string;
+        };
+        Update: {
+          created_at?: string;
+          item_id?: string;
+          item_revision?: number;
+          recipient_id?: string;
+          signature?: string;
+          wrapped_key?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'item_keys_item_id_item_revision_fkey';
+            columns: ['item_id', 'item_revision'];
+            isOneToOne: false;
+            referencedRelation: 'items';
+            referencedColumns: ['id', 'revision'];
+          },
+          {
+            foreignKeyName: 'item_keys_recipient_id_fkey';
+            columns: ['recipient_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['user_id'];
+          },
+        ];
+      };
+      items: {
+        Row: {
+          audience_type: Database['public']['Enums']['audience_type'];
+          calendar_id: string;
+          created_at: string;
+          id: string;
+          media_type: Database['public']['Enums']['media_type'];
+          photo_hash: string;
+          photo_size: number;
+          reveal_local: string;
+          revision: number;
+          sender_id: string;
+          status: Database['public']['Enums']['item_status'];
+          thumbnail_hash: string;
+          thumbnail_size: number;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          audience_type?: Database['public']['Enums']['audience_type'];
+          calendar_id: string;
+          created_at?: string;
+          id?: string;
+          media_type: Database['public']['Enums']['media_type'];
+          photo_hash: string;
+          photo_size: number;
+          reveal_local: string;
+          revision?: number;
+          sender_id: string;
+          status?: Database['public']['Enums']['item_status'];
+          thumbnail_hash: string;
+          thumbnail_size: number;
+          updated_at?: string;
+        };
+        Update: {
+          audience_type?: Database['public']['Enums']['audience_type'];
+          calendar_id?: string;
+          created_at?: string;
+          id?: string;
+          media_type?: Database['public']['Enums']['media_type'];
+          photo_hash?: string;
+          photo_size?: number;
+          reveal_local?: string;
+          revision?: number;
+          sender_id?: string;
+          status?: Database['public']['Enums']['item_status'];
+          thumbnail_hash?: string;
+          thumbnail_size?: number;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'items_calendar_id_sender_id_fkey';
+            columns: ['calendar_id', 'sender_id'];
+            isOneToOne: false;
+            referencedRelation: 'calendars';
+            referencedColumns: ['id', 'owner_id'];
+          },
+        ];
+      };
       profiles: {
         Row: {
           account_type: Database['public']['Enums']['account_type'];
@@ -306,9 +500,43 @@ export type Database = {
         Returns: string;
       };
       active_key_backup_exists: { Args: { p_user_id: string }; Returns: boolean };
+      add_calendar_recipient: {
+        Args: {
+          p_calendar_id: string;
+          p_recipient_id: string;
+          p_sealed_title: string;
+          p_session_id: string;
+          p_title_revision: number;
+          p_title_signature: string;
+          p_user_id: string;
+        };
+        Returns: boolean;
+      };
+      add_item_keys: {
+        Args: {
+          p_calendar_id: string;
+          p_item_ids: string[];
+          p_item_revisions: number[];
+          p_recipient_id: string;
+          p_session_id: string;
+          p_signatures: string[];
+          p_user_id: string;
+          p_wrapped_keys: string[];
+        };
+        Returns: number;
+      };
       auth_attempt_retry_after: {
         Args: { p_action: string; p_subject_hash: string; p_subject_kind: string };
         Returns: string;
+      };
+      calendar_item_slots: {
+        Args: { p_calendar_id: string };
+        Returns: {
+          is_open: boolean;
+          item_id: string;
+          media_type: Database['public']['Enums']['media_type'];
+          reveal_local: string;
+        }[];
       };
       claim_totp_code: { Args: { p_code_hash: string; p_user_id: string }; Returns: boolean };
       clear_auth_attempts: {
@@ -330,9 +558,45 @@ export type Database = {
         Args: { p_code_hash: string; p_user_id: string };
         Returns: string;
       };
+      create_calendar: {
+        Args: {
+          p_calendar_id: string;
+          p_owner_sealed_title: string;
+          p_owner_title_signature: string;
+          p_session_id: string;
+          p_user_id: string;
+        };
+        Returns: undefined;
+      };
+      create_item: {
+        Args: {
+          p_calendar_id: string;
+          p_item_id: string;
+          p_key_recipient_ids: string[];
+          p_key_signatures: string[];
+          p_media_type: string;
+          p_photo_hash: string;
+          p_photo_size: number;
+          p_reveal_local: string;
+          p_session_id: string;
+          p_thumbnail_hash: string;
+          p_thumbnail_size: number;
+          p_user_id: string;
+          p_wrapped_keys: string[];
+        };
+        Returns: undefined;
+      };
       decline_contact_invitation: {
         Args: { p_invitation_id: string; p_session_id: string; p_user_id: string };
         Returns: undefined;
+      };
+      delete_calendar: {
+        Args: { p_calendar_id: string; p_session_id: string; p_user_id: string };
+        Returns: boolean;
+      };
+      delete_item: {
+        Args: { p_item_id: string; p_session_id: string; p_user_id: string };
+        Returns: number;
       };
       deliver_key_backup: {
         Args: { p_session_id: string; p_user_id: string };
@@ -349,6 +613,10 @@ export type Database = {
       mark_device_verified: {
         Args: { p_session_id: string; p_user_id: string };
         Returns: undefined;
+      };
+      mark_item_uploaded: {
+        Args: { p_item_id: string; p_revision: number; p_session_id: string; p_user_id: string };
+        Returns: boolean;
       };
       record_auth_attempt: {
         Args: { p_action: string; p_subject_hash: string; p_subject_kind: string };
@@ -367,9 +635,34 @@ export type Database = {
         Returns: undefined;
       };
       remaining_mfa_recovery_codes: { Args: { p_user_id: string }; Returns: number };
+      remove_calendar_recipient: {
+        Args: {
+          p_calendar_id: string;
+          p_recipient_id: string;
+          p_session_id: string;
+          p_user_id: string;
+        };
+        Returns: boolean;
+      };
       remove_contact: {
         Args: { p_contact_id: string; p_session_id: string; p_user_id: string };
         Returns: boolean;
+      };
+      replace_item_media: {
+        Args: {
+          p_item_id: string;
+          p_key_recipient_ids: string[];
+          p_key_signatures: string[];
+          p_photo_hash: string;
+          p_photo_size: number;
+          p_revision: number;
+          p_session_id: string;
+          p_thumbnail_hash: string;
+          p_thumbnail_size: number;
+          p_user_id: string;
+          p_wrapped_keys: string[];
+        };
+        Returns: number;
       };
       reset_abandoned_signup: {
         Args: { p_session_id: string; p_user_id: string };
@@ -383,6 +676,20 @@ export type Database = {
           p_session_id: string;
         };
         Returns: string;
+      };
+      set_calendar_title: {
+        Args: {
+          p_calendar_id: string;
+          p_owner_sealed_title: string;
+          p_owner_title_signature: string;
+          p_recipient_ids: string[];
+          p_recipient_sealed_titles: string[];
+          p_recipient_title_signatures: string[];
+          p_session_id: string;
+          p_title_revision: number;
+          p_user_id: string;
+        };
+        Returns: undefined;
       };
       set_contact_verification: {
         Args: {
@@ -402,8 +709,12 @@ export type Database = {
     };
     Enums: {
       account_type: 'personal' | 'creator';
+      audience_type: 'direct';
+      calendar_visibility: 'private';
       contact_invitation_status: 'pending' | 'accepted' | 'declined' | 'cancelled';
       device_platform: 'web' | 'ios' | 'android';
+      item_status: 'pending' | 'ready';
+      media_type: 'photo';
     };
     CompositeTypes: {
       [_ in never]: never;
@@ -516,8 +827,12 @@ export const Constants = {
   public: {
     Enums: {
       account_type: ['personal', 'creator'],
+      audience_type: ['direct'],
+      calendar_visibility: ['private'],
       contact_invitation_status: ['pending', 'accepted', 'declined', 'cancelled'],
       device_platform: ['web', 'ios', 'android'],
+      item_status: ['pending', 'ready'],
+      media_type: ['photo'],
     },
   },
 } as const;

@@ -2,8 +2,9 @@
 -- Tests du visiteur anonyme (pgTAP) : aucun accès, ni en lecture ni en
 -- écriture, aux tables de l'étape 3 (profiles, user_keys, user_key_backups,
 -- devices) et de l'étape 4a (contact_invitations, contacts, vue
--- contact_profiles ; vérification des contacts en 4c), aucune fonction
--- service_role exécutable, et aucune
+-- contact_profiles ; vérification des contacts en 4c) et de l'étape 5b
+-- (calendars, calendar_recipients, items, item_keys), aucune fonction
+-- service_role exécutable (ni calendar_item_slots), et aucune
 -- fonction des schémas private et audit exécutable par anon (CLAUDE.md,
 -- règles 4 et 14).
 --
@@ -17,7 +18,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(40);
+select plan(68);
 
 -- Arrange : un compte complet (profil, clés, sauvegarde, appareil), pour que
 -- chaque refus porte sur des lignes existantes et pas sur une table vide.
@@ -52,6 +53,26 @@ insert into public.contacts (owner_id, contact_id) values
 insert into public.contact_invitations (id, inviter_id, invitee_id) values
   ('0c0c0c0c-0000-7000-8000-000000000001', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+
+-- Étape 5b : un calendrier de A dont B est destinataire, un item prêt et ses
+-- deux clés (écritures directes du propriétaire de la base, triggers actifs).
+insert into public.calendars (id, owner_id, owner_sealed_title, owner_title_signature) values
+  ('0190a000-0000-7000-8000-00000000ca01', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+   decode(repeat('11', 304), 'hex'), decode(repeat('12', 64), 'hex'));
+insert into public.calendar_recipients (calendar_id, owner_id, recipient_id, sealed_title, title_signature) values
+  ('0190a000-0000-7000-8000-00000000ca01', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+   'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', decode(repeat('13', 304), 'hex'), decode(repeat('14', 64), 'hex'));
+insert into public.items (id, calendar_id, sender_id, reveal_local, media_type, photo_hash, thumbnail_hash,
+                          photo_size, thumbnail_size) values
+  ('0190a000-0000-7000-8000-0000000017e1', '0190a000-0000-7000-8000-00000000ca01',
+   'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '2020-12-01 00:00:00', 'photo',
+   decode(repeat('15', 32), 'hex'), decode(repeat('16', 32), 'hex'), 1000, 100);
+insert into public.item_keys (item_id, item_revision, recipient_id, wrapped_key, signature) values
+  ('0190a000-0000-7000-8000-0000000017e1', 1, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+   decode(repeat('17', 80), 'hex'), decode(repeat('18', 64), 'hex')),
+  ('0190a000-0000-7000-8000-0000000017e1', 1, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+   decode(repeat('19', 80), 'hex'), decode(repeat('1a', 64), 'hex'));
+update public.items set status = 'ready' where id = '0190a000-0000-7000-8000-0000000017e1';
 
 -- Un jeton anonyme (clé anon) porte le rôle anon et aucun sub.
 set local role anon;
@@ -188,7 +209,117 @@ select throws_ok(
   $$ update public.contacts set verified_key_id = null, verification_signature = null, verified_at = null $$,
   '42501', null, 'anon ne modifie pas la vérification des contacts');
 
+-- -----------------------------------------------------------------------------
+-- Étape 5b : calendriers, destinataires, items, clés d'items
+-- -----------------------------------------------------------------------------
+
+select throws_ok('select * from public.calendars', '42501', null, 'anon ne lit pas les calendriers');
+select throws_ok(
+  $$ insert into public.calendars (id, owner_id, owner_sealed_title, owner_title_signature)
+     values ('0190a000-0000-7000-8000-00000000ca02', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+             decode(repeat('21', 304), 'hex'), decode(repeat('22', 64), 'hex')) $$,
+  '42501', null, 'anon ne crée pas de calendrier');
+select throws_ok($$ update public.calendars set deleted_at = now() $$, '42501', null,
+  'anon ne supprime pas logiquement un calendrier');
+select throws_ok('delete from public.calendars', '42501', null, 'anon ne supprime pas de calendrier');
+select throws_ok('select * from public.calendar_recipients', '42501', null,
+  'anon ne lit pas les destinataires');
+select throws_ok(
+  $$ insert into public.calendar_recipients (calendar_id, owner_id, recipient_id, sealed_title, title_signature)
+     values ('0190a000-0000-7000-8000-00000000ca01', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+             'cccccccc-cccc-4ccc-8ccc-cccccccccccc', decode(repeat('23', 304), 'hex'), decode(repeat('24', 64), 'hex')) $$,
+  '42501', null, 'anon n''ajoute pas de destinataire');
+select throws_ok($$ update public.calendar_recipients set sealed_title = decode(repeat('25', 304), 'hex') $$,
+  '42501', null, 'anon ne remplace pas une copie du titre');
+select throws_ok('delete from public.calendar_recipients', '42501', null, 'anon ne retire pas de destinataire');
+select throws_ok('select * from public.items', '42501', null, 'anon ne lit pas les items');
+select throws_ok(
+  $$ insert into public.items (id, calendar_id, sender_id, reveal_local, media_type, photo_hash, thumbnail_hash,
+                               photo_size, thumbnail_size)
+     values ('0190a000-0000-7000-8000-0000000017e2', '0190a000-0000-7000-8000-00000000ca01',
+             'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '2026-12-02 00:00:00', 'photo',
+             decode(repeat('26', 32), 'hex'), decode(repeat('27', 32), 'hex'), 1000, 100) $$,
+  '42501', null, 'anon ne crée pas d''item');
+select throws_ok($$ update public.items set status = 'pending' $$, '42501', null, 'anon ne modifie pas les items');
+select throws_ok('delete from public.items', '42501', null, 'anon ne retire pas d''item');
+select throws_ok('select * from public.item_keys', '42501', null, 'anon ne lit pas les clés d''items');
+select throws_ok(
+  $$ insert into public.item_keys (item_id, item_revision, recipient_id, wrapped_key, signature)
+     values ('0190a000-0000-7000-8000-0000000017e1', 1, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+             decode(repeat('28', 80), 'hex'), decode(repeat('29', 64), 'hex')) $$,
+  '42501', null, 'anon ne dépose pas de clé d''item');
+select throws_ok($$ update public.item_keys set signature = decode(repeat('2a', 64), 'hex') $$, '42501', null,
+  'anon ne modifie pas les clés d''items');
+select throws_ok('delete from public.item_keys', '42501', null, 'anon ne supprime pas les clés d''items');
+
+-- Fonctions des calendriers et des items (écritures réservées à service_role ;
+-- cases réservées à authenticated).
+select throws_ok(
+  $$ select * from public.calendar_item_slots('0190a000-0000-7000-8000-00000000ca01') $$,
+  '42501', null, 'anon ne peut pas appeler calendar_item_slots');
+select throws_ok(
+  $$ select public.create_calendar('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1',
+       '0190a000-0000-7000-8000-00000000ca03', decode(repeat('21', 304), 'hex'), decode(repeat('22', 64), 'hex')) $$,
+  '42501', null, 'anon ne peut pas appeler create_calendar');
+select throws_ok(
+  $$ select public.set_calendar_title('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1',
+       '0190a000-0000-7000-8000-00000000ca01', 2, decode(repeat('21', 304), 'hex'), decode(repeat('22', 64), 'hex'),
+       '{}'::uuid[], '{}'::bytea[], '{}'::bytea[]) $$,
+  '42501', null, 'anon ne peut pas appeler set_calendar_title');
+select throws_ok(
+  $$ select public.delete_calendar('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1',
+       '0190a000-0000-7000-8000-00000000ca01') $$,
+  '42501', null, 'anon ne peut pas appeler delete_calendar');
+select throws_ok(
+  $$ select public.add_calendar_recipient('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1',
+       '0190a000-0000-7000-8000-00000000ca01', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 1,
+       decode(repeat('23', 304), 'hex'), decode(repeat('24', 64), 'hex')) $$,
+  '42501', null, 'anon ne peut pas appeler add_calendar_recipient');
+select throws_ok(
+  $$ select public.remove_calendar_recipient('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+       'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', '0190a000-0000-7000-8000-00000000ca01',
+       'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb') $$,
+  '42501', null, 'anon ne peut pas appeler remove_calendar_recipient');
+select throws_ok(
+  $$ select public.create_item('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1',
+       '0190a000-0000-7000-8000-00000000ca01', '0190a000-0000-7000-8000-0000000017e3', '2026-12-03 00:00:00',
+       'photo', decode(repeat('26', 32), 'hex'), decode(repeat('27', 32), 'hex'), 1000, 100,
+       array['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid], array[decode(repeat('28', 80), 'hex')],
+       array[decode(repeat('29', 64), 'hex')]) $$,
+  '42501', null, 'anon ne peut pas appeler create_item');
+select throws_ok(
+  $$ select public.mark_item_uploaded('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1',
+       '0190a000-0000-7000-8000-0000000017e1', 1) $$,
+  '42501', null, 'anon ne peut pas appeler mark_item_uploaded');
+select throws_ok(
+  $$ select public.replace_item_media('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1',
+       '0190a000-0000-7000-8000-0000000017e1', 2, decode(repeat('26', 32), 'hex'), decode(repeat('27', 32), 'hex'),
+       1000, 100, array['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid], array[decode(repeat('28', 80), 'hex')],
+       array[decode(repeat('29', 64), 'hex')]) $$,
+  '42501', null, 'anon ne peut pas appeler replace_item_media');
+select throws_ok(
+  $$ select public.delete_item('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1',
+       '0190a000-0000-7000-8000-0000000017e1') $$,
+  '42501', null, 'anon ne peut pas appeler delete_item');
+select throws_ok(
+  $$ select public.add_item_keys('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1',
+       '0190a000-0000-7000-8000-00000000ca01', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+       array['0190a000-0000-7000-8000-0000000017e1'::uuid], array[1], array[decode(repeat('28', 80), 'hex')],
+       array[decode(repeat('29', 64), 'hex')]) $$,
+  '42501', null, 'anon ne peut pas appeler add_item_keys');
+
 reset role;
+
+select results_eq(
+  $$ select (select count(*) from public.calendars where deleted_at is null),
+            (select count(*) from public.calendar_recipients),
+            (select count(*) from public.items where status = 'ready' and revision = 1),
+            (select count(*) from public.item_keys),
+            (select count(*) from audit.audit_log
+             where action::text like 'calendar_%' or action::text like 'item_%') $$,
+  $$ values (1::bigint, 1::bigint, 1::bigint, 2::bigint, 0::bigint) $$,
+  'aucun calendrier, destinataire, item ni clé n''a été lu, créé, modifié ou supprimé par anon'
+);
 
 select results_eq(
   $$ select (select count(*) from public.contacts),
@@ -305,6 +436,12 @@ select set_eq(
     'private.visible_contact_profiles()',
     -- Étape 4a (N1) : éligibilité de l'invitant d'une invitation reçue (politique RLS).
     'private.received_invitation_inviter_is_invitable(p_inviter_id uuid)',
+    -- Étape 5b : accès aux items par la RLS (compte de la requête seulement),
+    -- destinataire d'un calendrier (politique de calendars, sans récursion) et
+    -- cases d'un calendrier (enveloppe public.calendar_item_slots).
+    'private.current_user_can_access_item(p_item_id uuid)',
+    'private.current_user_is_calendar_recipient(p_calendar_id uuid)',
+    'private.calendar_item_slots(p_calendar_id uuid)',
     'private.effective_timezone(p_timezone text, p_timezone_pending text, p_timezone_effective_at timestamp with time zone)',
     'private.is_iana_timezone(p_name text)',
     'private.uuid_generate_v7()'

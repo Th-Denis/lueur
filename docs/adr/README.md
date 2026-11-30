@@ -19,6 +19,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0012](0012-gestion-des-appareils-et-reauthentification.md) | Gestion des appareils et réauthentification sans nouvelle session    | Accepté |
 | [0013](0013-contacts-et-invitations.md)                     | Contacts et invitations                                              | Accepté |
 | [0014](0014-design-system-piste-a.md)                       | Design system : piste A, jetons partagés et Tailwind 4               | Accepté |
+| [0015](0015-calendriers-items-stockage.md)                  | Calendriers, items, clés d'items et stockage des fichiers chiffrés   | Accepté |
 
 ## Modèle
 

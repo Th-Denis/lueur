@@ -358,6 +358,47 @@ export function runConformanceSuiteWith(sodium: SodiumBackend): ConformanceRepor
       sodium.wipe(contentKey);
     }),
 
+    // Étape 5b : titre de calendrier sur les primitives de cette plateforme :
+    // aller-retour (remplissage, scellé, signature), refus d'un scellé altéré
+    // (la signature couvre son empreinte) et d'une révision déjà dépassée.
+    runCheck('Titre de calendrier : scellement, ouverture et refus', () => {
+      const titleInput = {
+        calendarId: INTEROP_INPUTS.item.calendarId,
+        ownerId: INTEROP_INPUTS.senderId,
+        titleRevision: 1,
+        title: 'Calendrier de l’Avent 🎄',
+        members: [
+          {
+            memberId: INTEROP_INPUTS.recipientId,
+            encryptionPublicKey: recipient.encryption.publicKey,
+          },
+        ],
+        ownerSigningPrivateKey: sender.signing.privateKey,
+      };
+      const [copy] = crypto.sealCalendarTitle(titleInput);
+      check(copy !== undefined, 'aucune copie du titre');
+      const openTitle = {
+        expected: { calendarId: titleInput.calendarId, ownerId: titleInput.ownerId },
+        titleRevision: 1,
+        copy,
+        memberId: INTEROP_INPUTS.recipientId,
+        memberEncryptionKeyPair: recipient.encryption,
+        ownerSigningPublicKey: sender.signing.publicKey,
+        minimumTitleRevision: 1,
+      };
+      check(crypto.openCalendarTitle(openTitle) === titleInput.title, 'aller-retour du titre');
+      const tampered = copy.sealedTitle.slice();
+      flipLowestBit(tampered, 100);
+      expectCryptoError(
+        () => crypto.openCalendarTitle({ ...openTitle, copy: { ...copy, sealedTitle: tampered } }),
+        'INVALID_SIGNATURE',
+      );
+      expectCryptoError(
+        () => crypto.openCalendarTitle({ ...openTitle, minimumTitleRevision: 2 }),
+        'STALE_REVISION',
+      );
+    }),
+
     runCheck('Refus d’une phrase de récupération fausse', () => {
       expectCryptoError(
         () =>

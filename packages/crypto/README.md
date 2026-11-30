@@ -65,6 +65,8 @@ const crypto = await loadLueurCrypto();
 | `signDeviceChallenge(challenge, k)` | Signe le défi de vérification de l'appareil (Ed25519, 3c-1)                 |
 | `signContactVerification(s, k)`     | Signe la vérification des clés d'un contact (Ed25519, 4c)                   |
 | `verifyContactVerification(s, ...)` | Revérifie cette signature avec la clé du coffre local ; `false` si invalide |
+| `sealCalendarTitle(input)`          | Remplit, scelle et signe le titre d'un calendrier pour chaque membre (5b)   |
+| `openCalendarTitle(input)`          | Vérifie puis ouvre ma copie du titre d'un calendrier (5b)                   |
 | `wipe(buffer)`                      | Efface au mieux un tampon contenant un secret                               |
 
 ### Vérification des clés d'un contact (4c)
@@ -83,6 +85,42 @@ publique de signature lue dans son **coffre local** et les clés **actuelles** d
 - Limite : le message ne dit pas quel jeu de clés du contact est le plus récent ; la parade est
   une condition bloquante de l'étape qui introduira la rotation des clés (ADR 0013, conséquences).
 
+### Titre d'un calendrier (5b)
+
+Le titre est une donnée privée : le serveur ne doit jamais le lire
+([ADR 0015](../../docs/adr/0015-calendriers-items-stockage.md), `src/calendar-title.ts`).
+
+`sealCalendarTitle` reçoit le calendrier, le propriétaire, la révision du titre (1 à la création,
++1 à chaque renommage), le titre en clair, les membres (propriétaire compris, pour qu'il puisse
+relire son titre) et la clé privée de signature du propriétaire. Pour chaque membre :
+
+1. le titre (1 à 80 caractères, 254 octets UTF-8 au plus) est rempli à **256 octets** : 2 octets
+   de longueur, le texte, des zéros. Le serveur n'apprend pas sa longueur ;
+2. `crypto_box_seal` avec la clé X25519 du membre : scellé de **304 octets** exactement
+   (`SEALED_CALENDAR_TITLE_BYTES`, imposé aussi par un `CHECK` en base) ;
+3. signature Ed25519 du propriétaire sur `lueur/calendar-title/v1`, calendrier, propriétaire,
+   révision (4 octets), membre et empreinte BLAKE2b-256 du scellé : une « sealed box »
+   n'authentifiant pas son auteur, c'est la signature qui empêche le serveur de fabriquer un titre
+   ou de servir celui d'un autre calendrier.
+
+Il renvoie une copie `{ memberId, sealedTitle, signature }` par membre, dans l'ordre reçu ; un
+membre en double ou une liste vide donnent `INVALID_INPUT`.
+
+`openCalendarTitle` impose l'ordre des vérifications :
+
+1. les paramètres de l'application sont bien formés (`INVALID_INPUT`) ;
+2. la copie reçue est bien la mienne (`INVALID_SIGNATURE`) ;
+3. la signature du propriétaire couvre le calendrier et le propriétaire **attendus** (`expected`),
+   la révision reçue, moi et ce scellé (`INVALID_SIGNATURE`) ;
+4. la révision n'est pas plus ancienne que `minimumTitleRevision` (obligatoire : plus haute
+   révision vue sur l'appareil, ou 1 ; `STALE_REVISION`) ;
+5. ouverture du scellé, puis contrôle strict du remplissage (longueur, zéros, UTF-8 valide) ;
+   toute erreur donne `DECRYPTION_FAILED`, sans distinguer les cas (aucun oracle) ;
+6. effacement du bloc ouvert.
+
+Limite : comme pour les items, un appareil neuf (sans révision retenue) ne détecte pas qu'un
+serveur lui sert un ancien titre correctement signé.
+
 ### Étiquettes de séparation de domaine
 
 Définies dans `src/constants.ts` (`DOMAIN`) ; chaque usage d'une clé ou d'une signature commence
@@ -96,6 +134,7 @@ par la sienne, si bien qu'aucune signature ne peut être présentée comme preuv
 | `lueur/fingerprint/v1`          | Empreintes et numéro de sécurité               |
 | `lueur/device-challenge/v1`     | Défi de vérification d'un appareil (3c-1)      |
 | `lueur/contact-verification/v1` | Vérification signée des clés d'un contact (4c) |
+| `lueur/calendar-title/v1`       | Copie signée du titre d'un calendrier (5b)     |
 
 ### `sealItem` et `openItemMedia`
 
@@ -171,7 +210,8 @@ Objectif (plan de développement, étape 2) : prouver que le web et le mobile pr
   scellé, sauvegarde de clés, empreintes et clés produits par l'implémentation web.
 - `src/conformance/conformance-suite.ts` : vérifications sans framework de test (vecteurs RFC 8032
   et RFC 7693, clés déterministes, empreinte, Argon2id, ouverture de l'item et de la sauvegarde
-  du web, scellement complet, refus des altérations et du rejeu). Chaque échec ne rapporte qu'un
+  du web, scellement complet, refus des altérations et du rejeu ; depuis 5b, aller-retour du
+  titre d'un calendrier, refus d'un scellé altéré et d'une révision ancienne). Chaque échec ne rapporte qu'un
   code d'erreur, jamais une donnée.
 
 La même suite s'exécute à trois endroits :
@@ -190,24 +230,25 @@ XChaCha20-Poly1305, Argon2id comparé à `@noble/hashes`) sont dans `src/vectors
 
 ## Organisation
 
-| Fichier                       | Rôle                                                                  |
-| ----------------------------- | --------------------------------------------------------------------- |
-| `src/index.ts`                | Exports publics                                                       |
-| `src/api.ts`                  | `LueurCrypto`, `loadLueurCrypto`, `createLueurCrypto`                 |
-| `src/item.ts`                 | `sealItem`, `openItemMedia`                                           |
-| `src/media.ts`                | Chiffrement des fichiers (XChaCha20-Poly1305, format v1)              |
-| `src/key-wrapping.ts`         | Enveloppement de la clé de contenu (`crypto_box_seal`)                |
-| `src/signature.ts`            | Message canonique signé et signature Ed25519                          |
-| `src/keys.ts`                 | Paires de clés de l'utilisateur                                       |
-| `src/fingerprint.ts`          | Empreintes et numéro de sécurité                                      |
-| `src/recovery.ts`             | Phrase de récupération et sauvegarde chiffrée des clés                |
-| `src/constants.ts`            | Tailles, versions de format, contextes, paramètres Argon2id           |
-| `src/bytes.ts`                | Encodages et vérifications d'octets (aucune cryptographie)            |
-| `src/errors.ts`               | `CryptoError`, `guardSodium`                                          |
-| `src/csp-nonce.ts`            | Nonce CSP du site web                                                 |
-| `src/device-challenge.ts`     | Défi de vérification d'un appareil : message, signature, vérification |
-| `src/contact-verification.ts` | Vérification signée des clés d'un contact (4c)                        |
-| `src/server/`                 | Point d'entrée `@lueur/crypto/server` (serveur seulement)             |
-| `src/web/`                    | Point d'entrée `@lueur/crypto/web` : coffre local, IndexedDB          |
-| `src/sodium/`                 | Interface `SodiumBackend` et ses deux implémentations                 |
-| `src/conformance/`            | Suite de conformité et vecteurs d'interopérabilité                    |
+| Fichier                       | Rôle                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------ |
+| `src/index.ts`                | Exports publics                                                          |
+| `src/api.ts`                  | `LueurCrypto`, `loadLueurCrypto`, `createLueurCrypto`                    |
+| `src/item.ts`                 | `sealItem`, `openItemMedia`                                              |
+| `src/media.ts`                | Chiffrement des fichiers (XChaCha20-Poly1305, format v1)                 |
+| `src/key-wrapping.ts`         | Enveloppement de la clé de contenu (`crypto_box_seal`)                   |
+| `src/signature.ts`            | Message canonique signé et signature Ed25519                             |
+| `src/keys.ts`                 | Paires de clés de l'utilisateur                                          |
+| `src/fingerprint.ts`          | Empreintes et numéro de sécurité                                         |
+| `src/recovery.ts`             | Phrase de récupération et sauvegarde chiffrée des clés                   |
+| `src/constants.ts`            | Tailles, versions de format, contextes, paramètres Argon2id              |
+| `src/bytes.ts`                | Encodages et vérifications d'octets (aucune cryptographie)               |
+| `src/errors.ts`               | `CryptoError`, `guardSodium`                                             |
+| `src/csp-nonce.ts`            | Nonce CSP du site web                                                    |
+| `src/device-challenge.ts`     | Défi de vérification d'un appareil : message, signature, vérification    |
+| `src/contact-verification.ts` | Vérification signée des clés d'un contact (4c)                           |
+| `src/calendar-title.ts`       | Titre d'un calendrier : remplissage, scellé et signature par membre (5b) |
+| `src/server/`                 | Point d'entrée `@lueur/crypto/server` (serveur seulement)                |
+| `src/web/`                    | Point d'entrée `@lueur/crypto/web` : coffre local, IndexedDB             |
+| `src/sodium/`                 | Interface `SodiumBackend` et ses deux implémentations                    |
+| `src/conformance/`            | Suite de conformité et vecteurs d'interopérabilité                       |

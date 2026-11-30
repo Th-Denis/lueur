@@ -115,9 +115,11 @@ describe('createLueurCrypto', () => {
         'generateUserKeyPairs',
         'getPublicKeys',
         'normalizeRecoveryPhrase',
+        'openCalendarTitle',
         'openItemMedia',
         'pickRecoveryPhraseCheck',
         'restoreKeyBackup',
+        'sealCalendarTitle',
         'sealItem',
         'signContactVerification',
         'signDeviceChallenge',
@@ -140,6 +142,9 @@ describe('createLueurCrypto', () => {
       'encodeItemForSignature',
       'sealItem',
       'openItemMedia',
+      'sealCalendarTitle',
+      'openCalendarTitle',
+      'encodeCalendarTitleForSignature',
     ]) {
       expect(packageEntry).not.toHaveProperty(name);
     }
@@ -159,6 +164,35 @@ describe('createLueurCrypto', () => {
     expect(crypto.verifyContactVerification(statement, signature, owner.signing.publicKey)).toBe(
       true,
     );
+  });
+
+  it('scelle puis ouvre le titre d’un calendrier (étape 5b)', async () => {
+    const crypto = createLueurCrypto(await loadTestBackend());
+    const owner = crypto.generateUserKeyPairs();
+    const calendarId = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a8e';
+    const ownerId = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+    const [copy] = crypto.sealCalendarTitle({
+      calendarId,
+      ownerId,
+      titleRevision: 1,
+      title: 'Avent de Mamie',
+      members: [{ memberId: ownerId, encryptionPublicKey: owner.encryption.publicKey }],
+      ownerSigningPrivateKey: owner.signing.privateKey,
+    });
+    if (copy === undefined) {
+      throw new Error('Copie attendue.');
+    }
+    expect(
+      crypto.openCalendarTitle({
+        expected: { calendarId, ownerId },
+        titleRevision: 1,
+        copy,
+        memberId: ownerId,
+        memberEncryptionKeyPair: owner.encryption,
+        ownerSigningPublicKey: owner.signing.publicKey,
+        minimumTitleRevision: 1,
+      }),
+    ).toBe('Avent de Mamie');
   });
 
   it('refuse de publier des clés mal formées', async () => {

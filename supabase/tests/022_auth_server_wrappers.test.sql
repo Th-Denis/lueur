@@ -12,8 +12,10 @@
 --     private.auth_attempts ; ligne de audit.audit_log datée par le serveur ;
 --   - les compteurs par compte de pseudo_change, key_backup_delivery et
 --     contact_invitation (et contact_invitation_email, étape 4a ; et
---     contact_change, étape 4b, dont la règle par compte n'est jamais
---     atteinte), et les compteurs par IP, ne peuvent être ni effacés ni
+--     contact_change, étape 4b, et calendar_change, étape 5b, dont la règle
+--     par compte n'est jamais atteinte ; et item_upload, étape 5b, tenu en
+--     base par compte et sans règle par IP atteinte), et les compteurs par
+--     IP, ne peuvent être ni effacés ni
 --     gonflés par une enveloppe ;
 --   - consume_auth_attempt (B2) : séquence de 5 essais sign_in/identifier (le
 --     5e permis et verrouillant), 6e refusé sans comptage, verrou de ligne
@@ -213,17 +215,18 @@ select set_eq(
             ('mfa_verify', 'identifier'), ('mfa_verify', 'ip'),
             ('device_verification', 'identifier'), ('device_verification', 'ip'),
             ('pseudo_change', 'ip'), ('key_backup_delivery', 'ip'), ('contact_invitation', 'ip'),
-            ('contact_change', 'ip') $$,
-  'auth_attempt_retry_after accepte exactement les couples prévus (pseudo_change, key_backup_delivery et contact_invitation et contact_change : IP seulement ; contact_invitation_email : aucun)'
+            ('contact_change', 'ip'), ('calendar_change', 'ip') $$,
+  'auth_attempt_retry_after accepte exactement les couples prévus (pseudo_change, key_backup_delivery et contact_invitation, contact_change et calendar_change : IP seulement ; contact_invitation_email et item_upload : aucun)'
 );
 select is(
   (select array_agg(distinct pg_temp.attempt_outcome('auth_attempt_retry_after', action, kind, subject_hash))
    from attempt_pairs
    where (action, kind) in (('pseudo_change', 'identifier'), ('key_backup_delivery', 'identifier'),
-                            ('contact_invitation', 'identifier'), ('contact_change', 'identifier'))
-         or action = 'contact_invitation_email'),
+                            ('contact_invitation', 'identifier'), ('contact_change', 'identifier'),
+                            ('calendar_change', 'identifier'))
+         or action in ('contact_invitation_email', 'item_upload')),
   array['22023'],
-  'auth_attempt_retry_after refuse en 22023 les compteurs par compte tenus en base (pseudo_change, key_backup_delivery, contact_invitation, contact_invitation_email ; contact_change par compte : règle jamais atteinte)'
+  'auth_attempt_retry_after refuse en 22023 les compteurs par compte tenus en base (pseudo_change, key_backup_delivery, contact_invitation, contact_invitation_email, item_upload ; contact_change et calendar_change par compte : règle jamais atteinte)'
 );
 
 select set_eq(
@@ -235,17 +238,18 @@ select set_eq(
             ('mfa_verify', 'identifier'), ('mfa_verify', 'ip'),
             ('device_verification', 'identifier'), ('device_verification', 'ip'),
             ('pseudo_change', 'ip'), ('key_backup_delivery', 'ip'), ('contact_invitation', 'ip'),
-            ('contact_change', 'ip') $$,
-  'record_auth_attempt accepte exactement les couples prévus (pseudo_change, key_backup_delivery et contact_invitation et contact_change : IP seulement ; contact_invitation_email : aucun)'
+            ('contact_change', 'ip'), ('calendar_change', 'ip') $$,
+  'record_auth_attempt accepte exactement les couples prévus (pseudo_change, key_backup_delivery et contact_invitation, contact_change et calendar_change : IP seulement ; contact_invitation_email et item_upload : aucun)'
 );
 select is(
   (select array_agg(distinct pg_temp.attempt_outcome('record_auth_attempt', action, kind, subject_hash))
    from attempt_pairs
    where (action, kind) in (('pseudo_change', 'identifier'), ('key_backup_delivery', 'identifier'),
-                            ('contact_invitation', 'identifier'), ('contact_change', 'identifier'))
-         or action = 'contact_invitation_email'),
+                            ('contact_invitation', 'identifier'), ('contact_change', 'identifier'),
+                            ('calendar_change', 'identifier'))
+         or action in ('contact_invitation_email', 'item_upload')),
   array['22023'],
-  'record_auth_attempt refuse en 22023 les compteurs par compte tenus en base (pseudo_change, key_backup_delivery, contact_invitation, contact_invitation_email ; contact_change par compte : règle jamais atteinte)'
+  'record_auth_attempt refuse en 22023 les compteurs par compte tenus en base (pseudo_change, key_backup_delivery, contact_invitation, contact_invitation_email, item_upload ; contact_change et calendar_change par compte : règle jamais atteinte)'
 );
 
 select set_eq(
@@ -257,17 +261,18 @@ select set_eq(
             ('mfa_verify', 'identifier'), ('mfa_verify', 'ip'),
             ('device_verification', 'identifier'), ('device_verification', 'ip'),
             ('pseudo_change', 'ip'), ('key_backup_delivery', 'ip'), ('contact_invitation', 'ip'),
-            ('contact_change', 'ip') $$,
+            ('contact_change', 'ip'), ('calendar_change', 'ip') $$,
   'consume_auth_attempt accepte exactement les couples de record_auth_attempt'
 );
 select is(
   (select array_agg(distinct pg_temp.attempt_outcome('consume_auth_attempt', action, kind, subject_hash))
    from attempt_pairs
    where (action, kind) in (('pseudo_change', 'identifier'), ('key_backup_delivery', 'identifier'),
-                            ('contact_invitation', 'identifier'), ('contact_change', 'identifier'))
-         or action = 'contact_invitation_email'),
+                            ('contact_invitation', 'identifier'), ('contact_change', 'identifier'),
+                            ('calendar_change', 'identifier'))
+         or action in ('contact_invitation_email', 'item_upload')),
   array['22023'],
-  'consume_auth_attempt refuse en 22023 les compteurs par compte tenus en base (pseudo_change, key_backup_delivery, contact_invitation, contact_invitation_email ; contact_change par compte : règle jamais atteinte)'
+  'consume_auth_attempt refuse en 22023 les compteurs par compte tenus en base (pseudo_change, key_backup_delivery, contact_invitation, contact_invitation_email, item_upload ; contact_change et calendar_change par compte : règle jamais atteinte)'
 );
 
 select set_eq(
@@ -282,9 +287,10 @@ select is(
   (select array_agg(distinct pg_temp.attempt_outcome('clear_auth_attempts', action, kind, subject_hash))
    from attempt_pairs
    where kind = 'ip' or action in ('sign_up', 'pseudo_change', 'key_backup_delivery',
-                                   'contact_invitation', 'contact_invitation_email', 'contact_change')),
+                                   'contact_invitation', 'contact_invitation_email', 'contact_change',
+                                   'item_upload', 'calendar_change')),
   array['22023'],
-  'clear_auth_attempts refuse en 22023 toute IP, sign_up, pseudo_change, key_backup_delivery, contact_invitation* et contact_change'
+  'clear_auth_attempts refuse en 22023 toute IP, sign_up, pseudo_change, key_backup_delivery, contact_invitation*, contact_change, item_upload et calendar_change'
 );
 
 select set_eq(

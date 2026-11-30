@@ -22,7 +22,12 @@
  * (vérification des clés d'un contact, signée par le propriétaire, ADR 0013).
  * La vérification est ici, côté appareil : c'est l'appareil, et non le
  * serveur, qui décide si un contact est vérifié.
+ *
+ * Étape 5b : `sealCalendarTitle` et `openCalendarTitle` (titre d'un
+ * calendrier scellé et signé pour chaque membre, ADR 0015). Comme pour les
+ * items, l'ouverture impose l'ordre des vérifications.
  */
+import { openCalendarTitle, sealCalendarTitle } from './calendar-title';
 import { signContactVerification, verifyContactVerification } from './contact-verification';
 import { signDeviceChallenge } from './device-challenge';
 import { computeKeyFingerprint, computeSafetyNumber } from './fingerprint';
@@ -53,7 +58,8 @@ type Bound<F> = F extends (sodium: SodiumBackend, ...rest: infer A) => infer R
  * Chaque méthode est la fonction du domaine du même nom, déjà liée à
  * l'implémentation libsodium : paramètres, valeur de retour et erreurs
  * (`@throws`) sont documentés sur cette fonction (item.ts, keys.ts,
- * fingerprint.ts, recovery.ts, device-challenge.ts, contact-verification.ts).
+ * fingerprint.ts, recovery.ts, device-challenge.ts, contact-verification.ts,
+ * calendar-title.ts).
  * Les erreurs documentées sont des `CryptoError`.
  */
 export interface LueurCrypto {
@@ -87,6 +93,10 @@ export interface LueurCrypto {
   readonly signContactVerification: Bound<typeof signContactVerification>;
   /** Revérifie la vérification d'un contact avec la clé du coffre local (étape 4c). */
   readonly verifyContactVerification: Bound<typeof verifyContactVerification>;
+  /** Scelle et signe le titre d'un calendrier pour chaque membre (étape 5b). */
+  readonly sealCalendarTitle: Bound<typeof sealCalendarTitle>;
+  /** Vérifie puis ouvre ma copie du titre d'un calendrier (étape 5b). */
+  readonly openCalendarTitle: Bound<typeof openCalendarTitle>;
   /** Efface au mieux un tampon contenant un secret. */
   readonly wipe: (buffer: Uint8Array) => void;
 }
@@ -122,6 +132,8 @@ export function createLueurCrypto(sodium: SodiumBackend): LueurCrypto {
     signDeviceChallenge: (...args) => signDeviceChallenge(sodium, ...args),
     signContactVerification: (...args) => signContactVerification(sodium, ...args),
     verifyContactVerification: (...args) => verifyContactVerification(sodium, ...args),
+    sealCalendarTitle: (...args) => sealCalendarTitle(sodium, ...args),
+    openCalendarTitle: (...args) => openCalendarTitle(sodium, ...args),
     wipe: (buffer) => {
       sodium.wipe(buffer);
     },
