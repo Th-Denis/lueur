@@ -226,7 +226,7 @@ export function createSupabaseContactDirectory(userClient: LueurSupabaseClient):
 export function createSupabaseContactWriter(serviceClient: LueurSupabaseClient): ContactWriter {
   return {
     async sendInvitation(session, target) {
-      const { data, error } = await serviceClient.rpc('send_contact_invitation', {
+      const { error } = await serviceClient.rpc('send_contact_invitation', {
         p_inviter_id: session.userId,
         p_session_id: session.sessionId,
         ...(target.kind === 'email'
@@ -241,10 +241,9 @@ export function createSupabaseContactWriter(serviceClient: LueurSupabaseClient):
         // P0002 n'est pas un résultat prévu de l'envoi : traité comme une panne.
         return { outcome: failure === 'forbidden' ? 'forbidden' : 'failed' };
       }
-      // Les types générés disent `string`, mais la fonction renvoie NULL dans
-      // tous les cas silencieux (rapport du data-architect, 4a) : on vérifie
-      // la forme plutôt que de croire le type.
-      return { outcome: 'processed', notifyUserId: typeof data === 'string' ? data : null };
+      // La fonction renvoie toujours NULL depuis l'étape 8b-1 (ADR 0023,
+      // D2) : l'email de synthèse part du planificateur, jamais d'ici.
+      return { outcome: 'processed' };
     },
 
     async acceptInvitation(session, invitationId) {

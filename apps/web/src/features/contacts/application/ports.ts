@@ -89,13 +89,13 @@ export interface ContactDirectory {
 }
 
 /**
- * Résultat d'un envoi d'invitation, vu par le SERVEUR seulement.
- * `notifyUserId` dit à quel compte envoyer l'email de synthèse ; il ne doit
- * jamais atteindre le client ni un journal (anti-énumération, règle 12).
+ * Résultat d'un envoi d'invitation. `processed` est le même que le compte
+ * visé existe ou non (anti-énumération, règle 12). Depuis l'étape 8b-1
+ * (ADR 0023, D2), l'email de synthèse est envoyé par le planificateur : la
+ * base ne désigne plus de compte à prévenir.
  */
 export type InvitationSendResult =
-  | { readonly outcome: 'processed'; readonly notifyUserId: string | null }
-  | { readonly outcome: 'forbidden' | 'throttled' | 'failed' };
+  { readonly outcome: 'processed' } | { readonly outcome: 'forbidden' | 'throttled' | 'failed' };
 
 /** Résultat d'une réponse à une invitation ou d'un retrait. */
 export type ContactWriteResult = 'done' | 'not_found' | 'forbidden' | 'failed';
@@ -111,9 +111,10 @@ export interface ContactWriter {
    *
    * @param session - Session vérifiée de l'invitant (identité tirée du JWT).
    * @param target - Cible normalisée : email ou pseudo, jamais les deux.
-   * @returns `processed` (avec le compte à prévenir, ou `null` dans tous les
-   *   cas silencieux), `forbidden` (42501), `throttled` (23514, plafond de
-   *   l'invitant) ou `failed`.
+   * @returns `processed` (identique que l'invitation soit créée ou écartée en
+   *   silence ; aucun compte à prévenir n'est renvoyé depuis l'étape 8b-1),
+   *   `forbidden` (42501), `throttled` (23514, plafond de l'invitant) ou
+   *   `failed`.
    */
   sendInvitation(session: VerifiedSession, target: InvitationTarget): Promise<InvitationSendResult>;
   /**
@@ -162,27 +163,10 @@ export interface ContactWriter {
   ): Promise<ContactWriteResult>;
 }
 
-/**
- * Port : tâches exécutées APRÈS l'envoi de la réponse (Next.js `after()`).
- * Pourquoi : l'email de synthèse ne part que si un compte existe ; s'il était
- * envoyé avant de répondre, la durée de la réponse trahirait l'existence du
- * compte (relecture de sécurité 4a, N1).
- */
-export interface BackgroundTasks {
-  /**
-   * Planifie une tâche après la réponse. La tâche ne doit jamais lever : ses
-   * erreurs sont signalées par un code technique anonyme.
-   *
-   * @param task - Tâche à exécuter une fois la réponse envoyée.
-   */
-  schedule(task: () => Promise<void>): void;
-}
-
 /** Dépendances des cas d'usage des contacts. */
 export interface ContactDependencies {
   /** Session, MFA, compteurs, horloge, administration et emails. */
   readonly auth: AuthDependencies;
   readonly directory: ContactDirectory;
   readonly writer: ContactWriter;
-  readonly background: BackgroundTasks;
 }

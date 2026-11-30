@@ -17,7 +17,10 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > chiffrés par l'Edge Function de révélation, URL signée de 60 s et gel définitif en place,
 > étape 6 ; vue destinataire, ouverture et déchiffrement des photos dans le navigateur et aperçu
 > de l'expéditeur en place, étape 7a ; notifications du jour de révélation par email en place,
-> étape 7b-1 ; notifications web push sans contenu en cours, étape 7b-2).
+> étape 7b-1 ; notifications web push sans contenu en place, étape 7b-2 ; hygiène des données et
+> maintenance planifiée en place, étape 8a ; plafond commun des alertes de sécurité et email
+> d'invitation différé en cours, étape 8b-1 ; points de récupération de l'ADR 0011 prévus,
+> étape 8b-2).
 > Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
@@ -96,7 +99,7 @@ dans le fuseau effectif du destinataire ; fichier livré uniquement par l'Edge F
 révélation, via une URL signée de 60 secondes jamais journalisée ni remise au navigateur.
 Détail : [Révélation et livraison des fichiers](#révélation-et-livraison-des-fichiers-étape-6).
 
-**Notifications sans contenu** (email en place, étape 7b-1 ; web push en cours, étape 7b-2) —
+**Notifications sans contenu** (email en place, étape 7b-1 ; web push en place, étape 7b-2) —
 texte fixe, sans titre, expéditeur ni nombre ; l'email n'a ni lien ni image, le push n'a aucun
 corps. Seule exception à « libsodium uniquement » ajoutée pour cela : la signature VAPID du push
 par `node:crypto`, validée par Thibaut, qui ne protège aucune donnée d'utilisateur. Détail :
@@ -308,7 +311,23 @@ sessions qui avaient obtenu `aal2` par ce facteur.
 - SMTP chiffré obligatoire en production (`implicit` ou `starttls` exigé, TLS 1.2 au moins,
   certificat vérifié), sauf adresse de bouclage ; nodemailer reste muet (aucun log) ;
 - un échec d'envoi ne bloque pas l'action et n'émet qu'un code technique anonyme : refuser une
-  action de sécurité quand le SMTP est en panne offrirait un déni de service.
+  action de sécurité quand le SMTP est en panne offrirait un déni de service ;
+- **plafond commun** (étape 8b-1, [ADR 0023](docs/adr/0023-emails-plafond-et-invitations-differees.md),
+  D1 ; relecture 3c-2, N1) : toutes les alertes du serveur web passent par un point d'envoi
+  unique, `sendSecurityAlert` (`apps/web/src/features/auth/application/security-alerts.ts`),
+  qu'un test d'architecture impose. Il lit d'abord l'adresse dans Supabase Auth (une adresse
+  illisible ne coûte aucune place), puis consomme le compteur `security_email`, **par compte et
+  par type d'alerte** (empreinte à clé de `{compte}:{type}`) : **5 par 24 h**, verrou de 24 h
+  au-delà. Par type, pour qu'une rafale de déconnexions d'appareils ne fasse pas taire une autre
+  alerte. **Exception : `key_backup_delivered`** (nouvel appareil) n'est jamais plafonnée : c'est
+  l'alerte la plus importante, et chaque remise est déjà bornée en base (`deliver_key_backup`,
+  5 par 24 h) ; un second compteur aux fenêtres décalées pourrait laisser une remise réelle sans
+  email (relecture 8b-1, N1). Plafond atteint : l'email ne part pas, l'action continue, code
+  technique anonyme `security_mail_capped`. Compteur en panne : l'email part quand même
+  (**échec ouvert**, `attempt_limiter_unavailable`) : perdre une alerte coûte plus qu'un email de
+  trop, et le plafond protège d'un flot d'emails, ce n'est pas un contrôle d'accès. Les emails
+  envoyés par Supabase Auth lui-même restent bornés par `sign_up`, `password_reset` et
+  `magic_link`.
 
 ## Clés et appareils sur le web
 
@@ -515,14 +534,27 @@ et raisons : [ADR 0013](docs/adr/0013-contacts-et-invitations.md).
   jamais ses invitations envoyées ; il voit le contact apparaître à l'acceptation. Une invitation
   réciproque ne vaut acceptation que par pseudo (relecture 4a, B1).
 - **Limites** : 20 invitations par 24 h par compte (en base), 50 par IP (serveur), un seul email
-  de synthèse par 24 h par invité, sans pseudo ni contenu ; 200 acceptations, refus ou retraits
-  par 24 h par IP (serveur, verrou d'1 h doublé, plafond 24 h).
+  de synthèse par 24 h par invité, sans pseudo, ni nombre, ni contenu ; 200 acceptations, refus
+  ou retraits par 24 h par IP (serveur, verrou d'1 h doublé, plafond 24 h).
+- **Email d'invitation différé et regroupé** (étape 8b-1,
+  [ADR 0023](docs/adr/0023-emails-plafond-et-invitations-differees.md), D2) : l'envoi d'une
+  invitation ne consomme plus aucun compteur d'email et ne désigne aucun compte à prévenir
+  (`send_contact_invitation` renvoie toujours NULL). La route du planificateur des notifications
+  (toutes les 10 minutes) appelle `public.claim_due_invitation_emails`, qui **réserve en base,
+  avant l'envoi**, les invités à prévenir : au moins une invitation en attente et visible
+  (invitant invitable, non expirée) plus récente que celles couvertes par le dernier email, aucun
+  email d'invitation depuis 24 h, invité lui-même invitable (`private.account_is_invitable` :
+  confirmé, non supprimé, non anonyme, hors SSO, non banni ; relecture 8b-1, N3) et adresse lue
+  dans `auth.users`, jamais dans la saisie de l'invitant. Les invitations d'une fenêtre de
+  10 minutes donnent un seul email ; celles des 24 h suivantes, un email au bout des 24 h. L'état
+  par invité (`private.contact_invitation_email_state`) n'est accessible à aucun rôle de l'API.
+  `notify_by_email` ne s'y applique pas (elle porte sur les cases ouvertes).
 - **Ce que voit un contact** : pseudo et clés publiques (actives et remplacées), jamais le fuseau
   ni l'identifiant d'un appareil (vue `contact_profiles`, droit par colonne sur `user_keys`). La
   sauvegarde chiffrée reste au propriétaire seul.
-- **Côté web (4b)** : réponse à l'envoi d'une durée constante (1 s au moins, refus et exception
-  compris) et email de synthèse envoyé après la réponse (`after()` de Next.js, adresse lue dans
-  Supabase Auth), pour que ni le contenu ni la durée ne dépendent du compte visé ;
+- **Côté web (4b, 8b-1)** : réponse à l'envoi d'une durée constante (1 s au moins, refus et
+  exception compris), sans aucun email pendant la requête (envoyé plus tard par le planificateur
+  depuis 8b-1), pour que ni le contenu ni la durée ne dépendent du compte visé ;
   compteurs par IP sur l'envoi (`contact_invitation`) et sur accepter, refuser et retirer
   (`contact_change`) ; Zod côté client et côté serveur.
 - **Refus et retrait silencieux** : l'autre compte n'est jamais prévenu ; il ne peut pas réinviter
@@ -965,7 +997,8 @@ parcours :
   déclencheur cron de l'hébergeur l'appelle depuis l'extérieur), sans limite de débit : son
   **seul contrôle est le secret** `LUEUR_NOTIFICATION_DISPATCH_SECRET`, présenté en
   `Authorization: Bearer`. Un appel autorisé ne peut que déclencher un passage d'envoi, que la
-  base rend inoffensif s'il est répété (au plus un email par destinataire et par jour local) ; il
+  base rend inoffensif s'il est répété (au plus un email par destinataire et par jour local ;
+  depuis 8b-1, au plus un email d'invitation par invité et par 24 h, réservé en base) ; il
   ne lit aucune donnée et la réponse ne contient que des compteurs (`{ sent, failed }`), jamais
   une adresse ni un identifiant (règle 5). Depuis 8a, le **même secret** protège aussi la route
   de maintenance (`POST /api/internal/maintenance`, voir
@@ -1494,13 +1527,25 @@ Supabase Cloud** (étape 9).
   ne sert pas à retrouver des clés perdues.
 - **Email « nouvel appareil » jamais bloquant** (choix B, précisé par la relecture 3c-2, N1) : il
   part dès que la base accepte la remise, avant que la sauvegarde parte vers le navigateur ; la
-  limite de 5 remises par 24 h et par compte borne donc aussi les emails. Il peut annoncer un
+  limite de 5 remises par 24 h et par compte borne donc aussi les emails (c'est pourquoi cette
+  alerte échappe au plafond commun de 8b-1, ADR 0023, D1). Il peut annoncer un
   appareil qui ne sera jamais ajouté (phrase inconnue du demandeur). Une panne SMTP, ou une
   adresse illisible, n'empêche pas la remise : le titulaire n'est alors pas prévenu, seul un code
   technique anonyme (`security_mail_unavailable`) le signale.
-- **Reprise refusée pendant la fenêtre d'une heure, déni de service de la récupération, emails
-  sans plafond commun** : limites détaillées dans l'ADR 0011 (Conséquences), à réexaminer à
-  l'étape 8. La sauvegarde reste inutilisable sans la phrase.
+- **Reprise refusée pendant la fenêtre d'une heure, déni de service de la récupération** : limites
+  détaillées dans l'ADR 0011 (Conséquences), à traiter à l'étape 8b-2 (pas encore en place). La
+  sauvegarde reste inutilisable sans la phrase. La troisième limite de l'ADR 0011, les emails
+  sans plafond commun, est levée par 8b-1 (voir
+  [MFA, codes de secours et alertes](#mfa-codes-de-secours-et-alertes), « plafond commun », et
+  les deux limites ci-dessous).
+- **Alerte perdue sous rafale** (8b-1, ADR 0023, D1) : un tiers qui a le mot de passe et
+  déclenche 5 alertes d'un même type en 24 h fait taire les suivantes de ce type jusqu'à la fin du
+  verrou (24 h) ; les 5 premières ont prévenu le titulaire, les autres types d'alerte et
+  `key_backup_delivered` partent toujours, et le journal de sécurité garde chaque événement.
+- **Alerte en double pendant une panne du compteur** (8b-1, ADR 0023, D1) : échec ouvert, le
+  compteur `security_email` en panne laisse partir chaque alerte (signalé
+  `attempt_limiter_unavailable`). Conforme à l'ASVS (V2.2.3 : prévenir le titulaire) : le plafond
+  n'est pas un contrôle d'accès ; les bornes propres à chaque action restent en place.
 - **Remise sans premier facteur récent** (choix A) : une session ouverte avec un mot de passe
   volé (et le code TOTP si la MFA est active) obtient la sauvegarde chiffrée, jusqu'à 5 fois par
   24 h. Elle ne peut l'ouvrir qu'en devinant la phrase (132 bits, Argon2id) ; le titulaire est
@@ -1530,15 +1575,18 @@ Supabase Cloud** (étape 9).
 - **Pas de blocage durable d'un compte** (4a, ADR 0013) : un compte refusé ou retiré peut
   réinviter tous les 30 jours. Accepté pour la bêta entre amis ; « bloquer ce compte » viendra
   avant toute ouverture publique.
-- **Email de synthèse consommable d'avance** (4a, ADR 0013) : chaque invité reçoit au plus un
-  email de synthèse par 24 h, quel que soit le nombre d'invitants, émis à la première invitation.
-  Un compte malveillant peut donc consommer d'avance l'email quotidien d'une cible ; les
-  invitations suivantes restent visibles dans l'application (disponibilité seulement). Envoi
-  différé et regroupé prévu à l'étape 8.
-- **Email de synthèse perdu** (4b, ADR 0013) : envoyé après la réponse (`after()`), il peut être perdu si l'hébergement arrête
-  le processus aussitôt ; le compteur quotidien étant déjà consommé, l'invité n'a pas d'email
-  pendant 24 h (invitations visibles dans l'application). Corrigé par l'envoi différé de
-  l'étape 8.
+- **Email d'invitation retardé** (4a, ADR 0013 ; levée partielle en 8b-1, ADR 0023, D2) : chaque
+  invité reçoit au plus un email de synthèse par 24 h, quel que soit le nombre d'invitants. Il
+  n'est plus émis à la première invitation : le planificateur le réserve et l'envoie au plus
+  10 minutes après, en regroupant les invitations de la fenêtre. Un compte malveillant qui invite
+  une cible ne consomme donc plus son email du jour : il ne fait que retarder le suivant, qui
+  couvre au bout de 24 h les invitations arrivées entre-temps. L'invité est prévenu au plus
+  10 minutes après une invitation, et non plus immédiatement.
+- **Email d'invitation perdu** (8b-1, ADR 0023, D2 ; remplace la perte par `after()` de 4b) :
+  l'invité est réservé en base **avant** l'envoi, comme les notifications : une panne SMTP, ou un
+  lot réservé au-delà du budget de durée du passage, fait perdre l'email des invitations qu'il
+  couvrait, jamais en envoyer deux. Aucun autre email ne part avant une nouvelle invitation ; les
+  invitations restent visibles dans « Mes contacts ».
 - **Métadonnées des notifications chez des tiers** (7b-1, ADR 0020 ; specs 7 bis) : l'email du
   jour de révélation passe par le fournisseur SMTP de Lueur (Scaleway TEM à l'étape 9) puis par
   le fournisseur de messagerie du destinataire. Même sans contenu, les deux apprennent que

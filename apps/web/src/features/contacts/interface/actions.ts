@@ -14,8 +14,8 @@
  *
  * Rien n'est journalisé ici ; les réponses sont des codes fermés, sans détail
  * de la base. L'envoi d'une invitation renvoie la même réponse que le compte
- * visé existe ou non (règle 12) : l'identifiant du compte à prévenir reste
- * côté serveur.
+ * visé existe ou non (règle 12) ; aucun email ne part pendant la requête
+ * (l'invité est prévenu plus tard par le planificateur, ADR 0023, D2).
  */
 import { readRequestContext } from '../../auth/interface/composition';
 import {

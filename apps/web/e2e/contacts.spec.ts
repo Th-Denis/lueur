@@ -10,9 +10,12 @@
  *   jamais ses invitations envoyées ;
  * - invitation par pseudo (casse libre) puis acceptation : les deux comptes
  *   se voient en contact ; aucun email à l'invitant ;
- * - email de synthèse (règle 10) : reçu par l'invité, sans lien, sans pseudo
- *   ni email de l'invitant, sans chiffre ; un seul pour deux invitations de
- *   deux comptes dans les 24 h ;
+ * - email de synthèse (règle 10 ; étape 8b-1, ADR 0023, D2) : AUCUN email à
+ *   l'invitation ; envoyé par la route du planificateur
+ *   (`POST /api/internal/notifications/dispatch`, avec le secret), à l'invité
+ *   seulement, sans lien, sans pseudo ni email de l'invitant, sans chiffre ;
+ *   deux invitations rapprochées de deux comptes → UN seul email ; un second
+ *   passage du planificateur → aucun email de plus ;
  * - invitation par email (casse et espaces libres) ;
  * - refus silencieux : l'invitation disparaît, l'invitant n'en voit rien, et
  *   sa réinvitation (délai de 30 jours) reçoit la même confirmation sans rien
@@ -24,6 +27,14 @@
  *   avec l'identifiant de l'invitation d'une victime obtient un refus neutre
  *   (`not_found`), sans effet.
  *
+ * Isolation : la route du planificateur sert toutes les invitations dues de
+ * la base locale ; un appel venu d'un autre test (notifications.spec.ts) peut
+ * donc envoyer l'email de l'invité avant le nôtre, ou tenir le verrou
+ * consultatif (réponse vide). D'où : « aucun email immédiat » est vérifié
+ * comme « aucun email sans réservation du planificateur » (état en base), et
+ * l'attente de l'email relance la route tant qu'il n'est pas arrivé (sans
+ * risque : au plus un email par invité et par 24 h, c'est ce qui est vérifié).
+ *
  * Non couvert ici : la durée constante de la réponse (mesure trop bruitée en
  * e2e ; couverte par les tests unitaires avec horloge simulée), les plafonds
  * par compte, par IP et `contact_change` (couverts en unitaire et en pgTAP),
@@ -32,6 +43,7 @@
 import {
   expect,
   test,
+  type APIRequestContext,
   type BrowserContext,
   type Page,
   type Request,
@@ -52,9 +64,11 @@ import {
 import {
   countEmailsWithSubject,
   newTestEmail,
+  NOTIFICATION_DISPATCH_SECRET,
   SUPABASE_URL,
   waitForEmailWithSubject,
 } from './support/local-stack';
+import { runSql, sqlUuid } from './support/photo-flows';
 
 /** Clé publique de la pile locale (développement). */
 const ANON_KEY =
@@ -69,6 +83,8 @@ const INVITATION_PROCESSED =
   'C’est noté. Si un compte Lueur correspond et peut recevoir une invitation, votre proche la verra dans « Mes contacts ».';
 /** Fragment du libellé d'une invitation reçue. */
 const INVITES_YOU = 'vous invite à devenir son contact';
+/** Route interne du planificateur des notifications (ADR 0020, ADR 0023). */
+const DISPATCH_PATH = '/api/internal/notifications/dispatch';
 
 test.beforeEach(async ({ context }) => {
   await assignUniqueIp(context);
@@ -182,6 +198,76 @@ async function expectEmptyContactsPage(
 }
 
 /**
+ * Appelle la route du planificateur avec le secret, et vérifie qu'elle répond.
+ *
+ * @param request - Client HTTP de Playwright.
+ */
+async function dispatchScheduledEmails(request: APIRequestContext): Promise<void> {
+  const response = await request.post(DISPATCH_PATH, {
+    headers: { authorization: `Bearer ${NOTIFICATION_DISPATCH_SECRET}` },
+    maxRedirects: 0,
+  });
+  expect(response.status()).toBe(200);
+}
+
+/**
+ * Relance le planificateur jusqu'à l'arrivée de l'email de synthèse d'un
+ * invité (verrou tenu par un appel concurrent d'un autre test : voir
+ * l'en-tête).
+ *
+ * @param request - Client HTTP de Playwright.
+ * @param email - Adresse de l'invité.
+ */
+async function dispatchUntilInvitationEmail(
+  request: APIRequestContext,
+  email: string,
+): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const count = await countEmailsWithSubject(email, INVITATION_SUBJECT);
+        if (count === 0) {
+          await dispatchScheduledEmails(request);
+        }
+        return count;
+      },
+      { timeout: 30_000 },
+    )
+    .toBeGreaterThan(0);
+}
+
+/**
+ * Indique si le planificateur a déjà réservé l'email d'invitation d'un compte
+ * (`private.contact_invitation_email_state`, lu par le propriétaire).
+ *
+ * @param userId - Compte de l'invité.
+ * @returns `true` si une réservation existe.
+ */
+function invitationEmailReserved(userId: string): boolean {
+  return (
+    runSql(
+      `select count(*) from private.contact_invitation_email_state
+         where invitee_id = '${sqlUuid(userId)}';`,
+    ) !== '0'
+  );
+}
+
+/**
+ * Vérifie qu'aucun email de synthèse n'est parti À L'INVITATION : un email
+ * présent doit venir d'une réservation du planificateur (appel concurrent
+ * d'un autre test), jamais de l'action d'invitation.
+ *
+ * @param email - Adresse de l'invité.
+ * @param userId - Compte de l'invité.
+ */
+async function expectNoEmailWithoutScheduler(email: string, userId: string): Promise<void> {
+  const count = await countEmailsWithSubject(email, INVITATION_SUBJECT);
+  if (count > 0) {
+    expect(invitationEmailReserved(userId)).toBe(true);
+  }
+}
+
+/**
  * Vérifie le contenu de l'email de synthèse (règle 10).
  *
  * @param email - Email reçu.
@@ -231,10 +317,11 @@ async function readContactIds(context: BrowserContext): Promise<string[]> {
 }
 
 test.describe('invitations et contacts', () => {
-  test('réponse identique quel que soit le compte visé ; pseudo puis acceptation ; email de synthèse sans contenu ; retrait des deux côtés', async ({
+  test('réponse identique quel que soit le compte visé ; pseudo puis acceptation ; email de synthèse par le planificateur, sans contenu ; retrait des deux côtés', async ({
     page,
     browser,
     baseURL,
+    request,
   }) => {
     // Plusieurs comptes complets (Argon2id, emails) : délai triplé, la suite
     // complète tournant en parallèle.
@@ -269,16 +356,25 @@ test.describe('invitations et contacts', () => {
     // Assert : l'invitant ne voit pas son invitation envoyée.
     await expectEmptyContactsPage(page, [bea.pseudo]);
 
-    // Assert (règle 10) : email de synthèse à B, sans rien de A.
+    // Assert (8b-1, D2) : B voit l'invitation, mais aucun email n'est parti
+    // à l'invitation (plusieurs secondes après la réponse à A).
+    const beaId = sessionIdentity(await readAccessToken(other.context)).userId;
+    await other.page.goto(CONTACTS_PAGE);
+    const invitation = receivedInvitations(other.page);
+    await expect(invitation).toHaveCount(1);
+    await expectNoEmailWithoutScheduler(bea.email, beaId);
+
+    // Act : passage du planificateur.
+    await dispatchUntilInvitationEmail(request, bea.email);
+
+    // Assert (règle 10) : un seul email de synthèse à B, sans rien de A.
     const notice = await waitForEmailWithSubject(bea.email, INVITATION_SUBJECT, {
       after: invitedAt,
     });
     expectContentFreeNotice(notice, alice);
+    expect(await countEmailsWithSubject(bea.email, INVITATION_SUBJECT)).toBe(1);
 
     // Act : B accepte.
-    await other.page.goto(CONTACTS_PAGE);
-    const invitation = receivedInvitations(other.page);
-    await expect(invitation).toHaveCount(1);
     await expect(invitation).toContainText(alice.pseudo);
     await invitation.getByRole('button', { name: 'Accepter' }).click();
 
@@ -310,10 +406,11 @@ test.describe('invitations et contacts', () => {
     await other.context.close();
   });
 
-  test('invitation par email, un seul email pour deux invitations, refus silencieux pour l’invitant', async ({
+  test('invitation par email, deux invitations rapprochées → un seul email du planificateur, second passage sans email, refus silencieux pour l’invitant', async ({
     page,
     browser,
     baseURL,
+    request,
   }) => {
     // Plusieurs comptes complets (Argon2id, emails) : délai triplé, la suite
     // complète tournant en parallèle.
@@ -326,29 +423,40 @@ test.describe('invitations et contacts', () => {
     const third = await openOtherDevice(browser, baseURL);
     const claire = await createVerifiedAccount(third.page, 'ce-c');
 
-    // Act : A invite B par email (casse et espaces libres).
+    // Act : A invite B par email (casse et espaces libres), puis C invite B
+    // par pseudo, avant tout passage du planificateur.
     const invitedAt = new Date(Date.now() - 1000);
     await page.goto(CONTACTS_PAGE);
     await invite(page, `  ${bea.email.toUpperCase()} `);
+    await third.page.goto(CONTACTS_PAGE);
+    await invite(third.page, bea.pseudo);
 
-    // Assert : email de synthèse reçu par B.
+    // Assert : B voit les deux invitations, sans email parti à l'invitation.
+    const beaId = sessionIdentity(await readAccessToken(invitee.context)).userId;
+    await invitee.page.goto(CONTACTS_PAGE);
+    await expect(receivedInvitations(invitee.page)).toHaveCount(2);
+    await expectNoEmailWithoutScheduler(bea.email, beaId);
+
+    // Act : passage du planificateur.
+    await dispatchUntilInvitationEmail(request, bea.email);
+
+    // Assert : UN seul email de synthèse pour les deux invitations, sans rien
+    // de A ni de C.
     const notice = await waitForEmailWithSubject(bea.email, INVITATION_SUBJECT, {
       after: invitedAt,
     });
     expectContentFreeNotice(notice, alice);
-
-    // Act : C invite B par pseudo, dans les 24 h.
-    await third.page.goto(CONTACTS_PAGE);
-    await invite(third.page, bea.pseudo);
-
-    // Assert : B voit les deux invitations…
-    await invitee.page.goto(CONTACTS_PAGE);
-    await expect(receivedInvitations(invitee.page)).toHaveCount(2);
-    // … et n'a reçu qu'un email. Limite : l'absence d'un second email est
-    // constatée après le chargement de la page de B, bien après la réponse
-    // à C (l'envoi part dès la fin de cette réponse) ; le plafond lui-même
-    // est couvert en pgTAP.
+    expectContentFreeNotice(notice, claire);
     expect(await countEmailsWithSubject(bea.email, INVITATION_SUBJECT)).toBe(1);
+
+    // Act : second passage du planificateur (la route envoie avant de
+    // répondre : un email en trop serait déjà dans Mailpit).
+    await dispatchScheduledEmails(request);
+
+    // Assert : aucun email de plus ; jamais d'email aux invitants.
+    expect(await countEmailsWithSubject(bea.email, INVITATION_SUBJECT)).toBe(1);
+    expect(await countEmailsWithSubject(alice.email, INVITATION_SUBJECT)).toBe(0);
+    expect(await countEmailsWithSubject(claire.email, INVITATION_SUBJECT)).toBe(0);
 
     // Act : B refuse l'invitation de A.
     await receivedInvitations(invitee.page)

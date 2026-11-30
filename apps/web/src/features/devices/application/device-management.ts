@@ -43,6 +43,7 @@ import {
   reserveMfaAttempt,
 } from '../../auth/application/mfa';
 import type { RequestContext, VerifiedSession } from '../../auth/application/ports';
+import { sendSecurityAlert } from '../../auth/application/security-alerts';
 import type { DeviceDependencies, DeviceSummary, ProofTotp } from './ports';
 
 /** Refus communs aux opérations sur les appareils. */
@@ -314,10 +315,15 @@ export type DeviceRevocationOutcome =
  * journalise la révocation ; l'appareil perd l'accès aux données tout de
  * suite (RLS), sans attendre l'expiration de son JWT.
  *
+ * L'email `device_revoked` passe par `sendSecurityAlert` : au plus 5 par
+ * 24 h pour ce compte (ADR 0023, D1) ; au-delà, la déconnexion a lieu sans
+ * email (signalé `security_mail_capped`).
+ *
  * @param dependencies - Ports d'infrastructure.
  * @param input - Corps de la requête (`{ deviceId }`), non fiable.
  * @returns Le résultat ; `unavailable` si la base ne répond pas. Un échec
- *   d'envoi de l'email ne change pas le résultat (la déconnexion est faite).
+ *   d'envoi de l'email, ou le plafond atteint, ne change pas le résultat (la
+ *   déconnexion est faite).
  * @throws Toute erreur inattendue d'un port est propagée sans détail.
  * @example
  * ```ts
@@ -347,11 +353,7 @@ export async function revokeOtherDevice(
   }
   // L'alerte suit la base, jamais l'inverse : elle ne décrit qu'une
   // déconnexion réellement faite (même principe que la relecture 3c-2, N1).
-  const email = await dependencies.auth.administration.getEmail(session.userId);
-  if (email === null) {
-    reportTechnicalEvent('warn', 'security_mail_unavailable');
-  } else {
-    await dependencies.auth.mailer.send(email, 'device_revoked');
-  }
+  // Alerte plafonnée par compte et par type (ADR 0023, D1).
+  await sendSecurityAlert(dependencies.auth, session.userId, 'device_revoked');
   return { outcome: 'revoked' };
 }

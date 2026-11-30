@@ -31,6 +31,7 @@ import { reportTechnicalEvent } from '../../../server/observability/technical-ev
 import { AttemptLimiterError } from '../../../server/security/attempt-limiter';
 import { checkSecondFactor } from './mfa';
 import type { AuthDependencies, RequestContext } from './ports';
+import { sendSecurityAlert } from './security-alerts';
 
 /**
  * Réserve une tentative de connexion par IP puis par email du compte, AVANT
@@ -208,11 +209,16 @@ export type SignOutEverywhereOutcome =
 
 /**
  * Déconnecte toutes les sessions du compte, journalise et prévient le
- * titulaire.
+ * titulaire par l'alerte `signed_out_everywhere`, plafonnée à 5 par 24 h
+ * pour ce compte (`sendSecurityAlert`, ADR 0023, D1) : au-delà, la
+ * déconnexion a lieu sans email.
  *
  * @param dependencies - Ports d'infrastructure.
  * @param context - IP de la requête.
  * @returns Le résultat.
+ * @throws Une erreur inattendue d'un port (API admin, compteur hors panne),
+ *   propagée ; une panne du compteur des alertes n'empêche ni la
+ *   déconnexion ni l'email (échec ouvert).
  */
 export async function signOutEverywhere(
   dependencies: AuthDependencies,
@@ -239,8 +245,8 @@ export async function signOutEverywhere(
     targetId: session.userId,
     ipHash: dependencies.hasher.hashAuditIp(context.clientIp),
   });
-  if (email !== null) {
-    await dependencies.mailer.send(email, 'signed_out_everywhere');
-  }
+  // Adresse lue avant la déconnexion, transmise telle quelle ; alerte
+  // plafonnée par compte et par type (ADR 0023, D1).
+  await sendSecurityAlert(dependencies, session.userId, 'signed_out_everywhere', email);
   return 'signed_out';
 }

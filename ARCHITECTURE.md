@@ -4,10 +4,14 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **étape 8a** en cours (hygiène des données : route interne de maintenance appelée
+> État : **étape 8b-1** en cours (emails : plafond commun des alertes de sécurité par compte et
+> par type, point d'envoi unique `sendSecurityAlert` ; email d'invitation différé et regroupé
+> par le planificateur ; voir [ADR 0023](docs/adr/0023-emails-plafond-et-invitations-differees.md)
+> et [Contacts et invitations](#contacts-et-invitations-étapes-4b-et-4c)), après l'étape 8a
+> (hygiène des données : route interne de maintenance appelée
 > chaque heure, purges des lignes échues, des calendriers supprimés et des envois abandonnés,
 > nettoyage des fichiers orphelins, compteur par compte des dépôts ; voir
-> [Hygiène des données](#hygiène-des-données-étape-8a)), après l'étape 7b-2 (notifications web
+> [Hygiène des données](#hygiène-des-données-étape-8a)), l'étape 7b-2 (notifications web
 > push sans contenu : abonnement par appareil, service worker du site, envoi vide signé VAPID par
 > le planificateur ; voir [Notifications web push](#notifications-web-push-étape-7b-2)), l'étape 7b-1
 > (notifications du jour de révélation par email : route interne appelée par un planificateur,
@@ -319,9 +323,9 @@ comparaison à temps constant, 404 vide identique) est sorti de la route des not
 | `features/devices/application/`          | Application    | Cas d'usage des appareils (3d, `device-management.ts`) : liste, réauthentification par une session de preuve, déconnexion d'un autre appareil ; ports ; doublures de test (`test-doubles.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `features/devices/infrastructure/`       | Infrastructure | Adaptateurs Supabase : registre des appareils (client utilisateur, RLS), ouvreur de sessions de preuve (client isolé), `record_session_reauthentication` (`service_role`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `features/devices/interface/`            | Interface      | Actions serveur des appareils, racine de composition, composant client `DeviceList`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `features/contacts/application/`         | Application    | Cas d'usage des contacts (4b, `contact-management.ts`) : lecture, invitation à durée constante (1 s) avec email planifié après la réponse, acceptation, refus, retrait, enregistrement d'une vérification signée (4c) ; ports (dont `BackgroundTasks`) ; doublures de test (`test-doubles.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `features/contacts/application/`         | Application    | Cas d'usage des contacts (4b, `contact-management.ts`) : lecture, invitation à durée constante (1 s) sans email (envoyé par le planificateur, 8b-1), acceptation, refus, retrait, enregistrement d'une vérification signée (4c) ; ports ; doublures de test (`test-doubles.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `features/contacts/infrastructure/`      | Infrastructure | Adaptateurs Supabase : lecture sous RLS (`contacts` avec la vérification enregistrée, `contact_invitations`, vue `contact_profiles`, jeux actifs de `user_keys`) ; `send_contact_invitation`, `accept_contact_invitation`, `decline_contact_invitation`, `remove_contact`, `set_contact_verification` (`service_role`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `features/contacts/interface/`           | Interface      | Actions serveur des contacts, racine de composition (`after()` de Next.js pour les tâches après la réponse), composant client `ContactsPanel` ; état de vérification calculé dans le navigateur (`verification-status.ts`, `components/contact-verification.tsx`, 4c) et confronté aux clés épinglées sur l'appareil (`key-pins.ts`, 5c-1)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `features/contacts/interface/`           | Interface      | Actions serveur des contacts, racine de composition, composant client `ContactsPanel` ; état de vérification calculé dans le navigateur (`verification-status.ts`, `components/contact-verification.tsx`, 4c) et confronté aux clés épinglées sur l'appareil (`key-pins.ts`, 5c-1)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `features/calendars/application/`        | Application    | Cas d'usage des calendriers (5c-1, `calendar-management.ts`) : liste et lecture d'un calendrier avec les contacts du compte, création, renommage, suppression, ajout et retrait d'un destinataire, compteur `calendar_change` par IP avant chaque écriture ; photos (5c-2, `item-management.ts`) : liste, création, remplacement, dépôt d'un fichier chiffré, confirmation et purge après la réponse, retrait, accès d'un destinataire ajouté ; livraison d'un fichier chiffré (6, `item-reveal.ts`) et compteur `item_download` par IP (`download-limit.ts`) ; vue destinataire (7a, `received-calendars.ts`) : liste des calendriers reçus et lecture d'un calendrier reçu, avec le contact propriétaire ; ports (`ports.ts`, `item-ports.ts`, port `ItemRevealer`, `received-ports.ts`) ; doublures de test (`test-doubles.ts`, `item-test-doubles.ts`)                                                                                                                                                                                                                                                                            |
 | `features/calendars/infrastructure/`     | Infrastructure | Adaptateurs Supabase : lecture sous RLS (`calendars`, `calendar_recipients`, colonnes nommées, lectures bornées) ; `create_calendar`, `set_calendar_title`, `delete_calendar`, `add_calendar_recipient`, `remove_calendar_recipient` (`service_role`), codes SQLSTATE traduits en liste fermée ; photos (5c-2, `supabase-items.ts`) : lecture sous RLS (`items`, sa propre ligne de `item_keys`), `create_item`, `replace_item_media`, `mark_item_uploaded`, `delete_item`, `add_item_keys` (`service_role`), dépôt (`upsert: false`) et purge des fichiers du bucket `item-media` (`service_role`) ; adaptateur de l'Edge Function de révélation (6, `edge-revealer.ts`) : appel au nom de la session, puis téléchargement par le chemin signé préfixé par l'adresse de Supabase de la configuration ; calendriers reçus (7a, `supabase-received.ts`) : lecture sous RLS de la ligne `calendar_recipients` du compte, de `calendar_item_slots`, et des seules lignes `items` et `item_keys` des cases déjà ouvertes                                                                                                                  |
 | `features/calendars/interface/`          | Interface      | Actions serveur des calendriers, racine de composition (dont `createRevealDependencies`, 6) ; scellement et ouverture des titres et plancher de révision (`title-copies.ts`, fonctions pures) ; composants client qui scellent dans le navigateur (`CalendarsOverview`, `CalendarEditor`, clés du coffre le temps d'une opération dans `owner-keys.ts`) et affichage isolé du titre (`CalendarTitleText`, `<bdi>`) ; photos (5c-2) : actions serveur (`item-actions.ts`), scellement et accès d'un destinataire ajouté (`item-sealing.ts`, fonctions pures), préparation de l'image (`components/image-processing.ts`) et section `CalendarItems` ; vue destinataire (7a) : ouverture du titre reçu et règle `canOpenFrom` (`title-copies.ts`), ouverture d'une photo (`media-opening.ts`, fonction pure), téléchargement borné (`envelope-fetch.ts`), cases découvertes sur l'appareil (`seen-items.ts`), confiance dans les expéditeurs (`components/received-trust.ts`), chargement en URL `blob:` (`components/media-loader.ts`), composants `ReceivedCalendarsList`, `ReceivedCalendar` et aperçu de l'expéditeur `OwnerPreview` |
@@ -346,6 +350,18 @@ comparaison à temps constant, 404 vide identique) est sorti de la route des not
   routes d'utilisateur (`same-origin.ts`, 5c-2) et contrôle partagé des routes internes
   (`internal-route.ts`, 8a) ; compteur par compte `media_upload` des dépôts dans
   `features/calendars/application/item-management.ts`.
+- Depuis 8b-1 ([ADR 0023](docs/adr/0023-emails-plafond-et-invitations-differees.md)), en plus du
+  tableau : **point d'envoi unique des alertes de sécurité**
+  `features/auth/application/security-alerts.ts` (`sendSecurityAlert` : adresse lue dans
+  Supabase Auth, puis compteur `security_email` par compte et par type, puis envoi), appelé par
+  `mfa.ts`, `account-security.ts`, `features/devices/application/device-management.ts` et
+  `features/keys/application/authorization.ts` (`notifyAccountHolder`) ; aucun autre module
+  n'appelle le mailer pour une alerte (test d'architecture). Les emails d'invitation partent de
+  `features/notifications/application/dispatch.ts` (`dispatchInvitationEmails`, port
+  `NotificationClaimer.claimDueInvitationEmails`, adaptateur `claim_due_invitation_emails`) ;
+  `features/contacts` n'envoie plus d'email et n'utilise plus `after()`. Le port
+  `BackgroundTasks` (tâches après la réponse) est défini dans
+  `features/calendars/application/item-ports.ts`, son seul utilisateur (purges des fichiers).
 - Depuis 5a, les pages sont stylées par le design system (voir
   [Design system](#design-system-étape-5a)) ; leur structure et leurs classes n'ont pas changé.
 - Les cas d'usage ne dépendent que des ports (`features/auth/application/ports.ts`,
@@ -374,13 +390,18 @@ comparaison à temps constant, 404 vide identique) est sorti de la route des not
   inconnu retiré, déconnexion de tous les appareils ; depuis 3c-2, nouvel appareil, création des
   clés recommencée, tentative de création d'autres clés ; depuis 3d, appareil déconnecté ;
   depuis 4b, email de synthèse « nouvelle invitation », sans pseudo ni nombre, au plus un par
-  invité et par 24 h ; depuis 7b-1, email du jour de révélation « une case s'est ouverte », au
-  plus un par destinataire et par jour local).
+  invité et par 24 h, envoyé depuis 8b-1 par le planificateur ; depuis 7b-1, email du jour de
+  révélation « une case s'est ouverte », au plus un par destinataire et par jour local). Depuis
+  8b-1, les alertes de sécurité passent toutes par `sendSecurityAlert`
+  (`features/auth/application/security-alerts.ts`) : 5 par 24 h par compte et par type, sauf
+  `key_backup_delivered` ; plafond atteint signalé `security_mail_capped` ; échec ouvert si le
+  compteur est en panne.
   Décisions : [ADR 0010](docs/adr/0010-mfa-codes-de-secours-et-alertes.md),
   [ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md),
   [ADR 0012](docs/adr/0012-gestion-des-appareils-et-reauthentification.md),
-  [ADR 0013](docs/adr/0013-contacts-et-invitations.md) et
-  [ADR 0020](docs/adr/0020-notifications-email.md).
+  [ADR 0013](docs/adr/0013-contacts-et-invitations.md),
+  [ADR 0020](docs/adr/0020-notifications-email.md) et
+  [ADR 0023](docs/adr/0023-emails-plafond-et-invitations-differees.md).
 
 ### Flux d'une connexion par mot de passe
 
@@ -595,16 +616,24 @@ le navigateur puis revalidé par le serveur. Action `inviteContactAction` → `i
 1. session et étape MFA, Zod ;
 2. compteur `contact_invitation` par IP (50 par 24 h, `consume_auth_attempt`) **avant** la base ;
 3. `public.send_contact_invitation` (`service_role`), qui décide seule (appareil vérifié, pseudo,
-   éligibilité, délais, 20 invitations par 24 h par invitant) et renvoie le compte à prévenir ou
-   NULL ;
-4. si un compte est désigné, l'email de synthèse est **planifié après la réponse** par `after()`
-   de Next.js : adresse lue dans Supabase Auth (API admin), texte fixe sans pseudo ni nombre ;
+   éligibilité, délais, 20 invitations par 24 h par invitant) et renvoie toujours NULL depuis
+   8b-1 (de 4b à 8a : le compte à prévenir) ;
+4. aucun email pendant la requête (depuis 8b-1, [ADR 0023](docs/adr/0023-emails-plafond-et-invitations-differees.md),
+   D2) : l'invité est prévenu plus tard par la route du planificateur des notifications (voir
+   [Notifications du jour de révélation](#notifications-du-jour-de-révélation-étape-7b-1)) ;
 5. réponse identique (`ok`) que le compte visé existe ou non, d'une **durée constante d'1 s au
    moins** (`CONTACT_INVITATION_RESPONSE_MS`), refus et exception compris.
 
-Ni le contenu ni la durée de la réponse ne dépendent donc du compte visé (règle 12). Si le
-processus s'arrête avant la fin de la tâche `after()`, l'email est perdu (limite assumée,
-[SECURITY.md](SECURITY.md#limites-assumées)).
+Ni le contenu ni la durée de la réponse ne dépendent donc du compte visé (règle 12).
+
+**Email d'invitation différé et regroupé** (8b-1) : à chaque passage (toutes les 10 minutes), la
+route du planificateur appelle `public.claim_due_invitation_emails`, qui réserve en base, avant
+l'envoi, les invités à prévenir (invitation en attente et visible plus récente que celles du
+dernier email, aucun email depuis 24 h, invité invitable, adresse lue dans `auth.users`) ; la
+route leur envoie l'email à texte fixe `contact_invitation_received`, sans pseudo ni nombre. Les
+invitations d'une fenêtre de 10 minutes donnent un seul email ; celles des 24 h suivantes, un
+email au bout des 24 h. Une panne SMTP fait perdre l'email, jamais en envoyer deux (limite
+assumée, [SECURITY.md](SECURITY.md#limites-assumées)).
 
 **Accepter, refuser, retirer** : `acceptInvitationAction`, `declineInvitationAction`,
 `removeContactAction` → session et étape MFA, Zod (UUID), compteur `contact_change` par IP
@@ -955,7 +984,16 @@ sequenceDiagram
   loop un email après l'autre
     R->>M: send(email, 'item_opened_today')
   end
-  R-->>C: 200 { sent, failed } (503 si la base ne répond pas)
+  Note over R,DB: puis emails d'invitation différés (8b-1, ADR 0023, D2)
+  R->>DB: claim_due_invitation_emails(25), par lots
+  DB->>DB: invitation en attente et visible plus récente que le dernier email, aucun email depuis 24 h, invité invitable
+  DB->>DB: insertion ou mise à jour de private.contact_invitation_email_state (même transaction)
+  DB-->>R: (recipient_id, email) réservés
+  loop un email après l'autre
+    R->>M: send(email, 'contact_invitation_received')
+  end
+  Note over R: puis push (7b-2) ; un seul budget de durée pour les trois envois
+  R-->>C: 200 { sent, failed } cumulés (503 si la base ne répond pas pour l'un des envois)
 ```
 
 1. **Déclenchement** (D1) : un planificateur **externe** appelle la route interne toutes les
@@ -972,7 +1010,12 @@ sequenceDiagram
 3. **Envoi** (`features/notifications/application/dispatch.ts`) : lots de 25 réservations, 8 lots
    (200 notifications) et 4 minutes au plus par passage, emails envoyés l'un après l'autre par le même transport SMTP que les emails de
    sécurité. La route ne renvoie que des compteurs, jamais une adresse ; un passage avec des
-   échecs est signalé une fois par `notification_email_failed`.
+   échecs est signalé une fois par `notification_email_failed`. Depuis 8b-1, chaque passage fait
+   **trois envois**, dans cet ordre : emails du jour, emails d'invitation différés
+   (`dispatchInvitationEmails`, voir [Contacts et invitations](#contacts-et-invitations-étapes-4b-et-4c)),
+   puis push (7b-2). Réservations indépendantes, mais **un seul budget de 4 minutes** pour le
+   passage entier (`passStartedAt`, relecture 8b-1, N4) : un envoi qui commence budget épuisé ne
+   réserve rien, pour ne jamais chevaucher le passage suivant.
 4. **Préférence** (D4) : `/reglages/notifications` (gardes : session et étape MFA, pseudo,
    appareil vérifié) lit `profiles.notify_by_email` sous RLS ; l'action serveur
    `updateNotificationSettingsAction` revalide l'entrée par Zod, consomme le compteur
@@ -1066,12 +1109,14 @@ et supprime les fichiers chiffrés devenus orphelins. Décisions :
 [SECURITY.md](SECURITY.md#hygiène-des-données-et-maintenance-planifiée-étape-8a).
 
 Routes internes du planificateur (aucune session ; même contrôle, `server/http/internal-route.ts`,
-et même secret `LUEUR_NOTIFICATION_DISPATCH_SECRET`) :
+et même secret `LUEUR_NOTIFICATION_DISPATCH_SECRET`). La route des notifications envoie les
+emails et push du jour de révélation (7b-1, 7b-2) et, depuis 8b-1, les emails d'invitation
+différés, sous un seul budget de durée :
 
-| Route                                       | Fréquence  | Rôle                                              | Réponse                               |
-| ------------------------------------------- | ---------- | ------------------------------------------------- | ------------------------------------- |
-| `POST /api/internal/notifications/dispatch` | 10 minutes | Emails et push du jour de révélation (7b-1, 7b-2) | `{ sent, failed }`, 404 ou 503        |
-| `POST /api/internal/maintenance`            | 1 heure    | Purges de lignes et fichiers orphelins (8a)       | `{ rows, files, failed }`, 404 ou 503 |
+| Route                                       | Fréquence  | Rôle                                        | Réponse                               |
+| ------------------------------------------- | ---------- | ------------------------------------------- | ------------------------------------- |
+| `POST /api/internal/notifications/dispatch` | 10 minutes | Emails et push du jour, emails d'invitation | `{ sent, failed }`, 404 ou 503        |
+| `POST /api/internal/maintenance`            | 1 heure    | Purges de lignes et fichiers orphelins (8a) | `{ rows, files, failed }`, 404 ou 503 |
 
 ```mermaid
 sequenceDiagram

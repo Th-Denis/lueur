@@ -17,9 +17,10 @@
 --     base par compte et sans règle par IP atteinte ; et item_download,
 --     étape 6, tenu en base par compte, compté par IP par la route web ; et
 --     notification_settings, étape 7b-1, par IP seulement ; et media_upload, étape
---     8a, par compte seulement, compté par la route de dépôt, jamais effacé), et
---     les compteurs par IP, ne peuvent être ni effacés ni
---     gonflés par une enveloppe ;
+--     8a, par compte seulement, compté par la route de dépôt, jamais effacé ;
+--     et security_email, étape 8b-1, par compte et par type d'alerte
+--     seulement, compté par le serveur, jamais effacé), et les compteurs par
+--     IP, ne peuvent être ni effacés ni gonflés par une enveloppe ;
 --   - consume_auth_attempt (B2) : séquence de 5 essais sign_in/identifier (le
 --     5e permis et verrouillant), 6e refusé sans comptage, verrou de ligne
 --     pris même en cas de refus (pgrowlocks), verrou échu puis doublé, oubli
@@ -219,8 +220,9 @@ select set_eq(
             ('device_verification', 'identifier'), ('device_verification', 'ip'),
             ('pseudo_change', 'ip'), ('key_backup_delivery', 'ip'), ('contact_invitation', 'ip'),
             ('contact_change', 'ip'), ('calendar_change', 'ip'), ('item_download', 'ip'),
-            ('notification_settings', 'ip'), ('media_upload', 'identifier') $$,
-  'auth_attempt_retry_after accepte exactement les couples prévus (pseudo_change, key_backup_delivery et contact_invitation, contact_change, calendar_change, item_download et notification_settings : IP seulement ; media_upload : compte seulement ; contact_invitation_email et item_upload : aucun)'
+            ('notification_settings', 'ip'), ('media_upload', 'identifier'),
+            ('security_email', 'identifier') $$,
+  'auth_attempt_retry_after accepte exactement les couples prévus (pseudo_change, key_backup_delivery et contact_invitation, contact_change, calendar_change, item_download et notification_settings : IP seulement ; media_upload et security_email : compte seulement ; contact_invitation_email et item_upload : aucun)'
 );
 select is(
   (select array_agg(distinct pg_temp.attempt_outcome('auth_attempt_retry_after', action, kind, subject_hash))
@@ -228,10 +230,11 @@ select is(
    where (action, kind) in (('pseudo_change', 'identifier'), ('key_backup_delivery', 'identifier'),
                             ('contact_invitation', 'identifier'), ('contact_change', 'identifier'),
                             ('calendar_change', 'identifier'), ('item_download', 'identifier'),
-                            ('notification_settings', 'identifier'), ('media_upload', 'ip'))
+                            ('notification_settings', 'identifier'), ('media_upload', 'ip'),
+                            ('security_email', 'ip'))
          or action in ('contact_invitation_email', 'item_upload')),
   array['22023'],
-  'auth_attempt_retry_after refuse en 22023 les compteurs par compte tenus en base (pseudo_change, key_backup_delivery, contact_invitation, contact_invitation_email, item_upload, item_download ; contact_change, calendar_change et notification_settings par compte, media_upload par IP : règle jamais atteinte)'
+  'auth_attempt_retry_after refuse en 22023 les compteurs par compte tenus en base (pseudo_change, key_backup_delivery, contact_invitation, contact_invitation_email, item_upload, item_download ; contact_change, calendar_change et notification_settings par compte, media_upload et security_email par IP : règle jamais atteinte)'
 );
 
 select set_eq(
@@ -244,8 +247,9 @@ select set_eq(
             ('device_verification', 'identifier'), ('device_verification', 'ip'),
             ('pseudo_change', 'ip'), ('key_backup_delivery', 'ip'), ('contact_invitation', 'ip'),
             ('contact_change', 'ip'), ('calendar_change', 'ip'), ('item_download', 'ip'),
-            ('notification_settings', 'ip'), ('media_upload', 'identifier') $$,
-  'record_auth_attempt accepte exactement les couples prévus (pseudo_change, key_backup_delivery et contact_invitation, contact_change, calendar_change, item_download et notification_settings : IP seulement ; media_upload : compte seulement ; contact_invitation_email et item_upload : aucun)'
+            ('notification_settings', 'ip'), ('media_upload', 'identifier'),
+            ('security_email', 'identifier') $$,
+  'record_auth_attempt accepte exactement les couples prévus (pseudo_change, key_backup_delivery et contact_invitation, contact_change, calendar_change, item_download et notification_settings : IP seulement ; media_upload et security_email : compte seulement ; contact_invitation_email et item_upload : aucun)'
 );
 select is(
   (select array_agg(distinct pg_temp.attempt_outcome('record_auth_attempt', action, kind, subject_hash))
@@ -253,10 +257,11 @@ select is(
    where (action, kind) in (('pseudo_change', 'identifier'), ('key_backup_delivery', 'identifier'),
                             ('contact_invitation', 'identifier'), ('contact_change', 'identifier'),
                             ('calendar_change', 'identifier'), ('item_download', 'identifier'),
-                            ('notification_settings', 'identifier'), ('media_upload', 'ip'))
+                            ('notification_settings', 'identifier'), ('media_upload', 'ip'),
+                            ('security_email', 'ip'))
          or action in ('contact_invitation_email', 'item_upload')),
   array['22023'],
-  'record_auth_attempt refuse en 22023 les compteurs par compte tenus en base (pseudo_change, key_backup_delivery, contact_invitation, contact_invitation_email, item_upload, item_download ; contact_change, calendar_change et notification_settings par compte, media_upload par IP : règle jamais atteinte)'
+  'record_auth_attempt refuse en 22023 les compteurs par compte tenus en base (pseudo_change, key_backup_delivery, contact_invitation, contact_invitation_email, item_upload, item_download ; contact_change, calendar_change et notification_settings par compte, media_upload et security_email par IP : règle jamais atteinte)'
 );
 
 select set_eq(
@@ -269,7 +274,8 @@ select set_eq(
             ('device_verification', 'identifier'), ('device_verification', 'ip'),
             ('pseudo_change', 'ip'), ('key_backup_delivery', 'ip'), ('contact_invitation', 'ip'),
             ('contact_change', 'ip'), ('calendar_change', 'ip'), ('item_download', 'ip'),
-            ('notification_settings', 'ip'), ('media_upload', 'identifier') $$,
+            ('notification_settings', 'ip'), ('media_upload', 'identifier'),
+            ('security_email', 'identifier') $$,
   'consume_auth_attempt accepte exactement les couples de record_auth_attempt'
 );
 select is(
@@ -278,10 +284,11 @@ select is(
    where (action, kind) in (('pseudo_change', 'identifier'), ('key_backup_delivery', 'identifier'),
                             ('contact_invitation', 'identifier'), ('contact_change', 'identifier'),
                             ('calendar_change', 'identifier'), ('item_download', 'identifier'),
-                            ('notification_settings', 'identifier'), ('media_upload', 'ip'))
+                            ('notification_settings', 'identifier'), ('media_upload', 'ip'),
+                            ('security_email', 'ip'))
          or action in ('contact_invitation_email', 'item_upload')),
   array['22023'],
-  'consume_auth_attempt refuse en 22023 les compteurs par compte tenus en base (pseudo_change, key_backup_delivery, contact_invitation, contact_invitation_email, item_upload, item_download ; contact_change, calendar_change et notification_settings par compte, media_upload par IP : règle jamais atteinte)'
+  'consume_auth_attempt refuse en 22023 les compteurs par compte tenus en base (pseudo_change, key_backup_delivery, contact_invitation, contact_invitation_email, item_upload, item_download ; contact_change, calendar_change et notification_settings par compte, media_upload et security_email par IP : règle jamais atteinte)'
 );
 
 select set_eq(
@@ -298,9 +305,10 @@ select is(
    where kind = 'ip' or action in ('sign_up', 'pseudo_change', 'key_backup_delivery',
                                    'contact_invitation', 'contact_invitation_email', 'contact_change',
                                    'item_upload', 'calendar_change', 'item_download',
-                                   'notification_settings', 'media_upload')),
+                                   'notification_settings', 'media_upload',
+                                   'security_email')),
   array['22023'],
-  'clear_auth_attempts refuse en 22023 toute IP, sign_up, pseudo_change, key_backup_delivery, contact_invitation*, contact_change, item_upload, calendar_change, item_download, notification_settings et media_upload'
+  'clear_auth_attempts refuse en 22023 toute IP, sign_up, pseudo_change, key_backup_delivery, contact_invitation*, contact_change, item_upload, calendar_change, item_download, notification_settings, media_upload et security_email'
 );
 
 select set_eq(

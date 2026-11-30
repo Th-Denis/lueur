@@ -31,6 +31,11 @@ export type TechnicalEvent =
   | 'auth_timing_floor_exceeded'
   /** Un email de sécurité n'a pas pu être envoyé (SMTP). */
   | 'security_mail_unavailable'
+  /**
+   * Une alerte de sécurité n'est pas partie : plafond de son type atteint
+   * pour ce compte (étape 8b-1, ADR 0023, D1).
+   */
+  | 'security_mail_capped'
   /** Le registre des facteurs MFA (codes de secours) n'a pas répondu. */
   | 'mfa_registry_unavailable'
   /** Les clés ou les défis de vérification d'appareil n'ont pas pu être lus ou écrits. */

@@ -8,13 +8,14 @@
 --     service_role compris) ; user_keys.published_by_device_id illisible ;
 --   - arguments (22023, message neutre) ; appareil vérifié et pseudo exigés
 --     (42501 générique) ;
---   - envoi : invitation créée (dates du serveur, journal, identifiant de
---     l'invité à prévenir) ; cas silencieux qui renvoient tous NULL et ne
---     laissent rien voir à l'invitant (compte inconnu, email non confirmé,
---     compte sans profil, soi-même, déjà en attente, déjà contact, refus de
---     moins de 30 jours, invitation réciproque par email) ; compteur de
---     l'invitant consommé à chaque appel ; plafond de 20 envois ; un seul
---     email de synthèse par invité et par 24 h ;
+--   - envoi : invitation créée (dates du serveur, journal ; NULL renvoyé et
+--     aucun compteur d'email consommé depuis 8b-1, ADR 0023, D2 : l'email est
+--     réservé par public.claim_due_invitation_emails, testé en 040) ; cas
+--     silencieux qui renvoient tous NULL et ne laissent rien voir à
+--     l'invitant (compte inconnu, email non confirmé, compte sans profil,
+--     soi-même, déjà en attente, déjà contact, refus de moins de 30 jours,
+--     invitation réciproque par email) ; compteur de l'invitant consommé à
+--     chaque appel ; plafond de 20 envois ;
 --   - lecture : l'invité voit ses invitations en attente et le pseudo de
 --     l'invitant (jamais le fuseau), seulement depuis un appareil vérifié ;
 --     l'invitant ne voit rien de ses invitations envoyées ; les contacts
@@ -132,9 +133,10 @@ as $$
   where inviter_id = p_inviter and invitee_id = p_invitee;
 $$;
 
--- Email de synthèse attribué à un invité dans les 24 h ? (règle 1 par 24 h :
--- la tentative verrouille aussitôt, attempt_count retombe à 0 ; seul
--- locked_until le dit). SECURITY DEFINER : utilisable sous service_role.
+-- Email de synthèse attribué à un invité dans les 24 h (ancien régime,
+-- compteur contact_invitation_email) ? Depuis 8b-1 (ADR 0023, D2), l'envoi
+-- n'en attribue plus aucun : les tests vérifient que c'est toujours faux.
+-- SECURITY DEFINER : utilisable sous service_role.
 create function pg_temp.email_attributed(p_user_id uuid)
 returns boolean
 language sql
@@ -159,18 +161,6 @@ as $$
   select count(*) from private.auth_attempts where action::text = 'contact_invitation_email';
 $$;
 grant execute on function pg_temp.email_counters() to service_role;
-
--- Oublie les emails attribués : hors de la section 8, qui teste le plafond,
--- la valeur renvoyée par l'envoi doit désigner l'invitation créée, quel que
--- soit l'email reçu plus tôt par la cible.
-create function pg_temp.forget_emails()
-returns void
-language sql
-security definer
-as $$
-  delete from private.auth_attempts where action::text = 'contact_invitation_email';
-$$;
-grant execute on function pg_temp.forget_emails() to service_role;
 
 -- Délai de réinvitation présent pour un couple orienté ? SECURITY DEFINER :
 -- utilisable sous service_role, qui n'a aucun droit sur la table.
@@ -200,6 +190,24 @@ as $$
   where inviter_id = p_inviter and invitee_id = p_invitee and status = 'pending';
 $$;
 grant execute on function pg_temp.pending(uuid, uuid) to authenticated, service_role;
+
+-- Envoie une invitation et dit si l'envoi a renvoyé NULL (ADR 0023, D2 : plus
+-- aucun compte désigné) ET si une invitation en attente du couple orienté
+-- existe ensuite. Pourquoi une fonction : l'ordre d'évaluation des deux
+-- membres d'un AND n'est pas garanti dans une seule expression. SECURITY
+-- INVOKER : l'envoi s'exécute sous le rôle de l'appelant (service_role).
+create function pg_temp.invites(p_inviter uuid, p_session uuid, p_email text, p_pseudo text, p_invitee uuid)
+returns boolean
+language plpgsql
+as $$
+declare
+  v_result uuid;
+begin
+  v_result := public.send_contact_invitation(p_inviter, p_session, p_email, p_pseudo);
+  return v_result is null and pg_temp.pending(p_inviter, p_invitee) is not null;
+end;
+$$;
+grant execute on function pg_temp.invites(uuid, uuid, text, text, uuid) to service_role;
 
 -- Nombre de tentatives du compteur par compte d'une opération (sujet :
 -- SHA-256 de l'identifiant du compte). SECURITY DEFINER, comme ci-dessus.
@@ -469,10 +477,9 @@ select is(pg_temp.attempts('contact_invitation', pg_temp.uid('a')), 0,
 -- 3. Envoi : invitation créée
 -- -----------------------------------------------------------------------------
 
-select is(
-  public.send_contact_invitation(pg_temp.uid('a'), pg_temp.sid('a1'), null, 'bea'),
-  pg_temp.uid('b'),
-  'A invite B par pseudo : l''identifiant de B est renvoyé (email à envoyer)'
+select ok(
+  pg_temp.invites(pg_temp.uid('a'), pg_temp.sid('a1'), null, 'bea', pg_temp.uid('b')),
+  'A invite B par pseudo : invitation créée, NULL renvoyé (aucun compte à prévenir, ADR 0023)'
 );
 select ok(
   exists (select 1 from pg_locks where locktype = 'advisory' and pid = pg_backend_pid() and granted),
@@ -492,8 +499,8 @@ select results_eq(
 );
 select is(pg_temp.attempts('contact_invitation', pg_temp.uid('a')), 1,
   'le compteur de l''invitant compte l''envoi');
-select ok(pg_temp.email_attributed(pg_temp.uid('b')) and pg_temp.email_counters() = 1,
-  'un email de synthèse est attribué à l''invité (et à lui seul) pour 24 h');
+select ok(not pg_temp.email_attributed(pg_temp.uid('b')) and pg_temp.email_counters() = 0,
+  'l''envoi n''attribue aucun email : aucun compteur contact_invitation_email (ADR 0023, D2)');
 
 -- -----------------------------------------------------------------------------
 -- 4. Cas silencieux : tous NULL, rien de visible pour l'invitant
@@ -518,8 +525,8 @@ reset role;
 
 select is(pg_temp.attempts('contact_invitation', pg_temp.uid('a')), 8,
   'chaque appel valide est compté, silencieux compris (1 envoi + 7 silencieux) : le verrou ne dit rien des cibles');
-select is(pg_temp.email_counters(), 1::bigint,
-  'un cas silencieux n''attribue aucun email (aucun autre compteur créé)');
+select is(pg_temp.email_counters(), 0::bigint,
+  'ni l''envoi ni un cas silencieux n''attribue d''email (aucun compteur contact_invitation_email)');
 select is((select count(*) from public.contact_invitations), 1::bigint,
   'les cas silencieux ne créent aucune invitation');
 select is((select count(*) from audit.audit_log where action::text like 'contact_%'), 1::bigint,
@@ -651,8 +658,8 @@ select set_config('request.jwt.claims', '', true);
 -- -----------------------------------------------------------------------------
 
 set local role service_role;
-select is(public.send_contact_invitation(pg_temp.uid('a'), pg_temp.sid('a1'), 'c@example.test', null),
-  pg_temp.uid('c'), 'A invite C par email confirmé');
+select ok(pg_temp.invites(pg_temp.uid('a'), pg_temp.sid('a1'), 'c@example.test', null, pg_temp.uid('c')),
+  'A invite C par email confirmé (invitation créée, NULL renvoyé)');
 create temporary table declined_invitation as select pg_temp.pending(pg_temp.uid('a'), pg_temp.uid('c')) as id;
 grant select on declined_invitation to service_role;
 select lives_ok(
@@ -679,8 +686,8 @@ select results_eq(
 -- Le délai est orienté : C, qui a refusé, peut inviter A ; l'invitation de A
 -- vers C vaut alors acceptation (examinée avant le délai).
 set local role service_role;
-select is(public.send_contact_invitation(pg_temp.uid('c'), pg_temp.sid('c1'), null, 'alice'),
-  pg_temp.uid('a'), 'C, qui avait refusé, peut inviter A (délai orienté)');
+select ok(pg_temp.invites(pg_temp.uid('c'), pg_temp.sid('c1'), null, 'alice', pg_temp.uid('a')),
+  'C, qui avait refusé, peut inviter A (délai orienté)');
 -- B1 : par EMAIL, l'invitation réciproque est un cas silencieux (sinon A,
 -- en essayant des adresses, verrait apparaître le contact et apprendrait
 -- l'email de C).
@@ -719,15 +726,13 @@ select ok(not pg_temp.has_cooldown(pg_temp.uid('a'), pg_temp.uid('c')),
 -- Après 30 jours, l'invitant refusé peut réinviter (B et C ne sont pas
 -- contacts : B invite C, C refuse, puis 31 jours passent).
 set local role service_role;
-select pg_temp.forget_emails();
-select is(public.send_contact_invitation(pg_temp.uid('b'), pg_temp.sid('b1'), null, 'chloe'), pg_temp.uid('c'),
+select ok(pg_temp.invites(pg_temp.uid('b'), pg_temp.sid('b1'), null, 'chloe', pg_temp.uid('c')),
   'B invite C');
 select public.decline_contact_invitation(pg_temp.uid('c'), pg_temp.sid('c1'), pg_temp.pending(pg_temp.uid('b'), pg_temp.uid('c')));
 reset role;
 select pg_temp.age_cooldown(pg_temp.uid('b'), pg_temp.uid('c'), interval '31 days');
 set local role service_role;
-select pg_temp.forget_emails();
-select is(public.send_contact_invitation(pg_temp.uid('b'), pg_temp.sid('b1'), null, 'chloe'), pg_temp.uid('c'),
+select ok(pg_temp.invites(pg_temp.uid('b'), pg_temp.sid('b1'), null, 'chloe', pg_temp.uid('c')),
   'après 30 jours, l''invitant refusé peut réinviter');
 reset role;
 
@@ -736,8 +741,8 @@ reset role;
 -- -----------------------------------------------------------------------------
 
 set local role service_role;
-select is(public.send_contact_invitation(pg_temp.uid('a'), pg_temp.sid('a1'), 'd@example.test', null),
-  pg_temp.uid('d'), 'A invite D (sans pseudo) par email');
+select ok(pg_temp.invites(pg_temp.uid('a'), pg_temp.sid('a1'), 'd@example.test', null, pg_temp.uid('d')),
+  'A invite D (sans pseudo) par email');
 select throws_ok(
   $$ select public.accept_contact_invitation(pg_temp.uid('d'), pg_temp.sid('d1'), pg_temp.pending(pg_temp.uid('a'), pg_temp.uid('d'))) $$,
   '42501', 'opération non autorisée', 'accepter exige un pseudo (42501 générique)');
@@ -761,8 +766,7 @@ select throws_ok(
 select throws_ok(
   $$ select public.decline_contact_invitation(pg_temp.uid('d'), pg_temp.sid('d1'), (select id from expired_invitation)) $$,
   'P0002', 'invitation introuvable', 'une invitation expirée ne se refuse pas (même erreur)');
-select pg_temp.forget_emails();
-select is(public.send_contact_invitation(pg_temp.uid('a'), pg_temp.sid('a1'), null, 'dan'), pg_temp.uid('d'),
+select ok(pg_temp.invites(pg_temp.uid('a'), pg_temp.sid('a1'), null, 'dan', pg_temp.uid('d')),
   'une invitation expirée est traitée comme absente : A peut réinviter D');
 reset role;
 select ok(
@@ -772,7 +776,8 @@ select ok(
 );
 
 -- -----------------------------------------------------------------------------
--- 8. Plafonds : un email de synthèse par invité et par 24 h, 20 envois par
+-- 8. Plafonds : aucun email attribué à l'envoi (ADR 0023, D2 : l'email est
+-- différé et regroupé par le planificateur, testé en 040), 20 envois par
 -- invitant
 -- -----------------------------------------------------------------------------
 
@@ -781,17 +786,19 @@ select ok(
 update auth.users set email_confirmed_at = now() where id = pg_temp.uid('e');
 
 set local role service_role;
-select is(public.send_contact_invitation(pg_temp.uid('a'), pg_temp.sid('a1'), null, 'hugo'), pg_temp.uid('9'),
-  'H : première invitation de la fenêtre, un email de synthèse à envoyer');
+select ok(pg_temp.invites(pg_temp.uid('a'), pg_temp.sid('a1'), null, 'hugo', pg_temp.uid('9')),
+  'H : première invitation créée, aucun compte désigné (NULL)');
 select is(public.send_contact_invitation(pg_temp.uid('b'), pg_temp.sid('b1'), null, 'hugo'), null::uuid,
-  'H : 2e invitation dans les 24 h, pas de second email (NULL)');
+  'H : 2e invitation, NULL');
 select is(public.send_contact_invitation(pg_temp.uid('c'), pg_temp.sid('c1'), null, 'hugo'), null::uuid,
-  'H : 3e invitation, toujours aucun email');
+  'H : 3e invitation, NULL');
 select is(public.send_contact_invitation(pg_temp.uid('e'), pg_temp.sid('e1'), null, 'hugo'), null::uuid,
-  'H : 4e invitation, toujours aucun email');
+  'H : 4e invitation, NULL');
 reset role;
-select is((select count(*) from public.contact_invitations where invitee_id = pg_temp.uid('9') and status = 'pending'),
-  4::bigint, 'les invitations sans email sont quand même créées (visibles dans l''application)');
+select ok(
+  (select count(*) from public.contact_invitations where invitee_id = pg_temp.uid('9') and status = 'pending') = 4
+    and not pg_temp.email_attributed(pg_temp.uid('9')),
+  'les quatre invitations sont créées (visibles dans l''application), sans aucun email attribué à l''envoi');
 
 -- E a fait 1 envoi ; 19 de plus (silencieux) atteignent 20 ; le 21e est refusé.
 create function pg_temp.send_many(p_count integer)
@@ -861,8 +868,7 @@ select is((select count(*) from public.contact_invitations where inviter_id = pg
 -- B, qui a retiré, peut réinviter A tout de suite ; l'invitation de A en
 -- retour vaut acceptation (réciprocité inchangée, même pendant le délai).
 set local role service_role;
-select pg_temp.forget_emails();
-select is(public.send_contact_invitation(pg_temp.uid('b'), pg_temp.sid('b1'), null, 'alice'), pg_temp.uid('a'),
+select ok(pg_temp.invites(pg_temp.uid('b'), pg_temp.sid('b1'), null, 'alice', pg_temp.uid('a')),
   'celui qui a retiré peut réinviter aussitôt');
 select is(public.send_contact_invitation(pg_temp.uid('a'), pg_temp.sid('a1'), null, 'bea'), null::uuid,
   'invitation réciproque pendant le délai de retrait : acceptation (NULL, aucun email)');
@@ -882,8 +888,7 @@ select is(public.send_contact_invitation(pg_temp.uid('b'), pg_temp.sid('b1'), nu
 reset role;
 select pg_temp.age_cooldown(pg_temp.uid('b'), pg_temp.uid('a'), interval '721 hours');
 set local role service_role;
-select pg_temp.forget_emails();
-select is(public.send_contact_invitation(pg_temp.uid('b'), pg_temp.sid('b1'), null, 'alice'), pg_temp.uid('a'),
+select ok(pg_temp.invites(pg_temp.uid('b'), pg_temp.sid('b1'), null, 'alice', pg_temp.uid('a')),
   'après 30 jours, le délai de retrait est levé : B peut réinviter A');
 reset role;
 

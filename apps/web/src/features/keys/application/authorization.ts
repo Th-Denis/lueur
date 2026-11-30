@@ -14,9 +14,9 @@
  * la sauvegarde et la reprise d'une inscription abandonnée partagent ces
  * contrôles ; seuls les compteurs diffèrent.
  */
-import { reportTechnicalEvent } from '../../../server/observability/technical-events';
 import { checkSecondFactor } from '../../auth/application/mfa';
 import type { RequestContext, VerifiedSession } from '../../auth/application/ports';
+import { sendSecurityAlert, type SecurityAlert } from '../../auth/application/security-alerts';
 import type { KeyDependencies } from './ports';
 
 /** Refus communs à toutes les opérations sur les clés. */
@@ -118,13 +118,21 @@ export async function authorizeKeyOperation(
  * sans adresse) et l'opération continue. L'adresse est lue dans Supabase Auth
  * par l'API admin, jamais dans la requête.
  *
+ * Depuis l'étape 8b-1 (ADR 0023, D1), l'envoi passe par `sendSecurityAlert` :
+ * plafond de 5 alertes par 24 h par compte et par type (`key_set_conflict`,
+ * `signup_reset`), sauf `key_backup_delivered`, jamais plafonnée ici (déjà
+ * bornée en base par remise). Plafond atteint : rien n'est envoyé, signalé
+ * `security_mail_capped` ; compteur en panne : l'alerte part (échec ouvert).
+ *
  * @param dependencies - Ports d'infrastructure.
- * @param userId - Compte à prévenir.
- * @param notice - Événement à signaler (texte fixe).
- * @returns Une promesse résolue une fois l'envoi tenté ; rien n'est envoyé si
- *   l'adresse du compte ne peut pas être lue.
- * @throws Seulement une erreur inattendue de l'API admin, propagée ; le mailer,
- *   lui, ne lève jamais.
+ * @param userId - Compte à prévenir, tiré de la session vérifiée.
+ * @param notice - Alerte à signaler (texte fixe).
+ * @returns Une promesse résolue une fois l'envoi tenté ou écarté ; rien n'est
+ *   envoyé si l'adresse du compte ne peut pas être lue ou si le plafond est
+ *   atteint.
+ * @throws Une erreur inattendue de l'API admin, ou du compteur hors panne
+ *   (`AttemptLimiterError` est absorbée : échec ouvert), propagée ; le
+ *   mailer, lui, ne lève jamais.
  * @example
  * ```ts
  * await notifyAccountHolder(dependencies, session.userId, 'key_backup_delivered');
@@ -133,14 +141,9 @@ export async function authorizeKeyOperation(
 export async function notifyAccountHolder(
   dependencies: KeyDependencies,
   userId: string,
-  notice: Parameters<KeyDependencies['auth']['mailer']['send']>[1],
+  notice: SecurityAlert,
 ): Promise<void> {
-  const email = await dependencies.auth.administration.getEmail(userId);
-  if (email === null) {
-    // Adresse illisible (API admin en panne) : l'alerte ne part pas ; on le
-    // signale comme une panne d'envoi (relecture 3c-2, N4), sans donnée.
-    reportTechnicalEvent('warn', 'security_mail_unavailable');
-    return;
-  }
-  await dependencies.auth.mailer.send(email, notice);
+  // Point d'envoi unique, plafonné par compte et par type (ADR 0023, D1) ;
+  // une adresse illisible y est signalée comme une panne d'envoi.
+  await sendSecurityAlert(dependencies.auth, userId, notice);
 }

@@ -18,9 +18,11 @@
  *   APRÈS l'acceptation de la base (3d, ADR 0012). Sans nom d'appareil ni
  *   lieu ; aucun email après une simple réauthentification (ADR 0012) ;
  * - de nouvelles invitations de contact attendent le titulaire (4b, ADR
- *   0013) : un seul email de synthèse par 24 h (compté par la base), sans le
- *   pseudo de l'invitant ni aucun aperçu, envoyé APRÈS la réponse à
- *   l'invitant pour que la durée de sa réponse ne dépende pas de l'envoi ;
+ *   0013 ; différé en 8b-1, ADR 0023, D2) : un seul email de synthèse par
+ *   24 h, sans le pseudo de l'invitant, ni nombre, ni aperçu. Il est envoyé
+ *   par le planificateur des notifications (au plus 10 minutes après
+ *   l'invitation), qui réserve l'invité en base avant l'envoi, jamais par
+ *   l'action d'invitation ;
  * - une case d'un calendrier reçu s'est ouverte aujourd'hui (7b-1, ADR 0020) :
  *   au plus un email par jour local (réservé en base), sans aucun contenu.
  * Les alertes « mot de passe changé », « adresse changée », « MFA ajoutée »
@@ -31,9 +33,14 @@
  *   aucune adresse IP, aucun nom d'appareil, aucun lien (règle 10 ; un email
  *   de sécurité sans lien ne peut pas servir de modèle d'hameçonnage) ;
  * - l'adresse du destinataire vient de Supabase Auth (API admin, ou, pour
- *   `item_opened_today`, lue dans `auth.users` par la fonction
- *   `public.claim_due_notifications`, adresse confirmée seulement), jamais
- *   du formulaire ;
+ *   les deux emails planifiés, lue dans `auth.users` par la fonction de
+ *   réservation de la base, adresse confirmée seulement), jamais du
+ *   formulaire ;
+ * - les alertes de sécurité ne sont pas envoyées directement par leurs
+ *   appelants : elles passent par `sendSecurityAlert`
+ *   (`features/auth/application/security-alerts.ts`), qui les plafonne par
+ *   compte et par type (ADR 0023, D1) ; ce module ne connaît que l'adresse,
+ *   pas le compte, et ne compte donc rien ;
  * - un échec d'envoi ne bloque pas l'action et n'est signalé que par un code
  *   technique anonyme (règle 5) : refuser une action de sécurité parce que le
  *   SMTP est en panne offrirait un déni de service.
@@ -67,7 +74,10 @@ export type SecurityNotice =
   | 'key_set_conflict'
   /** Un appareil du compte a été déconnecté depuis les réglages (3d). */
   | 'device_revoked'
-  /** De nouvelles invitations de contact attendent le titulaire (4b). */
+  /**
+   * De nouvelles invitations de contact attendent le titulaire (4b) ; envoyé
+   * par le planificateur, au plus un par 24 h (8b-1, ADR 0023, D2).
+   */
   | 'contact_invitation_received'
   /**
    * Une case d'un calendrier reçu s'est ouverte aujourd'hui (7b-1, ADR 0020) :
@@ -169,11 +179,10 @@ const CLOSING = [
 /**
  * Délai maximal de chaque étape SMTP (connexion, accueil, envoi).
  * Pourquoi court : la plupart des actions attendent l'envoi ; un SMTP lent ne
- * doit pas les suspendre indéfiniment. L'email de synthèse des invitations
- * (4b) part après la réponse, mais la tâche `after()` doit elle aussi finir
- * vite pour ne pas retenir le processus. Les notifications du jour (7b-1)
- * partent l'une après l'autre : ce délai borne aussi la durée d'un passage
- * du planificateur.
+ * doit pas les suspendre indéfiniment. Les emails planifiés (cases ouvertes
+ * du jour, 7b-1 ; invitations, 8b-1) partent l'un après l'autre : ce délai
+ * borne aussi la durée d'un passage du planificateur, dont le budget est
+ * commun aux trois envois (ADR 0023, D2).
  */
 const SMTP_TIMEOUT_MS = 5000;
 

@@ -23,8 +23,9 @@
 --     pseudo (relecture 4a, N3) ; invitation réciproque par email silencieuse
 --     (B1 : pas d'oracle email → compte) ; banni dans le passé : invitable ;
 --   - délais de réinvitation à la seconde (refus et retrait) ;
---   - plafonds : 20 envois par invitant, un seul email de synthèse par invité
---     et par 24 h (relecture 4a, N2), et leur levée ;
+--   - plafonds : 20 envois par invitant et sa levée ; aucun email attribué à
+--     l'envoi depuis 8b-1 (ADR 0023, D2 : l'email d'invitation est différé et
+--     regroupé par public.claim_due_invitation_emails, testé en 040) ;
 --   - verrou consultatif de paire : clé exacte de la paire non orientée prise
 --     par chacune des quatre fonctions, et prise avant les contrôles d'état ;
 --   - suppression d'un compte : plus rien de lui n'est lisible par son ancien
@@ -144,6 +145,24 @@ as $$
   where inviter_id = pg_temp.u(p_inviter) and invitee_id = pg_temp.u(p_invitee) and status = 'pending';
 $$;
 grant execute on function pg_temp.pending(text, text) to service_role;
+
+-- Envoie une invitation par pseudo et dit si l'envoi a renvoyé NULL (ADR
+-- 0023, D2 : plus aucun compte désigné) ET si une invitation en attente du
+-- couple orienté existe ensuite. Pourquoi une fonction : l'ordre
+-- d'évaluation des membres d'un AND n'est pas garanti. SECURITY INVOKER :
+-- l'envoi s'exécute sous le rôle de l'appelant (service_role).
+create function pg_temp.invites(p_inviter text, p_session text, p_invitee text)
+returns boolean
+language plpgsql
+as $$
+declare
+  v_result uuid;
+begin
+  v_result := public.send_contact_invitation(pg_temp.u(p_inviter), pg_temp.s(p_session), null, p_invitee);
+  return v_result is null and pg_temp.pending(p_inviter, p_invitee) is not null;
+end;
+$$;
+grant execute on function pg_temp.invites(text, text, text) to service_role;
 
 -- Tentatives comptées pour un compte et une opération (sujet : SHA-256 de
 -- l'identifiant du compte).
@@ -527,8 +546,8 @@ select is((select count(*) from probe_results where label not like 'zz %'), 24::
 select is(
   (select row(result, inviter_attempts, email_counters_changed, state_changed)::text
    from probe_results where label like 'zz %'),
-  row(pg_temp.u('gina'), 1, true, true)::text,
-  'contrôle positif : la mesure distingue une vraie invitation (identifiant, email compté, état changé)'
+  row(null::uuid, 1, false, true)::text,
+  'contrôle positif : la mesure distingue une vraie invitation (état changé), qui renvoie NULL elle aussi sans compter d''email (ADR 0023)'
 );
 select ok(
   pg_temp.pending('ines', 'xavier') is not null
@@ -537,7 +556,7 @@ select ok(
   'B1 : par email, l''invitation réciproque n''est pas acceptée ; celle d''ines reste en attente, aucun contact'
 );
 set local role service_role;
-select is(public.send_contact_invitation(pg_temp.u('xavier'), pg_temp.s('xavier1'), null, 'eli'), pg_temp.u('eli'),
+select ok(pg_temp.invites('xavier', 'xavier1', 'eli'),
   'ban échu (banned_until passé) : le compte est de nouveau invitable');
 reset role;
 
@@ -554,15 +573,11 @@ select is(public.send_contact_invitation(pg_temp.u('xavier'), pg_temp.s('xavier1
   'retrait : une seconde avant la fin du délai, l''envoi reste silencieux');
 reset role;
 select pg_temp.age_cooldown('xavier', 'rose', interval '1 second');
--- rose a reçu son email de synthèse à l'arrange (un par 24 h) : il est oublié
--- ici, où seule la levée du délai est mesurée (plafond d'emails : section 6).
-delete from private.auth_attempts
-where action = 'contact_invitation_email' and subject_hash = sha256(uuid_send(pg_temp.u('rose')));
 select pg_temp.age_cooldown('xavier', 'will', interval '1 second');
 set local role service_role;
-select is(public.send_contact_invitation(pg_temp.u('xavier'), pg_temp.s('xavier1'), null, 'rose'), pg_temp.u('rose'),
+select ok(pg_temp.invites('xavier', 'xavier1', 'rose'),
   'refus : à 720 heures exactement, le délai est levé');
-select is(public.send_contact_invitation(pg_temp.u('xavier'), pg_temp.s('xavier1'), null, 'will'), pg_temp.u('will'),
+select ok(pg_temp.invites('xavier', 'xavier1', 'will'),
   'retrait : à 720 heures exactement, le délai est levé');
 reset role;
 
@@ -570,27 +585,20 @@ reset role;
 -- 6. Levée des plafonds
 -- -----------------------------------------------------------------------------
 
--- Un email de synthèse par invité et par 24 h (hugo), puis levée.
+-- Aucun email attribué à l'envoi (hugo, trois invitants) : l'email est
+-- réservé plus tard par le planificateur (040).
 set local role service_role;
-select is(public.send_contact_invitation(pg_temp.u('alice'), pg_temp.s('alice1'), null, 'hugo'), pg_temp.u('hugo'),
-  'hugo : première invitation des 24 h, un email de synthèse');
+select ok(pg_temp.invites('alice', 'alice1', 'hugo'),
+  'hugo : première invitation créée, NULL (aucun compte désigné)');
 select is(public.send_contact_invitation(pg_temp.u('bea'), pg_temp.s('bea1'), null, 'hugo'), null::uuid,
-  'hugo : 2e invitation des 24 h, pas de second email');
+  'hugo : 2e invitation, NULL');
 select is(public.send_contact_invitation(pg_temp.u('chloe'), pg_temp.s('chloe1'), null, 'hugo'), null::uuid,
-  'hugo : 3e invitation, toujours aucun email');
+  'hugo : 3e invitation, NULL');
 reset role;
 select is((select count(*) from public.contact_invitations where invitee_id = pg_temp.u('hugo') and status = 'pending'),
-  3::bigint, 'hugo : les trois invitations sont créées, avec un seul email');
-update private.auth_attempts
-set locked_until = now() - interval '1 second',
-    window_started_at = now() - interval '24 hours',
-    last_attempt_at = now() - interval '24 hours'
-where action = 'contact_invitation_email' and subject_kind = 'identifier'
-  and subject_hash = sha256(uuid_send(pg_temp.u('hugo')));
-set local role service_role;
-select is(public.send_contact_invitation(pg_temp.u('xavier'), pg_temp.s('xavier1'), null, 'hugo'), pg_temp.u('hugo'),
-  'hugo : 24 h plus tard, le plafond d''emails est levé');
-reset role;
+  3::bigint, 'hugo : les trois invitations sont créées');
+select is((select count(*) from private.auth_attempts where action = 'contact_invitation_email'),
+  0::bigint, 'ADR 0023 : aucun compteur contact_invitation_email n''a été consommé par aucun envoi de ce test');
 
 -- 20 envois par invitant et par 24 h (chloe, compteur remis à zéro), puis levée.
 delete from private.auth_attempts
@@ -628,12 +636,8 @@ set locked_until = now() - interval '1 second',
     last_attempt_at = now() - interval '24 hours'
 where action = 'contact_invitation' and subject_kind = 'identifier'
   and subject_hash = sha256(uuid_send(pg_temp.u('chloe')));
--- gina a reçu son email de synthèse dans la sonde de contrôle : il est oublié
--- ici, où seule la levée du plafond d'envois est mesurée.
-delete from private.auth_attempts
-where action = 'contact_invitation_email' and subject_hash = sha256(uuid_send(pg_temp.u('gina')));
 set local role service_role;
-select is(public.send_contact_invitation(pg_temp.u('chloe'), pg_temp.s('chloe1'), null, 'gina'), pg_temp.u('gina'),
+select ok(pg_temp.invites('chloe', 'chloe1', 'gina'),
   'chloe : 24 h plus tard, le plafond d''envois est levé');
 reset role;
 

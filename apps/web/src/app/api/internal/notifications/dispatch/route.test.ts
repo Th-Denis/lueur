@@ -183,7 +183,10 @@ describe('POST /api/internal/notifications/dispatch : autorisée', () => {
     expect(JSON.parse(body)).toEqual({ sent: 1, failed: 1 });
     expect(body).not.toContain(BEA_EMAIL);
     expect(body).not.toContain(BEA_ID);
-    expect(doubles.claims).toEqual([{ channel: 'email', limit: 25 }]);
+    expect(doubles.claims).toEqual([
+      { channel: 'email', limit: 25 },
+      { channel: 'invitation', limit: 25 },
+    ]);
   });
 
   it('répond 503 vide si la base ne répond pas', async () => {
@@ -291,7 +294,10 @@ describe('POST /api/internal/notifications/dispatch : push configuré (7b-2)', (
     expect(response.status).toBe(200);
     const body = await response.text();
     expect(JSON.parse(body)).toEqual({ sent: 2, failed: 1 });
-    expect(doubles.claims).toEqual([{ channel: 'email', limit: 25 }]);
+    expect(doubles.claims).toEqual([
+      { channel: 'email', limit: 25 },
+      { channel: 'invitation', limit: 25 },
+    ]);
     expect(push.claim.claims).toEqual([{ channel: 'push', limit: 25 }]);
     expect([...push.sent].sort()).toEqual([...BEA_ENDPOINTS].sort());
     expect(body).not.toContain('fcm.googleapis.com');
@@ -360,5 +366,126 @@ describe('POST /api/internal/notifications/dispatch : push configuré (7b-2)', (
     expect(logged).toContain('notification_push_failed');
     expect(logged).not.toContain('fcm.googleapis.com');
     expect(logged).not.toContain(BEA_ID);
+  });
+});
+
+/** Invité prévenu par l'email d'invitation différé (8b-1). */
+const ZOE_EMAIL = 'zoe@exemple.test';
+const ZOE_ID = '0190f0f0-0000-7000-8000-0000000000d4';
+
+describe('POST /api/internal/notifications/dispatch : emails d’invitation différés (8b-1, ADR 0023, D2)', () => {
+  let push: PushRouteDoubles;
+
+  beforeEach(() => {
+    push = createPushRouteDoubles({ [BEA_ID]: BEA_ENDPOINTS });
+    pushDependencies.current = push.dependencies;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('envoie le jour, les invitations puis le push, avec des compteurs cumulés sans adresse', async () => {
+    // Arrange : un email du jour, deux invités (un échoue), deux appareils.
+    doubles.claimed = [{ recipientId: BEA_ID, email: BEA_EMAIL }];
+    doubles.invitationClaimed = [
+      { recipientId: ZOE_ID, email: ZOE_EMAIL },
+      { recipientId: '0190f0f0-0000-7000-8000-0000000000d5', email: 'yann@exemple.test' },
+    ];
+    doubles.failingAddresses.add('yann@exemple.test');
+    push.claim.claimed = [{ recipientId: BEA_ID, email: null }];
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET}`));
+
+    // Assert : 1 + 1 + 2 envoyés, 1 échec ; textes fixes inchangés.
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(JSON.parse(body)).toEqual({ sent: 4, failed: 1 });
+    expect(doubles.sendAttempts).toEqual([
+      { to: BEA_EMAIL, notice: 'item_opened_today' },
+      { to: ZOE_EMAIL, notice: 'contact_invitation_received' },
+      { to: 'yann@exemple.test', notice: 'contact_invitation_received' },
+    ]);
+    expect(push.sent).toHaveLength(2);
+    for (const value of [BEA_EMAIL, BEA_ID, ZOE_EMAIL, ZOE_ID, 'yann@exemple.test']) {
+      expect(body).not.toContain(value);
+    }
+    const logged = output.flatMap((spy) => spy.mock.calls.map((call) => String(call[0]))).join();
+    expect(logged).not.toContain(ZOE_EMAIL);
+    expect(logged).not.toContain(ZOE_ID);
+    expect(logged).not.toMatch(/@/);
+  });
+
+  it('répond 503 vide si la réservation des invitations tombe, les deux autres envois étant tentés', async () => {
+    // Arrange
+    doubles.claimed = [{ recipientId: BEA_ID, email: BEA_EMAIL }];
+    doubles.invitationClaimed = null;
+    push.claim.claimed = [{ recipientId: BEA_ID, email: null }];
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET}`));
+
+    // Assert
+    expect(await snapshot(response)).toEqual({
+      status: 503,
+      body: '',
+      headers: [
+        ['cache-control', 'no-store'],
+        ['x-content-type-options', 'nosniff'],
+      ],
+    });
+    expect(doubles.sendAttempts).toEqual([{ to: BEA_EMAIL, notice: 'item_opened_today' }]);
+    expect(push.sent).toHaveLength(2);
+  });
+
+  it('tente les invitations même si la base tombe pour les emails du jour', async () => {
+    // Arrange
+    doubles.claimed = null;
+    doubles.invitationClaimed = [{ recipientId: ZOE_ID, email: ZOE_EMAIL }];
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET}`));
+
+    // Assert
+    expect(response.status).toBe(503);
+    expect(doubles.sendAttempts).toEqual([
+      { to: ZOE_EMAIL, notice: 'contact_invitation_received' },
+    ]);
+  });
+
+  it('ne réserve aucune invitation quand le secret est refusé', async () => {
+    // Arrange
+    doubles.invitationClaimed = [{ recipientId: ZOE_ID, email: ZOE_EMAIL }];
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET.slice(0, -1)}`));
+
+    // Assert
+    expect(response.status).toBe(404);
+    expect(doubles.claims).toEqual([]);
+    expect(doubles.sendAttempts).toEqual([]);
+  });
+
+  it('donne aux trois envois le même début de passage : budget déjà consommé → aucune réservation', async () => {
+    // Arrange : heure du serveur figée ; l'horloge des envois est déjà au-delà
+    // du budget compté depuis le début du passage.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-24T07:00:00Z'));
+    const start = Date.now();
+    doubles.clock = start + 4 * 60 * 1000 + 1;
+    doubles.claimed = [{ recipientId: BEA_ID, email: BEA_EMAIL }];
+    doubles.invitationClaimed = [{ recipientId: ZOE_ID, email: ZOE_EMAIL }];
+    push.claim.claimed = [{ recipientId: BEA_ID, email: null }];
+    pushDependencies.current = { ...push.dependencies, now: () => doubles.clock };
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET}`));
+
+    // Assert : rien de réservé (tout reste dû pour le passage suivant).
+    expect(response.status).toBe(200);
+    expect(JSON.parse(await response.text())).toEqual({ sent: 0, failed: 0 });
+    expect(doubles.claims).toEqual([]);
+    expect(push.claim.claims).toEqual([]);
   });
 });

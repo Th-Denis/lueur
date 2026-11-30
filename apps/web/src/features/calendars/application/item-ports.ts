@@ -17,7 +17,22 @@ import type { MediaPartName } from '@lueur/core';
 
 import type { UploadSlots } from '../../../server/security/upload-slots';
 import type { AuthDependencies, VerifiedSession } from '../../auth/application/ports';
-import type { BackgroundTasks } from '../../contacts/application/ports';
+
+/**
+ * Port : tâches exécutées APRÈS l'envoi de la réponse (Next.js `after()`),
+ * pour les purges de fichiers (5c-2). Défini à l'étape 4b pour l'email de
+ * synthèse des invitations, désormais différé par le planificateur (8b-1,
+ * ADR 0023) : il ne sert plus qu'ici.
+ */
+export interface BackgroundTasks {
+  /**
+   * Planifie une tâche après la réponse. La tâche ne doit jamais lever : ses
+   * erreurs sont signalées par un code technique anonyme.
+   *
+   * @param task - Tâche à exécuter une fois la réponse envoyée.
+   */
+  schedule(task: () => Promise<void>): void;
+}
 
 /** Accès d'un membre à un item (clé enveloppée et signature, base64url). */
 export interface EncodedItemGrant {

@@ -35,6 +35,7 @@ import {
 import { reportTechnicalEvent } from '../../../server/observability/technical-events';
 import { AttemptLimiterError } from '../../../server/security/attempt-limiter';
 import type { AuthDependencies, RequestContext, TotpEnrollment, VerifiedSession } from './ports';
+import { sendSecurityAlert, type SecurityAlert } from './security-alerts';
 
 /**
  * Méthodes de premier facteur reconnues pour la fraîcheur : même liste fermée
@@ -220,21 +221,23 @@ export async function checkSecondFactor(
 }
 
 /**
- * Envoie un email de sécurité au titulaire (adresse lue dans Supabase Auth).
+ * Envoie un email de sécurité au titulaire (adresse lue dans Supabase Auth),
+ * par le point d'envoi unique et plafonné `sendSecurityAlert` (ADR 0023, D1).
  *
  * @param dependencies - Ports d'infrastructure.
  * @param userId - Compte à prévenir.
  * @param notice - Événement.
+ * @returns Une promesse résolue une fois l'envoi tenté ou écarté.
+ * @throws Une erreur inattendue de l'API admin ou du compteur hors panne,
+ *   propagée (voir `sendSecurityAlert`).
  */
 async function notify(
   dependencies: AuthDependencies,
   userId: string,
-  notice: Parameters<AuthDependencies['mailer']['send']>[1],
+  notice: SecurityAlert,
 ): Promise<void> {
-  const email = await dependencies.administration.getEmail(userId);
-  if (email !== null) {
-    await dependencies.mailer.send(email, notice);
-  }
+  // Point d'envoi unique, plafonné par compte et par type (ADR 0023, D1).
+  await sendSecurityAlert(dependencies, userId, notice);
 }
 
 /** Décision de l'étape MFA après un premier facteur. */
