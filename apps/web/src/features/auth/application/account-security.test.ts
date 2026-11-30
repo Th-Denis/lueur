@@ -22,7 +22,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
-import { changePassword, signOutEverywhere } from './account-security';
+import { changePassword, reserveSignInAttempts, signOutEverywhere } from './account-security';
+import { AttemptLimiterError } from '../../../server/security/attempt-limiter';
 import {
   createAuthDoubles,
   KNOWN_FACTOR_ID,
@@ -566,5 +567,75 @@ describe('changePassword : déclenchement d’un verrou (D7)', () => {
 
     // Assert
     expect(doubles.auditEntries).toEqual([]);
+  });
+});
+
+describe('reserveSignInAttempts (partagée avec la réauthentification des appareils, 3d)', () => {
+  /** Empreinte de l'email du compte, telle que l'appelant la calcule. */
+  const emailSubject = new TextEncoder().encode(`email:${TEST_EMAIL}`);
+
+  it('consomme le compteur de connexion de l’IP PUIS celui de l’email', async () => {
+    // Act
+    const result = await reserveSignInAttempts(
+      doubles.dependencies,
+      TEST_CONTEXT,
+      TEST_SESSION.userId,
+      emailSubject,
+    );
+
+    // Assert
+    expect(result).toBe('allowed');
+    expect(doubles.calls).toEqual([CONSUME_IP, CONSUME_EMAIL]);
+  });
+
+  it('IP verrouillée : throttled sans consommer le compteur de l’email', async () => {
+    // Arrange
+    doubles.settings.locked.add(lockKey('sign_in', 'ip', IP_SUBJECT));
+
+    // Act
+    const result = await reserveSignInAttempts(
+      doubles.dependencies,
+      TEST_CONTEXT,
+      TEST_SESSION.userId,
+      emailSubject,
+    );
+
+    // Assert
+    expect(result).toBe('throttled');
+    expect(doubles.calls).toEqual([CONSUME_IP]);
+  });
+
+  it('journalise le déclenchement du verrou de l’email, avec le compte visé en cible', async () => {
+    // Arrange
+    doubles.settings.lockTriggered.add(lockKey('sign_in', 'identifier', `email:${TEST_EMAIL}`));
+
+    // Act
+    const result = await reserveSignInAttempts(
+      doubles.dependencies,
+      TEST_CONTEXT,
+      TEST_SESSION.userId,
+      emailSubject,
+    );
+
+    // Assert
+    expect(result).toBe('allowed');
+    expect(doubles.auditEntries).toEqual([
+      {
+        event: 'sign_in_throttled',
+        actorId: null,
+        targetId: TEST_SESSION.userId,
+        ipHash: AUDIT_IP_HASH,
+      },
+    ]);
+  });
+
+  it('propage AttemptLimiterError (l’appelant refuse : refus fermé)', async () => {
+    // Arrange
+    doubles.settings.limiterFailsOn = 'consume';
+
+    // Act + Assert
+    await expect(
+      reserveSignInAttempts(doubles.dependencies, TEST_CONTEXT, TEST_SESSION.userId, emailSubject),
+    ).rejects.toThrow(AttemptLimiterError);
   });
 });

@@ -232,6 +232,10 @@ et session réservée (application de la décision « amorçage borné à 1 h »
   - en plus, `aal2` si le compte a un facteur MFA vérifié
     (`auth.mfa_factors.status = 'verified'`). `aal2` seul ne suffit pas (Thibaut, 2026-11-29) :
     une session aal2 ancienne et volée ne doit pas révoquer les autres appareils.
+  - Note du 2026-11-30 : depuis 3d, le premier facteur récent peut aussi être une preuve de
+    réauthentification de moins de 10 minutes attachée à la session du JWT, vérifiée en base
+    (mot de passe, et TOTP si MFA) ; la condition `aal2` reste inchangée
+    ([ADR 0012](0012-gestion-des-appareils-et-reauthentification.md)).
 - Pourquoi : une session volée ne doit pas pouvoir déconnecter les appareils légitimes de la
   victime. Pourquoi une liste fermée : une session volée peut enrôler son propre TOTP en aal1
   (`POST /factors`) et obtenir une entrée `amr` « totp » toute fraîche, puis passer en aal2.
@@ -351,7 +355,9 @@ et session réservée (application de la décision « amorçage borné à 1 h »
   ancienne se reconnecte donc : la reconnexion crée une nouvelle session, donc un nouvel appareil
   (consommant une place sur les 10 par 24 h), qui doit être vérifié par la phrase de récupération
   (remise de la sauvegarde, restauration, défi signé) avant de pouvoir révoquer, dans les 10
-  minutes qui suivent la connexion. À améliorer en 3d.
+  minutes qui suivent la connexion. À améliorer en 3d. Note du 2026-11-30 : amélioré en 3d, une
+  réauthentification par mot de passe (et TOTP si MFA) sur la session courante suffit désormais,
+  sans nouvelle session ([ADR 0012](0012-gestion-des-appareils-et-reauthentification.md)).
 - **Premier jeu de clés usurpé** (risque résiduel de l'amorçage) : un tiers qui détient le mot de
   passe pendant l'inscription, avant la publication des clés du titulaire, pourrait publier son
   propre premier jeu et faire vérifier son appareil. Le titulaire le constate (échec de sa propre
@@ -466,9 +472,15 @@ Fait en 3c-2 (détail : [ADR 0011](0011-cles-web-coffre-local-et-defi-signe.md),
 
 ## À faire en 3d
 
+État au 2026-11-30 : fait, décisions dans
+l'[ADR 0012](0012-gestion-des-appareils-et-reauthentification.md).
+
 - **Réauthentification sans nouvelle session** pour révoquer un autre appareil (mot de passe
-  saisi à nouveau sur l'appareil courant), pour éviter le coût décrit dans les conséquences
-  (nouvel appareil, place consommée sur les 10 par 24 h, vérification par la phrase).
+  saisi à nouveau sur l'appareil courant, plus le code TOTP si MFA), pour éviter le coût décrit
+  dans les conséquences (nouvel appareil, place consommée sur les 10 par 24 h, vérification par la
+  phrase). Fait : session de preuve vérifiée et supprimée en base
+  (`public.record_session_reauthentication`), preuve de 10 minutes attachée à la session courante
+  et acceptée par `private.request_is_recently_authenticated()`.
 
 ## À faire à l'étape 8 (durcissement)
 

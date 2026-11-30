@@ -62,6 +62,19 @@ a {
   padding-left: 1.25rem;
 }
 
+/* Liste des appareils (réglages, étape 3d) : style provisoire, comme le reste
+   de l'interface, en attendant packages/design-tokens. */
+.device-list {
+  list-style: none;
+  margin: 1.5rem 0;
+  padding: 0;
+}
+
+.device-list__item {
+  padding: 1rem 0;
+  border-bottom: 1px solid currentColor;
+}
+
 .auth-form {
   display: flex;
   flex-direction: column;

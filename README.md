@@ -4,10 +4,10 @@ Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffr
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
 > Projet en cours de construction (étape 3 du plan de développement : authentification et
-> appareils ; schéma de la base, authentification web, MFA TOTP, et clés générées dans le
-> navigateur avec vérification de l'appareil et restauration par la phrase en place ; étapes 1
-> et 2 terminées). Les
-> spécifications complètes sont dans [docs/SPECS.md](docs/SPECS.md).
+> appareils ; schéma de la base, authentification web, MFA TOTP, clés générées dans le navigateur
+> avec vérification de l'appareil et restauration par la phrase, et gestion des appareils
+> connectés en place ; étapes 1 et 2 terminées). Les spécifications complètes sont dans
+> [docs/SPECS.md](docs/SPECS.md).
 
 ## Prérequis
 
@@ -33,9 +33,12 @@ Pages principales du site en local : `/inscription`, `/connexion`, `/connexion/v
 (étape de validation en deux étapes), `/bienvenue` (choix du pseudo), `/bienvenue/cles`
 (création des clés, phrase de récupération, vérification de l'appareil, ou restauration par la
 phrase sur un nouvel appareil), `/bienvenue/reprise` (reprise d'une inscription abandonnée, par
-le lien reçu par email), `/espace` et
-`/reglages/securite` (validation en deux étapes, codes de secours, mot de passe, déconnexion de
-tous les appareils).
+le lien reçu par email), `/espace`, `/reglages/securite` (validation en deux étapes, codes de
+secours, mot de passe, déconnexion de tous les appareils) et `/reglages/appareils` (appareils
+connectés au compte, déconnexion d'un autre appareil, suivie d'un email « appareil déconnecté »
+dans Mailpit ; le mot de passe, plus le code TOTP si la validation en deux étapes est active, est
+redemandé si la dernière authentification par mot de passe ou lien email a plus de 10 minutes,
+sans ouvrir de nouvelle session).
 
 Parcours d'une inscription : `/inscription` → lien de confirmation reçu par email (dans Mailpit)
 → `/bienvenue` (pseudo) → `/bienvenue/cles` (12 mots à noter, 3 à ressaisir) → `/espace`. Les
@@ -97,13 +100,15 @@ Cryptographie (détail dans [packages/crypto/README.md](packages/crypto/README.m
 Dans `apps/web/src` : pages dans `app/`, authentification en couches dans
 `features/auth/{application,infrastructure,interface}`, clés et vérification de l'appareil dans
 `features/keys/{application,infrastructure,interface}` (dont le Web Worker de génération),
-services du serveur dans `server/{config,security,supabase,notifications,observability}` (détail
-dans [ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-et-3c)).
+gestion des appareils et réauthentification dans
+`features/devices/{application,infrastructure,interface}`, services du serveur dans `server/{config,security,supabase,notifications,observability}` (détail
+dans [ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-3d)).
 
 Points d'entrée de `packages/crypto` : `@lueur/crypto` (partout), `@lueur/crypto/server`
 (serveur seulement), `@lueur/crypto/web` (navigateur seulement : coffre local des clés),
 `@lueur/crypto/csp-nonce` et `@lueur/crypto/conformance`. Dans `packages/core` : schémas Zod de
-l'authentification (`auth/schemas.ts`) et des échanges de clés (`keys/schemas.ts`), encodage
+l'authentification (`auth/schemas.ts`), des échanges de clés (`keys/schemas.ts`) et de la
+gestion des appareils (`devices/schemas.ts`), encodage
 base64url et hexadécimal strict (`encoding/bytes.ts`).
 
 ## Documentation

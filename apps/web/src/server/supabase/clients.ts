@@ -1,12 +1,15 @@
 /**
  * Clients Supabase du serveur web.
  *
- * Deux clients, deux niveaux de droits :
+ * Trois clients, trois usages :
  * - `createUserSupabaseClient` : agit AU NOM de l'utilisateur, avec son jeton
  *   (lu dans les cookies httpOnly), sous RLS. C'est le client par défaut.
  * - `createServiceSupabaseClient` : rôle service_role, réservé aux enveloppes
  *   RPC qui l'exigent (compteurs de tentatives, journal, set_pseudo). Il ne
  *   porte aucune session et n'est jamais exposé au navigateur (règle 4).
+ * - `createEphemeralSupabaseClient` (3d) : clé anon, sans cookie, réservé à
+ *   l'ouverture d'une session de PREUVE de réauthentification (ADR 0012) ;
+ *   ses jetons ne quittent jamais le serveur.
  *
  * Pourquoi des cookies httpOnly (décision de Thibaut, étape 3) : le jeton
  * d'accès et le refresh token ne sont jamais lisibles par le JavaScript de la
@@ -118,6 +121,41 @@ export async function createUserSupabaseClient(): Promise<LueurSupabaseClient> {
         // donc ignorer cet échec sans risque.
       }
     },
+  });
+}
+
+/**
+ * Crée un client Supabase anonyme et ISOLÉ : clé anon, aucun cookie, session
+ * gardée en mémoire du client seulement.
+ *
+ * Seul usage : ouvrir une session de PREUVE (mot de passe, puis TOTP si le
+ * compte a la MFA) sans toucher à la session de l'utilisateur
+ * (réauthentification des réglages des appareils, étape 3d, ADR 0012). Cette
+ * session reste ouverte le temps que la base la vérifie et la SUPPRIME
+ * (`public.record_session_reauthentication`) ; le serveur ne la ferme
+ * lui-même (`signOut` local) qu'en cas d'échec avant ou pendant cette
+ * vérification. Ses jetons ne sont jamais renvoyés au navigateur ; seul
+ * l'identifiant de session (claim `session_id`) en sort.
+ *
+ * Pourquoi un client distinct du client utilisateur : celui-ci écrit ses
+ * cookies ; s'y connecter remplacerait la session du navigateur par une
+ * nouvelle (nouvel appareil, une place sur les 10 par 24 h, à vérifier par la
+ * phrase de récupération).
+ *
+ * Pourquoi un client neuf par appel : aucune session de preuve ne doit
+ * partager son état (mémoire du client) avec une autre requête.
+ *
+ * @returns Un client neuf, à jeter après usage.
+ * @throws {ServerConfigurationError} si la configuration du serveur est invalide.
+ * @example
+ * ```ts
+ * const opener = createSupabaseProofSessionOpener(createEphemeralSupabaseClient);
+ * ```
+ */
+export function createEphemeralSupabaseClient(): LueurSupabaseClient {
+  const environment = getServerEnvironment();
+  return createClient<Database>(environment.SUPABASE_URL, environment.SUPABASE_ANON_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 }
 

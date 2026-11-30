@@ -480,6 +480,37 @@ compris ; RLS activée sans politique.
     que l'index partiel ne couvre pas) ;
   - `device_challenges_user_id_idx` : purge par compte et cascade depuis `auth.users`.
 
+### `private.session_reauthentications`
+
+Preuves de réauthentification sans nouvelle session (étape 3d, ADR 0008 « À faire en 3d ») : pour
+révoquer un **autre** appareil, l'utilisateur ressaisit son mot de passe (et son code TOTP si MFA)
+sur l'appareil courant ; l'action serveur ouvre avec eux une session GoTrue jetable (comptée sur
+les compteurs `sign_in`), puis appelle `public.record_session_reauthentication`, qui vérifie cette
+preuve **en base**, supprime la session jetable et enregistre la preuve pour la session
+**courante**. Évite le coût d'une reconnexion (nouvel appareil, place consommée sur les 10 par
+24 h, vérification par la phrase). Jamais exposée ; aucun droit pour les rôles de l'API,
+`service_role` compris ; RLS activée sans politique.
+
+| Colonne              | Type          | Contraintes                                     | Rôle                                           |
+| -------------------- | ------------- | ----------------------------------------------- | ---------------------------------------------- |
+| `session_id`         | `uuid`        | PK ; FK `auth.sessions(id)` `ON DELETE CASCADE` | Session réauthentifiée (une ligne par session) |
+| `user_id`            | `uuid`        | FK `auth.users(id)` `ON DELETE CASCADE`         | Compte                                         |
+| `reauthenticated_at` | `timestamptz` | `NOT NULL`                                      | Dernière preuve (heure du serveur)             |
+
+- **Bornée** : une ligne par session (clé primaire `session_id`), réécrite à chaque preuve
+  (upsert) ; supprimée avec la session (déconnexion, révocation, suppression du compte).
+- **Liée à la session** : une preuve obtenue depuis un appareil ne sert pas à une autre session du
+  même compte.
+- **Dénormalisation assumée** : `user_id` se déduit de `auth.sessions.user_id` ; il permet la
+  comparaison avec `auth.uid()` sans lire la table de GoTrue. Même choix que
+  `private.device_challenges` (clé composite impossible sans contrainte sur une table de GoTrue) ;
+  cohérence vérifiée par `record_session_reauthentication`, seul point d'écriture.
+- **Ni `created_at` ni `updated_at`** : seule compte la date de la dernière preuve.
+- **Clé primaire `session_id`** (et non `id` UUID v7) : la preuve n'a pas d'identité propre, elle
+  est un attribut de la session (comme `profiles.user_id`).
+- **Index** : clé primaire (lecture par `request_is_recently_authenticated`, upsert, cascade depuis
+  `auth.sessions`) ; `session_reauthentications_user_id_idx` (cascade depuis `auth.users`).
+
 ## Types et domaines
 
 | Type                           | Définition                                                                                                                             |
@@ -528,60 +559,61 @@ et restaure la liste fermée des enveloppes ; il **refuse** de s'exécuter s'il 
 Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUTE` pour `PUBLIC` ni
 `anon`. Les fonctions de trigger n'ont besoin d'aucun `EXECUTE`.
 
-| Fonction                                                      | Rôle                                                                                                                                                             | `EXECUTE`                       |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| `private.uuid_generate_v7()`                                  | UUID v7 (RFC 9562) : 48 bits d'horodatage en ms, 74 bits aléatoires. Défaut de chaque `id`.                                                                      | `authenticated`, `service_role` |
-| `private.set_updated_at()`                                    | Trigger `BEFORE UPDATE` : `updated_at := now()`, `created_at` immuable.                                                                                          | Aucun (trigger)                 |
-| `private.is_iana_timezone(text)`                              | Validation du domaine `iana_timezone` (`STABLE`, `STRICT`)                                                                                                       | `authenticated`, `service_role` |
-| `private.effective_timezone(text, text, timestamptz)`         | Fuseau effectif à `now()` : la règle des 24 h, à un seul endroit                                                                                                 | `authenticated`, `service_role` |
-| `private.profiles_apply_timezone_rules()`                     | Trigger de `profiles` (`SECURITY DEFINER` : écrit le journal) ; délai de 24 h, 1 demande/heure                                                                   | Aucun (trigger)                 |
-| `private.request_session_id()`                                | Session du JWT (claim `session_id`), ou NULL si absente ou mal formée                                                                                            | Aucun (interne)                 |
-| `private.current_session_is_active_device()`                  | B1 : session existante, du compte, non échue, liée à un appareil actif et vérifié (`SECURITY DEFINER`)                                                           | `authenticated` (RLS)           |
-| `private.request_device_id()`                                 | Appareil de la session de la requête (vérifié ou non), pour la révocation de soi (`SECURITY DEFINER`)                                                            | `authenticated` (RLS)           |
-| `private.current_session_may_bootstrap_keys(integer)`         | Amorçage : premier jeu de clés et sa sauvegarde depuis un appareil non vérifié (`SECURITY DEFINER`)                                                              | `authenticated` (RLS)           |
-| `public.deliver_key_backup(uuid, uuid)`                       | Remise de la sauvegarde à l'appareil de la session `p_session_id` (3c) ; 5 par 24 h ; journalisée (`SECURITY DEFINER`)                                           | `service_role`                  |
-| `public.reset_abandoned_signup(uuid, uuid)`                   | Inscription abandonnée, preuve par email sur la session, fenêtre échue, jamais vérifié ; conserve l'appareil de la session de preuve (3c-2) (`SECURITY DEFINER`) | `service_role`                  |
-| `private.user_keys_set_publisher()`                           | Trigger `BEFORE INSERT` de `user_keys` : appareil publieur et date imposés (`SECURITY DEFINER`)                                                                  | Aucun (trigger)                 |
-| `public.mark_device_verified(uuid, uuid)`                     | Seul point d'écriture de `verified_at`, appareil résolu par `p_session_id` ; P0002 ; idempotente (`SECURITY DEFINER`)                                            | `service_role`                  |
-| `private.request_is_recently_authenticated()`                 | Premier facteur (`password`, `otp`, `magiclink`, `oauth`, `sso/saml`) de moins de 10 min, et `aal2` si MFA vérifiée                                              | Aucun (interne)                 |
-| `private.devices_apply_rules()`                               | Trigger de `devices` (`SECURITY DEFINER`) : session, limites, révocation, heure du serveur                                                                       | Aucun (trigger)                 |
-| `private.devices_revoke_session()`                            | Trigger de révocation (`SECURITY DEFINER` : supprime la session, écrit le journal)                                                                               | Aucun (trigger)                 |
-| `private.user_keys_prevent_changes()`                         | Trigger d'immuabilité de `user_keys`                                                                                                                             | Aucun (trigger)                 |
-| `private.audit_inserted_row()`                                | Trigger générique `AFTER INSERT` de journalisation (`SECURITY DEFINER`)                                                                                          | Aucun (trigger)                 |
-| `private.audit_log_prevent_changes()`                         | Trigger d'ajout seul de `audit.audit_log`                                                                                                                        | Aucun (trigger)                 |
-| `private.audit_log_set_created_at()`                          | Trigger `BEFORE INSERT` de `audit.audit_log` : `created_at := now()`                                                                                             | Aucun (trigger)                 |
-| `private.audit_retention()`                                   | Durée de conservation du journal (1 an)                                                                                                                          | Aucun (interne)                 |
-| `private.record_audit_event(...)`                             | Seul point d'écriture du journal (`SECURITY DEFINER`)                                                                                                            | `service_role`                  |
-| `private.purge_audit_log()`                                   | Purge des événements échus ; renvoie leur nombre                                                                                                                 | `service_role`                  |
-| `private.auth_attempt_policy(...)`                            | Règles de limitation (`IMMUTABLE`)                                                                                                                               | Aucun (interne)                 |
-| `private.auth_attempt_is_forgotten(...)`                      | Seuil d'oubli d'un compteur : `greatest(dernière tentative, fin du verrou) <= now() - 24 h`                                                                      | Aucun (interne)                 |
-| `private.auth_attempt_retry_after(...)`                       | Fin du verrouillage en cours, ou NULL (`SECURITY DEFINER`, `STABLE`)                                                                                             | `service_role`                  |
-| `private.record_auth_attempt(...)`                            | Compte une tentative ; renvoie la fin du verrouillage déclenché (`SECURITY DEFINER`)                                                                             | `service_role`                  |
-| `private.clear_auth_attempts(...)`                            | Efface un compteur après un succès (`SECURITY DEFINER`)                                                                                                          | `service_role`                  |
-| `private.purge_auth_attempts()`                               | Purge des compteurs oubliables (`SECURITY DEFINER`)                                                                                                              | `service_role`                  |
-| `private.pseudo_freeze_duration()`                            | Durée du gel d'un pseudo libéré (30 jours)                                                                                                                       | Aucun (interne)                 |
-| `private.lock_pseudos(text[])`                                | N1 : verrous consultatifs de transaction sur des pseudos, dans l'ordre trié                                                                                      | Aucun (interne)                 |
-| `private.profiles_release_pseudo()`                           | Trigger `AFTER DELETE` de `profiles` : gel du pseudo d'un compte supprimé (`SECURITY DEFINER`)                                                                   | Aucun (trigger)                 |
-| `public.set_pseudo(uuid, text, uuid)`                         | Seul point d'écriture du pseudo : validation, gel, débit, journal ; changement : appareil vérifié (`SECURITY DEFINER`)                                           | `service_role`                  |
-| `private.purge_released_pseudos()`                            | Purge des réservations de pseudo échues (`SECURITY DEFINER`)                                                                                                     | `service_role`                  |
-| `private.server_auth_attempt_is_allowed(text, text, boolean)` | Liste fermée des compteurs accessibles aux enveloppes (lecture et comptage, ou effacement) ; faux si NULL (`IMMUTABLE`)                                          | Aucun (interne)                 |
-| `private.server_audit_action_is_allowed(text)`                | Liste fermée des neuf événements d'authentification journalisables par les actions serveur (`IMMUTABLE`)                                                         | Aucun (interne)                 |
-| `public.auth_attempt_retry_after(text, text, bytea)`          | Enveloppe RPC (3b) de `private.auth_attempt_retry_after`, liste fermée (`SECURITY DEFINER`, `STABLE`)                                                            | `service_role`                  |
-| `public.record_auth_attempt(text, text, bytea)`               | Enveloppe RPC (3b) de `private.record_auth_attempt`, liste fermée (`SECURITY DEFINER`)                                                                           | `service_role`                  |
-| `public.consume_auth_attempt(text, text, bytea)`              | B2 : contrôle et comptage atomiques sous verrou de ligne ; renvoie `(allowed, locked_until)` (`SECURITY DEFINER`)                                                | `service_role`                  |
-| `public.clear_auth_attempts(text, text, bytea)`               | Enveloppe RPC (3b) de `private.clear_auth_attempts`, identifiant seulement (`SECURITY DEFINER`)                                                                  | `service_role`                  |
-| `public.record_auth_event(text, uuid, uuid, bytea)`           | Enveloppe RPC (3b) de `private.record_audit_event`, événements d'authentification seulement (`SECURITY DEFINER`)                                                 | `service_role`                  |
-| `private.mfa_recovery_code_count()`                           | Nombre de codes de secours par enrôlement (10, `IMMUTABLE`)                                                                                                      | Aucun (interne)                 |
-| `public.register_mfa_enrollment(uuid, uuid, bytea[])`         | 3b-2 : enregistre un TOTP vérifié et ses 10 empreintes, remplace l'enrôlement précédent, journal (`SECURITY DEFINER`)                                            | `service_role`                  |
-| `public.consume_mfa_recovery_code(uuid, bytea)`               | 3b-2 : usage unique atomique d'un code ; renvoie le facteur ou NULL ; journal (`SECURITY DEFINER`)                                                               | `service_role`                  |
-| `public.unknown_verified_mfa_factors(uuid)`                   | 3b-2 : facteurs vérifiés (tout type) absents de `mfa_enrollments`, à supprimer (`SECURITY DEFINER`, `STABLE`)                                                    | `service_role`                  |
-| `public.remaining_mfa_recovery_codes(uuid)`                   | 3b-2 : codes non utilisés de l'enrôlement, 0 sans enrôlement (`SECURITY DEFINER`, `STABLE`)                                                                      | `service_role`                  |
-| `private.totp_code_reuse_window()`                            | Durée de réservation d'un code TOTP présenté (3 minutes, `IMMUTABLE`)                                                                                            | Aucun (interne)                 |
-| `public.claim_totp_code(uuid, bytea)`                         | ASVS V2.8.4 : réserve un code TOTP avant GoTrue ; `true` si jamais présenté, `false` sinon ; purge le compte (`SECURITY DEFINER`)                                | `service_role`                  |
-| `private.device_challenge_lifetime()`                         | Durée de validité d'un défi de vérification d'appareil (5 minutes, `IMMUTABLE`) ; utilisée aussi par une contrainte `CHECK`                                      | Aucun (interne)                 |
-| `public.issue_device_challenge(uuid, uuid, bytea)`            | 3c-1 : enregistre le défi (32 octets) de l'appareil de la session ; remplace le défi ouvert ; purge le compte (`SECURITY DEFINER`)                               | `service_role`                  |
-| `public.consume_device_challenge(uuid, uuid, bytea)`          | 3c-1 : usage unique atomique d'un défi ouvert, non expiré, du compte et de la session ; `true` ou `false` (`SECURITY DEFINER`)                                   | `service_role`                  |
-| `public.active_key_backup_exists(uuid)`                       | 3c-1 (N2) : la sauvegarde du jeu actif est-elle déposée ? `false` sans jeu ou compte inconnu ; 22023 si NULL (`SECURITY DEFINER`, `STABLE`)                      | `service_role`                  |
+| Fonction                                                      | Rôle                                                                                                                                                                                                               | `EXECUTE`                       |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
+| `private.uuid_generate_v7()`                                  | UUID v7 (RFC 9562) : 48 bits d'horodatage en ms, 74 bits aléatoires. Défaut de chaque `id`.                                                                                                                        | `authenticated`, `service_role` |
+| `private.set_updated_at()`                                    | Trigger `BEFORE UPDATE` : `updated_at := now()`, `created_at` immuable.                                                                                                                                            | Aucun (trigger)                 |
+| `private.is_iana_timezone(text)`                              | Validation du domaine `iana_timezone` (`STABLE`, `STRICT`)                                                                                                                                                         | `authenticated`, `service_role` |
+| `private.effective_timezone(text, text, timestamptz)`         | Fuseau effectif à `now()` : la règle des 24 h, à un seul endroit                                                                                                                                                   | `authenticated`, `service_role` |
+| `private.profiles_apply_timezone_rules()`                     | Trigger de `profiles` (`SECURITY DEFINER` : écrit le journal) ; délai de 24 h, 1 demande/heure                                                                                                                     | Aucun (trigger)                 |
+| `private.request_session_id()`                                | Session du JWT (claim `session_id`), ou NULL si absente ou mal formée                                                                                                                                              | Aucun (interne)                 |
+| `private.current_session_is_active_device()`                  | B1 : session existante, du compte, non échue, liée à un appareil actif et vérifié (`SECURITY DEFINER`)                                                                                                             | `authenticated` (RLS)           |
+| `private.request_device_id()`                                 | Appareil de la session de la requête (vérifié ou non), pour la révocation de soi (`SECURITY DEFINER`)                                                                                                              | `authenticated` (RLS)           |
+| `private.current_session_may_bootstrap_keys(integer)`         | Amorçage : premier jeu de clés et sa sauvegarde depuis un appareil non vérifié (`SECURITY DEFINER`)                                                                                                                | `authenticated` (RLS)           |
+| `public.deliver_key_backup(uuid, uuid)`                       | Remise de la sauvegarde à l'appareil de la session `p_session_id` (3c) ; 5 par 24 h ; journalisée (`SECURITY DEFINER`)                                                                                             | `service_role`                  |
+| `public.reset_abandoned_signup(uuid, uuid)`                   | Inscription abandonnée, preuve par email sur la session, fenêtre échue, jamais vérifié ; conserve l'appareil de la session de preuve (3c-2) (`SECURITY DEFINER`)                                                   | `service_role`                  |
+| `private.user_keys_set_publisher()`                           | Trigger `BEFORE INSERT` de `user_keys` : appareil publieur et date imposés (`SECURITY DEFINER`)                                                                                                                    | Aucun (trigger)                 |
+| `public.mark_device_verified(uuid, uuid)`                     | Seul point d'écriture de `verified_at`, appareil résolu par `p_session_id` ; P0002 ; idempotente (`SECURITY DEFINER`)                                                                                              | `service_role`                  |
+| `private.request_is_recently_authenticated()`                 | Premier facteur de moins de 10 min (claim `amr` : `password`, `otp`, `magiclink`, `oauth`, `sso/saml` ; ou preuve de la session, 3d), et `aal2` si MFA vérifiée                                                    | Aucun (interne)                 |
+| `public.record_session_reauthentication(uuid, uuid, uuid)`    | Preuve de réauthentification de `p_session_id` à partir d'une session jetable de moins de 2 min vérifiée en base (password, et totp en aal2 si MFA), puis supprimée ; `false` pour tout refus (`SECURITY DEFINER`) | `service_role`                  |
+| `private.devices_apply_rules()`                               | Trigger de `devices` (`SECURITY DEFINER`) : session, limites, révocation, heure du serveur                                                                                                                         | Aucun (trigger)                 |
+| `private.devices_revoke_session()`                            | Trigger de révocation (`SECURITY DEFINER` : supprime la session, écrit le journal)                                                                                                                                 | Aucun (trigger)                 |
+| `private.user_keys_prevent_changes()`                         | Trigger d'immuabilité de `user_keys`                                                                                                                                                                               | Aucun (trigger)                 |
+| `private.audit_inserted_row()`                                | Trigger générique `AFTER INSERT` de journalisation (`SECURITY DEFINER`)                                                                                                                                            | Aucun (trigger)                 |
+| `private.audit_log_prevent_changes()`                         | Trigger d'ajout seul de `audit.audit_log`                                                                                                                                                                          | Aucun (trigger)                 |
+| `private.audit_log_set_created_at()`                          | Trigger `BEFORE INSERT` de `audit.audit_log` : `created_at := now()`                                                                                                                                               | Aucun (trigger)                 |
+| `private.audit_retention()`                                   | Durée de conservation du journal (1 an)                                                                                                                                                                            | Aucun (interne)                 |
+| `private.record_audit_event(...)`                             | Seul point d'écriture du journal (`SECURITY DEFINER`)                                                                                                                                                              | `service_role`                  |
+| `private.purge_audit_log()`                                   | Purge des événements échus ; renvoie leur nombre                                                                                                                                                                   | `service_role`                  |
+| `private.auth_attempt_policy(...)`                            | Règles de limitation (`IMMUTABLE`)                                                                                                                                                                                 | Aucun (interne)                 |
+| `private.auth_attempt_is_forgotten(...)`                      | Seuil d'oubli d'un compteur : `greatest(dernière tentative, fin du verrou) <= now() - 24 h`                                                                                                                        | Aucun (interne)                 |
+| `private.auth_attempt_retry_after(...)`                       | Fin du verrouillage en cours, ou NULL (`SECURITY DEFINER`, `STABLE`)                                                                                                                                               | `service_role`                  |
+| `private.record_auth_attempt(...)`                            | Compte une tentative ; renvoie la fin du verrouillage déclenché (`SECURITY DEFINER`)                                                                                                                               | `service_role`                  |
+| `private.clear_auth_attempts(...)`                            | Efface un compteur après un succès (`SECURITY DEFINER`)                                                                                                                                                            | `service_role`                  |
+| `private.purge_auth_attempts()`                               | Purge des compteurs oubliables (`SECURITY DEFINER`)                                                                                                                                                                | `service_role`                  |
+| `private.pseudo_freeze_duration()`                            | Durée du gel d'un pseudo libéré (30 jours)                                                                                                                                                                         | Aucun (interne)                 |
+| `private.lock_pseudos(text[])`                                | N1 : verrous consultatifs de transaction sur des pseudos, dans l'ordre trié                                                                                                                                        | Aucun (interne)                 |
+| `private.profiles_release_pseudo()`                           | Trigger `AFTER DELETE` de `profiles` : gel du pseudo d'un compte supprimé (`SECURITY DEFINER`)                                                                                                                     | Aucun (trigger)                 |
+| `public.set_pseudo(uuid, text, uuid)`                         | Seul point d'écriture du pseudo : validation, gel, débit, journal ; changement : appareil vérifié (`SECURITY DEFINER`)                                                                                             | `service_role`                  |
+| `private.purge_released_pseudos()`                            | Purge des réservations de pseudo échues (`SECURITY DEFINER`)                                                                                                                                                       | `service_role`                  |
+| `private.server_auth_attempt_is_allowed(text, text, boolean)` | Liste fermée des compteurs accessibles aux enveloppes (lecture et comptage, ou effacement) ; faux si NULL (`IMMUTABLE`)                                                                                            | Aucun (interne)                 |
+| `private.server_audit_action_is_allowed(text)`                | Liste fermée des neuf événements d'authentification journalisables par les actions serveur (`IMMUTABLE`)                                                                                                           | Aucun (interne)                 |
+| `public.auth_attempt_retry_after(text, text, bytea)`          | Enveloppe RPC (3b) de `private.auth_attempt_retry_after`, liste fermée (`SECURITY DEFINER`, `STABLE`)                                                                                                              | `service_role`                  |
+| `public.record_auth_attempt(text, text, bytea)`               | Enveloppe RPC (3b) de `private.record_auth_attempt`, liste fermée (`SECURITY DEFINER`)                                                                                                                             | `service_role`                  |
+| `public.consume_auth_attempt(text, text, bytea)`              | B2 : contrôle et comptage atomiques sous verrou de ligne ; renvoie `(allowed, locked_until)` (`SECURITY DEFINER`)                                                                                                  | `service_role`                  |
+| `public.clear_auth_attempts(text, text, bytea)`               | Enveloppe RPC (3b) de `private.clear_auth_attempts`, identifiant seulement (`SECURITY DEFINER`)                                                                                                                    | `service_role`                  |
+| `public.record_auth_event(text, uuid, uuid, bytea)`           | Enveloppe RPC (3b) de `private.record_audit_event`, événements d'authentification seulement (`SECURITY DEFINER`)                                                                                                   | `service_role`                  |
+| `private.mfa_recovery_code_count()`                           | Nombre de codes de secours par enrôlement (10, `IMMUTABLE`)                                                                                                                                                        | Aucun (interne)                 |
+| `public.register_mfa_enrollment(uuid, uuid, bytea[])`         | 3b-2 : enregistre un TOTP vérifié et ses 10 empreintes, remplace l'enrôlement précédent, journal (`SECURITY DEFINER`)                                                                                              | `service_role`                  |
+| `public.consume_mfa_recovery_code(uuid, bytea)`               | 3b-2 : usage unique atomique d'un code ; renvoie le facteur ou NULL ; journal (`SECURITY DEFINER`)                                                                                                                 | `service_role`                  |
+| `public.unknown_verified_mfa_factors(uuid)`                   | 3b-2 : facteurs vérifiés (tout type) absents de `mfa_enrollments`, à supprimer (`SECURITY DEFINER`, `STABLE`)                                                                                                      | `service_role`                  |
+| `public.remaining_mfa_recovery_codes(uuid)`                   | 3b-2 : codes non utilisés de l'enrôlement, 0 sans enrôlement (`SECURITY DEFINER`, `STABLE`)                                                                                                                        | `service_role`                  |
+| `private.totp_code_reuse_window()`                            | Durée de réservation d'un code TOTP présenté (3 minutes, `IMMUTABLE`)                                                                                                                                              | Aucun (interne)                 |
+| `public.claim_totp_code(uuid, bytea)`                         | ASVS V2.8.4 : réserve un code TOTP avant GoTrue ; `true` si jamais présenté, `false` sinon ; purge le compte (`SECURITY DEFINER`)                                                                                  | `service_role`                  |
+| `private.device_challenge_lifetime()`                         | Durée de validité d'un défi de vérification d'appareil (5 minutes, `IMMUTABLE`) ; utilisée aussi par une contrainte `CHECK`                                                                                        | Aucun (interne)                 |
+| `public.issue_device_challenge(uuid, uuid, bytea)`            | 3c-1 : enregistre le défi (32 octets) de l'appareil de la session ; remplace le défi ouvert ; purge le compte (`SECURITY DEFINER`)                                                                                 | `service_role`                  |
+| `public.consume_device_challenge(uuid, uuid, bytea)`          | 3c-1 : usage unique atomique d'un défi ouvert, non expiré, du compte et de la session ; `true` ou `false` (`SECURITY DEFINER`)                                                                                     | `service_role`                  |
+| `public.active_key_backup_exists(uuid)`                       | 3c-1 (N2) : la sauvegarde du jeu actif est-elle déposée ? `false` sans jeu ou compte inconnu ; 22023 si NULL (`SECURITY DEFINER`, `STABLE`)                                                                        | `service_role`                  |
 
 ### Enveloppes des actions serveur (étape 3b)
 
@@ -742,6 +774,59 @@ Erreurs (messages neutres, sans écho des valeurs) :
 | `issue_device_challenge`   | argument NULL ; défi qui n'a pas 32 octets | session inconnue, d'un autre compte, sans appareil ; appareil révoqué ou détaché (même message) | `23505` si la valeur du défi existe déjà              |
 | `consume_device_challenge` | argument NULL ; défi qui n'a pas 32 octets | aucune                                                                                          | `false` si rien ne correspond, sans distinguer le cas |
 
+### Réauthentification sans nouvelle session (étape 3d)
+
+Parcours de l'action serveur (`user_id` et `session_id` tirés du JWT vérifié de la session
+courante, jamais du client ; option b retenue le 2026-11-30) :
+
+1. Ouverture d'une session GoTrue **jetable** avec le mot de passe ressaisi (et, si le compte a une
+   MFA vérifiée, challenge et vérification du code TOTP sur cette session, qui passe en `aal2`),
+   comptée sur les compteurs `sign_in` existants.
+2. `record_session_reauthentication(p_user_id, p_session_id, p_proof_session_id)` vérifie en base :
+   - session courante : existe, du compte, `not_after` non dépassé ;
+   - session de preuve : distincte de la session courante, du compte, liée à **aucun** appareil,
+     créée il y a **moins de 2 minutes** (`auth.sessions.created_at`, pas dans le futur), avec dans `auth.mfa_amr_claims` une ligne `password` de moins de 10 min (`updated_at`, date de
+     la dernière authentification par la méthode) ; si MFA vérifiée, aussi une ligne `totp` de moins
+     de 10 min et `auth.sessions.aal = 'aal2'` ; date postdatée ignorée.
+
+   La session de preuve est **supprimée** (refresh tokens et claims en cascade) dès qu'elle est
+   reconnue comme session jetable du compte, preuve acceptée ou non. Elle n'est pas touchée si elle
+   est d'un autre compte, liée à un appareil, égale à la session courante, ou créée il y a 2 minutes
+   ou plus (ou dans le futur). Renvoie `true` si la
+   preuve est enregistrée (upsert, heure du serveur), `false` pour tout refus ; `22023`
+   « paramètres invalides » pour un argument NULL.
+
+3. Pendant 10 minutes, `private.request_is_recently_authenticated()` considère le premier facteur
+   de **cette** session comme récent : la révocation d'un autre appareil est acceptée par le
+   trigger, qui exige toujours un appareil courant vérifié et, si le compte a une MFA vérifiée, un
+   JWT `aal2`.
+
+Points de conception :
+
+- **Preuve vérifiée en base** : avec une simple déclaration du serveur, une session `aal2` volée
+  plus le mot de passe suffisaient à révoquer sans TOTP. La base relit ce que GoTrue a enregistré
+  pour la session jetable : la règle est aussi stricte qu'une reconnexion complète.
+- **Booléen plutôt qu'une erreur** : une exception annulerait la transaction RPC, y compris la
+  suppression de la session de preuve, qui ne doit jamais survivre. Un seul signal (`false`) pour
+  tout refus, comme `consume_device_challenge`.
+- **Usage unique** : la session de preuve est verrouillée (`FOR UPDATE`) puis supprimée ; deux
+  appels concurrents avec la même preuve : le second renvoie `false`.
+- **Session de preuve tout juste ouverte** (relecture de sécurité 3d, N3) : une session sans
+  appareil plus ancienne que 2 minutes peut être une session légitime (connexion en cours avant
+  l'enregistrement de son appareil, amorçage d'inscription) ; elle n'est ni acceptée ni supprimée.
+- **Aucun appareil exigé pour la session courante** : le trigger des appareils l'exige à la
+  révocation.
+- **Preuve postdatée ignorée** (`reauthenticated_at` entre `now() - 10 min` et `now()`) : elle
+  vaudrait sinon preuve permanente ; l'enveloppe date toujours avec `now()`.
+- **Lecture dans le contexte du trigger** : la fonction reste `SECURITY INVOKER` ; appelée par le
+  trigger `SECURITY DEFINER`, elle lit la table avec les droits de son propriétaire (RLS sans
+  `FORCE`).
+- **Journal** : aucun événement ajouté en base ; l'action serveur journalise la réauthentification
+  (`sign_in_succeeded` si elle réussit, `sign_in_failed` si elle échoue), le trigger chaque
+  révocation (`device_revoked`).
+- **Contrat GoTrue** : `auth.sessions.aal` (type `auth.aal_level`, valeur `aal2`) est ajouté aux
+  vérifications de `000_schema_guards`.
+
 ## Conventions (vérifiées automatiquement)
 
 Les règles ci-dessous sont contrôlées sur **toute** table ou fonction, présente ou future, des
@@ -761,7 +846,7 @@ migration qui en oublie une fait échouer la CI.
 | Aucun droit par défaut pour `anon`, `authenticated`, `service_role` sur les objets de `public` | Moindre privilège      |
 
 Le même fichier vérifie aussi le **contrat avec GoTrue** (Supabase Auth), pour détecter une
-évolution de ses tables à une mise à jour : colonnes `auth.sessions.id`, `user_id`, `not_after`,
+évolution de ses tables à une mise à jour : colonnes `auth.sessions.id`, `user_id`, `not_after`, `aal` (type `auth.aal_level`, valeur `aal2`),
 `auth.mfa_factors.id`, `user_id`, `created_at`, `factor_type` (type `auth.factor_type`, valeur
 `totp`) et la valeur `verified` de son statut, la clé étrangère `mfa_enrollments.factor_id` en
 `ON DELETE CASCADE`, `auth.mfa_amr_claims`
@@ -804,6 +889,7 @@ RLS : un utilisateur anonyme pourrait vider une table. La migration de base rév
 | `20261129163213` | `mfa_recovery_codes`              | `private.mfa_enrollments`, `private.mfa_recovery_codes`, `private.mfa_totp_codes_used`, cinq enveloppes MFA dont `claim_totp_code` (service_role), valeur `mfa_recovery_code_used`, `mfa_factor_enrolled` retiré de la liste fermée du journal (3b-2)                                                                                                |
 | `20261129193216` | `device_challenges`               | `private.device_challenges`, `private.device_challenge_lifetime()`, enveloppes `issue_device_challenge` et `consume_device_challenge` (service_role), valeur `device_verification` de `private.auth_attempt_action` avec sa politique et ses couples dans la liste fermée des enveloppes, enveloppe `active_key_backup_exists` (service_role) (3c-1) |
 | `20261129214500` | `signup_reset_keeps_proof_device` | `public.reset_abandoned_signup` redéfinie : l'appareil de la session qui a prouvé l'email n'est plus révoqué (sa session n'est plus supprimée) ; conditions, suppressions, journal et droits inchangés ; retour arrière à la définition d'origine (3c-2)                                                                                             |
+| `20261130090000` | `session_reauthentication`        | `private.session_reauthentications`, enveloppe `record_session_reauthentication` (service_role, preuve vérifiée en base sur une session jetable, supprimée), `private.request_is_recently_authenticated` redéfinie (amr récent OU preuve de la session ; `aal2` si MFA inchangé) ; retour arrière à la définition d'origine (3d)                     |
 
 ## Contraintes du format cryptographique sur les tables futures
 

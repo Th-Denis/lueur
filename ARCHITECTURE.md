@@ -7,7 +7,8 @@ sécurité dans [SECURITY.md](SECURITY.md).
 > État : **étape 3** (authentification et appareils ; schéma de la base en place, étape 3a ;
 > authentification web en place, étape 3b-1 ; MFA en place, étape 3b-2 ; clés générées dans le
 > navigateur et vérification des appareils en place, étape 3c-1 ; nouvel appareil par la phrase
-> et reprise d'une inscription abandonnée en place, étape 3c-2), après les étapes 1
+> et reprise d'une inscription abandonnée en place, étape 3c-2 ; gestion des appareils et
+> réauthentification sans nouvelle session en place, étape 3d), après les étapes 1
 > (fondations) et 2 (bibliothèque cryptographique). Les sections
 > marquées « prévu » décrivent la cible des [spécifications](docs/SPECS.md) et seront complétées
 > au fil des étapes.
@@ -148,29 +149,36 @@ serveur Next.js, vivent dans `apps/web/src/features/` ; leurs schémas Zod sont 
 `packages/core`. Il en va de même en 3c-1 pour les clés (`features/keys`), dont les schémas Zod
 (`packages/core/src/keys/schemas.ts`) et l'encodage des octets
 (`packages/core/src/encoding/bytes.ts` : base64url et hexadécimal stricts, aucune cryptographie)
-sont partagés entre le navigateur et le serveur.
+sont partagés entre le navigateur et le serveur. En 3d, la gestion des appareils
+(`features/devices`) suit le même découpage ; ses schémas Zod sont dans
+`packages/core/src/devices/schemas.ts`. Elle réutilise les cas d'usage de l'authentification
+(compteurs de connexion et de l'étape MFA, anti-rejeu TOTP, retrait des facteurs inconnus) : la
+dépendance va de `features/devices` vers `features/auth`, jamais l'inverse.
 
-### Couches de `apps/web/src` (étapes 3b et 3c)
+### Couches de `apps/web/src` (étapes 3b à 3d)
 
-| Dossier                         | Couche         | Contenu                                                                                                                                                                                                                                                      |
-| ------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `app/`                          | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA), `/reglages/securite` (3b-2), `/bienvenue/cles` (3c-1) et `/bienvenue/reprise` (3c-2)                                                                               |
-| `features/auth/application/`    | Application    | Cas d'usage (inscription, connexion, liens email, session, MFA, sécurité du compte), ports, durées plancher                                                                                                                                                  |
-| `features/auth/infrastructure/` | Infrastructure | Adaptateurs Supabase Auth (GoTrue, API admin) et profil, appareil, pseudo, registre des enrôlements MFA                                                                                                                                                      |
-| `features/auth/interface/`      | Interface      | Actions serveur (dont celles des réglages de sécurité), racine de composition, gardes de page, formulaires client, messages                                                                                                                                  |
-| `features/keys/application/`    | Application    | Cas d'usage des clés : premier jeu et défi signé (3c-1, `key-setup.ts`) ; remise de la sauvegarde et reprise d'une inscription abandonnée (3c-2, `key-recovery.ts`) ; contrôles communs (`authorization.ts`) ; ports ; doublures de test (`test-doubles.ts`) |
-| `features/keys/infrastructure/` | Infrastructure | Adaptateurs Supabase : clés et sauvegarde au nom de l'utilisateur (RLS d'amorçage) ; défis, `mark_device_verified`, `deliver_key_backup`, `reset_abandoned_signup` (`service_role`)                                                                          |
-| `features/keys/interface/`      | Interface      | Actions serveur des clés, racine de composition, garde « appareil vérifié », Web Worker des clés (génération et restauration), composants client (clés, reprise, déconnexion)                                                                                |
-| `server/config/`                | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`)                                                                                                                                                                                    |
-| `server/security/`              | Infrastructure | Compteurs de tentatives, journal de sécurité, Have I Been Pwned, IP du client, accès à `@lueur/crypto/server`                                                                                                                                                |
-| `server/supabase/`              | Infrastructure | Clients Supabase (utilisateur sous RLS, `service_role` pour les enveloppes RPC et l'API admin), types générés                                                                                                                                                |
-| `server/notifications/`         | Infrastructure | Emails de sécurité du serveur web (`security-mailer.ts`, nodemailer, SMTP), textes fixes sans lien (3b-2)                                                                                                                                                    |
-| `server/observability/`         | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                                                                                                                                                                          |
-| `security/`, `proxy.ts`         | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page                                                                                                                                                                            |
+| Dossier                            | Couche         | Contenu                                                                                                                                                                                                                                                      |
+| ---------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `app/`                             | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA), `/reglages/securite` (3b-2), `/bienvenue/cles` (3c-1), `/bienvenue/reprise` (3c-2) et `/reglages/appareils` (3d)                                                   |
+| `features/auth/application/`       | Application    | Cas d'usage (inscription, connexion, liens email, session, MFA, sécurité du compte), ports, durées plancher                                                                                                                                                  |
+| `features/auth/infrastructure/`    | Infrastructure | Adaptateurs Supabase Auth (GoTrue, API admin) et profil, appareil, pseudo, registre des enrôlements MFA                                                                                                                                                      |
+| `features/auth/interface/`         | Interface      | Actions serveur (dont celles des réglages de sécurité), racine de composition, gardes de page, formulaires client, messages                                                                                                                                  |
+| `features/keys/application/`       | Application    | Cas d'usage des clés : premier jeu et défi signé (3c-1, `key-setup.ts`) ; remise de la sauvegarde et reprise d'une inscription abandonnée (3c-2, `key-recovery.ts`) ; contrôles communs (`authorization.ts`) ; ports ; doublures de test (`test-doubles.ts`) |
+| `features/keys/infrastructure/`    | Infrastructure | Adaptateurs Supabase : clés et sauvegarde au nom de l'utilisateur (RLS d'amorçage) ; défis, `mark_device_verified`, `deliver_key_backup`, `reset_abandoned_signup` (`service_role`)                                                                          |
+| `features/keys/interface/`         | Interface      | Actions serveur des clés, racine de composition, garde « appareil vérifié », Web Worker des clés (génération et restauration), composants client (clés, reprise, déconnexion)                                                                                |
+| `features/devices/application/`    | Application    | Cas d'usage des appareils (3d, `device-management.ts`) : liste, réauthentification par une session de preuve, déconnexion d'un autre appareil ; ports ; doublures de test (`test-doubles.ts`)                                                                |
+| `features/devices/infrastructure/` | Infrastructure | Adaptateurs Supabase : registre des appareils (client utilisateur, RLS), ouvreur de sessions de preuve (client isolé), `record_session_reauthentication` (`service_role`)                                                                                    |
+| `features/devices/interface/`      | Interface      | Actions serveur des appareils, racine de composition, composant client `DeviceList`                                                                                                                                                                          |
+| `server/config/`                   | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`)                                                                                                                                                                                    |
+| `server/security/`                 | Infrastructure | Compteurs de tentatives, journal de sécurité, Have I Been Pwned, IP du client, accès à `@lueur/crypto/server`                                                                                                                                                |
+| `server/supabase/`                 | Infrastructure | Clients Supabase (utilisateur sous RLS, `service_role` pour les enveloppes RPC et l'API admin, client anonyme isolé des sessions de preuve en 3d), types générés                                                                                             |
+| `server/notifications/`            | Infrastructure | Emails de sécurité du serveur web (`security-mailer.ts`, nodemailer, SMTP), textes fixes sans lien (3b-2)                                                                                                                                                    |
+| `server/observability/`            | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                                                                                                                                                                          |
+| `security/`, `proxy.ts`            | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page                                                                                                                                                                            |
 
 - Les pages sont sobres et provisoires : le design system viendra plus tard.
 - Les cas d'usage ne dépendent que des ports (`features/auth/application/ports.ts`,
-  `features/keys/application/ports.ts`) : ils se testent en unitaire avec des doublures,
+  `features/keys/application/ports.ts`, `features/devices/application/ports.ts`) : ils se testent en unitaire avec des doublures,
   l'infrastructure en e2e contre la pile locale.
 - Les modules qui lisent la configuration du serveur, manipulent un secret ou créent un client
   Supabase importent `server-only` : le build échoue s'ils sont importés côté client.
@@ -185,9 +193,10 @@ sont partagés entre le navigateur et le serveur.
   passe, adresse, facteur MFA ajouté ou retiré ; gabarits dans `supabase/templates/`) et
   `server/notifications/security-mailer.ts` pour le reste (code de secours utilisé, facteur
   inconnu retiré, déconnexion de tous les appareils ; depuis 3c-2, nouvel appareil, création des
-  clés recommencée, tentative de création d'autres clés). Décisions :
-  [ADR 0010](docs/adr/0010-mfa-codes-de-secours-et-alertes.md) et
-  [ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md).
+  clés recommencée, tentative de création d'autres clés ; depuis 3d, appareil déconnecté).
+  Décisions : [ADR 0010](docs/adr/0010-mfa-codes-de-secours-et-alertes.md),
+  [ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md) et
+  [ADR 0012](docs/adr/0012-gestion-des-appareils-et-reauthentification.md).
 
 ### Flux d'une connexion par mot de passe
 
@@ -227,6 +236,27 @@ passer la session en `aal2`. Un code de secours suit le même comptage, est cons
      active (`@lueur/crypto/server`), `mark_device_verified`.
 4. **Espace** (`/espace`) : accessible avec un jeu de clés publié et un appareil vérifié. La
    déconnexion propose d'effacer le coffre (« appareil partagé »).
+
+```mermaid
+sequenceDiagram
+  participant W as Web Worker
+  participant P as Page /bienvenue/cles
+  participant V as Coffre local (IndexedDB)
+  participant S as Actions serveur
+  participant D as Postgres (RLS)
+  P->>W: userId
+  W-->>P: clés, phrase, sauvegarde chiffrée (tampons transférés)
+  P->>P: ressaisie de 3 mots
+  P->>V: clés privées (emplacement en attente)
+  P->>S: clés publiques + sauvegarde chiffrée
+  S->>D: user_keys, user_key_backups (amorçage)
+  P->>V: promotion en clés actives
+  P->>S: demande de défi
+  S->>D: issue_device_challenge
+  S-->>P: défi (compte, session)
+  P->>S: signature Ed25519
+  S->>D: consume_device_challenge, puis mark_device_verified
+```
 
 Une nouvelle connexion dans le même navigateur repasse par `/bienvenue/cles`, qui vérifie la
 nouvelle session avec les clés du coffre, sans redemander la phrase. Chaque action des clés
@@ -291,26 +321,79 @@ Passé l'heure d'amorçage sans appareil vérifié, la publication est refusée 
 4. email « création de vos clés recommencée », coffre local du navigateur vidé, retour sur
    `/bienvenue/cles` pour créer de nouvelles clés.
 
+### Gestion des appareils et réauthentification (étape 3d)
+
+`/reglages/appareils` (lien depuis « Sécurité du compte ») liste les appareils actifs du compte
+(non révoqués, liés à une session) : nom, état vérifié, dernière activité et date d'ajout,
+formatées côté serveur dans le fuseau du profil. L'appareil courant est signalé ; aucun
+identifiant de session ni jeton push ne part vers le navigateur. Gardes : session et étape MFA,
+puis clés publiées et appareil vérifié (la RLS ne montre les autres appareils qu'à un appareil
+vérifié). Décisions : [ADR 0012](docs/adr/0012-gestion-des-appareils-et-reauthentification.md).
+
+**Déconnecter un autre appareil** : action `revokeDeviceAction` → `revokeOtherDevice`
+(`features/devices/application/device-management.ts`) → mise à jour de `public.devices` **sous
+le JWT de l'utilisateur**, filtrée pour exclure l'appareil courant. La décision appartient à la
+base (trigger `private.devices_apply_rules`, [ADR 0008](docs/adr/0008-schema-comptes-cles-appareils.md)) :
+appareil courant vérifié, premier facteur de moins de 10 minutes et `aal2` si le compte a la
+MFA. Le trigger supprime la session visée (et ses refresh tokens) et journalise `device_revoked`.
+Ensuite seulement, l'email `device_revoked` part au titulaire (texte fixe, sans nom d'appareil).
+
+**Réauthentification sans nouvelle session** : si la base refuse (42501), le composant
+`DeviceList` demande le mot de passe (plus le code TOTP si MFA) et appelle
+`reauthenticateAction` → `reauthenticateWithPassword` :
+
+1. session, étape MFA, Zod ; retrait des facteurs vérifiés inconnus (journal, email) ;
+2. compteurs de **connexion** (`sign_in`, IP puis email du compte lu dans Supabase Auth) et, si
+   MFA, de l'étape MFA (`mfa_verify`), puis réclamation du code (`claim_totp_code`), tout cela
+   AVANT d'appeler Supabase Auth ;
+3. un client Supabase anonyme **isolé** (`createEphemeralSupabaseClient`, sans cookie, neuf à
+   chaque appel) ouvre une **session de preuve** (mot de passe, puis TOTP si demandé). Ses
+   jetons ne quittent pas le serveur ; seul son `session_id` en sort ;
+4. `public.record_session_reauthentication(user, session courante, session de preuve)`
+   (`service_role`) vérifie **en base** la session de preuve (même compte, distincte de la
+   courante, sans appareil, créée depuis moins de 2 minutes, `password` de moins de 10 minutes
+   dans `auth.mfa_amr_claims`, et `totp` si le compte a un facteur vérifié), la **supprime**
+   (même en cas de refus) et attache une preuve datée par le serveur à la session courante
+   (`private.session_reauthentications`). Elle renvoie un booléen ; en cas de panne, le serveur
+   ferme lui-même la session de preuve ;
+5. compteurs effacés, journal `sign_in_succeeded` (`sign_in_failed` en cas d'échec) ;
+6. pendant 10 minutes, `private.request_is_recently_authenticated()` accepte cette preuve comme
+   premier facteur récent **pour la session du JWT** ; `aal2` reste exigé si MFA. Le composant
+   retente alors la déconnexion une fois.
+
 ```mermaid
 sequenceDiagram
-  participant W as Web Worker
-  participant P as Page /bienvenue/cles
-  participant V as Coffre local (IndexedDB)
+  participant P as Page /reglages/appareils
   participant S as Actions serveur
-  participant D as Postgres (RLS)
-  P->>W: userId
-  W-->>P: clés, phrase, sauvegarde chiffrée (tampons transférés)
-  P->>P: ressaisie de 3 mots
-  P->>V: clés privées (emplacement en attente)
-  P->>S: clés publiques + sauvegarde chiffrée
-  S->>D: user_keys, user_key_backups (amorçage)
-  P->>V: promotion en clés actives
-  P->>S: demande de défi
-  S->>D: issue_device_challenge
-  S-->>P: défi (compte, session)
-  P->>S: signature Ed25519
-  S->>D: consume_device_challenge, puis mark_device_verified
+  participant E as Client isolé (sans cookie)
+  participant A as Supabase Auth
+  participant D as Postgres
+  P->>S: revokeDeviceAction (deviceId)
+  S->>D: UPDATE devices (JWT de l'utilisateur, RLS)
+  D-->>S: 42501 (premier facteur trop ancien)
+  S-->>P: reauthentication_required
+  P->>S: reauthenticateAction (mot de passe, code ?)
+  S->>D: compteurs sign_in, mfa_verify, claim_totp_code
+  S->>E: session de preuve
+  E->>A: signInWithPassword, puis challengeAndVerify (TOTP)
+  A-->>E: jetons (gardés sur le serveur)
+  E-->>S: session_id de la preuve
+  S->>D: record_session_reauthentication (service_role)
+  D->>D: vérifie et supprime la session de preuve
+  D-->>S: true (preuve valable 10 min)
+  S-->>P: ok
+  P->>S: revokeDeviceAction (second essai)
+  S->>D: UPDATE devices (RLS) : session visée supprimée
+  S->>S: email « appareil déconnecté »
+  S-->>P: ok
 ```
+
+**Session supprimée à distance** : le JWT de l'appareil déconnecté reste valide en signature
+jusqu'à son expiration, mais il ne voit plus rien sous RLS. À la page réservée suivante, la
+lecture de l'état MFA échoue ; la garde (`features/auth/interface/page-guards.ts`) demande alors
+à Supabase Auth si la session existe encore (`sessionWasRevoked`, appel `/user`) et, si elle a
+disparu, renvoie vers `/connexion` au lieu d'afficher une erreur. Toute autre panne reste un
+refus fermé.
 
 ## Base de données
 
@@ -322,14 +405,18 @@ sequenceDiagram
   `audit.audit_log`, et dans `private` les compteurs de tentatives et les pseudos gelés ; depuis
   3c-1, `private.device_challenges` (défis de vérification des appareils, atteints par les
   enveloppes `issue_device_challenge` et `consume_device_challenge`, réservées à `service_role`,
-  [ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md)).
+  [ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md)) ; depuis 3d,
+  `private.session_reauthentications` (preuve de réauthentification, une par session, écrite
+  seulement par `public.record_session_reauthentication`, réservée à `service_role`,
+  [ADR 0012](docs/adr/0012-gestion-des-appareils-et-reauthentification.md)).
 - Une session n'accède aux données sensibles que si elle est liée à un appareil actif et vérifié
   (`private.current_session_is_active_device()`, exigée par la RLS).
 - Les écritures sensibles qui combinent plusieurs règles (pseudo, vérification d'un appareil,
-  remise de la sauvegarde, inscription abandonnée) passent par des fonctions `public` réservées à
-  `service_role`, appelées par les actions serveur Next.js (pseudo depuis 3b-1, vérification
-  depuis 3c-1, remise de la sauvegarde et inscription abandonnée depuis 3c-2), jamais par le
-  client.
+  remise de la sauvegarde, inscription abandonnée, preuve de réauthentification) passent par des
+  fonctions `public` réservées à `service_role`, appelées par les actions serveur Next.js (pseudo
+  depuis 3b-1, vérification depuis 3c-1, remise de la sauvegarde et inscription abandonnée depuis
+  3c-2, preuve de réauthentification depuis 3d), jamais par le client. La déconnexion d'un
+  appareil, elle, reste une écriture sous RLS au nom de l'utilisateur.
 - Les compteurs de tentatives et le journal de sécurité, dans `private` et `audit`, sont atteints
   par cinq enveloppes `public` réservées à `service_role`, à listes fermées (étape 3b-1,
   [ADR 0009](docs/adr/0009-authentification-web-serveur.md)).

@@ -15,8 +15,10 @@
  *   peut pas s'en servir sans que le titulaire le sache ;
  * - seuls les facteurs enrôlés par notre parcours sont reconnus : un facteur
  *   vérifié absent du registre (ajouté directement auprès de Supabase Auth par
- *   une session volée) est supprimé à la connexion, journalisé et signalé par
- *   email ; il ne peut donc ni protéger le compte ni en bloquer le titulaire ;
+ *   une session volée) est supprimé à la connexion (et avant une
+ *   réauthentification des réglages des appareils, 3d), journalisé et signalé
+ *   par email ; il ne peut donc ni protéger le compte ni en bloquer le
+ *   titulaire ;
  * - chaque code (TOTP ou de secours) est compté par IP et par compte
  *   (`mfa_verify`), AVANT la vérification ; un code de secours et un code
  *   TOTP partagent le même budget ;
@@ -129,16 +131,34 @@ export async function readMfaState(
 }
 
 /**
- * Supprime les facteurs vérifiés inconnus du registre, les journalise et
- * prévient le titulaire (un seul email).
+ * Supprime les facteurs vérifiés inconnus du registre, les journalise
+ * (`mfa_factor_removed`, un par facteur) et prévient le titulaire (un seul
+ * email `unknown_mfa_factor_removed`).
+ *
+ * Appelée à la connexion (`evaluateMfaGate`), au début d'une activation de la
+ * MFA et avant une réauthentification des réglages des appareils (3d, ADR
+ * 0012, relecture N1). Pourquoi avant la réauthentification : la base exige le
+ * TOTP dès qu'un facteur VÉRIFIÉ existe ; un facteur enrôlé par une session
+ * volée empêcherait sinon le titulaire de déconnecter l'appareil volé.
+ *
+ * S'arrête au premier échec : les facteurs suivants ne sont pas tentés, mais
+ * l'email part dès qu'un facteur a été retiré.
  *
  * @param dependencies - Ports d'infrastructure.
  * @param context - IP de la requête.
  * @param session - Session vérifiée.
- * @param factorIds - Facteurs à supprimer.
- * @returns `false` si une suppression a échoué.
+ * @param factorIds - Facteurs à supprimer (`MfaState.unknownFactorIds`).
+ * @returns `true` si tous les facteurs ont été retirés (ou s'il n'y en avait
+ *   aucun), `false` si une suppression a échoué (l'appelant refuse alors
+ *   l'opération : refus fermé).
+ * @example
+ * ```ts
+ * if (!(await removeUnknownFactors(deps, context, session, state.unknownFactorIds))) {
+ *   return { outcome: 'unavailable' };
+ * }
+ * ```
  */
-async function removeUnknownFactors(
+export async function removeUnknownFactors(
   dependencies: AuthDependencies,
   context: RequestContext,
   session: VerifiedSession,
@@ -247,15 +267,31 @@ export async function evaluateMfaGate(
 }
 
 /**
- * Réserve une tentative de code MFA pour l'IP puis pour le compte.
+ * Réserve une tentative de code MFA (`mfa_verify`) pour l'IP puis pour le
+ * compte, AVANT toute vérification du code.
+ *
+ * Partagée par l'étape MFA de la connexion, l'activation de la MFA et la
+ * réauthentification des réglages des appareils (3d, ADR 0012) : un code TOTP
+ * et un code de secours, d'où qu'ils viennent, consomment le MÊME budget, pour
+ * qu'aucun parcours n'ouvre d'essais supplémentaires. Le verrou est journalisé
+ * (`sign_in_throttled`) au déclenchement seulement.
  *
  * @param dependencies - Ports d'infrastructure.
  * @param context - IP de la requête.
- * @param session - Session vérifiée.
- * @returns `true` si la tentative est permise.
- * @throws {AttemptLimiterError} si le compteur est indisponible.
+ * @param session - Session vérifiée (le compteur du compte porte sur son
+ *   identifiant, jamais sur une donnée de la requête).
+ * @returns `true` si la tentative est permise, `false` si l'IP ou le compte
+ *   est verrouillé.
+ * @throws {AttemptLimiterError} si le compteur est indisponible (l'appelant
+ *   refuse alors l'opération : refus fermé).
+ * @example
+ * ```ts
+ * if (!(await reserveMfaAttempt(deps, context, session))) {
+ *   return { outcome: 'throttled' };
+ * }
+ * ```
  */
-async function reserveMfaAttempt(
+export async function reserveMfaAttempt(
   dependencies: AuthDependencies,
   context: RequestContext,
   session: VerifiedSession,
@@ -287,13 +323,26 @@ async function reserveMfaAttempt(
 /**
  * Réclame un code TOTP avant de le transmettre à GoTrue (anti-rejeu).
  *
+ * Pourquoi : GoTrue accepterait deux fois le même code pendant sa fenêtre
+ * (ASVS 4.0.3, 2.8.4). Seule une empreinte à clé du code est enregistrée,
+ * jamais le code. À appeler APRÈS `reserveMfaAttempt`, pour qu'un code rejoué
+ * consomme quand même un essai. Utilisée aussi par la réauthentification des
+ * réglages des appareils (3d), avant l'ouverture de la session de preuve.
+ *
  * @param dependencies - Ports d'infrastructure.
  * @param session - Session vérifiée.
  * @param code - Code à 6 chiffres, validé par Zod.
  * @returns `claimed` si le code peut être vérifié, `replayed` s'il a déjà été
- *   présenté (même faux), `failed` si le registre est indisponible.
+ *   présenté (même faux ; l'appelant le refuse comme un code faux, sans
+ *   appeler GoTrue), `failed` si le registre est indisponible (refus fermé).
+ * @example
+ * ```ts
+ * const claim = await claimTotpCode(deps, session, code);
+ * if (claim === 'failed') return { outcome: 'unavailable' };
+ * if (claim === 'replayed') return { outcome: 'rejected' };
+ * ```
  */
-async function claimTotpCode(
+export async function claimTotpCode(
   dependencies: AuthDependencies,
   session: VerifiedSession,
   code: string,
@@ -308,12 +357,24 @@ async function claimTotpCode(
 }
 
 /**
- * Efface le compteur du compte après un code accepté.
+ * Efface le compteur `mfa_verify` du compte après un code accepté (étape MFA,
+ * activation, ou preuve de réauthentification enregistrée en 3d).
+ *
+ * Seul le compteur du compte est effacé ; celui de l'IP n'est pas touché et
+ * expire de lui-même.
  *
  * @param dependencies - Ports d'infrastructure.
  * @param session - Session vérifiée.
+ * @returns Une promesse résolue une fois l'effacement tenté ; une panne du
+ *   compteur est seulement signalée (`attempt_limiter_unavailable`).
+ * @throws Toute erreur autre que `AttemptLimiterError` est propagée sans
+ *   détail.
+ * @example
+ * ```ts
+ * await clearMfaAttempts(deps, session);
+ * ```
  */
-async function clearMfaAttempts(
+export async function clearMfaAttempts(
   dependencies: AuthDependencies,
   session: VerifiedSession,
 ): Promise<void> {

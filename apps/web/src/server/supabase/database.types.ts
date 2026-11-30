@@ -240,6 +240,10 @@ export type Database = {
         Args: { p_action: string; p_actor_id: string; p_ip_hash?: string; p_target_id: string };
         Returns: string;
       };
+      record_session_reauthentication: {
+        Args: { p_proof_session_id: string; p_session_id: string; p_user_id: string };
+        Returns: boolean;
+      };
       register_mfa_enrollment: {
         Args: { p_code_hashes: string[]; p_factor_id: string; p_user_id: string };
         Returns: undefined;

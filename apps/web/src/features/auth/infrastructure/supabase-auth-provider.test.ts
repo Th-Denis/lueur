@@ -18,11 +18,16 @@
  *   journalisé ; le mot de passe actuel est transmis à GoTrue
  *   (`current_password`) depuis les réglages.
  */
-import { AuthApiError, AuthRetryableFetchError, type AuthError } from '@supabase/supabase-js';
+import {
+  AuthApiError,
+  AuthRetryableFetchError,
+  AuthSessionMissingError,
+  type AuthError,
+} from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import type { LueurSupabaseClient } from '../../../server/supabase/clients';
-import { createSupabaseAuthProvider } from './supabase-auth-provider';
+import { createSupabaseAuthProvider, sessionWasRevoked } from './supabase-auth-provider';
 
 /** Identifiants de test (majuscules : la normalisation est vérifiée). */
 const USER_ID = '0190F0F0-0000-7000-8000-000000000001';
@@ -807,5 +812,39 @@ describe('refreshSession', () => {
     expect(auth.getClaims).not.toHaveBeenCalled();
     expect(technicalOutput()).toContain('auth_provider_error');
     expect(technicalOutput()).not.toContain(INTERNAL);
+  });
+});
+
+describe('sessionWasRevoked', () => {
+  /**
+   * Client minimal : seul `auth.getUser` est appelé.
+   *
+   * @param error - Erreur renvoyée par `getUser`, ou `null`.
+   * @returns Le client simulé.
+   */
+  function clientWithUserError(error: AuthError | null): LueurSupabaseClient {
+    return {
+      auth: { getUser: vi.fn(() => Promise.resolve({ data: { user: null }, error })) },
+    } as unknown as LueurSupabaseClient;
+  }
+
+  it('vaut false quand la session existe encore', async () => {
+    await expect(sessionWasRevoked(clientWithUserError(null))).resolves.toBe(false);
+  });
+
+  it.each<[string, AuthError]>([
+    ['session supprimée (403 session_not_found)', apiError(403, 'session_not_found')],
+    ['jeton refusé (401)', apiError(401, 'bad_jwt')],
+    ['session retirée du client après le refus', new AuthSessionMissingError()],
+  ])('vaut true : %s', async (_label, error) => {
+    await expect(sessionWasRevoked(clientWithUserError(error))).resolves.toBe(true);
+  });
+
+  it.each<[string, AuthError]>([
+    ['panne de GoTrue (500)', apiError(500, 'unexpected_failure')],
+    ['réseau injoignable', new AuthRetryableFetchError(INTERNAL, 0)],
+    ['limite par IP (429)', apiError(429, 'over_request_rate_limit')],
+  ])('vaut false (refus fermé par l’appelant) : %s', async (_label, error) => {
+    await expect(sessionWasRevoked(clientWithUserError(error))).resolves.toBe(false);
   });
 });

@@ -21,7 +21,7 @@
  *
  * Documentation : https://supabase.com/docs/reference/javascript/auth-getclaims
  */
-import { isAuthError, type AuthError } from '@supabase/supabase-js';
+import { isAuthError, isAuthSessionMissingError, type AuthError } from '@supabase/supabase-js';
 
 import { reportTechnicalEvent } from '../../../server/observability/technical-events';
 import type { LueurSupabaseClient } from '../../../server/supabase/clients';
@@ -66,6 +66,49 @@ function parseAuthenticationMethods(value: unknown): AuthenticationMethod[] {
     }
   }
   return methods;
+}
+
+/**
+ * Dit si la session du cookie a été supprimée côté Supabase Auth
+ * (déconnexion à distance, étape 3d ; déconnexion de tous les appareils,
+ * 3b-2).
+ *
+ * Pourquoi c'est nécessaire : `getClaims()` vérifie le JWT localement (clé
+ * publique ES256) et ne voit pas qu'une session a été supprimée ; le jeton
+ * reste valide jusqu'à 15 minutes, sans plus aucun accès sous RLS. Seul un
+ * aller-retour vers GoTrue (`/user`) le révèle (401 ou 403,
+ * `session_not_found`).
+ *
+ * Pourquoi aussi « session absente » (`AuthSessionMissingError`) : quand
+ * GoTrue refuse la session (lecture des facteurs MFA juste avant), supabase-js
+ * la retire du client de la requête ; l'appel suivant ne trouve donc plus de
+ * session. Cette fonction n'est appelée qu'après un JWT vérifié dans la même
+ * requête : une session qui disparaît alors a été refusée par GoTrue. Le
+ * renvoi vers la connexion n'ouvre aucun accès (constaté en e2e, étape 3d).
+ *
+ * @param supabase - Client de la requête (cookies de l'utilisateur).
+ * @returns `true` si GoTrue refuse la session (session supprimée, jeton
+ *   refusé, ou session retirée du client après ce refus) ; `false` si elle
+ *   existe encore, ou si GoTrue est injoignable (l'appelant échoue alors
+ *   fermé, comme avant).
+ * @example
+ * ```ts
+ * if (state === null && (await sessionWasRevoked(userClient))) {
+ *   redirect('/connexion');
+ * }
+ * ```
+ */
+export async function sessionWasRevoked(supabase: LueurSupabaseClient): Promise<boolean> {
+  const { error } = await supabase.auth.getUser();
+  if (error === null) {
+    return false;
+  }
+  return (
+    isAuthSessionMissingError(error) ||
+    error.code === 'session_not_found' ||
+    error.status === 401 ||
+    error.status === 403
+  );
 }
 
 /**
