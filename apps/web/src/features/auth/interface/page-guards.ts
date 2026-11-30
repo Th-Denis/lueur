@@ -11,6 +11,12 @@
  * inconnus du registre (enrôlés hors parcours) ne sont pas exigés : ils sont
  * retirés à la connexion suivante. Si l'état de la MFA ne peut pas être lu,
  * la page échoue (refus fermé) plutôt que de s'afficher sans second facteur.
+ *
+ * Session supprimée à distance (3d) : le JWT reste valide localement jusqu'à
+ * son expiration, mais GoTrue ne connaît plus la session, et la lecture de
+ * la MFA échoue. Dans ce cas seulement (vérifié auprès de GoTrue), la page
+ * renvoie vers la connexion au lieu d'échouer ; toute autre panne reste un
+ * refus fermé. L'accès aux données, lui, est déjà coupé par la RLS.
  */
 // Fait échouer le build si ce module est importé côté client (relecture 3b, N5).
 import 'server-only';
@@ -22,7 +28,10 @@ import { readMfaState, type MfaState } from '../application/mfa';
 import type { VerifiedSession } from '../application/ports';
 import { DEFAULT_NEXT_PAGE, MFA_PAGE, resolveNextPage } from '../application/session';
 import { createSupabaseAccountRepository } from '../infrastructure/supabase-accounts';
-import { createSupabaseAuthProvider } from '../infrastructure/supabase-auth-provider';
+import {
+  createSupabaseAuthProvider,
+  sessionWasRevoked,
+} from '../infrastructure/supabase-auth-provider';
 import { createAuthDependencies } from './composition';
 
 /** Session et pseudo d'une page réservée. */
@@ -47,12 +56,21 @@ export class MfaStateUnavailableError extends Error {
  * Lit l'état de la MFA de la session, ou lève une erreur (refus fermé).
  *
  * @param session - Session vérifiée.
- * @returns L'état de la MFA.
+ * @param userClient - Client de la requête, pour vérifier si la session a
+ *   été supprimée quand la lecture échoue.
+ * @returns L'état de la MFA ; redirige vers la connexion si la session a été
+ *   supprimée à distance.
  * @throws {MfaStateUnavailableError} si Supabase Auth ou le registre ne répond pas.
  */
-async function loadMfaState(session: VerifiedSession): Promise<MfaState> {
+async function loadMfaState(
+  session: VerifiedSession,
+  userClient: Awaited<ReturnType<typeof createUserSupabaseClient>>,
+): Promise<MfaState> {
   const state = await readMfaState(await createAuthDependencies(), session);
   if (state === null) {
+    if (await sessionWasRevoked(userClient)) {
+      redirect('/connexion');
+    }
     throw new MfaStateUnavailableError();
   }
   return state;
@@ -71,7 +89,7 @@ export async function requireSignedInPage(): Promise<SignedInPageContext> {
   if (session === null) {
     redirect('/connexion');
   }
-  const mfa = await loadMfaState(session);
+  const mfa = await loadMfaState(session, userClient);
   if (mfa.knownFactorId !== null && session.assuranceLevel !== 'aal2') {
     redirect(MFA_PAGE);
   }
@@ -93,7 +111,7 @@ export async function requireMfaPendingPage(next: string | null): Promise<Verifi
   if (session === null) {
     redirect('/connexion');
   }
-  const mfa = await loadMfaState(session);
+  const mfa = await loadMfaState(session, userClient);
   if (mfa.knownFactorId === null || session.assuranceLevel === 'aal2') {
     redirect(next === null ? DEFAULT_NEXT_PAGE : resolveNextPage(next));
   }

@@ -1,6 +1,8 @@
 /**
  * Page « Sécurité du compte » (réglages, étape 3b-2) : mot de passe,
- * validation en deux étapes, déconnexion de tous les appareils.
+ * validation en deux étapes, déconnexion de tous les appareils, et lien vers
+ * « /reglages/appareils » pour déconnecter un seul appareil (étape 3d, ADR
+ * 0012).
  *
  * Toutes les décisions sont prises par les actions serveur (fraîcheur de
  * l'authentification, `aal2`, limites) ; la page n'affiche que l'état.
@@ -34,8 +36,11 @@ interface SecurityPageProps {
 }
 
 /**
+ * Page serveur des réglages de sécurité.
+ *
  * @param props - Voir `SecurityPageProps`.
  * @returns La page des réglages de sécurité.
+ * @throws {MfaStateUnavailableError} si l'état de la MFA ne peut pas être lu.
  */
 export default async function SecuritySettingsPage({
   searchParams,
@@ -107,6 +112,9 @@ export default async function SecuritySettingsPage({
       </MfaEnrollment>
 
       <h2>Appareils</h2>
+      <p>
+        <Link href="/reglages/appareils">Voir et gérer mes appareils connectés</Link>
+      </p>
       <p>
         Déconnecte tous les appareils connectés à votre compte, y compris celui-ci. Un email vous le
         confirmera.

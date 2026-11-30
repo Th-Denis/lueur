@@ -22,7 +22,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(45);
+select plan(47);
 
 -- -----------------------------------------------------------------------------
 -- 1. Garde-fous (vues temporaires : évaluées à chaque lecture)
@@ -195,6 +195,12 @@ select col_type_is('auth', 'sessions', 'user_id', 'uuid',
   'GoTrue : auth.sessions.user_id est un uuid (propriétaire de la session)');
 select col_type_is('auth', 'sessions', 'not_after', 'timestamp with time zone',
   'GoTrue : auth.sessions.not_after existe (fin de vie, lue par current_session_is_active_device)');
+-- auth.sessions.aal : exigé à 'aal2' sur la session de preuve de
+-- public.record_session_reauthentication (compte avec MFA vérifiée, 3d).
+select col_type_is('auth', 'sessions', 'aal', 'auth.aal_level',
+  'GoTrue : auth.sessions.aal est du type auth.aal_level (niveau de la session de preuve)');
+select ok('aal2' = any (enum_range(null::auth.aal_level)::text[]),
+  'GoTrue : auth.aal_level contient aal2');
 select col_type_is('auth', 'mfa_factors', 'user_id', 'uuid',
   'GoTrue : auth.mfa_factors.user_id est un uuid');
 select ok(

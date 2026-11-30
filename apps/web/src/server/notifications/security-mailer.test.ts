@@ -38,6 +38,7 @@ const NOTICES: readonly SecurityNotice[] = [
   'key_backup_delivered',
   'signup_reset',
   'key_set_conflict',
+  'device_revoked',
 ];
 
 /** Configuration SMTP de test (aucun secret réel). */
@@ -136,11 +137,12 @@ describe('composeSecurityEmail', () => {
     ['key_backup_delivered', 'Lueur : nouvel appareil'],
     ['signup_reset', 'Lueur : création de vos clés recommencée'],
     ['key_set_conflict', 'Lueur : tentative de création de clés'],
+    ['device_revoked', 'Lueur : appareil déconnecté'],
   ] as const)('donne à %s le sujet fixe %j (attendu par les tests e2e)', (notice, subject) => {
     expect(composeSecurityEmail(notice).subject).toBe(subject);
   });
 
-  it.each(['key_backup_delivered', 'signup_reset', 'key_set_conflict'] as const)(
+  it.each(['key_backup_delivered', 'signup_reset', 'key_set_conflict', 'device_revoked'] as const)(
     'ne révèle pour %s ni phrase, ni clé, ni sauvegarde, ni code (règle 10)',
     (notice) => {
       // Act
@@ -151,6 +153,20 @@ describe('composeSecurityEmail', () => {
       expect(text).not.toMatch(/[A-Za-z0-9_-]{24,}/);
     },
   );
+
+  it('ne nomme pour device_revoked ni l’appareil, ni le navigateur, ni un lieu (règle 10)', () => {
+    // Act
+    const { subject, text, html } = composeSecurityEmail('device_revoked');
+
+    // Assert : texte fixe, sans nom d'appareil ni plateforme ni lieu.
+    for (const part of [subject, text, html]) {
+      expect(part).not.toMatch(
+        /chrome|firefox|safari|edge|windows|linux|mac|android|ios|iphone|web\b/i,
+      );
+      expect(part).not.toMatch(/\bà\s+[A-Z][a-zé]+/);
+    }
+    expect(text).toContain('Un appareil a été déconnecté de votre compte Lueur');
+  });
 
   it('invite à taper soi-même l’adresse du site plutôt qu’à suivre un lien', () => {
     expect(composeSecurityEmail('mfa_recovery_code_used').text).toContain(

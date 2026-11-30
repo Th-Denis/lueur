@@ -8,7 +8,8 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > en place, étape 3a ; authentification web en place, étape 3b-1 ; MFA, codes de secours et
 > emails d'alerte en place, étape 3b-2 ; clés générées dans le navigateur, coffre local et défi
 > signé en place, étape 3c-1 ; nouvel appareil par la phrase, reprise d'une inscription abandonnée
-> et alerte du premier jeu usurpé en place, étape 3c-2 ; étapes 1 et 2 terminées).
+> et alerte du premier jeu usurpé en place, étape 3c-2 ; gestion des appareils et
+> réauthentification sans nouvelle session en place, étape 3d ; étapes 1 et 2 terminées).
 > Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
@@ -99,13 +100,14 @@ ressource tierce, pas de source map en production.
 
 **Authentification** (web en place, étapes 3b-1 et 3b-2 ; clés et vérification des appareils sur
 le web en place, étape 3c-1 ; restauration sur un nouvel appareil en place, étape 3c-2 ; gestion
-des appareils en 3d) — jetons
+des appareils en place, étape 3d) — jetons
 d'accès de 15 minutes avec rotation des refresh tokens, mots de passe de 12 caractères minimum,
 email confirmé, réponses identiques que le compte existe ou non, vérification Have I Been Pwned ;
 MFA TOTP proposée, avec codes de secours et emails d'alerte sans contenu. Détail : sections
 [Authentification web](#authentification-web),
-[MFA, codes de secours et alertes](#mfa-codes-de-secours-et-alertes) et
-[Clés et appareils sur le web](#clés-et-appareils-sur-le-web) ci-dessous.
+[MFA, codes de secours et alertes](#mfa-codes-de-secours-et-alertes),
+[Clés et appareils sur le web](#clés-et-appareils-sur-le-web) et
+[Gestion des appareils connectés](#gestion-des-appareils-connectés) ci-dessous.
 
 **Chaîne d'approvisionnement et CI** (en place) — versions figées, aucune version de moins de
 7 jours, sources exotiques interdites, actions épinglées par SHA, CodeQL, Semgrep, gitleaks,
@@ -253,9 +255,11 @@ sans la clé, les 10⁶ valeurs possibles d'un code ne se retrouvent pas par rec
 **Facteurs inconnus** : le site ne reconnaît que les facteurs enrôlés par son propre parcours
 (`private.mfa_enrollments`). Un facteur vérifié inconnu (enrôlé directement auprès de Supabase Auth,
 par exemple par une session volée) n'est jamais exigé par les gardes des pages ; à la connexion
-suivante du titulaire (ou au début d'une activation de la MFA), il est supprimé par l'API admin,
-journalisé et signalé par email. Sans
-cette règle, le titulaire serait bloqué à sa connexion, sans code de secours. Si l'état de la MFA
+suivante du titulaire (ou au début d'une activation de la MFA, ou avant une réauthentification
+des réglages des appareils depuis 3d), il est supprimé par l'API admin, journalisé et signalé par
+email. Sans cette règle, le titulaire serait bloqué à sa connexion, sans code de secours ; et,
+depuis 3d, il ne pourrait plus déconnecter l'appareil volé (la base exige le TOTP sur la session
+de preuve dès qu'un facteur vérifié existe). Si l'état de la MFA
 ne peut pas être lu, la connexion est refusée (refus fermé). La suppression ramène en `aal1` les
 sessions qui avaient obtenu `aal2` par ce facteur.
 
@@ -268,7 +272,8 @@ sessions qui avaient obtenu `aal2` par ce facteur.
   pour ce que Supabase Auth ne signale pas : code de secours utilisé, facteur inconnu retiré,
   déconnexion de tous les appareils, et depuis 3c-2 nouvel appareil (remise de la sauvegarde),
   création des clés recommencée, tentative de création d'autres clés (voir
-  [Clés et appareils sur le web](#clés-et-appareils-sur-le-web)) ;
+  [Clés et appareils sur le web](#clés-et-appareils-sur-le-web)), et depuis 3d appareil
+  déconnecté (voir [Gestion des appareils connectés](#gestion-des-appareils-connectés)) ;
 - textes fixes en liste fermée : aucune adresse, aucun appareil, aucune IP et **aucun lien**
   (un email de sécurité sans lien ne peut pas servir de modèle d'hameçonnage). L'adresse du
   destinataire vient de l'API admin ;
@@ -407,6 +412,67 @@ navigateur n'est que journalisée (`device_verified`), sans email. Comme les aut
 serveur web, un échec SMTP ne bloque jamais l'opération (`security_mail_unavailable`, sans
 adresse).
 
+## Gestion des appareils connectés
+
+En place à l'étape 3d (`/reglages/appareils`). Décisions et raisons :
+[ADR 0012](docs/adr/0012-gestion-des-appareils-et-reauthentification.md) ; règles en base :
+[ADR 0008](docs/adr/0008-schema-comptes-cles-appareils.md).
+
+**Liste des appareils** : session et étape MFA, puis jeu de clés publié et appareil vérifié (la
+RLS ne montre les autres appareils qu'à un appareil vérifié). Le navigateur ne reçoit que le nom,
+l'état vérifié et des dates déjà formatées dans le fuseau du profil : ni identifiant de session,
+ni jeton push (vérifié en e2e).
+
+**Déconnecter un autre appareil** :
+
+- action serveur sous le **JWT de l'utilisateur** : la mise à jour de `public.devices` passe par
+  la RLS et le trigger `private.devices_apply_rules`, qui décide seul ; le serveur ne révoque
+  jamais « à la place » de l'utilisateur. L'appareil courant est exclu par le filtre (on se
+  déconnecte soi-même par « Se déconnecter ») ;
+- un identifiant d'appareil d'un autre compte, déjà déconnecté ou inconnu donne le même refus
+  neutre (`not_found`), sans effet ni email (IDOR vérifié en e2e) ;
+- la base supprime la session visée et ses refresh tokens et journalise `device_revoked` ;
+  l'appareil perd l'accès aux données sensibles dès sa requête suivante (RLS). À la page réservée
+  suivante, la garde constate auprès de Supabase Auth que sa session a disparu
+  (`sessionWasRevoked`) et le renvoie vers `/connexion` au lieu d'une page d'erreur ; toute autre
+  panne reste un refus fermé ;
+- l'email `device_revoked` (texte fixe, sans nom d'appareil, sans lieu, sans lien) part **après**
+  l'acceptation de la base, jamais avant ; un échec SMTP ne l'empêche pas.
+
+**Réauthentification sans nouvelle session** : si la base refuse faute de premier facteur récent,
+la page demande le mot de passe, plus le code TOTP si le compte a la MFA. Sans ce mécanisme,
+il fallait se reconnecter : nouvelle session, donc nouvel appareil (une place sur les 10 par
+24 h) à revérifier par la phrase.
+
+- **mêmes compteurs que la connexion** : chaque essai est compté **avant** tout appel à Supabase
+  Auth, sur `sign_in` (IP, puis email du compte lu dans Supabase Auth, jamais dans la requête)
+  et, si MFA, sur `mfa_verify` (IP, puis compte) ; le code est réclamé contre le rejeu
+  (`claim_totp_code`). Un tiers qui tient une session ne gagne aucun essai en passant par les
+  réglages. Les compteurs du compte sont effacés après une preuve enregistrée ;
+- **facteurs inconnus retirés d'abord** (relecture 3d, N1), comme à la connexion : journal
+  `mfa_factor_removed` et email ;
+- une **session de preuve** est ouverte par un client Supabase anonyme isolé (sans cookie, neuf
+  par appel) : mot de passe, puis TOTP. Ses jetons ne quittent jamais le serveur ; seul son
+  identifiant en sort. La session de l'utilisateur n'est pas remplacée ;
+- **la base vérifie elle-même** la session de preuve (`public.record_session_reauthentication`,
+  `service_role`) : même compte, distincte de la session courante, sans appareil, créée depuis
+  moins de 2 minutes (N3 : aucune session légitime en cours de connexion ne peut être supprimée
+  par erreur), méthode `password` de moins de 10 minutes dans `auth.mfa_amr_claims`, et `totp`
+  si le compte a un facteur vérifié. Elle la **supprime** dans tous les cas, puis attache à la
+  session courante une preuve datée par le serveur (`private.session_reauthentications`, une
+  ligne par session, supprimée avec elle). Le serveur applicatif n'est donc pas cru sur parole ;
+- **MFA préservée** : la condition `aal2` si MFA reste exigée en plus de la preuve, et la preuve
+  elle-même exige le TOTP. Une session `aal2` volée **plus** le mot de passe ne suffit pas sans
+  le code : la règle de l'ADR 0008 reste aussi stricte qu'avec une nouvelle connexion ;
+- la preuve vaut pour **la session du JWT seulement**, pendant 10 minutes : une autre session du
+  même compte n'en profite pas ;
+- **journal** (relecture 3d, N2) : preuve enregistrée → `sign_in_succeeded` ; mot de passe ou
+  code faux, ou code rejoué → `sign_in_failed`. Aucun email pour une réauthentification seule :
+  toute déconnexion effective produit déjà `device_revoked` ;
+- réponses à codes fermés : mot de passe faux et code faux sont indistincts (`rejected`) ; aucun
+  message de la base ni de Supabase Auth n'est relayé. Le mot de passe n'est jamais conservé ni
+  renvoyé, et le composant l'efface dès la réponse.
+
 ## Comptes, appareils et journal de sécurité
 
 Règles imposées en base (RLS, droits par colonne, triggers, fonctions `SECURITY DEFINER`) et
@@ -438,7 +504,10 @@ appareil courant vérifié et une authentification de **premier facteur** de moi
 (mot de passe, code ou lien email, OAuth, SSO ; un code TOTP ne compte pas), et en plus `aal2`
 si le compte a la MFA. Une session volée, même ancienne et en `aal2`, ne peut donc pas déconnecter
 les appareils légitimes. Révoquer son propre appareil reste toujours possible. Le refus ne dit
-pas ce qui manque.
+pas ce qui manque. Depuis 3d, le premier facteur récent peut aussi venir d'une **preuve de
+réauthentification** de moins de 10 minutes attachée à la session du JWT (voir
+[Gestion des appareils connectés](#gestion-des-appareils-connectés)) ; `aal2` reste exigé dans
+les deux cas.
 
 **Remise de la sauvegarde chiffrée** (en place en base depuis 3a ; action serveur et email au
 titulaire en place depuis 3c-2) : un nouvel appareil, non vérifié, ne lit pas la sauvegarde par
@@ -473,7 +542,8 @@ compte ; une demande de changement de fuseau par heure ; 5 changements de pseudo
 gel de 30 jours de l'ancien pseudo (y compris pour un compte supprimé) ; publication des clés,
 défis de vérification des appareils et reprise d'une inscription abandonnée comptés par
 `device_verification` (3c-1, 3c-2) ; remises de la sauvegarde comptées par `key_backup_delivery`
-(par IP dans l'action serveur, par compte en base, 3c-2).
+(par IP dans l'action serveur, par compte en base, 3c-2) ; réauthentifications des réglages des
+appareils comptées sur `sign_in` et, si MFA, `mfa_verify`, comme une connexion (3d).
 
 **Réglages de Supabase Auth à ne pas changer** (`supabase/config.jsonc`, commentés « Lueur ») :
 `double_confirm_changes` reste activé et l'authentification par téléphone (`sms.enabled`) reste
@@ -558,7 +628,8 @@ Supabase Cloud** (étape 9).
   un SMTP lent peut la retarder d'environ 15 s au plus.
 - **Seul le TOTP est géré** : téléphone et WebAuthn doivent rester désactivés tant que l'étape MFA
   n'est pas revue. Le journal ne distingue pas « mot de passe seul » de « connexion complète »
-  (`sign_in_succeeded` est écrit dès le premier facteur).
+  (`sign_in_succeeded` est écrit dès le premier facteur), ni, depuis 3d, une connexion d'une
+  réauthentification des réglages des appareils (même événement, sans nouvelle valeur d'enum).
 - **Mailpit local exposé** : en développement, la CLI Supabase ouvre le port SMTP de Mailpit
   (54325) sur toutes les interfaces (`0.0.0.0`) ; sur un réseau partagé, un voisin pourrait y
   déposer des emails de test. Aucune donnée réelle n'y transite.
@@ -613,8 +684,9 @@ Supabase Cloud** (étape 9).
   restauration par la phrase (3c-2).
 - **Phrase perdue sur un nouveau navigateur** : sans la phrase, les clés sont irrécupérables
   (chiffrement de bout en bout). Seul un appareil déjà vérifié pourra en ajouter un autre
-  (étape 3d). La reprise par lien magique n'est possible que si aucun appareil n'a jamais été
-  vérifié : elle ne sert pas à retrouver des clés perdues.
+  (jumelage par QR code, étape 10, décision de Thibaut du 2026-11-28, rappelée dans l'ADR 0012).
+  La reprise par lien magique n'est possible que si aucun appareil n'a jamais été vérifié : elle
+  ne sert pas à retrouver des clés perdues.
 - **Email « nouvel appareil » jamais bloquant** (choix B, précisé par la relecture 3c-2, N1) : il
   part dès que la base accepte la remise, avant que la sauvegarde parte vers le navigateur ; la
   limite de 5 remises par 24 h et par compte borne donc aussi les emails. Il peut annoncer un
@@ -630,6 +702,26 @@ Supabase Cloud** (étape 9).
   prévenu par email et la remise est journalisée.
 - **Jeton d'accès d'un appareil révoqué** : il reste valable jusqu'à son expiration (15 min), mais
   ne donne plus accès aux données sensibles.
+- **Compte sans MFA et déconnexion d'un autre appareil** (3d, accepté en autonomie le
+  2026-11-30, ADR 0012) : une session vérifiée volée et le mot de passe suffisent à déconnecter
+  un autre appareil. Ce n'est pas un pouvoir nouveau : depuis 3b-2, toute session (étape MFA
+  passée) peut déjà « Déconnecter tous mes appareils » sans mot de passe. La règle de l'ADR 0008
+  protège surtout les comptes avec MFA, et 3d la garde intacte.
+- **Preuve de réauthentification non consommée** : pendant 10 minutes, la session peut
+  déconnecter plusieurs appareils, comme avec un `amr` frais.
+- **Session GoTrue jetable** : chaque réauthentification ouvre puis supprime une session (sans
+  appareil, donc sans accès aux données). Si la base est en panne juste après l'ouverture, le
+  serveur la ferme lui-même ; si cela échoue aussi, elle expire seule
+  (`reauthentication_session_not_closed`, sans donnée).
+- **Limite par IP de Supabase Auth et réauthentification** : comme pour la connexion, elle voit
+  l'IP du serveur web ; un 429 est traité comme une panne (« service indisponible »), pas comme
+  un mot de passe faux.
+- **Session ouverte sans mot de passe** : une session ouverte par lien magique ou code email se
+  réauthentifie par mot de passe ; un compte sans mot de passe utilisable devra se reconnecter
+  (cas marginal : l'inscription exige un mot de passe).
+- **Pas d'alerte sur les autres appareils** : sans push sur le web, seul l'email
+  `device_revoked` prévient le titulaire, jusqu'à l'application mobile. Le nom d'un appareil
+  n'est pas modifiable (reporté, ADR 0012).
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
   accidents mais ne résiste pas à un contournement volontaire.
 

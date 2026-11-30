@@ -16,6 +16,9 @@
  * - après le changement, toutes les AUTRES sessions sont fermées ; Supabase
  *   Auth envoie l'alerte « mot de passe changé ».
  *
+ * `reserveSignInAttempts` est aussi utilisée par la réauthentification des
+ * réglages des appareils (3d, `features/devices`).
+ *
  * Déconnexion de tous les appareils : toutes les sessions sont fermées (y
  * compris la courante), l'événement est journalisé et le titulaire prévenu.
  *
@@ -28,6 +31,60 @@ import { reportTechnicalEvent } from '../../../server/observability/technical-ev
 import { AttemptLimiterError } from '../../../server/security/attempt-limiter';
 import { checkSecondFactor } from './mfa';
 import type { AuthDependencies, RequestContext } from './ports';
+
+/**
+ * Réserve une tentative de connexion par IP puis par email du compte, AVANT
+ * de soumettre un mot de passe à Supabase Auth.
+ *
+ * Partagée par le changement du mot de passe (3b-2) et la réauthentification
+ * des réglages (3d) : chaque mot de passe essayé depuis une session ouverte
+ * est compté comme une connexion, sur les MÊMES compteurs. Pourquoi les
+ * mêmes : un tiers qui tient une session ne doit pas gagner d'essais de mots
+ * de passe en passant par les réglages plutôt que par la page de connexion.
+ * Le verrou est journalisé (`sign_in_throttled`) au déclenchement seulement,
+ * comme à la connexion.
+ *
+ * @param dependencies - Ports d'infrastructure.
+ * @param context - IP de la requête.
+ * @param userId - Compte visé (cible de la ligne de journal).
+ * @param emailSubject - Empreinte de l'email normalisé du compte (lu dans
+ *   Supabase Auth, jamais dans la requête).
+ * @returns `allowed`, ou `throttled` si l'IP ou le compte est verrouillé.
+ * @throws {AttemptLimiterError} si le compteur est indisponible (l'appelant
+ *   refuse alors l'opération : refus fermé).
+ * @example
+ * ```ts
+ * if ((await reserveSignInAttempts(deps, context, userId, emailSubject)) === 'throttled') {
+ *   return { outcome: 'throttled' };
+ * }
+ * ```
+ */
+export async function reserveSignInAttempts(
+  dependencies: AuthDependencies,
+  context: RequestContext,
+  userId: string,
+  emailSubject: Uint8Array,
+): Promise<'allowed' | 'throttled'> {
+  const { limiter, hasher, audit } = dependencies;
+  for (const [kind, subjectHash] of [
+    ['ip', hasher.hashAttemptSubject('ip', context.clientIp)],
+    ['identifier', emailSubject],
+  ] as const) {
+    const { allowed, lockedUntil } = await limiter.consume('sign_in', kind, subjectHash);
+    if (allowed && lockedUntil !== null) {
+      await audit.record({
+        event: 'sign_in_throttled',
+        actorId: null,
+        targetId: userId,
+        ipHash: hasher.hashAuditIp(context.clientIp),
+      });
+    }
+    if (!allowed) {
+      return 'throttled';
+    }
+  }
+  return 'allowed';
+}
 
 /** Résultat d'un changement de mot de passe. */
 export type PasswordChangeOutcome =
@@ -90,23 +147,11 @@ export async function changePassword(
   const emailSubject = hasher.hashAttemptSubject('email', email.trim().toLowerCase());
   const ipHash = hasher.hashAuditIp(context.clientIp);
   try {
-    for (const [kind, subjectHash] of [
-      ['ip', hasher.hashAttemptSubject('ip', context.clientIp)],
-      ['identifier', emailSubject],
-    ] as const) {
-      const { allowed, lockedUntil } = await limiter.consume('sign_in', kind, subjectHash);
-      if (allowed && lockedUntil !== null) {
-        // Journalisé au déclenchement seulement, comme à la connexion.
-        await audit.record({
-          event: 'sign_in_throttled',
-          actorId: null,
-          targetId: session.userId,
-          ipHash,
-        });
-      }
-      if (!allowed) {
-        return { outcome: 'throttled' };
-      }
+    if (
+      (await reserveSignInAttempts(dependencies, context, session.userId, emailSubject)) ===
+      'throttled'
+    ) {
+      return { outcome: 'throttled' };
     }
     if ((await dependencies.pwnedPasswords.check(parsed.data.password)) === 'pwned') {
       return { outcome: 'pwned_password' };

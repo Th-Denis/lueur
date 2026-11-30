@@ -13,7 +13,10 @@
  * - la création des clés a été recommencée après une inscription abandonnée
  *   (3c-2) ;
  * - un appareil a tenté de publier un autre jeu de clés que le jeu actif
- *   (premier jeu peut-être usurpé, 3c-2).
+ *   (premier jeu peut-être usurpé, 3c-2) ;
+ * - un autre appareil du compte a été déconnecté depuis les réglages, envoyé
+ *   APRÈS l'acceptation de la base (3d, ADR 0012). Sans nom d'appareil ni
+ *   lieu ; aucun email après une simple réauthentification (ADR 0012).
  * Les alertes « mot de passe changé », « adresse changée », « MFA ajoutée »
  * et « MFA retirée » sont envoyées par Supabase Auth (supabase/config.jsonc).
  *
@@ -41,7 +44,10 @@ import { reportTechnicalEvent } from '../observability/technical-events';
 export type SecurityNotice =
   /** Un code de secours a servi : la MFA du compte a été retirée. */
   | 'mfa_recovery_code_used'
-  /** Un facteur MFA enregistré hors du site a été retiré à la connexion. */
+  /**
+   * Un facteur MFA enregistré hors du site a été retiré (connexion, début
+   * d'activation de la MFA, ou réauthentification des réglages en 3d).
+   */
   | 'unknown_mfa_factor_removed'
   /** Toutes les sessions du compte ont été fermées. */
   | 'signed_out_everywhere'
@@ -50,7 +56,9 @@ export type SecurityNotice =
   /** L'inscription a été recommencée : anciennes clés effacées (3c-2). */
   | 'signup_reset'
   /** Un appareil a tenté de publier d'autres clés que celles du compte (3c-2). */
-  | 'key_set_conflict';
+  | 'key_set_conflict'
+  /** Un appareil du compte a été déconnecté depuis les réglages (3d). */
+  | 'device_revoked';
 
 /** Port de la couche application : envoi d'un email de sécurité. */
 export interface SecurityMailer {
@@ -95,6 +103,11 @@ const NOTICES: Readonly<Record<SecurityNotice, { subject: string; sentence: stri
     subject: 'Lueur : tentative de création de clés',
     sentence:
       'Un appareil connecté à votre compte Lueur a tenté d’enregistrer des clés différentes de celles de votre compte. Cette tentative a été refusée.',
+  },
+  device_revoked: {
+    subject: 'Lueur : appareil déconnecté',
+    sentence:
+      'Un appareil a été déconnecté de votre compte Lueur depuis les réglages d’un autre appareil.',
   },
 };
 

@@ -11,7 +11,9 @@
  *   octets entre le navigateur et le serveur (3c-1). Ce n'est pas de la
  *   cryptographie (règle 2 : celle-ci reste dans `@lueur/crypto`) ;
  * - `keys/schemas` : échanges de clés publiques, de sauvegarde chiffrée et de
- *   défi signé (3c-1), appliqués par les cas d'usage du serveur (règle 13).
+ *   défi signé (3c-1), appliqués par les cas d'usage du serveur (règle 13) ;
+ * - `devices/schemas` : déconnexion d'un appareil et réauthentification par le
+ *   mot de passe (3d).
  */
 export { DomainError } from './errors/domain-error';
 export {
@@ -46,6 +48,13 @@ export {
   type TotpEnrollmentInput,
   type TotpVerificationInput,
 } from './auth/schemas';
+export {
+  deviceIdSchema,
+  deviceRevocationInputSchema,
+  reauthenticationInputSchema,
+  type DeviceRevocationInput,
+  type ReauthenticationInput,
+} from './devices/schemas';
 export { base64UrlToBytes, bytesToBase64Url, bytesToHex, hexToBytes } from './encoding/bytes';
 export {
   DEVICE_CHALLENGE_BYTES,

@@ -171,8 +171,12 @@ test.describe('restauration des clés sur un nouvel appareil', () => {
       after: signedInAt,
     });
     expect(`${notice.subject}\n${notice.text}`).not.toMatch(/https?:/i);
-    for (const word of phrase) {
-      expect(notice.text).not.toContain(word);
+    // Le texte fixe peut contenir un mot de la liste (« adresse », vu en e2e) :
+    // on cherche donc la phrase et toute paire de mots consécutifs, jamais un
+    // mot isolé (test instable sinon). Le texte fixe est vérifié en unitaire.
+    expect(notice.text).not.toContain(phrase.join(' '));
+    for (let index = 0; index + 1 < phrase.length; index += 1) {
+      expect(notice.text).not.toContain(`${phrase[index] ?? ''} ${phrase[index + 1] ?? ''}`);
     }
     // Sauvegarde gardée en mémoire pour le second essai : une seule remise.
     expect(await countEmailsWithSubject(email, NEW_DEVICE_SUBJECT)).toBe(1);
