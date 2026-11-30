@@ -1,5 +1,5 @@
 /**
- * Doublures des ports de la gestion des contacts (étape 4b), pour les tests
+ * Doublures des ports de la gestion des contacts (étapes 4b et 4c), pour les tests
  * unitaires des cas d'usage (jamais importées par le code livré) : aucun
  * réseau, aucune base, aucun appel à Supabase Auth, aucun `after()` réel.
  *
@@ -42,8 +42,13 @@ export const CONTACT_USER_ID = '0190f0f0-0000-7000-8000-0000000000c3';
 /** Vue d'ensemble renvoyée par défaut (volontairement non triée). */
 export const OVERVIEW: ContactOverview = {
   contacts: [
-    { userId: CONTACT_USER_ID, pseudo: 'zoe' },
-    { userId: '0190f0f0-0000-7000-8000-0000000000c4', pseudo: 'bea' },
+    { userId: CONTACT_USER_ID, pseudo: 'zoe', keys: null, verification: null },
+    {
+      userId: '0190f0f0-0000-7000-8000-0000000000c4',
+      pseudo: 'bea',
+      keys: null,
+      verification: null,
+    },
   ],
   invitations: [
     { id: INVITATION_ID, inviterPseudo: 'marc' },
@@ -65,6 +70,8 @@ export interface ContactSettings {
   declineResult: ContactWriteResult;
   /** Résultat du retrait. */
   removeResult: ContactWriteResult;
+  /** Résultat de l'enregistrement d'une vérification (étape 4c). */
+  verifyResult: ContactWriteResult;
   /** Exception levée par la lecture de l'email dans la tâche planifiée. */
   getEmailThrows: Error | null;
 }
@@ -101,6 +108,7 @@ export function createContactDoubles(): ContactDoubles {
     acceptResult: 'done',
     declineResult: 'done',
     removeResult: 'done',
+    verifyResult: 'done',
     getEmailThrows: null,
   };
 
@@ -143,6 +151,10 @@ export function createContactDoubles(): ContactDoubles {
     removeContact: vi.fn((_session: VerifiedSession, contactId: string) => {
       calls.push(`writer.removeContact ${contactId}`);
       return Promise.resolve(settings.removeResult);
+    }),
+    verifyContact: vi.fn((_session: VerifiedSession, contactId: string, keyId: string) => {
+      calls.push(`writer.verifyContact ${contactId} ${keyId}`);
+      return Promise.resolve(settings.verifyResult);
     }),
   };
 

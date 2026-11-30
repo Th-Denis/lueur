@@ -119,7 +119,9 @@ describe('createLueurCrypto', () => {
         'pickRecoveryPhraseCheck',
         'restoreKeyBackup',
         'sealItem',
+        'signContactVerification',
         'signDeviceChallenge',
+        'verifyContactVerification',
         'wipe',
       ].sort(),
     );
@@ -141,6 +143,22 @@ describe('createLueurCrypto', () => {
     ]) {
       expect(packageEntry).not.toHaveProperty(name);
     }
+  });
+
+  it('signe et revérifie la vérification d’un contact (étape 4c)', async () => {
+    const crypto = createLueurCrypto(await loadTestBackend());
+    const owner = crypto.generateUserKeyPairs();
+    const statement = {
+      ownerId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',
+      contact: {
+        userId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a6c',
+        publicKeys: crypto.getPublicKeys(crypto.generateUserKeyPairs()),
+      },
+    };
+    const signature = crypto.signContactVerification(statement, owner.signing.privateKey);
+    expect(crypto.verifyContactVerification(statement, signature, owner.signing.publicKey)).toBe(
+      true,
+    );
   });
 
   it('refuse de publier des clés mal formées', async () => {

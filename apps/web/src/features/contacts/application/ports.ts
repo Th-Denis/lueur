@@ -1,5 +1,6 @@
 /**
- * Ports de la gestion des contacts et des invitations (étape 4b, ADR 0013).
+ * Ports de la gestion des contacts et des invitations (étapes 4b et 4c,
+ * ADR 0013).
  *
  * La couche application ne connaît ni Supabase ni Next.js : elle manipule ces
  * interfaces, implémentées dans `infrastructure/` et assemblées dans
@@ -12,10 +13,38 @@
  * - écritures (`ContactWriter`) par les fonctions `service_role` de la base,
  *   qui reçoivent la session et décident seules (appareil vérifié, pseudo,
  *   éligibilité, délais, limites par compte).
+ *
+ * Étape 4c : chaque contact est lu avec son jeu de clés ACTIF et la
+ * vérification signée du propriétaire, transmis tels quels au navigateur.
+ * Le serveur ne décide jamais si un contact est vérifié : c'est l'appareil
+ * qui revérifie la signature avec la clé de son coffre local
+ * (`verifyContactVerification`). Les valeurs binaires voyagent en base64url.
  */
 import type { InvitationTarget } from '@lueur/core';
 
 import type { AuthDependencies, VerifiedSession } from '../../auth/application/ports';
+
+/** Jeu de clés publiques ACTIF d'un contact (`public.user_keys`). */
+export interface ContactKeySet {
+  /** Identifiant du jeu de clés (renvoyé à l'action de vérification). */
+  readonly keyId: string;
+  /** Clé publique X25519, en base64url (32 octets). */
+  readonly encryptionPublicKey: string;
+  /** Clé publique Ed25519, en base64url (32 octets). */
+  readonly signingPublicKey: string;
+}
+
+/**
+ * Vérification enregistrée par le propriétaire (colonnes de vérification de
+ * `public.contacts`). Simple donnée stockée : sa validité n'est décidée que
+ * par l'appareil, qui revérifie la signature.
+ */
+export interface StoredContactVerification {
+  /** Jeu de clés du contact que la signature affirme avoir vérifié. */
+  readonly keyId: string;
+  /** Signature Ed25519 du propriétaire, en base64url (64 octets). */
+  readonly signature: string;
+}
 
 /** Contact du compte, tel que la page l'affiche. */
 export interface ContactSummary {
@@ -23,6 +52,14 @@ export interface ContactSummary {
   readonly userId: string;
   /** Pseudo du contact (seule donnée de profil visible, ADR 0013). */
   readonly pseudo: string;
+  /**
+   * Jeu de clés actif du contact, ou `null` s'il n'est pas lisible (aucun
+   * jeu actif, ou valeur de forme inattendue) : le contact ne peut alors pas
+   * être vérifié.
+   */
+  readonly keys: ContactKeySet | null;
+  /** Vérification enregistrée, ou `null` si le contact n'a jamais été vérifié. */
+  readonly verification: StoredContactVerification | null;
 }
 
 /** Invitation reçue, en attente et non expirée. */
@@ -104,6 +141,25 @@ export interface ContactWriter {
    *   relation), `forbidden` (42501) ou `failed`.
    */
   removeContact(session: VerifiedSession, contactId: string): Promise<ContactWriteResult>;
+  /**
+   * Enregistre la vérification signée des clés d'un contact
+   * (`public.set_contact_verification`, étape 4c). La base ne vérifie pas la
+   * signature : elle exige seulement que le jeu soit le jeu ACTIF du contact.
+   *
+   * @param session - Session vérifiée du propriétaire.
+   * @param contactId - Identifiant du compte du contact.
+   * @param keyId - Jeu de clés du contact comparé en personne.
+   * @param signature - Signature Ed25519 du propriétaire (64 octets).
+   * @returns `done`, `not_found` (la fonction renvoie `false` : aucune
+   *   relation, ou jeu qui n'est pas le jeu actif du contact), `forbidden`
+   *   (42501) ou `failed`.
+   */
+  verifyContact(
+    session: VerifiedSession,
+    contactId: string,
+    keyId: string,
+    signature: Uint8Array,
+  ): Promise<ContactWriteResult>;
 }
 
 /**

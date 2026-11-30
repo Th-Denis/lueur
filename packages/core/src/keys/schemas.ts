@@ -10,6 +10,9 @@
  * Côté navigateur, ces valeurs ne sont pas saisies : elles sont produites par
  * `@lueur/crypto` et encodées par `@lueur/core`, sans passer par ces schémas.
  *
+ * Depuis l'étape 4c, `base64UrlBytes` et `SIGNATURE_BYTES` servent aussi à la
+ * vérification signée des clés d'un contact (`contacts/schemas.ts`).
+ *
  * Tailles (format v1, ADR 0007) : clés publiques de 32 octets, sauvegarde de
  * 169 octets, signature Ed25519 de 64 octets, sel de 16 octets.
  *
@@ -44,8 +47,12 @@ export const DEVICE_CHALLENGE_BYTES = 32;
  *
  * @param length - Nombre d'octets attendu.
  * @returns Le schéma, qui renvoie les octets décodés.
+ * @example
+ * ```ts
+ * const signatureSchema = base64UrlBytes(SIGNATURE_BYTES); // 64 octets attendus
+ * ```
  */
-function base64UrlBytes(length: number): z.ZodType<Uint8Array, string> {
+export function base64UrlBytes(length: number): z.ZodType<Uint8Array, string> {
   return (
     z
       .string({ error: 'Entrée invalide.' })

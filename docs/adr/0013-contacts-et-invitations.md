@@ -20,8 +20,8 @@ Contraintes des specs et de CLAUDE.md :
 - l'[ADR 0008](0008-schema-comptes-cles-appareils.md) a reporté à l'étape 4 la lecture du profil et
   des clés publiques par les autres comptes, « par des politiques additives ».
 
-L'étape est découpée en trois PR : 4a schéma (cet ADR), 4b invitations côté web, 4c empreintes et
-vérification signée (qui complétera cet ADR).
+L'étape est découpée en trois PR : 4a schéma, 4b invitations côté web, 4c empreintes et
+vérification signée. Cet ADR les couvre toutes les trois, section par section.
 
 ## Décision
 
@@ -41,7 +41,8 @@ vérification signée (qui complétera cet ADR).
   compris : personne ne peut savoir qui a refusé ou retiré qui.
 
 Écart aux specs (section 6) : pas de colonne `contacts.status`, l'attente étant portée par les
-invitations ; `verified_fingerprint` arrive en 4c.
+invitations ; `verified_fingerprint` est remplacé en 4c par la référence au jeu vérifié et la
+signature du propriétaire (voir la section 4c).
 
 ### Écritures par le serveur seulement
 
@@ -103,8 +104,8 @@ exigent un pseudo choisi.
   sur `private.visible_contact_profiles()` (`SECURITY DEFINER`, `STABLE`) et ne renvoie que
   `user_id` et `pseudo`, pour les contacts et les invitants d'une invitation reçue en attente.
 - **Clés publiques** : politique additive `user_keys_select_contacts`, jeux actifs **et
-  remplacés** (vérification de signatures antérieures à une rotation, ancienne empreinte affichée
-  lors d'une alerte en 4c). `published_by_device_id` est retiré de la lecture par un droit par
+  remplacés** (vérification de signatures antérieures à une rotation ; 4c ne lit que les jeux
+  actifs et affiche l'alerte « clé changée », sans l'ancienne empreinte). `published_by_device_id` est retiré de la lecture par un droit par
   colonne, pour qu'aucun contact ne voie l'identifiant d'un appareil d'un autre compte.
   `user_key_backups` reste au propriétaire seul.
 
@@ -130,6 +131,45 @@ n'est envoyé à l'acceptation.
 - **Validation Zod côté client aussi** avant chaque action, et revalidation par le serveur
   (relecture 4b, N3).
 
+### Vérification des clés d'un contact (4c)
+
+Les specs (section 4) demandent une empreinte comparable en personne, « pour empêcher un serveur
+malveillant de substituer une clé publique ».
+
+- **Numéro de sécurité** : `computeSafetyNumber` (étape 2) donne 60 chiffres, identiques sur les
+  deux appareils, affichés en trois lignes de quatre groupes. Le code QR est reporté au mobile
+  (étape 10) : sur le web, il faudrait une caméra et une bibliothèque de lecture.
+- **Vérification SIGNÉE par le propriétaire** : après comparaison, l'appareil signe avec la clé
+  Ed25519 du compte le message `lueur/contact-verification/v1`, identifiant du propriétaire,
+  identifiant du contact, clé X25519 et clé Ed25519 du contact (champs préfixés de leur longueur,
+  `packages/crypto/src/contact-verification.ts`, règle 6). Le serveur ne fait que stocker la
+  signature et la référence au jeu de clés vérifié.
+- **L'appareil décide, pas le serveur** : à chaque affichage, le navigateur revérifie la signature
+  avec la clé publique de signature de son **coffre local**, sur les clés **actuelles** du
+  contact. Un serveur qui substituerait une clé ou réécrirait la vérification ne peut pas produire
+  de signature valide sans la clé privée du propriétaire : le contact apparaît « clé changée ».
+  Seule exception, consignée dans les conséquences : la ré-exposition d'un **ancien** jeu du
+  contact avec son ancienne signature (relecture 4c, N1).
+- **On ne signe jamais sans avoir comparé** : la confirmation n'est proposée que si le numéro est
+  affiché, et la signature porte sur les clés figées à l'ouverture de la comparaison (relecture
+  4c, N2 et N4). Signer sa propre vérification est refusé par `packages/crypto` (N3).
+- **Alerte de changement de clé** : une vérification qui ne vaut plus pour les clés actuelles
+  (rotation du contact, rotation de ses propres clés, ou donnée altérée) donne l'état « clé
+  changée : à vérifier de nouveau » et une alerte en tête de la liste. Toute donnée inattendue
+  donne « non vérifié » ou « clé changée », jamais « vérifié » (échec fermé).
+- **Base** (migration `20261130120000`) : colonnes `verified_key_id`, `verification_signature`
+  (64 octets) et `verified_at` de `public.contacts`, toutes nulles ou toutes renseignées ; clé
+  étrangère composite qui impose que le jeu vérifié appartienne au contact. Écriture par
+  `public.set_contact_verification` (`service_role`, appareil vérifié, jeu **actif** du contact
+  seulement, journalisée `contact_verified`) ; la lecture reste réservée au propriétaire
+  (`contacts_select_own`). La base ne vérifie pas la signature (pas d'Ed25519 en SQL), et ce n'est
+  pas nécessaire : elle n'est pas juge.
+- **Écart aux specs** (section 6, `verified_fingerprint`) : une empreinte en texte stockée par le
+  serveur serait aussi falsifiable que la clé qu'elle décrit ; la référence au jeu de clés et la
+  signature du propriétaire la remplacent.
+- **Débit** : la vérification consomme le compteur par IP `contact_change`, comme les autres
+  opérations sur ses propres contacts.
+
 ## Alternatives écartées
 
 - **Une seule table `contacts` avec un statut** (specs) : mélange la demande et la relation, et
@@ -140,6 +180,13 @@ n'est envoyé à l'acceptation.
   linter, et contraire à la règle « `SECURITY DEFINER` dans `private` ».
 - **Relire les invitations refusées pour le délai** : un retrait n'a pas d'invitation ; une table
   unique de délais sert les deux causes.
+- **Booléen « vérifié » ou empreinte stockés par le serveur** (4c) : un serveur malveillant les
+  réécrirait après avoir substitué une clé.
+- **Vérification gardée seulement dans le navigateur** (IndexedDB) : perdue avec l'appareil, et
+  absente des autres appareils du compte ; la signature stockée sur le serveur reste vérifiable
+  partout où le compte a ses clés.
+- **Vérification par le serveur de la signature** (4c) : n'ajoute aucune garantie, le serveur
+  n'étant pas digne de confiance sur ce point ; seule la vérification par l'appareil compte.
 - **Email à l'invité pour un compte inexistant** (« créez un compte ») : ferait de Lueur un relais
   de spam ; la V1 ne vise que des comptes existants.
 
@@ -166,3 +213,15 @@ n'est envoyé à l'acceptation.
 - Purges `private.purge_contact_invitations()` et `private.purge_contact_invitation_cooldowns()`
   fournies, planifiées à l'étape 8 avec les autres.
 - Un contact voit les dates de rotation des clés de ses contacts.
+- **Vérification liée aux clés du propriétaire** (4c) : une rotation de ses propres clés rend
+  toutes ses vérifications « à refaire ». Accepté : la rotation est rare et l'alerte invite à
+  comparer de nouveau. La vérification n'est pas réciproque : chacun vérifie de son côté.
+- **Un serveur peut effacer une vérification** (4c) : le contact apparaît alors « non vérifié »,
+  jamais « vérifié » à tort. Une alerte en cas de disparition demanderait un état local ; reporté.
+- **Retour à un ancien jeu de clés** (relecture 4c, N1) : le message signé ne dit pas quel jeu
+  est le plus récent. Un serveur malveillant pourrait présenter comme actif un jeu remplacé du
+  contact (par exemple celui d'un appareil volé), avec l'ancienne signature : le contact
+  apparaîtrait « vérifié ». Sans fonction de rotation des clés (« à venir »), ce cas n'existe pas
+  encore. **Condition bloquante de l'étape qui introduira la rotation** : une parade (déclaration
+  de transition signée par l'ancienne clé, ou numéro de séquence signé avec un plafond mémorisé
+  sur l'appareil).

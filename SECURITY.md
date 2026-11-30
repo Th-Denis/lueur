@@ -475,7 +475,7 @@ il fallait se reconnecter : nouvelle session, donc nouvel appareil (une place su
 
 ## Contacts et invitations
 
-Schéma en place à l'étape 4a, page `/contacts` en 4b ; empreintes vérifiées en 4c. Décisions
+Schéma en place à l'étape 4a, page `/contacts` en 4b, vérification signée des clés en 4c. Décisions
 et raisons : [ADR 0013](docs/adr/0013-contacts-et-invitations.md).
 
 - **Écritures par le serveur seulement** : envoi, acceptation, refus et retrait passent par des
@@ -499,6 +499,44 @@ et raisons : [ADR 0013](docs/adr/0013-contacts-et-invitations.md).
   (`contact_change`) ; Zod côté client et côté serveur.
 - **Refus et retrait silencieux** : l'autre compte n'est jamais prévenu ; il ne peut pas réinviter
   pendant 30 jours. Personne ne peut lire qui a refusé ou retiré qui.
+
+**Vérification des clés d'un contact** (4c, en place) :
+
+- **Numéro de sécurité** (`computeSafetyNumber`, 60 chiffres) identique sur les deux appareils, à
+  comparer en personne ou en appel vidéo ; code QR reporté au mobile (étape 10).
+- **Vérification signée** : après comparaison, l'appareil signe avec la clé Ed25519 du compte le
+  message `lueur/contact-verification/v1`, propriétaire, contact, clé X25519 et clé Ed25519 du
+  contact (champs préfixés de leur longueur, `packages/crypto/src/contact-verification.ts`). Le
+  serveur ne stocke que la signature et la référence au jeu vérifié (`public.contacts`, écrites par
+  `public.set_contact_verification`, `service_role`, appareil vérifié, jeu **actif** du contact
+  seulement, journalisée `contact_verified`). Signer sa propre vérification est refusé.
+- **L'appareil décide, pas le serveur** : à chaque affichage, le navigateur revérifie la signature
+  avec la clé publique de signature de son **coffre local** (jamais une clé fournie par le
+  serveur), sur les clés **actuelles** du contact. Le serveur ne vérifie pas la signature et ne dit
+  jamais « vérifié » : il ne peut ni substituer une clé ni réécrire une vérification sans que le
+  contact apparaisse « clé changée ». Toute donnée inattendue donne « non vérifié » ou « clé
+  changée », jamais « vérifié » (échec fermé).
+- **On ne signe jamais sans avoir comparé** : la confirmation n'est proposée que si le numéro est
+  affiché, et la signature porte sur les clés figées à l'ouverture de la comparaison.
+- **Alerte de changement de clé** : une vérification qui ne vaut plus pour les clés actuelles
+  (rotation du contact, rotation de **ses propres** clés, ou donnée altérée) donne l'état « clé
+  changée : à vérifier de nouveau » et une alerte en tête de la liste. Une rotation de ses propres
+  clés rend donc **toutes** ses vérifications à refaire. La vérification n'est pas réciproque.
+- **Débit** : la vérification consomme le compteur par IP `contact_change` ; Zod côté client et
+  côté serveur (signature de 64 octets exactement).
+
+Limites de la vérification (voir aussi [Limites assumées](#limites-assumées)) :
+
+- **Retour à un ancien jeu de clés** (relecture 4c, N1) : le message signé ne dit pas quel jeu
+  du contact est le plus récent. Un serveur malveillant pourrait présenter comme actif un jeu
+  remplacé (par exemple celui d'un appareil volé) avec l'ancienne signature, et le contact
+  apparaîtrait « vérifié ». Le cas n'existe pas tant qu'il n'y a pas de rotation des clés.
+  **Condition bloquante de l'étape qui introduira la rotation** : une parade (déclaration de
+  transition signée par l'ancienne clé, ou numéro de séquence signé avec un plafond mémorisé sur
+  l'appareil).
+- **Effacement par le serveur** : un serveur peut supprimer une vérification ; le contact apparaît
+  alors « non vérifié », jamais « vérifié » à tort. Aucune alerte de disparition (il faudrait un
+  état local) : reporté.
 
 ## Comptes, appareils et journal de sécurité
 
@@ -594,7 +632,9 @@ Supabase Cloud** (étape 9).
   avance.
 - **Serveur malveillant et clés publiques** : sans comparaison des empreintes, un serveur
   malveillant pourrait substituer une clé publique. La vérification des empreintes est proposée,
-  pas imposée.
+  pas imposée (en place depuis 4c, signée et revérifiée par l'appareil ; voir
+  [Contacts et invitations](#contacts-et-invitations), dont la limite « retour à un ancien jeu de
+  clés », à lever avant toute rotation des clés).
 - **Perte de la phrase de récupération et de tous les appareils** : les photos sont définitivement
   perdues. C'est la contrepartie du chiffrement de bout en bout.
 - **Appareil compromis** : un appareil déverrouillé ou infecté expose les photos déjà révélées.

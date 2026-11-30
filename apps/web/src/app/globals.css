@@ -77,6 +77,18 @@ a {
   border-bottom: 1px solid currentColor;
 }
 
+/* Numéro de sécurité (4c) : chiffres à chasse fixe, une ligne de 4 groupes
+   par ligne, pour une lecture à voix haute sans se perdre. */
+.safety-number__digits {
+  font-family: ui-monospace, monospace;
+  font-size: 1.125rem;
+  letter-spacing: 0.05em;
+}
+
+.safety-number__line {
+  display: block;
+}
+
 .auth-form {
   display: flex;
   flex-direction: column;

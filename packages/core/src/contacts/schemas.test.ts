@@ -11,14 +11,19 @@
  *   la voie : le message ne dépend que de la saisie (règle 12) ;
  * - schémas stricts : un champ en trop (identité glissée dans le corps) est
  *   refusé ; les identifiants doivent être des UUID (aucune injection de
- *   filtre PostgREST).
+ *   filtre PostgREST) ;
+ * - vérification signée (4c) : signature base64url de EXACTEMENT 64 octets,
+ *   chaîne démesurée refusée par sa longueur avant tout décodage, aucun état
+ *   « vérifié », propriétaire ou date accepté du client (schéma strict).
  */
 import { describe, expect, it } from 'vitest';
 
+import { bytesToBase64Url } from '../encoding/bytes';
 import {
   contactInvitationInputSchema,
   contactRemovalInputSchema,
   contactUuidSchema,
+  contactVerificationInputSchema,
   invitationResponseInputSchema,
   invitationTargetSchema,
 } from './schemas';
@@ -174,5 +179,106 @@ describe('contactRemovalInputSchema', () => {
     expect(contactRemovalInputSchema.safeParse({ contactId: UUID, ownerId: UUID }).success).toBe(
       false,
     );
+  });
+});
+
+describe('contactVerificationInputSchema (étape 4c)', () => {
+  /** Signature de 64 octets, en base64url (86 caractères, sans remplissage). */
+  const SIGNATURE = bytesToBase64Url(new Uint8Array(64).fill(9));
+  /** Jeu de clés vérifié (UUID distinct du contact). */
+  const KEY_ID = '0193a4b2-7c1d-7e5f-8a9b-0c1d2e3f4a5c';
+
+  it('accepte { contactId, keyId, signature } et renvoie la signature décodée (64 octets)', () => {
+    // Act
+    const parsed = contactVerificationInputSchema.parse({
+      contactId: UUID,
+      keyId: KEY_ID,
+      signature: SIGNATURE,
+    });
+
+    // Assert
+    expect(parsed.contactId).toBe(UUID);
+    expect(parsed.keyId).toBe(KEY_ID);
+    expect(parsed.signature).toBeInstanceOf(Uint8Array);
+    expect(Array.from(parsed.signature)).toEqual(new Array<number>(64).fill(9));
+  });
+
+  it.each([
+    ['contactId non UUID', { contactId: 'bea', keyId: KEY_ID, signature: SIGNATURE }],
+    [
+      'contactId avec injection de filtre PostgREST',
+      { contactId: `${UUID},owner_id.neq.x`, keyId: KEY_ID, signature: SIGNATURE },
+    ],
+    ['keyId non UUID', { contactId: UUID, keyId: 'actif', signature: SIGNATURE }],
+    ['keyId absent', { contactId: UUID, signature: SIGNATURE }],
+    ['signature absente', { contactId: UUID, keyId: KEY_ID }],
+    ['signature non textuelle', { contactId: UUID, keyId: KEY_ID, signature: 42 }],
+    [
+      'signature d’un octet trop courte (63)',
+      { contactId: UUID, keyId: KEY_ID, signature: bytesToBase64Url(new Uint8Array(63)) },
+    ],
+    [
+      'signature d’un octet trop longue (65)',
+      { contactId: UUID, keyId: KEY_ID, signature: bytesToBase64Url(new Uint8Array(65)) },
+    ],
+    [
+      'signature en base64 standard (caractères + et /)',
+      { contactId: UUID, keyId: KEY_ID, signature: '+/'.repeat(43) },
+    ],
+    ['signature avec remplissage', { contactId: UUID, keyId: KEY_ID, signature: `${SIGNATURE}==` }],
+    ['signature vide', { contactId: UUID, keyId: KEY_ID, signature: '' }],
+  ])('refuse une saisie invalide (%s)', (_label, input) => {
+    expect(contactVerificationInputSchema.safeParse(input).success).toBe(false);
+  });
+
+  it('refuse une signature démesurée par sa longueur, AVANT tout décodage', () => {
+    // Arrange : 91 caractères, au-delà de la marge (86 + 4) ; et une chaîne
+    // très longue, qui ne doit jamais être parcourue par le décodeur.
+    const justTooLong = `${SIGNATURE}AAAAA`;
+    const huge = 'A'.repeat(1_000_000);
+
+    // Act
+    const results = [justTooLong, huge].map((signature) =>
+      contactVerificationInputSchema.safeParse({ contactId: UUID, keyId: KEY_ID, signature }),
+    );
+
+    // Assert : seul le contrôle de longueur (too_big) échoue, la
+    // transformation (décodage, issue « custom ») ne s'est pas exécutée.
+    for (const result of results) {
+      expect(result.success).toBe(false);
+      expect(result.error?.issues.map((issue) => issue.code)).toEqual(['too_big']);
+    }
+  });
+
+  it('refuse par le décodage une chaîne dans la marge de longueur mais de mauvaise taille', () => {
+    // Arrange : 87 caractères (dans la marge de 90) qui décodent en 65 octets.
+    const input = {
+      contactId: UUID,
+      keyId: KEY_ID,
+      signature: bytesToBase64Url(new Uint8Array(65)),
+    };
+
+    // Act
+    const result = contactVerificationInputSchema.safeParse(input);
+
+    // Assert : issue du décodage, message neutre sans écho de la valeur (règle 5).
+    expect(result.error?.issues.map((issue) => [issue.code, issue.message])).toEqual([
+      ['custom', 'Entrée invalide.'],
+    ]);
+  });
+
+  it.each([
+    ['propriétaire glissé dans le corps', { ownerId: UUID }],
+    ['état « vérifié » envoyé par le client', { verified: true }],
+    ['date de vérification fournie', { verifiedAt: '2026-11-30T00:00:00Z' }],
+  ])('refuse un champ en trop (%s) : schéma strict', (_label, extra) => {
+    expect(
+      contactVerificationInputSchema.safeParse({
+        contactId: UUID,
+        keyId: KEY_ID,
+        signature: SIGNATURE,
+        ...extra,
+      }).success,
+    ).toBe(false);
   });
 });

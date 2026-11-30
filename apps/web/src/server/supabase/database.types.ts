@@ -64,17 +64,26 @@ export type Database = {
           contact_id: string;
           created_at: string;
           owner_id: string;
+          verification_signature: string | null;
+          verified_at: string | null;
+          verified_key_id: string | null;
         };
         ComputedFields: never;
         Insert: {
           contact_id: string;
           created_at?: string;
           owner_id: string;
+          verification_signature?: string | null;
+          verified_at?: string | null;
+          verified_key_id?: string | null;
         };
         Update: {
           contact_id?: string;
           created_at?: string;
           owner_id?: string;
+          verification_signature?: string | null;
+          verified_at?: string | null;
+          verified_key_id?: string | null;
         };
         Relationships: [
           {
@@ -90,6 +99,13 @@ export type Database = {
             isOneToOne: false;
             referencedRelation: 'contacts';
             referencedColumns: ['owner_id', 'contact_id'];
+          },
+          {
+            foreignKeyName: 'contacts_contact_id_verified_key_id_fkey';
+            columns: ['contact_id', 'verified_key_id'];
+            isOneToOne: false;
+            referencedRelation: 'user_keys';
+            referencedColumns: ['user_id', 'id'];
           },
           {
             foreignKeyName: 'contacts_owner_id_fkey';
@@ -367,6 +383,16 @@ export type Database = {
           p_session_id: string;
         };
         Returns: string;
+      };
+      set_contact_verification: {
+        Args: {
+          p_contact_id: string;
+          p_key_id: string;
+          p_session_id: string;
+          p_signature: string;
+          p_user_id: string;
+        };
+        Returns: boolean;
       };
       set_pseudo: {
         Args: { p_pseudo: string; p_session_id?: string; p_user_id: string };
