@@ -19,7 +19,10 @@
  * Toutes les décisions (appareil vérifié, propriété, gel, révision, ensemble
  * exact des accès, plafonds) sont prises par la base. Ces cas d'usage
  * ajoutent : session et étape MFA, validation Zod (règle 13), compteur par IP
- * `calendar_change` avant chaque écriture. La photo n'arrive jamais ici en
+ * `calendar_change` avant chaque écriture et, pour chaque dépôt de fichier,
+ * compteur par compte `media_upload` (étape 8a, ADR 0022, D4). Les fichiers
+ * qu'une purge n'a pas pu supprimer sont rattrapés par le nettoyage horaire
+ * des orphelins (`features/maintenance`). La photo n'arrive jamais ici en
  * clair (règle 1) ; rien n'est journalisé avec un identifiant (règle 5).
  */
 import {
@@ -34,6 +37,7 @@ import {
 } from '@lueur/core';
 
 import { reportTechnicalEvent } from '../../../server/observability/technical-events';
+import { AttemptLimiterError } from '../../../server/security/attempt-limiter';
 import type { RequestContext, VerifiedSession } from '../../auth/application/ports';
 import {
   consumeCalendarAttempt,
@@ -290,8 +294,8 @@ async function schedulePurge(
 ): Promise<void> {
   const item = await dependencies.directory.readOwned(session, itemId);
   if (item === null || item === 'not_found') {
-    // Purge reportée à la réconciliation de l'étape 8 ; la confirmation, elle,
-    // a réussi.
+    // Purge laissée au nettoyage horaire des fichiers orphelins (étape 8a,
+    // ADR 0022, D3) ; la confirmation, elle, a réussi.
     reportTechnicalEvent('error', 'media_purge_failed');
     return;
   }
@@ -344,6 +348,42 @@ export type MediaUploadOutcome =
   | { readonly outcome: 'throttled' }
   | CalendarRefusal;
 
+/**
+ * Compte un dépôt de fichier pour le compte (`media_upload`, ADR 0022, D4),
+ * de façon atomique, AVANT la lecture du corps et l'écriture.
+ *
+ * Pourquoi par compte en plus de l'IP : un compte qui change d'adresse IP
+ * ne doit pas pouvoir déposer sans fin. 800 dépôts par 24 h (300 photos et
+ * leurs miniatures, le plafond quotidien des créations d'items, plus une
+ * marge pour les reprises : les refus sont comptés ; relecture 8a, N3), verrou de
+ * 24 h au-delà ; les seuils sont tenus par la base. Le sujet est l'empreinte
+ * à clé du compte, comme pour `mfa_verify` : jamais l'identifiant en clair.
+ *
+ * @param dependencies - Ports d'infrastructure.
+ * @param session - Session vérifiée (le compte vient du JWT).
+ * @returns `allowed`, `throttled`, ou `unavailable` si le compteur ne répond
+ *   pas (refus fermé, signalé sans détail).
+ */
+async function consumeUploadAccountAttempt(
+  dependencies: Pick<ItemDependencies, 'auth'>,
+  session: VerifiedSession,
+): Promise<'allowed' | 'throttled' | 'unavailable'> {
+  try {
+    const consumption = await dependencies.auth.limiter.consume(
+      'media_upload',
+      'identifier',
+      dependencies.auth.hasher.hashAttemptSubject('account', session.userId),
+    );
+    return consumption.allowed ? 'allowed' : 'throttled';
+  } catch (error) {
+    if (error instanceof AttemptLimiterError) {
+      reportTechnicalEvent('error', 'attempt_limiter_unavailable');
+      return 'unavailable';
+    }
+    throw error;
+  }
+}
+
 /** Fichier reçu par la route d'envoi. */
 export interface ReceivedMedia {
   /** Lit le corps, en refusant tout dépassement de `maxBytes` (`null`). */
@@ -361,7 +401,8 @@ export interface ReceivedMedia {
  * 'self'`), et une URL signée ne doit jamais être transmise (règle 11).
  *
  * @param dependencies - Ports d'infrastructure.
- * @param context - IP de la requête (compteur `calendar_change`).
+ * @param context - IP de la requête (compteur `calendar_change` ; le compte
+ *   est compté à part, `media_upload`).
  * @param target - `{ itemId, revision, part }` tirés du chemin (revalidés).
  * @param media - Corps de la requête.
  * @returns L'issue, sans détail.
@@ -387,6 +428,13 @@ export async function uploadItemMedia(
   const ipCheck = await consumeCalendarAttempt(dependencies, context);
   if (ipCheck !== 'allowed') {
     return { outcome: ipCheck };
+  }
+  // Compteur par compte (ADR 0022, D4), AVANT toute lecture du corps et
+  // toute écriture : borne le volume déposé par un compte, quelle que soit
+  // son adresse IP.
+  const accountCheck = await consumeUploadAccountAttempt(dependencies, authorization.session);
+  if (accountCheck !== 'allowed') {
+    return { outcome: accountCheck };
   }
   const { itemId, revision, part } = parsed.data;
   const item = await dependencies.directory.readOwned(authorization.session, itemId);

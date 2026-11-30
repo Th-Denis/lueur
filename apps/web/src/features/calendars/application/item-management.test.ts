@@ -29,6 +29,12 @@
  *   la taille annoncée pour plafond ; taille reçue différente → `rejected`
  *   sans dépôt ; fichier déjà présent → `conflict` (jamais remplacé) ; panne
  *   → `unavailable` ;
+ * - compteur `media_upload` PAR COMPTE (étape 8a, ADR 0022, D4), sujet
+ *   `account:<compte>` : consommé APRÈS le compteur IP et AVANT la lecture
+ *   de l'item et du corps ; compte verrouillé (IP libre) → `throttled` sans
+ *   lecture ni dépôt ; IP verrouillée → compteur du compte NON consommé ;
+ *   `AttemptLimiterError` → `unavailable` et `attempt_limiter_unavailable` ;
+ *   autre erreur propagée ;
  * - lecture : identifiant non UUID v7 → `not_found` sans lecture ; items
  *   triés par date d'ouverture puis par identifiant.
  */
@@ -51,6 +57,7 @@ import {
   uploadItemMedia,
   type ReceivedMedia,
 } from './item-management';
+import { AttemptLimiterError } from '../../../server/security/attempt-limiter';
 import type { ItemWriteResult } from './item-ports';
 import {
   createItemDoubles,
@@ -65,6 +72,8 @@ import { CALENDAR_ID, RECIPIENT_ID } from './test-doubles';
 const IP_SUBJECT = `ip:${TEST_CONTEXT.clientIp}`;
 /** Réservation attendue sur le compteur des calendriers. */
 const CONSUME_CALENDAR_IP = `limiter.consume calendar_change/ip/${IP_SUBJECT}`;
+/** Compteur des dépôts par compte (étape 8a, ADR 0022, D4). */
+const CONSUME_UPLOAD_ACCOUNT = `limiter.consume media_upload/identifier/account:${TEST_SESSION.userId}`;
 /** Appels des ports propres aux photos (aucun ne doit suivre un refus commun). */
 const ITEM_PORT_CALLS = /^(directory\.|writer\.|media\.|limiter\.|background\.|slots\.)/;
 /** Autre calendrier (chemin des fichiers lu sur l'item, jamais deviné). */
@@ -707,12 +716,13 @@ describe('uploadItemMedia : dépôt d’un fichier chiffré (N6)', () => {
     // Act
     const result = await uploadItemMedia(doubles.dependencies, TEST_CONTEXT, PHOTO_TARGET, body);
 
-    // Assert : ordre compteur → lecture de l'item → place → corps → dépôt → place rendue.
+    // Assert : ordre compteurs (IP, compte) → lecture de l'item → place → corps → dépôt → place rendue.
     expect(result).toEqual({ outcome: 'stored' });
     expect(
       doubles.calls.filter((call) => ITEM_PORT_CALLS.test(call) || call.startsWith('body.')),
     ).toEqual([
       CONSUME_CALENDAR_IP,
+      CONSUME_UPLOAD_ACCOUNT,
       `directory.readOwned ${ITEM_ID}`,
       `slots.acquire ${TEST_SESSION.userId}`,
       `body.read ${String(PENDING_ITEM.photoSize)}`,
@@ -882,6 +892,102 @@ describe('uploadItemMedia : dépôt d’un fichier chiffré (N6)', () => {
       expect(doubles.media.upload).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('uploadItemMedia : compteur media_upload par compte (ADR 0022, D4)', () => {
+  it('consomme media_upload par compte, après l’IP et avant toute lecture', async () => {
+    // Act
+    await uploadItemMedia(
+      doubles.dependencies,
+      TEST_CONTEXT,
+      PHOTO_TARGET,
+      receivedMedia(bytes(PENDING_ITEM.photoSize, 9)),
+    );
+
+    // Assert : le sujet est l'empreinte du compte de la session, jamais l'IP.
+    const limiterCalls = doubles.calls.filter((call) => call.startsWith('limiter.'));
+    expect(limiterCalls).toEqual([CONSUME_CALENDAR_IP, CONSUME_UPLOAD_ACCOUNT]);
+  });
+
+  it('refuse (throttled) un compte verrouillé dont l’IP est libre, sans lire l’item, le corps ni déposer', async () => {
+    // Arrange
+    doubles.auth.settings.locked.add(
+      lockKey('media_upload', 'identifier', `account:${TEST_SESSION.userId}`),
+    );
+    const body = receivedMedia(bytes(PENDING_ITEM.photoSize, 9));
+
+    // Act
+    const result = await uploadItemMedia(doubles.dependencies, TEST_CONTEXT, PHOTO_TARGET, body);
+
+    // Assert
+    expect(result).toEqual({ outcome: 'throttled' });
+    expect(doubles.directory.readOwned).not.toHaveBeenCalled();
+    expect(doubles.uploadSlots.acquire).not.toHaveBeenCalled();
+    expect(body.read).not.toHaveBeenCalled();
+    expect(doubles.media.upload).not.toHaveBeenCalled();
+  });
+
+  it('ne consomme pas media_upload quand l’IP est déjà verrouillée', async () => {
+    // Arrange
+    doubles.auth.settings.locked.add(lockKey('calendar_change', 'ip', IP_SUBJECT));
+
+    // Act
+    const result = await uploadItemMedia(
+      doubles.dependencies,
+      TEST_CONTEXT,
+      PHOTO_TARGET,
+      receivedMedia(bytes(PENDING_ITEM.photoSize, 9)),
+    );
+
+    // Assert : un refus par IP ne doit pas user le quota du compte.
+    expect(result).toEqual({ outcome: 'throttled' });
+    expect(doubles.calls).not.toContain(CONSUME_UPLOAD_ACCOUNT);
+  });
+
+  it('refuse (unavailable) et le signale sans détail quand le compteur du compte est en panne', async () => {
+    // Arrange : le compteur par IP répond, celui du compte lève.
+    const { limiter } = doubles.dependencies.auth;
+    const consume = limiter.consume.bind(limiter);
+    vi.spyOn(limiter, 'consume').mockImplementation(async (action, kind, subject) => {
+      const consumption = await consume(action, kind, subject);
+      if (action === 'media_upload') {
+        throw new AttemptLimiterError();
+      }
+      return consumption;
+    });
+    const body = receivedMedia(bytes(PENDING_ITEM.photoSize, 9));
+
+    // Act
+    const result = await uploadItemMedia(doubles.dependencies, TEST_CONTEXT, PHOTO_TARGET, body);
+
+    // Assert : refus fermé, aucun accès à l'item ni au corps.
+    expect(result).toEqual({ outcome: 'unavailable' });
+    expect(technicalEvents()).toEqual(['attempt_limiter_unavailable']);
+    expect(doubles.directory.readOwned).not.toHaveBeenCalled();
+    expect(body.read).not.toHaveBeenCalled();
+    expect(doubles.media.upload).not.toHaveBeenCalled();
+  });
+
+  it('propage toute autre erreur du compteur du compte', async () => {
+    // Arrange
+    const { limiter } = doubles.dependencies.auth;
+    const consume = limiter.consume.bind(limiter);
+    vi.spyOn(limiter, 'consume').mockImplementation(async (action, kind, subject) => {
+      const consumption = await consume(action, kind, subject);
+      if (action === 'media_upload') {
+        throw new TypeError('inattendu');
+      }
+      return consumption;
+    });
+    const body = receivedMedia(bytes(PENDING_ITEM.photoSize, 9));
+
+    // Act + Assert
+    await expect(
+      uploadItemMedia(doubles.dependencies, TEST_CONTEXT, PHOTO_TARGET, body),
+    ).rejects.toThrow('inattendu');
+    expect(body.read).not.toHaveBeenCalled();
+    expect(doubles.media.upload).not.toHaveBeenCalled();
+  });
 });
 
 describe('uploadItemMedia : places d’envoi simultanées (N2)', () => {

@@ -53,7 +53,8 @@ export type TechnicalEvent =
   | 'media_upload_failed'
   /**
    * Les fichiers d'une révision remplacée ou d'un item retiré n'ont pas pu
-   * être purgés (5c-2) ; rattrapés par la réconciliation de l'étape 8.
+   * être purgés (5c-2) ; rattrapés par le nettoyage horaire des fichiers
+   * orphelins (étape 8a, ADR 0022, D3).
    */
   | 'media_purge_failed'
   /** L'Edge Function de révélation n'a pas répondu comme attendu (étape 6). */
@@ -71,6 +72,10 @@ export type TechnicalEvent =
    * relecture N5) : sans en-tête, ni valeur, ni adresse.
    */
   | 'internal_route_refused'
+  /** Les purges ou la désignation des fichiers orphelins n'ont pas répondu (étape 8a). */
+  | 'maintenance_store_unavailable'
+  /** Des fichiers orphelins n'ont pas pu être supprimés du stockage (étape 8a). */
+  | 'media_cleanup_failed'
   /** La configuration du serveur est invalide. */
   | 'server_configuration_invalid';
 

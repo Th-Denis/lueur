@@ -51,7 +51,11 @@ export type AttemptAction =
   | 'item_download'
   // Changement des préférences de notification, compté par IP par l'action
   // serveur (étape 7b-1, ADR 0020, D4).
-  | 'notification_settings';
+  | 'notification_settings'
+  // Dépôts de fichiers chiffrés, comptés PAR COMPTE par la route d'envoi
+  // (étape 8a, ADR 0022, D4) : 800 par 24 h (seuils tenus par la base) ;
+  // l'IP reste comptée par `calendar_change`, et d'abord.
+  | 'media_upload';
 
 /** Nature du sujet compté. */
 export type AttemptSubjectKind = 'identifier' | 'ip';

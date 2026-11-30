@@ -303,8 +303,9 @@ export async function renameCalendar(
 }
 
 /**
- * Supprime un calendrier (suppression logique et définitive ; purge à
- * l'étape 8).
+ * Supprime un calendrier (suppression logique et définitive, sans
+ * restauration ; la ligne est purgée par la maintenance horaire après 24 h,
+ * ses fichiers dans l'heure suivante : étape 8a, ADR 0022, D2 et D3).
  *
  * @param dependencies - Ports d'infrastructure.
  * @param context - IP de la requête (compteur `calendar_change`).

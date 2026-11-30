@@ -10,8 +10,9 @@
  *
  * Plafonds par processus : 2 envois simultanés par compte (le navigateur en
  * fait un à la fois), 8 en tout, soit 200 Mio de corps au plus en mémoire.
- * Un compteur par compte sur 24 h, tenu en base, viendra avec le
- * durcissement de l'étape 8 si l'usage le demande.
+ * Depuis l'étape 8a (ADR 0022, D4), le NOMBRE de dépôts est aussi borné par
+ * compte sur 24 h (`media_upload`, tenu en base) ; ces places restent la
+ * seule borne de la simultanéité.
  */
 
 /** Place obtenue : à rendre une fois le dépôt terminé. */
