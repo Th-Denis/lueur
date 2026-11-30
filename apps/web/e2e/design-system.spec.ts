@@ -84,7 +84,10 @@ for (const path of PAGES) {
       expect(httpRequests.length).toBeGreaterThan(0);
       const foreign = httpRequests.filter((url) => new URL(url).origin !== siteOrigin);
       expect(foreign).toEqual([]);
-      expect(requests.some((url) => /fonts\.(googleapis|gstatic)\.com/.test(url))).toBe(false);
+      // Comparaison exacte du nom d'hôte (et non une expression régulière non
+      // ancrée, que CodeQL signale à raison : « evil.com/fonts.gstatic.com »).
+      const googleFontHosts = new Set(['fonts.googleapis.com', 'fonts.gstatic.com']);
+      expect(requests.some((url) => googleFontHosts.has(new URL(url).hostname))).toBe(false);
     });
 
     test('sert la feuille de style et les polices depuis la même origine', async ({
