@@ -16,7 +16,11 @@
  *   (premier jeu peut-être usurpé, 3c-2) ;
  * - un autre appareil du compte a été déconnecté depuis les réglages, envoyé
  *   APRÈS l'acceptation de la base (3d, ADR 0012). Sans nom d'appareil ni
- *   lieu ; aucun email après une simple réauthentification (ADR 0012).
+ *   lieu ; aucun email après une simple réauthentification (ADR 0012) ;
+ * - de nouvelles invitations de contact attendent le titulaire (4b, ADR
+ *   0013) : un seul email de synthèse par 24 h (compté par la base), sans le
+ *   pseudo de l'invitant ni aucun aperçu, envoyé APRÈS la réponse à
+ *   l'invitant pour que la durée de sa réponse ne dépende pas de l'envoi.
  * Les alertes « mot de passe changé », « adresse changée », « MFA ajoutée »
  * et « MFA retirée » sont envoyées par Supabase Auth (supabase/config.jsonc).
  *
@@ -58,7 +62,9 @@ export type SecurityNotice =
   /** Un appareil a tenté de publier d'autres clés que celles du compte (3c-2). */
   | 'key_set_conflict'
   /** Un appareil du compte a été déconnecté depuis les réglages (3d). */
-  | 'device_revoked';
+  | 'device_revoked'
+  /** De nouvelles invitations de contact attendent le titulaire (4b). */
+  | 'contact_invitation_received';
 
 /** Port de la couche application : envoi d'un email de sécurité. */
 export interface SecurityMailer {
@@ -74,7 +80,21 @@ export interface SecurityMailer {
 }
 
 /** Sujet et phrase d'ouverture de chaque email (textes fixes). */
-const NOTICES: Readonly<Record<SecurityNotice, { subject: string; sentence: string }>> = {
+const NOTICES: Readonly<
+  Record<
+    SecurityNotice,
+    {
+      subject: string;
+      sentence: string;
+      /**
+       * Paragraphes de fin propres à l'email, à la place de `CLOSING` : une
+       * invitation n'est pas une action du titulaire, « si c'est bien vous »
+       * n'aurait pas de sens.
+       */
+      closing?: readonly string[];
+    }
+  >
+> = {
   mfa_recovery_code_used: {
     subject: 'Lueur : code de secours utilisé',
     sentence:
@@ -109,6 +129,15 @@ const NOTICES: Readonly<Record<SecurityNotice, { subject: string; sentence: stri
     sentence:
       'Un appareil a été déconnecté de votre compte Lueur depuis les réglages d’un autre appareil.',
   },
+  contact_invitation_received: {
+    subject: 'Lueur : nouvelle invitation',
+    sentence: 'Vous avez reçu une ou plusieurs invitations à devenir contact sur Lueur.',
+    closing: [
+      'Pour les voir, ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, puis allez dans « Mes contacts ».',
+      'Si vous ne reconnaissez pas l’expéditeur, refusez simplement l’invitation : il n’en sera pas prévenu.',
+      'L’équipe Lueur',
+    ],
+  },
 };
 
 /** Paragraphes communs, identiques aux gabarits de Supabase Auth. */
@@ -120,8 +149,10 @@ const CLOSING = [
 
 /**
  * Délai maximal de chaque étape SMTP (connexion, accueil, envoi).
- * Pourquoi court : l'action attend l'envoi ; un SMTP lent ne doit pas la
- * suspendre indéfiniment.
+ * Pourquoi court : la plupart des actions attendent l'envoi ; un SMTP lent ne
+ * doit pas les suspendre indéfiniment. L'email de synthèse des invitations
+ * (4b) part après la réponse, mais la tâche `after()` doit elle aussi finir
+ * vite pour ne pas retenir le processus.
  */
 const SMTP_TIMEOUT_MS = 5000;
 
@@ -136,8 +167,8 @@ export function composeSecurityEmail(notice: SecurityNotice): {
   text: string;
   html: string;
 } {
-  const { subject, sentence } = NOTICES[notice];
-  const paragraphs = ['Bonjour,', sentence, ...CLOSING];
+  const { subject, sentence, closing = CLOSING } = NOTICES[notice];
+  const paragraphs = ['Bonjour,', sentence, ...closing];
   return {
     subject,
     text: paragraphs.join('\n\n'),

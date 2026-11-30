@@ -39,6 +39,7 @@ const NOTICES: readonly SecurityNotice[] = [
   'signup_reset',
   'key_set_conflict',
   'device_revoked',
+  'contact_invitation_received',
 ];
 
 /** Configuration SMTP de test (aucun secret réel). */
@@ -167,6 +168,47 @@ describe('composeSecurityEmail', () => {
     }
     expect(text).toContain('Un appareil a été déconnecté de votre compte Lueur');
   });
+
+  it('donne à contact_invitation_received le sujet fixe attendu par les tests e2e', () => {
+    expect(composeSecurityEmail('contact_invitation_received').subject).toBe(
+      'Lueur : nouvelle invitation',
+    );
+  });
+
+  it('ne révèle pour contact_invitation_received ni invitant, ni nombre, ni aperçu (règle 10)', () => {
+    // Act
+    const { subject, text, html } = composeSecurityEmail('contact_invitation_received');
+
+    // Assert : aucune donnée variable (chiffre, nombre d'invitations, pseudo
+    // entre guillemets autre que le nom de la page « Mes contacts »).
+    for (const part of [subject, text, html]) {
+      expect(part).not.toMatch(/\d/);
+      expect(part).not.toMatch(/[A-Za-z0-9_-]{24,}/);
+    }
+    expect(text.match(/«[^»]*»/g)).toEqual(['« Mes contacts »']);
+    expect(text).toContain('une ou plusieurs invitations');
+  });
+
+  it('ne dit pas « si c’est bien vous » pour une invitation, qui n’est pas une action du titulaire', () => {
+    // Act
+    const { text } = composeSecurityEmail('contact_invitation_received');
+
+    // Assert : paragraphes de fin propres, sans le conseil de changer de mot de passe.
+    expect(text).not.toMatch(/si c’est bien vous|si ce n’est pas vous|mot de passe/i);
+    expect(text).toContain('refusez simplement l’invitation : il n’en sera pas prévenu');
+    const paragraphs = text.split('\n\n');
+    expect(paragraphs.at(0)).toBe('Bonjour,');
+    expect(paragraphs.at(-1)).toBe('L’équipe Lueur');
+  });
+
+  it.each(NOTICES.filter((notice) => notice !== 'contact_invitation_received'))(
+    'garde pour %s les paragraphes de fin communs',
+    (notice) => {
+      expect(composeSecurityEmail(notice).text).toContain(
+        'Si c’est bien vous, vous n’avez rien à faire.',
+      );
+    },
+  );
 
   it('invite à taper soi-même l’adresse du site plutôt qu’à suivre un lien', () => {
     expect(composeSecurityEmail('mfa_recovery_code_used').text).toContain(

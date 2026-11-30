@@ -469,6 +469,7 @@ Règles (`private.auth_attempt_policy`, valeurs fixées à l'étape 3a, ajustabl
 | `device_verification`      | 10 par 15 min (compte) ; 15 min, doublé, plafond 1 h          | 30 par 15 min ; 15 min, doublé, plafond 1 h   |
 | `contact_invitation`       | 20 par 24 h (compte invitant) ; verrou de 24 h                | 50 par 24 h ; verrou de 24 h                  |
 | `contact_invitation_email` | 1 email de synthèse par 24 h (compte invité) ; verrou de 24 h | (règle gardée pour l'invariant, non atteinte) |
+| `contact_change`           | (règle déclarée, non atteinte : invariant du test 007)        | 200 par 24 h ; 1 h, doublé, plafond 24 h      |
 
 Plafond de 1 h par identifiant pour `password_reset` et `magic_link` : un tiers qui connaît
 l'email d'un compte peut retarder sa réinitialisation ou sa connexion par lien d'au plus 1 h.
@@ -495,6 +496,15 @@ par la migration `20261129193216` (voir « Types et domaines »).
   invitent. Compté en base seulement. La règle par IP n'est atteinte par aucune enveloppe ; elle
   est gardée parce que `record_auth_attempt` lit la règle en `into strict` (un couple sans règle
   ferait échouer tout appel futur au lieu de le limiter), invariant vérifié par le test 007.
+
+`contact_change` (4b, migration `20261130110000`, relecture de sécurité 4b, N1) : l'action
+serveur appelle `consume_auth_attempt('contact_change', 'ip', …)` avant chaque acceptation, refus
+ou retrait d'un contact. Par IP seulement : ces opérations portent sur les propres invitations et
+contacts du compte, déjà bornés ; la limite vise le martèlement de l'API. 200 par 24 h laissent de
+la marge à un foyer derrière une même IP ; verrou d'1 h (court pour une IP partagée), doublé à
+chaque récidive jusqu'à 24 h pour qu'un script ne reprenne pas 200 opérations par heure. La règle
+par identifiant n'est atteinte par aucune enveloppe ; elle existe pour l'invariant du test 007
+(`record_auth_attempt` lit la règle en `into strict`).
 
 Le comptage par compte passe par `private.consume_account_attempt` : contrôle et comptage
 atomiques sous verrou de ligne (même schéma que `consume_auth_attempt`, B2), contrairement à
@@ -676,17 +686,17 @@ preuve **en base**, supprime la session jetable et enregistre la preuve pour la 
 
 ## Types et domaines
 
-| Type                               | Définition                                                                                                                                                                               |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `public.account_type`              | Enum `personal`, `creator` (8 ter ; `creator` non utilisable en V1)                                                                                                                      |
-| `public.contact_invitation_status` | Enum `pending`, `accepted`, `declined`, `cancelled` (`cancelled` réservé, écrit par aucune fonction en 4a)                                                                               |
-| `public.device_platform`           | Enum `web`, `ios`, `android`                                                                                                                                                             |
-| `public.iana_timezone`             | Domaine `text` : nom présent dans `pg_timezone_names`, casse exacte, hors `posix/`, `right/` et pseudo-fuseaux                                                                           |
-| `public.pseudo`                    | Domaine `text` : `^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$` (ASCII minuscule, 3 à 30 caractères, sans sosie Unicode)                                                                           |
-| `public.argon2id_kdf_params`       | Domaine `jsonb` : exactement `algorithm` (`argon2id13`), `opsLimit` (3 à 10), `memLimitBytes` (64 à 256 Mio), `salt` (32 hex min.)                                                       |
-| `audit.audit_action`               | Enum des événements journalisés (liste ci-dessous)                                                                                                                                       |
-| `private.auth_attempt_action`      | Enum `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `pseudo_change`, `key_backup_delivery`, `device_verification`, `contact_invitation`, `contact_invitation_email` |
-| `private.auth_attempt_subject`     | Enum `identifier`, `ip`                                                                                                                                                                  |
+| Type                               | Définition                                                                                                                                                                                                 |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `public.account_type`              | Enum `personal`, `creator` (8 ter ; `creator` non utilisable en V1)                                                                                                                                        |
+| `public.contact_invitation_status` | Enum `pending`, `accepted`, `declined`, `cancelled` (`cancelled` réservé, écrit par aucune fonction en 4a)                                                                                                 |
+| `public.device_platform`           | Enum `web`, `ios`, `android`                                                                                                                                                                               |
+| `public.iana_timezone`             | Domaine `text` : nom présent dans `pg_timezone_names`, casse exacte, hors `posix/`, `right/` et pseudo-fuseaux                                                                                             |
+| `public.pseudo`                    | Domaine `text` : `^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$` (ASCII minuscule, 3 à 30 caractères, sans sosie Unicode)                                                                                             |
+| `public.argon2id_kdf_params`       | Domaine `jsonb` : exactement `algorithm` (`argon2id13`), `opsLimit` (3 à 10), `memLimitBytes` (64 à 256 Mio), `salt` (32 hex min.)                                                                         |
+| `audit.audit_action`               | Enum des événements journalisés (liste ci-dessous)                                                                                                                                                         |
+| `private.auth_attempt_action`      | Enum `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `pseudo_change`, `key_backup_delivery`, `device_verification`, `contact_invitation`, `contact_invitation_email`, `contact_change` |
+| `private.auth_attempt_subject`     | Enum `identifier`, `ip`                                                                                                                                                                                    |
 
 Valeurs de `audit.audit_action` (cible `target_id` entre parenthèses quand elle est fixée) :
 
@@ -726,6 +736,13 @@ Exception (4a) : `contact_invitation_sent`, `contact_invitation_accepted`,
 retour arrière reconstruit les deux types à l'identique (21 et 8 valeurs), recrée
 `record_audit_event` et les quatre fonctions des compteurs, et **refuse** de s'exécuter si le
 journal contient un événement `contact_*` ou s'il existe un compteur `contact_invitation*`.
+
+Exception (4b) : `contact_change` de `private.auth_attempt_action`, ajoutée par la migration
+`20261130110000` (relecture de sécurité 4b, N1). Même technique. Le retour arrière reconstruit le
+type à l'identique (10 valeurs), recrée les cinq fonctions dont la signature en dépend
+(`auth_attempt_policy`, `consume_account_attempt`, `auth_attempt_retry_after`,
+`record_auth_attempt`, `clear_auth_attempts`), restaure la liste fermée des enveloppes, et
+**refuse** de s'exécuter s'il existe un compteur `contact_change`.
 
 ## Fonctions
 
@@ -815,13 +832,13 @@ liste fermée **avant** leur conversion vers l'enum (une conversion directe d'un
 lèverait `22P02` avec la valeur en écho). Toute valeur hors liste, tout argument NULL et toute
 empreinte qui n'a pas 32 octets lèvent `22023` avec le même message neutre, `paramètres invalides`.
 
-| Enveloppe                  | Couples (opération, sujet) ou événements acceptés                                                                                                                                                                                      |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth_attempt_retry_after` | `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `device_verification` × (`identifier`, `ip`) ; `pseudo_change`, `key_backup_delivery` et `contact_invitation` × `ip` seulement ; jamais `contact_invitation_email` |
-| `record_auth_attempt`      | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                           |
-| `consume_auth_attempt`     | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                           |
-| `clear_auth_attempts`      | `sign_in`, `mfa_verify`, `password_reset`, `magic_link`, `device_verification` × `identifier` seulement                                                                                                                                |
-| `record_auth_event`        | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_removed` ; `ip_hash` NULL ou 32 octets                        |
+| Enveloppe                  | Couples (opération, sujet) ou événements acceptés                                                                                                                                                                                                          |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth_attempt_retry_after` | `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `device_verification` × (`identifier`, `ip`) ; `pseudo_change`, `key_backup_delivery` et `contact_invitation` et `contact_change` × `ip` seulement ; jamais `contact_invitation_email` |
+| `record_auth_attempt`      | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                                               |
+| `consume_auth_attempt`     | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                                               |
+| `clear_auth_attempts`      | `sign_in`, `mfa_verify`, `password_reset`, `magic_link`, `device_verification` × `identifier` seulement                                                                                                                                                    |
+| `record_auth_event`        | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_removed` ; `ip_hash` NULL ou 32 octets                                            |
 
 Pourquoi ces listes (défense en profondeur, même si la clé `service_role` reste côté serveur) :
 
@@ -1017,30 +1034,34 @@ Points de conception :
 - **Contrat GoTrue** : `auth.sessions.aal` (type `auth.aal_level`, valeur `aal2`) est ajouté aux
   vérifications de `000_schema_guards`.
 
-### Contacts et invitations (étape 4a)
+### Contacts et invitations (étapes 4a et 4b)
 
-Schéma seul (migration `20261130100000`) ; l'interface et les actions serveur viennent en 4b, la
-vérification des empreintes en 4c. Décisions prises en autonomie (options recommandées,
-2026-11-30).
+Schéma en 4a (migration `20261130100000`) ; page `/contacts` et actions serveur en 4b (avec le
+compteur `contact_change`, migration `20261130110000`) ; vérification des empreintes en 4c.
+Décisions prises en autonomie (options recommandées, 2026-11-30).
 
-Parcours prévu de l'action serveur (4b ; `user_id` et `session_id` tirés du JWT vérifié, jamais du
-client) :
+Parcours des actions serveur (en place depuis 4b, `features/contacts` ; `user_id` et `session_id`
+tirés du JWT vérifié, jamais du client) :
 
-1. **Envoi** : validation Zod (email normalisé en minuscules, ou pseudo), réservation
-   `consume_auth_attempt('contact_invitation', 'ip', …)`, puis
+1. **Envoi** : validation Zod (email normalisé en minuscules, ou pseudo mis en minuscules),
+   réservation `consume_auth_attempt('contact_invitation', 'ip', …)`, puis
    `send_contact_invitation(p_inviter_id, p_session_id, p_invitee_email, p_invitee_pseudo)`
-   (exactement une cible). Si un identifiant est renvoyé, l'action serveur lit elle-même l'adresse
-   du compte (API d'administration de GoTrue) et envoie l'email de synthèse, au **texte fixe**
-   « vous avez de nouvelles invitations » (ni nom, ni pseudo, ni nombre, ni lien d'aperçu,
-   règle 10) ; au plus un par invité et par 24 h. La réponse au client est **identique** dans tous les cas,
-   avec un **plancher de durée** (les cas silencieux sont plus rapides qu'une création suivie d'un
-   email). Le message d'erreur 23514 (plafond de l'invitant) ne dépend que du nombre d'appels.
-2. **Acceptation / refus** : `accept_contact_invitation` ou `decline_contact_invitation`
-   (`p_user_id`, `p_session_id`, `p_invitation_id`) ; l'interface demande d'abord un pseudo si le
-   compte n'en a pas (l'acceptation l'exige).
-3. **Retrait** : `remove_contact(p_user_id, p_session_id, p_contact_id)`.
+   (exactement une cible). Si un identifiant est renvoyé, l'action serveur planifie l'email de
+   synthèse **après la réponse** (`after()` de Next.js) : elle lit elle-même l'adresse du compte
+   (API d'administration de GoTrue) et envoie un **texte fixe** « vous avez reçu une ou plusieurs
+   invitations » (ni nom, ni pseudo, ni nombre, ni lien, règle 10) ; au plus un par invité et par
+   24 h. La réponse au client est **identique** dans tous les cas, d'une **durée constante d'1 s
+   au moins**, refus et exception compris (les cas silencieux sont plus rapides qu'une création).
+   Le message d'erreur 23514 (plafond de l'invitant) ne dépend que du nombre d'appels.
+2. **Acceptation / refus** : réservation `consume_auth_attempt('contact_change', 'ip', …)`, puis
+   `accept_contact_invitation` ou `decline_contact_invitation` (`p_user_id`, `p_session_id`,
+   `p_invitation_id`). La page `/contacts` renvoie vers `/bienvenue` un compte sans pseudo
+   (l'acceptation l'exige).
+3. **Retrait** : même réservation `contact_change`, puis
+   `remove_contact(p_user_id, p_session_id, p_contact_id)`.
 4. **Lecture** (client, sous RLS) : `contact_invitations` (reçues), `contacts`,
-   `contact_profiles` (pseudos), `user_keys` (clés des contacts, colonnes nommées).
+   `contact_profiles` (pseudos), colonnes nommées ; `user_keys` (clés des contacts) sera lue en
+   4c.
 
 Cas de `send_contact_invitation` (tous renvoient NULL sauf la création avec email permis) :
 
@@ -1173,6 +1194,7 @@ RLS : un utilisateur anonyme pourrait vider une table. La migration de base rév
 | `20261129214500` | `signup_reset_keeps_proof_device` | `public.reset_abandoned_signup` redéfinie : l'appareil de la session qui a prouvé l'email n'est plus révoqué (sa session n'est plus supprimée) ; conditions, suppressions, journal et droits inchangés ; retour arrière à la définition d'origine (3c-2)                                                                                                                                                                                                                                                  |
 | `20261130090000` | `session_reauthentication`        | `private.session_reauthentications`, enveloppe `record_session_reauthentication` (service_role, preuve vérifiée en base sur une session jetable, supprimée), `private.request_is_recently_authenticated` redéfinie (amr récent OU preuve de la session ; `aal2` si MFA inchangé) ; retour arrière à la définition d'origine (3d)                                                                                                                                                                          |
 | `20261130100000` | `contacts_invitations`            | `public.contact_invitations`, `public.contacts` (symétrie par clé étrangère réflexive), vue `public.contact_profiles`, politique `user_keys_select_contacts` et lecture de `user_keys` par colonne (sans `published_by_device_id`), `private.contact_invitation_cooldowns` (délais après refus et retrait), quatre fonctions `service_role` (envoi, acceptation, refus, retrait) et deux purges, valeurs `contact_*` des deux enums avec leurs règles ; retour arrière avec reconstruction des enums (4a) |
+| `20261130110000` | `contact_change_rate_limit`       | Valeur `contact_change` de `private.auth_attempt_action` (acceptation, refus, retrait d'un contact), règle par IP (200 par 24 h, 1 h doublé, plafond 24 h), couple `('contact_change', 'ip')` dans la liste fermée des enveloppes ; retour arrière avec reconstruction de l'enum, refusé s'il reste un compteur (4b)                                                                                                                                                                                      |
 
 ## Contraintes du format cryptographique sur les tables futures
 

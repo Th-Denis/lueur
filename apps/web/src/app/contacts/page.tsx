@@ -1,0 +1,82 @@
+/**
+ * Page « Mes contacts » (étape 4b, ADR 0013) : inviter un proche par son email
+ * ou son pseudo, répondre aux invitations reçues, retirer un contact.
+ *
+ * Gardes : session (et étape MFA), pseudo choisi (sinon « /bienvenue » : la
+ * base refuse d'inviter ou d'accepter sans pseudo), puis jeu de clés publié et
+ * appareil vérifié (sinon « /bienvenue/cles » : la RLS ne montre rien à un
+ * appareil non vérifié). Toutes les décisions sont prises par les actions
+ * serveur et la base ; la page n'affiche que l'état.
+ *
+ * Le navigateur ne reçoit que des pseudos et les identifiants nécessaires aux
+ * actions (invitation reçue, compte d'un contact) ; jamais l'invitation qu'on
+ * a envoyée, ni le fuseau ou l'email d'un autre compte.
+ */
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import type { ReactNode } from 'react';
+
+import { requireSignedInPage } from '../../features/auth/interface/page-guards';
+import { listContacts } from '../../features/contacts/application/contact-management';
+import { ContactsPanel } from '../../features/contacts/interface/components/contacts-panel';
+import { createContactDependencies } from '../../features/contacts/interface/composition';
+import { requireVerifiedDevicePage } from '../../features/keys/interface/page-guards';
+
+/** Titre de l'onglet. */
+export const metadata: Metadata = { title: 'Mes contacts · Lueur' };
+
+/**
+ * Erreur levée quand les contacts ne peuvent pas être lus (refus fermé).
+ * Non exportée : un fichier de page Next.js n'accepte que ses exports réservés.
+ */
+class ContactListUnavailableError extends Error {
+  public constructor() {
+    super('Contacts indisponibles.');
+    this.name = 'ContactListUnavailableError';
+  }
+}
+
+/**
+ * Page serveur des contacts.
+ *
+ * @returns La page.
+ * @throws {MfaStateUnavailableError} si l'état de la MFA ne peut pas être lu.
+ * @throws {KeyStatusUnavailableError} si l'état des clés ne peut pas être lu.
+ * @throws {ContactListUnavailableError} si les contacts ne peuvent pas être lus.
+ */
+export default async function ContactsPage(): Promise<ReactNode> {
+  const { session, pseudo } = await requireSignedInPage();
+  if (pseudo === null) {
+    redirect('/bienvenue');
+  }
+  await requireVerifiedDevicePage(session);
+  const result = await listContacts(await createContactDependencies());
+  if (result.outcome !== 'listed') {
+    // La page a déjà vérifié la session et la MFA : tout autre refus est une
+    // panne (refus fermé, sans détail).
+    throw new ContactListUnavailableError();
+  }
+  return (
+    <main className="auth-page">
+      <h1>Mes contacts</h1>
+      <p>
+        Vos contacts sont les proches à qui vous pourrez offrir un calendrier. Votre pseudo est{' '}
+        <strong>{pseudo}</strong> : donnez-le à vos proches pour qu’ils vous invitent.
+      </p>
+      <ContactsPanel
+        contacts={result.contacts.map((contact) => ({
+          userId: contact.userId,
+          pseudo: contact.pseudo,
+        }))}
+        invitations={result.invitations.map((invitation) => ({
+          id: invitation.id,
+          inviterPseudo: invitation.inviterPseudo,
+        }))}
+      />
+      <p>
+        <Link href="/espace">Retour à mon espace</Link>
+      </p>
+    </main>
+  );
+}

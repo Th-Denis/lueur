@@ -13,7 +13,9 @@
  * - `keys/schemas` : échanges de clés publiques, de sauvegarde chiffrée et de
  *   défi signé (3c-1), appliqués par les cas d'usage du serveur (règle 13) ;
  * - `devices/schemas` : déconnexion d'un appareil et réauthentification par le
- *   mot de passe (3d).
+ *   mot de passe (3d) ;
+ * - `contacts/schemas` : invitation par email ou pseudo, réponse à une
+ *   invitation et retrait d'un contact (4b).
  */
 export { DomainError } from './errors/domain-error';
 export {
@@ -48,6 +50,17 @@ export {
   type TotpEnrollmentInput,
   type TotpVerificationInput,
 } from './auth/schemas';
+export {
+  contactInvitationInputSchema,
+  contactRemovalInputSchema,
+  contactUuidSchema,
+  invitationResponseInputSchema,
+  invitationTargetSchema,
+  type ContactInvitationInput,
+  type ContactRemovalInput,
+  type InvitationResponseInput,
+  type InvitationTarget,
+} from './contacts/schemas';
 export {
   deviceIdSchema,
   deviceRevocationInputSchema,
