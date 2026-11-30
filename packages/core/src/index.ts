@@ -16,7 +16,10 @@
  *   mot de passe (3d) ;
  * - `contacts/schemas` : invitation par email ou pseudo, réponse à une
  *   invitation et retrait d'un contact (4b), vérification signée des clés
- *   d'un contact (4c).
+ *   d'un contact (4c) ;
+ * - `calendars/schemas` : titre d'un calendrier (validé dans le navigateur)
+ *   et entrées des actions des calendriers et des destinataires (5c-1) ;
+ * - `ids/uuid-v7` : identifiants UUID v7 générés par le client (5c-1).
  */
 export { DomainError } from './errors/domain-error';
 export {
@@ -52,6 +55,28 @@ export {
   type TotpVerificationInput,
 } from './auth/schemas';
 export {
+  CALENDAR_MAX_RECIPIENTS,
+  CALENDAR_TITLE_MAX_BYTES,
+  CALENDAR_TITLE_MAX_CHARACTERS,
+  calendarCreationInputSchema,
+  calendarDeletionInputSchema,
+  calendarIdSchema,
+  calendarRecipientAdditionInputSchema,
+  calendarRecipientRemovalInputSchema,
+  calendarRenameInputSchema,
+  calendarTitleSchema,
+  recipientIdSchema,
+  recipientTitleCopySchema,
+  SEALED_CALENDAR_TITLE_BYTES,
+  titleRevisionSchema,
+  type CalendarCreationInput,
+  type CalendarDeletionInput,
+  type CalendarRecipientAdditionInput,
+  type CalendarRecipientRemovalInput,
+  type CalendarRenameInput,
+  type RecipientTitleCopy,
+} from './calendars/schemas';
+export {
   contactInvitationInputSchema,
   contactRemovalInputSchema,
   contactUuidSchema,
@@ -71,6 +96,7 @@ export {
   type DeviceRevocationInput,
   type ReauthenticationInput,
 } from './devices/schemas';
+export { generateUuidV7, isUuidV7, UUID_V7_PATTERN, type RandomFill } from './ids/uuid-v7';
 export { base64UrlToBytes, bytesToBase64Url, bytesToHex, hexToBytes } from './encoding/bytes';
 export {
   DEVICE_CHALLENGE_BYTES,

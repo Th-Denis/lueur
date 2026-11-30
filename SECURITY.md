@@ -12,7 +12,8 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > réauthentification sans nouvelle session en place, étape 3d ; étapes 1 et 2 terminées ;
 > contacts, invitations et vérification signée des clés en place, étape 4 ; design system, étape
 > 5a ; schéma des calendriers, des items, des clés d'items et du stockage chiffré en place, étape
-> 5b, sans écran avant 5c ni livraison des fichiers avant l'étape 6).
+> 5b ; écrans web des calendriers et des destinataires en place, étape 5c-1 ; photos à l'écran en
+> 5c-2, livraison des fichiers à l'étape 6).
 > Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
@@ -547,16 +548,24 @@ Limites de la vérification (voir aussi [Limites assumées](#limites-assumées))
   **Condition bloquante de l'étape qui introduira la rotation** : une parade (déclaration de
   transition signée par l'ancienne clé, ou numéro de séquence signé avec un plafond mémorisé sur
   l'appareil).
-- **Effacement par le serveur** : un serveur peut supprimer une vérification ; le contact apparaît
-  alors « non vérifié », jamais « vérifié » à tort. Aucune alerte de disparition (il faudrait un
-  état local) : reporté.
+- **Effacement par le serveur** (corrigé en 5c-1, relecture de sécurité 5c-1, B1) : un serveur
+  peut supprimer une vérification. Jusqu'en 5c-1, le contact redevenait simplement « non
+  vérifié », et le serveur pouvait ensuite substituer sa propre clé sans alerte. Depuis 5c-1,
+  chaque navigateur **épingle** les clés de ses contacts (voir
+  [Calendriers et photos programmées](#calendriers-et-photos-programmées)) : une vérification
+  disparue pour un contact épinglé « vérifié », ou des clés changées pour un contact épinglé « non
+  vérifié », donnent l'état « clé changée », avec l'alerte et le blocage de tout partage. Limite
+  restante : l'épinglage est propre à chaque navigateur. Un autre navigateur, ou un navigateur
+  dont les données du site ont été effacées, ne connaît pas la vérification disparue : il affiche
+  « non vérifié » et épingle les clés présentées (première utilisation).
 
 ## Calendriers et photos programmées
 
 Schéma, règles d'accès, stockage et format chiffré des titres en place à l'étape 5b ; écrans,
-actions serveur, schémas Zod et limitation par IP en 5c ; livraison des fichiers (Edge Function,
-URL signée de 60 s) à l'étape 6. Décisions et raisons :
-[ADR 0015](docs/adr/0015-calendriers-items-stockage.md) ; détail des tables :
+actions serveur, schémas Zod et limitation par IP des calendriers et des destinataires en place
+en 5c-1, ceux des photos en 5c-2 ; livraison des fichiers (Edge Function, URL signée de 60 s) à
+l'étape 6. Décisions et raisons : [ADR 0015](docs/adr/0015-calendriers-items-stockage.md) (base)
+et [ADR 0016](docs/adr/0016-ecrans-calendriers-web.md) (écrans web) ; détail des tables :
 [DATA_MODEL.md](docs/DATA_MODEL.md).
 
 **Titres chiffrés** (`packages/crypto/src/calendar-title.ts`, règle 6) :
@@ -578,6 +587,77 @@ URL signée de 60 s) à l'étape 6. Décisions et raisons :
 - **anti-rejeu** : chaque renommage incrémente la révision du titre ; l'appareil retient la plus
   haute révision vue et refuse une révision plus ancienne (`STALE_REVISION`). Limite : voir
   [Limites assumées](#limites-assumées).
+
+**Écrans web des calendriers et des destinataires** (5c-1, en place ; pages `/calendriers` et
+`/calendriers/[identifiant]`, [ADR 0016](docs/adr/0016-ecrans-calendriers-web.md)) :
+
+- **Titre scellé dans le navigateur** : création, renommage et ajout d'un destinataire scellent et
+  signent le titre dans le navigateur, avec les clés du coffre local, relues pour le temps de
+  l'opération puis effacées de la mémoire. Les pages et les actions serveur ne reçoivent que les
+  copies scellées (304 octets) et leurs signatures, jamais le titre en clair. L'identifiant UUID v7
+  du calendrier est tiré dans le navigateur avec l'aléa de libsodium (`randomBytes`, protégé par
+  `guardRandom`) : il est signé avec le titre, donc connu avant l'appel ; la base vérifie sa forme
+  et refuse un identifiant déjà pris. Ce n'est pas un secret.
+- **Validation du titre** (relectures de sécurité 5b N10 et 5c-1 N3) : `calendarTitleSchema`
+  (`@lueur/core`) retire les espaces aux extrémités, normalise en NFC, borne à 80 caractères et
+  254 octets UTF-8, et refuse les caractères de contrôle, les marques et contrôles
+  bidirectionnels (U+061C, U+200E, U+200F, U+202A à U+202E, U+2066 à U+2069), les caractères
+  invisibles (U+200B, U+2060 à U+2064, U+FEFF, étiquettes U+E0000 à U+E007F), les séparateurs de
+  ligne et de paragraphe (U+2028, U+2029) et les moitiés isolées de paires de substitution. Un
+  titre « retourné » par U+202E ne peut donc pas être créé depuis Lueur. Ces caractères sont écrits
+  en échappements dans le source, jamais en littéral (« Trojan Source »). Le liant sans chasse
+  (U+200D) reste permis pour les émojis composés ; les drapeaux de subdivision, écrits avec des
+  étiquettes, sont refusés. Le serveur, qui ne voit pas le titre, ne valide que la forme des
+  copies (Zod : UUID v7, 304 et 64 octets, révision entière, 30 copies au plus, destinataires
+  distincts). Un client modifié pouvant contourner la validation, le titre est toujours affiché
+  **isolé** (`<bdi>`, `unicode-bidi: isolate`) et échappé par React.
+- **Règle de scellement et épinglage local des clés** (relecture de sécurité 5c-1, B1) : avant de
+  sceller pour un contact, le navigateur recalcule l'état de sa vérification avec la clé de son
+  coffre local, puis le confronte aux **clés épinglées sur cet appareil**
+  (`features/contacts/interface/key-pins.ts` ; `localStorage`, une entrée par compte et par
+  contact, identifiants et clés publiques seulement) :
+  - vérification valide : clés épinglées « vérifiées », scellement permis ;
+  - contact jamais vu, sans vérification : clés épinglées « non vérifiées » (confiance à la
+    première utilisation), scellement permis, contact signalé à côté de son pseudo avec un lien
+    vers la vérification ;
+  - vérification qui ne vaut plus pour les clés actuelles, vérification disparue pour un contact
+    épinglé « vérifié », ou clés changées pour un contact épinglé « non vérifié » : état « clé
+    changée », scellement **refusé** (ajout impossible, renommage bloqué) jusqu'à une nouvelle
+    vérification en personne ;
+  - clés illisibles : refus.
+
+  Le même état s'affiche sur `/contacts`. Le serveur ne peut pas imposer cette règle : elle est
+  appliquée par le navigateur et testée. Elle lève la limite « effacement par le serveur » de
+  la vérification des contacts (voir [Contacts et invitations](#contacts-et-invitations)).
+
+- **Plancher de révision local** (ADR 0016, D5) : la plus haute révision vue de chaque titre est
+  retenue dans `localStorage`, par compte et par calendrier (des entiers, aucun secret), et une
+  copie plus ancienne est refusée. Le plancher ne monte qu'après une ouverture réussie (signature
+  vérifiée) ou un renommage réussi depuis cet appareil : une révision forgée par le serveur ne peut
+  pas bloquer les titres. Toute copie refusée (révision ancienne, signature fausse, copie d'un
+  autre calendrier) s'affiche « Titre illisible », sans détail. Si le stockage est interdit, le
+  plancher n'est gardé qu'en mémoire, jusqu'au rechargement de la page. Limites (plancher propre
+  à chaque navigateur, remis à zéro avec les données du site, destinataires à l'étape 7) : voir
+  [Limites assumées](#limites-assumées).
+- **Traces locales** (relecture de sécurité 5c-1, N5) : épingles et révisions révèlent
+  l'identifiant du compte et de ses contacts. La déconnexion avec l'option « appareil partagé »
+  les efface avec le coffre ; si l'effacement échoue, la déconnexion n'a pas lieu et un message le
+  signale. Sans l'option, elles restent, comme le coffre : elles sont la mémoire qui protège
+  l'appareil.
+- **Actions serveur** : identité et session tirées du JWT vérifié (jamais du corps), étape MFA
+  exigée, Zod, puis compteur **par IP** `calendar_change` (1 000 écritures par 24 h, verrou d'1 h
+  doublé, plafond 24 h) consommé **avant** chaque appel d'une fonction d'écriture ; les plafonds
+  par compte (50 calendriers, 30 destinataires) restent tenus par la base. Lectures sous le JWT
+  de l'utilisateur et la RLS ; écritures par les fonctions `service_role` de 5b. Pages réservées
+  à une session liée à un appareil vérifié ; un identifiant mal formé et un calendrier absent,
+  supprimé ou d'un autre compte donnent la même page 404 (pas d'IDOR ni d'énumération).
+- **Liste fermée des erreurs** : les codes de la base deviennent `invalid_input` (22023),
+  `forbidden` (42501), `not_found` (P0002), `stale` (40001 : recharger la page) et
+  `limit_reached` (23514) ; s'y ajoutent `throttled`, `unavailable` (toute autre erreur, compteur
+  ou base injoignable), `not_signed_in` et `mfa_required`. Le navigateur affiche un message neutre
+  par motif (`Object.hasOwn` : un motif inattendu donne le message générique). Aucun détail de la
+  base n'atteint le client ni un journal : seul l'événement technique anonyme
+  `calendar_store_unavailable` est signalé (règle 5).
 
 **Accès aux items par `can_access_item` seulement** :
 
@@ -722,9 +802,15 @@ Supabase Cloud** (étape 9).
   voit quelles cases sont ouvertes, puisqu'il doit savoir lesquelles sont figées. Avec un seul
   destinataire, l'instant où une case passe « ouverte » trahit son décalage horaire. Le fuseau
   lui-même n'est jamais lu par un autre compte. Métadonnée assumée.
-- **Rejeu d'un ancien titre de calendrier** : comme pour les items, il n'est refusé que si
-  l'appareil a déjà vu une révision plus récente du titre. Un appareil neuf, ou dont les données
-  locales ont été effacées, peut se voir servir un ancien titre correctement signé.
+- **Rejeu d'un ancien titre de calendrier** (relecture de sécurité 5c-1, N6) : comme pour les
+  items, il n'est refusé que si l'appareil a déjà vu une révision plus récente du titre. Depuis
+  5c-1, ce plancher est retenu dans le `localStorage` du navigateur, par compte et par calendrier ;
+  il est donc propre à chaque navigateur (un appareil neuf part de 1), remis à zéro quand les
+  données du site sont effacées ou que l'option « appareil partagé » est cochée à la déconnexion,
+  et gardé en mémoire seulement si le stockage est interdit. Dans ces cas, le serveur peut
+  resservir un ancien titre, toujours correctement signé par le propriétaire. Seul le
+  propriétaire a des écrans en 5c-1 : les destinataires auront le même mécanisme avec leurs
+  écrans (étape 7).
 - **Suppression d'un calendrier** (relecture 5b, N7, voulu) : le propriétaire peut toujours
   supprimer un calendrier entier, y compris les photos déjà vues par ses destinataires (droit à
   l'effacement, specs 8 bis). Le gel protège une photo contre sa **modification**, pas le
@@ -749,7 +835,10 @@ Supabase Cloud** (étape 9).
   malveillant pourrait substituer une clé publique. La vérification des empreintes est proposée,
   pas imposée (en place depuis 4c, signée et revérifiée par l'appareil ; voir
   [Contacts et invitations](#contacts-et-invitations), dont la limite « retour à un ancien jeu de
-  clés », à lever avant toute rotation des clés).
+  clés », à lever avant toute rotation des clés). Depuis 5c-1, les clés des contacts sont
+  épinglées sur chaque navigateur : une clé changée ou une vérification effacée bloque tout
+  partage. Reste la première utilisation : un contact jamais vu sur ce navigateur, et non
+  vérifié, est cru sur parole.
 - **Perte de la phrase de récupération et de tous les appareils** : les photos sont définitivement
   perdues. C'est la contrepartie du chiffrement de bout en bout.
 - **Appareil compromis** : un appareil déverrouillé ou infecté expose les photos déjà révélées.

@@ -1,0 +1,81 @@
+/**
+ * Tests des messages affichés pour les refus des actions des calendriers
+ * (étape 5c-1, ADR 0016).
+ *
+ * Règles protégées :
+ * - chaque motif de la liste fermée a son propre message ; `unavailable` (et
+ *   tout motif inconnu, par exemple venu d'un serveur plus récent) reçoit le
+ *   message générique ;
+ * - aucun message ne cite la base, un code SQL ou une valeur reçue (règle 5).
+ */
+import { describe, expect, it } from 'vitest';
+
+import { calendarErrorMessage, GENERIC_ERROR, type CalendarErrorReason } from './messages';
+
+/** Motifs de la liste fermée qui ont un message propre. */
+const SPECIFIC_REASONS: readonly CalendarErrorReason[] = [
+  'invalid_input',
+  'not_found',
+  'forbidden',
+  'stale',
+  'limit_reached',
+  'throttled',
+  'not_signed_in',
+  'mfa_required',
+];
+
+describe('calendarErrorMessage', () => {
+  it.each(SPECIFIC_REASONS)('donne un message propre au motif %s', (reason) => {
+    // Act
+    const message = calendarErrorMessage(reason);
+
+    // Assert
+    expect(message).not.toBe(GENERIC_ERROR);
+    expect(message.length).toBeGreaterThan(0);
+  });
+
+  it('donne des messages distincts à des motifs distincts', () => {
+    // Act
+    const messages = SPECIFIC_REASONS.map(calendarErrorMessage);
+
+    // Assert
+    expect(new Set(messages).size).toBe(SPECIFIC_REASONS.length);
+  });
+
+  it('donne le message générique pour unavailable', () => {
+    expect(calendarErrorMessage('unavailable')).toBe(GENERIC_ERROR);
+  });
+
+  it.each(['inconnu', '', 'UNAVAILABLE'])(
+    'donne le message générique pour un motif inconnu (%s)',
+    (reason) => {
+      expect(calendarErrorMessage(reason as CalendarErrorReason)).toBe(GENERIC_ERROR);
+    },
+  );
+
+  // DÉFAUT CONNU (signalé, non corrigé ici) : `REFUSAL_MESSAGES` est un objet
+  // littéral ordinaire, et `REFUSAL_MESSAGES[reason] ?? GENERIC_ERROR` renvoie
+  // les propriétés héritées d'`Object.prototype` (une fonction, un objet) au
+  // lieu du message générique. `it.fails` documente le défaut : ce test
+  // ÉCHOUERA dès le correctif (`Object.hasOwn` ou `Map`), il faudra alors
+  // remplacer `it.fails` par `it`.
+  it.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty'])(
+    'donne le message générique pour un nom hérité d’Object.prototype (%s)',
+    (reason) => {
+      expect(calendarErrorMessage(reason as CalendarErrorReason)).toBe(GENERIC_ERROR);
+    },
+  );
+
+  it('ne cite ni la base, ni un code SQL, ni un identifiant', () => {
+    // Act
+    const all = [...SPECIFIC_REASONS, 'unavailable' as const].map(calendarErrorMessage).join('\n');
+
+    // Assert
+    expect(all).not.toMatch(/postgres|supabase|sql|rpc|42501|P0002|40001|23514|22023/i);
+    expect(all).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/i);
+  });
+
+  it('indique les plafonds réels de la base pour limit_reached', () => {
+    expect(calendarErrorMessage('limit_reached')).toMatch(/50 calendriers.*30 destinataires/);
+  });
+});

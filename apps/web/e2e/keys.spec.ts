@@ -13,7 +13,9 @@
  *   coffre local, sans phrase ;
  * - autre navigateur, sans coffre : écran de restauration, espace fermé ;
  * - « appareil partagé » à la déconnexion : coffre effacé, la nouvelle
- *   connexion dans ce navigateur ne vérifie plus l'appareil seule.
+ *   connexion dans ce navigateur ne vérifie plus l'appareil seule ; traces
+ *   locales du compte (épingles des clés des contacts, révisions des titres)
+ *   effacées, celles d'un autre compte conservées (relecture 5c-1, N5).
  */
 import { expect, test, type Page } from '@playwright/test';
 
@@ -25,6 +27,7 @@ import {
   openOtherDevice,
   readAccessToken,
   RESTORE_PHRASE_LABEL,
+  sessionIdentity,
   setUpKeys,
   signOut,
   signUpAndConfirm,
@@ -152,14 +155,49 @@ test.describe('mise en place des clés', () => {
     await expect(page).toHaveURL(/\/espace$/, { timeout: 30_000 });
   });
 
-  test('appareil partagé : la déconnexion efface les clés, la phrase sera redemandée', async ({
+  test('appareil partagé : la déconnexion efface les clés et les traces locales du compte, la phrase sera redemandée', async ({
     page,
+    context,
   }) => {
     const email = await reachKeySetup(page);
     await setUpKeys(page);
+
+    // Arrange : traces locales du compte (épingles, révision d'un titre) et
+    // d'un autre compte du même navigateur, aux clés qu'utilisent les écrans.
+    const { userId } = sessionIdentity(await readAccessToken(context));
+    const otherUserId = '0190f0f0-0000-7000-8000-0000000000ee';
+    const calendarId = '0190f0f0-0000-7000-8000-0000000000d1';
+    const contactId = '0190f0f0-0000-7000-8000-0000000000c1';
+    const own = [
+      `lueur:contact-key-pins:v1:${userId}:${contactId}`,
+      `lueur:calendar-title-revision:v1:${userId}:${calendarId}`,
+    ];
+    const others = [
+      `lueur:contact-key-pins:v1:${otherUserId}:${contactId}`,
+      `lueur:calendar-title-revision:v1:${otherUserId}:${calendarId}`,
+    ];
+    await page.evaluate(
+      (keys) => {
+        for (const key of keys) {
+          window.localStorage.setItem(key, '1');
+        }
+      },
+      [...own, ...others],
+    );
+
+    // Act
     await page.getByLabel(/Appareil partagé/).check();
     await page.getByRole('button', { name: 'Se déconnecter' }).click();
     await expect(page).toHaveURL(/\/connexion$/);
+
+    // Assert : traces du compte effacées, celles de l'autre compte intactes.
+    const remaining = await page.evaluate(() => Object.keys(window.localStorage));
+    for (const key of own) {
+      expect(remaining).not.toContain(key);
+    }
+    for (const key of others) {
+      expect(remaining).toContain(key);
+    }
 
     // Même navigateur, coffre vidé : l'appareil ne peut plus se vérifier seul.
     expect(await attemptSignIn(page, email, TEST_PASSWORD)).toBeNull();

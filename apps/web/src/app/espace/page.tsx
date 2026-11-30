@@ -42,7 +42,10 @@ export default async function SpacePage(): Promise<ReactNode> {
   return (
     <main className="auth-page">
       <h1>Bonjour {pseudo}</h1>
-      <p>Vous êtes connecté. Vos calendriers arriveront bientôt ici.</p>
+      <p>Vous êtes connecté.</p>
+      <p>
+        <Link href="/calendriers">Mes calendriers</Link>
+      </p>
       <p>
         <Link href="/contacts">Mes contacts</Link>
       </p>

@@ -6,7 +6,8 @@ ni le serveur ni l'équipe technique ne peuvent voir les photos.
 > Projet en cours de construction (étape 5 du plan de développement : création de calendriers et
 > envoi de photos ; design system de la piste A « Chaleureux et nostalgique », étape 5a, en
 > place ; base de données des calendriers et des photos, stockage chiffré et titres chiffrés,
-> étape 5b, en place, sans écran avant 5c). Étapes 1 à 4 terminées : fondations, bibliothèque cryptographique, authentification et
+> étape 5b, en place ; pages web des calendriers et de leurs destinataires, étape 5c-1, en place ;
+> envoi des photos à l'écran à venir, étape 5c-2). Étapes 1 à 4 terminées : fondations, bibliothèque cryptographique, authentification et
 > appareils (schéma de la base, authentification web, MFA TOTP, clés générées dans le navigateur
 > avec vérification de l'appareil et restauration par la phrase, gestion des appareils
 > connectés), puis contacts et invitations (schéma, page `/contacts`, vérification signée des clés
@@ -42,7 +43,10 @@ secours, mot de passe, déconnexion de tous les appareils) et `/reglages/apparei
 connectés au compte, déconnexion d'un autre appareil, suivie d'un email « appareil déconnecté »
 dans Mailpit ; le mot de passe, plus le code TOTP si la validation en deux étapes est active, est
 redemandé si la dernière authentification par mot de passe ou lien email a plus de 10 minutes,
-sans ouvrir de nouvelle session).
+sans ouvrir de nouvelle session), `/contacts` (invitations, contacts et vérification de leurs
+clés), `/calendriers` (mes calendriers et création ; titres chiffrés et ouverts dans le
+navigateur) et `/calendriers/<identifiant>` (renommer, ajouter ou retirer des destinataires
+parmi les contacts, supprimer).
 
 Parcours d'une inscription : `/inscription` → lien de confirmation reçu par email (dans Mailpit)
 → `/bienvenue` (pseudo) → `/bienvenue/cles` (12 mots à noter, 3 à ressaisir) → `/espace`. Les
@@ -114,16 +118,20 @@ historiques restylées avec les jetons), authentification en couches dans
 gestion des appareils et réauthentification dans
 `features/devices/{application,infrastructure,interface}`, contacts et invitations dans
 `features/contacts/{application,infrastructure,interface}` (dont la vérification des clés d'un
-contact, calculée dans le navigateur), services du serveur dans
+contact, calculée dans le navigateur, et l'épinglage local de ses clés), calendriers et
+destinataires dans `features/calendars/{application,infrastructure,interface}` (titres scellés
+et ouverts dans le navigateur), services du serveur dans
 `server/{config,security,supabase,notifications,observability}` (détail
-dans [ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-4c)).
+dans [ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-5c-1)).
 
 Points d'entrée de `packages/crypto` : `@lueur/crypto` (partout), `@lueur/crypto/server`
 (serveur seulement), `@lueur/crypto/web` (navigateur seulement : coffre local des clés),
 `@lueur/crypto/csp-nonce` et `@lueur/crypto/conformance`. Dans `packages/core` : schémas Zod de
 l'authentification (`auth/schemas.ts`), des échanges de clés (`keys/schemas.ts`), de la
-gestion des appareils (`devices/schemas.ts`) et des contacts (`contacts/schemas.ts`), encodage
-base64url et hexadécimal strict (`encoding/bytes.ts`).
+gestion des appareils (`devices/schemas.ts`), des contacts (`contacts/schemas.ts`) et des
+calendriers (`calendars/schemas.ts`, dont la validation du titre), encodage base64url et
+hexadécimal strict (`encoding/bytes.ts`), identifiants UUID v7 générés par le client
+(`ids/uuid-v7.ts`, avec l'aléa de `@lueur/crypto`).
 
 ## Documentation
 

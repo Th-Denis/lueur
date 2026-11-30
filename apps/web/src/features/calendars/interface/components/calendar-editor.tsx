@@ -1,0 +1,522 @@
+'use client';
+
+/**
+ * Gestion d'un calendrier par son propriétaire (étape 5c-1, ADR 0016,
+ * composant client) : titre, renommage, destinataires, suppression.
+ *
+ * - Titre : ouvert dans le navigateur (signature, révision minimale), affiché
+ *   isolé (`<bdi>`).
+ * - Renommage : nouvelle révision, titre rescellé pour le propriétaire et
+ *   CHAQUE destinataire actuel. Refusé si un destinataire est à l'état
+ *   `changed` (vérification qui ne vaut plus, vérification effacée, clés
+ *   épinglées qui ont changé) ou a des clés illisibles (ADR 0016, D4).
+ * - Destinataires : ajout parmi les contacts dont la clé n'a pas changé
+ *   (copie scellée à la révision actuelle), retrait. Un contact non vérifié
+ *   est signalé, avec un lien vers la vérification.
+ * - Suppression : après confirmation explicite, définitive.
+ *
+ * L'état de vérification de chaque contact est recalculé ici, avec la clé du
+ * coffre local, puis confronté aux clés épinglées sur cet appareil
+ * (`useContactVerification`, étapes 4c et 5c-1) : le serveur ne dit jamais
+ * « vérifié ». Les validations faites ici protègent le titre, que le
+ * serveur ne voit pas ; le serveur revalide la forme des copies (règle 13).
+ */
+import { calendarTitleSchema } from '@lueur/core';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+
+import { useContactVerification } from '../../../contacts/interface/components/contact-verification';
+import {
+  decodeContactKeys,
+  type VerifiableContact,
+  type VerificationStatus,
+} from '../../../contacts/interface/verification-status';
+import {
+  addCalendarRecipientAction,
+  deleteCalendarAction,
+  removeCalendarRecipientAction,
+  renameCalendarAction,
+  type CalendarActionResult,
+} from '../actions';
+import {
+  canSealFor,
+  openOwnerTitle,
+  sealTitleCopies,
+  type OwnerTitleCopy,
+  type TitleRecipient,
+} from '../title-copies';
+import { CalendarTitleText } from './calendar-title-text';
+import { calendarErrorMessage, GENERIC_ERROR, KEYS_UNAVAILABLE } from './messages';
+import { OwnerKeysUnavailableError, sharedTitleRevisionMemory, withOwnerKeys } from './owner-keys';
+
+/** Contact tel que la page serveur le transmet. */
+export interface CalendarContact extends VerifiableContact {
+  /** Pseudo du contact (seule donnée de profil affichée). */
+  readonly pseudo: string;
+}
+
+/** Propriétés du composant. */
+export interface CalendarEditorProps {
+  /** Compte de la session (pas un secret). */
+  readonly ownerId: string;
+  /** Copie du titre du propriétaire et révision actuelle. */
+  readonly calendar: OwnerTitleCopy;
+  /** Destinataires actuels. */
+  readonly recipientIds: readonly string[];
+  /** Contacts du compte, triés par pseudo. */
+  readonly contacts: readonly CalendarContact[];
+}
+
+/** État de l'ouverture du titre. */
+type TitleView =
+  | { readonly state: 'loading' }
+  | { readonly state: 'unavailable' }
+  | { readonly state: 'ready'; readonly title: string | null };
+
+/** Libellé de l'état d'un contact, à côté de son pseudo. */
+const STATUS_NOTES: Record<VerificationStatus, string> = {
+  verified: 'clés vérifiées',
+  unverified: 'clés non vérifiées',
+  changed: 'clé changée : à vérifier de nouveau avant tout partage',
+  unavailable: 'clés illisibles pour le moment',
+};
+
+/** Message d'un renommage bloqué par la clé d'un destinataire. */
+const RENAME_BLOCKED =
+  'La clé d’un destinataire a changé ou est illisible : vérifiez-le de nouveau, ou retirez-le, avant de renommer.';
+
+/**
+ * Ouvre le titre du calendrier dans le navigateur.
+ *
+ * @param ownerId - Compte de la session.
+ * @param calendar - Copie transmise par le serveur.
+ * @returns L'état de l'ouverture.
+ */
+function useOwnerTitle(ownerId: string, calendar: OwnerTitleCopy): TitleView {
+  const [view, setView] = useState<TitleView>({ state: 'loading' });
+  useEffect(() => {
+    const run = { cancelled: false };
+    void (async () => {
+      try {
+        const memory = sharedTitleRevisionMemory();
+        const title = await withOwnerKeys(ownerId, (crypto, keys) =>
+          openOwnerTitle(crypto, calendar, ownerId, keys, memory.get(ownerId, calendar.id)),
+        );
+        if (title !== null) {
+          // Seule une copie ouverte (signature vérifiée) fait monter le
+          // plancher : une révision forgée ne peut pas bloquer les suivantes.
+          memory.remember(ownerId, calendar.id, calendar.titleRevision);
+        }
+        if (!run.cancelled) {
+          setView({ state: 'ready', title });
+        }
+      } catch {
+        if (!run.cancelled) {
+          setView({ state: 'unavailable' });
+        }
+      }
+    })();
+    return () => {
+      run.cancelled = true;
+    };
+  }, [ownerId, calendar]);
+  return view;
+}
+
+/**
+ * Clés publiques d'un contact à qui une copie peut être scellée.
+ *
+ * @param contact - Contact.
+ * @param status - État de sa vérification, recalculé dans le navigateur.
+ * @returns Le destinataire, ou `null` si sa clé a changé ou est illisible.
+ */
+function toTitleRecipient(
+  contact: CalendarContact,
+  status: VerificationStatus | undefined,
+): TitleRecipient | null {
+  if (status === undefined || !canSealFor(status) || contact.keys === null) {
+    return null;
+  }
+  const publicKeys = decodeContactKeys(contact.keys);
+  return publicKeys === null ? null : { userId: contact.userId, publicKeys };
+}
+
+/**
+ * Message d'une erreur levée dans le navigateur (coffre, libsodium).
+ *
+ * @param caught - Erreur levée.
+ * @returns Le message, sans détail.
+ */
+function browserErrorMessage(caught: unknown): string {
+  return caught instanceof OwnerKeysUnavailableError ? KEYS_UNAVAILABLE : GENERIC_ERROR;
+}
+
+/**
+ * Gestion d'un calendrier.
+ *
+ * @param props - Propriétés.
+ * @returns Le contenu.
+ * @example
+ * ```tsx
+ * <CalendarEditor ownerId={userId} calendar={calendar} recipientIds={ids} contacts={contacts} />
+ * ```
+ */
+export function CalendarEditor({
+  ownerId,
+  calendar,
+  recipientIds,
+  contacts,
+}: CalendarEditorProps): ReactNode {
+  const router = useRouter();
+  const titleView = useOwnerTitle(ownerId, calendar);
+  const verification = useContactVerification(ownerId, contacts);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  const recipientSet = useMemo(() => new Set(recipientIds), [recipientIds]);
+  const recipients = contacts.filter((contact) => recipientSet.has(contact.userId));
+  const candidates = contacts.filter((contact) => !recipientSet.has(contact.userId));
+  const statusOf = (userId: string): VerificationStatus | undefined =>
+    verification.state === 'ready' ? verification.statuses.get(userId) : undefined;
+
+  /**
+   * Exécute une opération : erreurs traduites en message, page rechargée
+   * après un succès (sauf suppression, qui quitte la page).
+   */
+  const run = async (
+    operation: () => Promise<CalendarActionResult | 'blocked'>,
+    onSuccess: () => void = () => {
+      router.refresh();
+    },
+  ): Promise<void> => {
+    setError(null);
+    setPending(true);
+    try {
+      const result = await operation();
+      if (result === 'blocked') {
+        setError(RENAME_BLOCKED);
+      } else if (result.status === 'ok') {
+        onSuccess();
+      } else {
+        setError(calendarErrorMessage(result.reason));
+      }
+    } catch (caught) {
+      setError(browserErrorMessage(caught));
+    }
+    setPending(false);
+  };
+
+  const rename = (title: string): Promise<void> =>
+    run(async () => {
+      const titleRecipients: TitleRecipient[] = [];
+      for (const recipient of recipients) {
+        const titleRecipient = toTitleRecipient(recipient, statusOf(recipient.userId));
+        if (titleRecipient === null) {
+          return 'blocked';
+        }
+        titleRecipients.push(titleRecipient);
+      }
+      // Un destinataire actuel absent des contacts (lecture décalée) : la
+      // base refuserait l'ensemble incomplet ; mieux vaut recharger.
+      if (titleRecipients.length !== recipientIds.length) {
+        return 'blocked';
+      }
+      const titleRevision = calendar.titleRevision + 1;
+      const copies = await withOwnerKeys(ownerId, (crypto, keys) =>
+        sealTitleCopies(crypto, {
+          calendarId: calendar.id,
+          ownerId,
+          titleRevision,
+          title,
+          ownerKeys: keys,
+          recipients: titleRecipients,
+        }),
+      );
+      const result = await renameCalendarAction({
+        calendarId: calendar.id,
+        titleRevision,
+        ...copies.owner,
+        recipients: copies.recipients,
+      });
+      if (result.status === 'ok') {
+        sharedTitleRevisionMemory().remember(ownerId, calendar.id, titleRevision);
+      }
+      return result;
+    });
+
+  const addRecipient = (contact: CalendarContact): Promise<void> =>
+    run(async () => {
+      const titleRecipient = toTitleRecipient(contact, statusOf(contact.userId));
+      if (titleRecipient === null) {
+        return 'blocked';
+      }
+      // Le titre est rouvert depuis la copie du propriétaire au moment de
+      // sceller : jamais depuis l'état affiché, qui pourrait être périmé.
+      const copies = await withOwnerKeys(ownerId, (crypto, keys) => {
+        const title = openOwnerTitle(
+          crypto,
+          calendar,
+          ownerId,
+          keys,
+          sharedTitleRevisionMemory().get(ownerId, calendar.id),
+        );
+        if (title === null) {
+          return null;
+        }
+        return sealTitleCopies(crypto, {
+          calendarId: calendar.id,
+          ownerId,
+          titleRevision: calendar.titleRevision,
+          title,
+          ownerKeys: keys,
+          recipients: [titleRecipient],
+        });
+      });
+      const copy = copies?.recipients[0];
+      if (copy === undefined) {
+        // Copie du propriétaire refusée à la réouverture (révision dépassée,
+        // signature fausse) : rien n'est scellé, et l'utilisateur est invité
+        // à recharger la page, comme pour une révision périmée.
+        return { status: 'error', reason: 'stale' };
+      }
+      return addCalendarRecipientAction({
+        calendarId: calendar.id,
+        titleRevision: calendar.titleRevision,
+        ...copy,
+      });
+    });
+
+  const removeRecipient = (contact: CalendarContact): Promise<void> =>
+    run(() =>
+      removeCalendarRecipientAction({ calendarId: calendar.id, recipientId: contact.userId }),
+    );
+
+  const deleteCalendar = (): Promise<void> =>
+    run(
+      () => deleteCalendarAction({ calendarId: calendar.id }),
+      () => {
+        router.push('/calendriers');
+      },
+    );
+
+  const keysMissing = titleView.state === 'unavailable' || verification.state === 'unavailable';
+
+  return (
+    <>
+      <h1>
+        {titleView.state === 'ready' ? <CalendarTitleText title={titleView.title} /> : 'Calendrier'}
+      </h1>
+      {keysMissing ? (
+        <p className="auth-form__message auth-form__message--error" role="alert">
+          {KEYS_UNAVAILABLE}
+        </p>
+      ) : null}
+      {error === null ? null : (
+        <p className="auth-form__message auth-form__message--error" role="alert">
+          {error}
+        </p>
+      )}
+
+      {titleView.state === 'ready' && titleView.title !== null ? (
+        <RenameForm
+          currentTitle={titleView.title}
+          disabled={pending}
+          onRename={rename}
+          onInvalid={setError}
+        />
+      ) : null}
+
+      <h2>Destinataires</h2>
+      {recipients.length === 0 ? (
+        <p>Aucun destinataire pour l’instant.</p>
+      ) : (
+        <ul className="contact-list" aria-label="Destinataires">
+          {recipients.map((recipient) => (
+            <li key={recipient.userId} className="contact-list__item">
+              <strong>{recipient.pseudo}</strong>{' '}
+              <ContactStatusNote status={statusOf(recipient.userId)} />{' '}
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => {
+                  void removeRecipient(recipient);
+                }}
+              >
+                Retirer {recipient.pseudo}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <h2>Ajouter un destinataire</h2>
+      {candidates.length === 0 ? (
+        <p>
+          Tous vos contacts sont déjà destinataires. Invitez d’autres proches depuis{' '}
+          <Link href="/contacts">Mes contacts</Link>.
+        </p>
+      ) : (
+        <ul className="contact-list" aria-label="Contacts à ajouter">
+          {candidates.map((contact) => {
+            const status = statusOf(contact.userId);
+            const allowed = status !== undefined && canSealFor(status);
+            return (
+              <li key={contact.userId} className="contact-list__item">
+                <strong>{contact.pseudo}</strong> <ContactStatusNote status={status} />{' '}
+                <button
+                  type="button"
+                  disabled={pending || !allowed || titleView.state !== 'ready'}
+                  onClick={() => {
+                    void addRecipient(contact);
+                  }}
+                >
+                  Ajouter {contact.pseudo}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <p className="auth-form__hint">
+        Un contact non vérifié peut recevoir le calendrier ; comparez votre numéro de sécurité avec
+        lui depuis <Link href="/contacts">Mes contacts</Link> pour être sûr de ses clés.
+      </p>
+
+      <DeleteSection disabled={pending} onDelete={deleteCalendar} />
+    </>
+  );
+}
+
+/** Propriétés de la note d'état d'un contact. */
+interface ContactStatusNoteProps {
+  readonly status: VerificationStatus | undefined;
+}
+
+/**
+ * Note d'état de vérification d'un contact.
+ *
+ * @param props - Propriétés.
+ * @returns La note, ou rien pendant le calcul.
+ */
+function ContactStatusNote({ status }: ContactStatusNoteProps): ReactNode {
+  if (status === undefined) {
+    return null;
+  }
+  return <span className="contact-list__status">({STATUS_NOTES[status]})</span>;
+}
+
+/** Propriétés du formulaire de renommage. */
+interface RenameFormProps {
+  readonly currentTitle: string;
+  readonly disabled: boolean;
+  readonly onRename: (title: string) => Promise<void>;
+  readonly onInvalid: (message: string) => void;
+}
+
+/**
+ * Formulaire de renommage.
+ *
+ * Pourquoi `maxLength={160}` et non 80 : `maxLength` compte des unités UTF-16
+ * (un émoji en vaut deux ou plus). C'est une simple garde de saisie ; la
+ * limite réelle (80 caractères, 254 octets) est appliquée par
+ * `calendarTitleSchema` avant le scellement.
+ *
+ * @param props - Propriétés.
+ * @returns Le formulaire.
+ */
+function RenameForm({ currentTitle, disabled, onRename, onInvalid }: RenameFormProps): ReactNode {
+  const titleId = useId();
+  const [title, setTitle] = useState(currentTitle);
+  return (
+    <form
+      className="auth-form"
+      aria-label="Renommer le calendrier"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const parsed = calendarTitleSchema.safeParse(title);
+        if (!parsed.success) {
+          onInvalid(parsed.error.issues[0]?.message ?? GENERIC_ERROR);
+          return;
+        }
+        void onRename(parsed.data);
+      }}
+    >
+      <div className="auth-form__field">
+        <label htmlFor={titleId}>Nouveau titre</label>
+        <input
+          id={titleId}
+          name="title"
+          type="text"
+          autoComplete="off"
+          maxLength={160}
+          required
+          value={title}
+          onChange={(event) => {
+            setTitle(event.target.value);
+          }}
+        />
+      </div>
+      <button type="submit" disabled={disabled}>
+        Renommer
+      </button>
+    </form>
+  );
+}
+
+/** Propriétés de la section de suppression. */
+interface DeleteSectionProps {
+  readonly disabled: boolean;
+  readonly onDelete: () => Promise<void>;
+}
+
+/**
+ * Suppression en deux temps : demander, puis confirmer.
+ *
+ * @param props - Propriétés.
+ * @returns La section.
+ */
+function DeleteSection({ disabled, onDelete }: DeleteSectionProps): ReactNode {
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <section aria-labelledby="calendar-delete-heading">
+      <h2 id="calendar-delete-heading">Supprimer le calendrier</h2>
+      {confirming ? (
+        <>
+          <p role="alert">
+            La suppression est définitive : le calendrier et ses photos disparaîtront pour vous et
+            pour vos destinataires.
+          </p>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              void onDelete();
+            }}
+          >
+            Supprimer définitivement
+          </button>{' '}
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              setConfirming(false);
+            }}
+          >
+            Annuler
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            setConfirming(true);
+          }}
+        >
+          Supprimer ce calendrier
+        </button>
+      )}
+    </section>
+  );
+}
