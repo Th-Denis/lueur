@@ -4,9 +4,12 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **étape 7b-2** en cours (notifications web push sans contenu : abonnement par appareil,
-> service worker du site, envoi vide signé VAPID par le planificateur ; voir
-> [Notifications web push](#notifications-web-push-étape-7b-2)), après l'étape 7b-1
+> État : **étape 8a** en cours (hygiène des données : route interne de maintenance appelée
+> chaque heure, purges des lignes échues, des calendriers supprimés et des envois abandonnés,
+> nettoyage des fichiers orphelins, compteur par compte des dépôts ; voir
+> [Hygiène des données](#hygiène-des-données-étape-8a)), après l'étape 7b-2 (notifications web
+> push sans contenu : abonnement par appareil, service worker du site, envoi vide signé VAPID par
+> le planificateur ; voir [Notifications web push](#notifications-web-push-étape-7b-2)), l'étape 7b-1
 > (notifications du jour de révélation par email : route interne appelée par un planificateur,
 > décision et réservation en base, préférence par compte ; voir
 > [Notifications du jour de révélation](#notifications-du-jour-de-révélation-étape-7b-1)),
@@ -295,9 +298,14 @@ navigateur (`interface/push-browser.ts`) et bloc « Sur cet appareil »
 contrôle d'une adresse (`isKnownPushServiceUrl`, `isAllowedPushEndpoint`) sont dans
 `packages/core/src/notifications/schemas.ts`, partagés par le navigateur et le serveur ; la
 requête HTTP vers le service de push est dans `server/notifications/push-sender.ts`, la
-signature VAPID dans `@lueur/crypto/server`.
+signature VAPID dans `@lueur/crypto/server`. En 8a, la maintenance planifiée forme sa propre
+fonctionnalité (`features/maintenance`) : elle ne dépend d'aucune autre fonctionnalité, sauf de
+la constante `ITEM_MEDIA_BUCKET` de `features/calendars/infrastructure/supabase-items.ts`, et
+aucune ne dépend d'elle. Le contrôle d'accès des routes internes (secret du planificateur,
+comparaison à temps constant, 404 vide identique) est sorti de la route des notifications dans
+`server/http/internal-route.ts`, partagé par les deux routes internes.
 
-### Couches de `apps/web/src` (étapes 3b à 7b-2)
+### Couches de `apps/web/src` (étapes 3b à 8a)
 
 | Dossier                                  | Couche         | Contenu                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ---------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -327,6 +335,17 @@ signature VAPID dans `@lueur/crypto/server`.
 | `server/observability/`                  | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `security/`, `proxy.ts`                  | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page (sauf la route d'envoi `/api/item-media/`, exclue du proxy, 5c-2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
+- Depuis 8a, en plus du tableau : route interne de maintenance
+  `POST /api/internal/maintenance` dans `app/` ; `features/maintenance/application/`
+  (`maintenance.ts` : un passage, purges puis nettoyage des orphelins par lots de 500, 10 lots et
+  4 minutes au plus, compteurs seulement ; ports `MaintenanceStore` et `OrphanMediaRemover` dans
+  `ports.ts`) ; `features/maintenance/infrastructure/` (`supabase-maintenance.ts` :
+  `run_maintenance_purges` et `list_orphan_media`, `service_role`, réponses revalidées, noms
+  d'objets filtrés, suppression par l'API de stockage) ; `features/maintenance/interface/`
+  (`composition.ts`, un seul client `service_role`) ; `server/http/` : contrôle d'origine des
+  routes d'utilisateur (`same-origin.ts`, 5c-2) et contrôle partagé des routes internes
+  (`internal-route.ts`, 8a) ; compteur par compte `media_upload` des dépôts dans
+  `features/calendars/application/item-management.ts`.
 - Depuis 5a, les pages sont stylées par le design system (voir
   [Design system](#design-system-étape-5a)) ; leur structure et leurs classes n'ont pas changé.
 - Les cas d'usage ne dépendent que des ports (`features/auth/application/ports.ts`,
@@ -334,7 +353,8 @@ signature VAPID dans `@lueur/crypto/server`.
   `features/contacts/application/ports.ts`, `features/calendars/application/ports.ts`,
   `features/calendars/application/item-ports.ts`,
   `features/calendars/application/received-ports.ts`,
-  `features/notifications/application/ports.ts`) : ils se testent en unitaire avec des doublures,
+  `features/notifications/application/ports.ts`, `features/maintenance/application/ports.ts`) :
+  ils se testent en unitaire avec des doublures,
   l'infrastructure en e2e contre la pile locale.
 - Les modules qui lisent la configuration du serveur, manipulent un secret ou créent un client
   Supabase importent `server-only` : le build échoue s'ils sont importés côté client.
@@ -717,7 +737,8 @@ sequenceDiagram
 4. **Dépôt** : `PUT /api/item-media/{item}/{révision}/{photo|thumbnail}`, un fichier après l'autre.
    La route contrôle l'origine (`server/http/same-origin.ts`) et le type
    `application/octet-stream`, puis `uploadItemMedia` (`item-management.ts`) : session et étape
-   MFA, Zod, compteur `calendar_change`, item lu sous RLS (du compte, calendrier non supprimé,
+   MFA, Zod, compteur `calendar_change` par IP puis, depuis 8a, compteur `media_upload` par compte
+   (800 par 24 h, refus compris), item lu sous RLS (du compte, calendrier non supprimé,
    `pending`, cette révision), place d'envoi (`server/security/upload-slots.ts` : 2 par compte,
    8 par processus), corps lu jusqu'à la taille annoncée et refusé s'il ne l'a pas exactement,
    écriture `service_role` avec `upsert: false`. Réponses vides : 204, 400, 401, 403, 409, 429, 503. Le navigateur traite 409 comme « déjà en place ».
@@ -726,7 +747,8 @@ sequenceDiagram
 6. **Purge** (après la réponse, `after()`) : si l'item est encore à la révision confirmée, les
    fichiers des révisions strictement plus anciennes, lues dans le bucket ; après un retrait
    (`deleteItemAction`), tous les fichiers de l'item, et le plancher local de l'item est posé au
-   maximum. Un échec est signalé par `media_purge_failed`, rattrapé à l'étape 8.
+   maximum. Un échec est signalé par `media_purge_failed`, rattrapé par le nettoyage horaire des
+   fichiers orphelins (voir [Hygiène des données](#hygiène-des-données-étape-8a)).
 
 Une coupure réseau, un refus ou un onglet fermé avant la confirmation laissent l'item `pending` :
 il apparaît « envoi inachevé » et peut être retiré.
@@ -940,7 +962,8 @@ sequenceDiagram
    10 minutes, avec `Authorization: Bearer <LUEUR_NOTIFICATION_DISPATCH_SECRET>`. Sans la
    variable, la route est désactivée. Tout refus (variable absente, en-tête absent ou mal formé,
    secret faux, autre méthode que POST) donne le même 404 vide. Ni pg_cron ni pg_net : la base
-   n'appelle jamais le site, et le secret n'est pas stocké en base.
+   n'appelle jamais le site, et le secret n'est pas stocké en base. Depuis 8a, ce contrôle est
+   dans `server/http/internal-route.ts`, partagé avec la route de maintenance (même secret).
 2. **Décision en base** (D2) : `public.claim_due_notifications` (`service_role`) choisit seule qui
    notifier et **réserve** l'envoi dans la même transaction, avant tout email (« au plus une
    fois » : une panne SMTP fait perdre une notification, jamais en envoyer deux). Le jour local est
@@ -1034,6 +1057,61 @@ Configuration : `LUEUR_VAPID_PUBLIC_KEY`, `LUEUR_VAPID_PRIVATE_KEY`, `LUEUR_VAPI
 (`apps/web/e2e/support/push-stub.mjs`) et clés VAPID tirées à l'exécution (voir le
 [README](README.md#notifications-web-push-étape-7b-2)).
 
+### Hygiène des données (étape 8a)
+
+Une fois par heure, le planificateur appelle une seconde route interne qui purge les lignes échues
+et supprime les fichiers chiffrés devenus orphelins. Décisions :
+[ADR 0022](docs/adr/0022-hygiene-des-donnees.md) ; fonctions :
+[DATA_MODEL.md](docs/DATA_MODEL.md#hygiène-des-données-étape-8a) ; sécurité et durées :
+[SECURITY.md](SECURITY.md#hygiène-des-données-et-maintenance-planifiée-étape-8a).
+
+Routes internes du planificateur (aucune session ; même contrôle, `server/http/internal-route.ts`,
+et même secret `LUEUR_NOTIFICATION_DISPATCH_SECRET`) :
+
+| Route                                       | Fréquence  | Rôle                                              | Réponse                               |
+| ------------------------------------------- | ---------- | ------------------------------------------------- | ------------------------------------- |
+| `POST /api/internal/notifications/dispatch` | 10 minutes | Emails et push du jour de révélation (7b-1, 7b-2) | `{ sent, failed }`, 404 ou 503        |
+| `POST /api/internal/maintenance`            | 1 heure    | Purges de lignes et fichiers orphelins (8a)       | `{ rows, files, failed }`, 404 ou 503 |
+
+```mermaid
+sequenceDiagram
+  participant C as Planificateur (cron Scaleway, étape 9)
+  participant R as Route POST /api/internal/maintenance
+  participant DB as Postgres (service_role)
+  participant S as API de stockage (bucket item-media)
+  C->>R: POST, Authorization: Bearer secret (toutes les heures)
+  R->>R: isAuthorizedInternalRequest (temps constant)
+  Note over R: sinon : 404 vide identique, code internal_route_refused
+  R->>DB: run_maintenance_purges()
+  DB->>DB: verrou consultatif ; purges existantes ; calendriers supprimés depuis 24 h (50) ; items pending depuis 24 h (1 000)
+  DB-->>R: compteurs (aucune ligne si le verrou est tenu)
+  loop au plus 10 lots, 4 minutes
+    R->>DB: list_orphan_media(500)
+    DB-->>R: noms sans révision actuelle d'un item existant, créés depuis plus d'1 h
+    R->>R: noms revalidés (forme, pas de ..)
+    R->>S: remove(noms)
+    S-->>R: objets supprimés
+  end
+  R-->>C: 200 { rows, files, failed } (503 si la base ne répond pas)
+```
+
+1. **Déclenchement** (D1) : même contrôle que la route des notifications ; une seule variable de
+   secret pour les deux routes (même appelant, même niveau de confiance).
+2. **Purges de lignes** (D2, `features/maintenance/application/maintenance.ts`, `runPurges`) : la
+   base exécute, sous un verrou consultatif, les purges déjà écrites (journal, compteurs, pseudos
+   gelés, invitations), puis supprime les calendriers supprimés logiquement depuis plus de 24 h
+   et les items restés `pending` depuis plus de 24 h (`updated_at`), avec leurs cascades.
+3. **Fichiers orphelins** (D3, `removeOrphans`) : la base désigne, l'API de stockage supprime.
+   Un orphelin est un objet de `item-media` créé depuis plus d'une heure qui n'est pas un fichier
+   de la révision actuelle d'un item existant. Le passage s'arrête au premier lot incomplet (les
+   mêmes fichiers seraient désignés de nouveau) et le signale une fois par `media_cleanup_failed`.
+   Le nettoyage est tenté même si les purges ont échoué.
+4. **Réponse** : compteurs seulement, jamais un nom de fichier ni un identifiant. Une base
+   injoignable donne `maintenance_store_unavailable` et 503.
+
+Conséquence : un calendrier supprimé disparaît de la base sous 25 heures et ses fichiers dans
+l'heure suivante ; aucune restauration n'existe.
+
 ## Base de données
 
 - Schémas `public` (exposé, sous RLS), `private` (fonctions internes), `audit` (journal).
@@ -1103,6 +1181,13 @@ Configuration : `LUEUR_VAPID_PUBLIC_KEY`, `LUEUR_VAPID_PRIVATE_KEY`, `LUEUR_VAPI
   lue par `register_push_subscription`, `remove_push_subscription`, `forget_push_endpoint`,
   `push_endpoints_for` et `claim_due_notifications` (canal `push`), toutes réservées à
   `service_role`. Même compteur `notification_settings` par IP.
+- Hygiène des données (étape 8a, [ADR 0022](docs/adr/0022-hygiene-des-donnees.md)) :
+  `public.run_maintenance_purges` (purges existantes, calendriers supprimés et items `pending`
+  depuis plus de 24 h, par lots, sous verrou consultatif) et `public.list_orphan_media` (lecture
+  seule de `storage.objects`, fichiers sans révision actuelle d'un item existant), toutes deux
+  réservées à `service_role` et appelées par la route de maintenance ; nouvelle opération de
+  compteur `media_upload` (par compte, 800 par 24 h), consommée par la route d'envoi. Aucune
+  nouvelle table.
 - Garde-fous automatiques et retours arrière vérifiés : voir [DATA_MODEL.md](docs/DATA_MODEL.md).
 
 ## Flux principaux (prévus)
@@ -1173,7 +1258,8 @@ Aucune fonctionnalité propre au cloud Supabase ; infrastructure décrite en Ter
 `LUEUR_SMTP_HOST`, `LUEUR_SMTP_PORT`, `LUEUR_SMTP_TLS` (`implicit`, `starttls` ou `none` ; TLS
 exigé en production sauf adresse de bouclage), `LUEUR_SMTP_USER`, `LUEUR_SMTP_PASSWORD`
 (facultatives) et `LUEUR_MAIL_FROM` ; depuis 7b-1, `LUEUR_NOTIFICATION_DISPATCH_SECRET`
-(facultative : absente, la route interne du planificateur est désactivée ; base64url de 43 à
+(facultative : absente, les routes internes du planificateur sont désactivées, celle des
+notifications et, depuis 8a, celle de la maintenance ; base64url de 43 à
 512 caractères, refusée au démarrage sinon) ; depuis 7b-2, `LUEUR_VAPID_PUBLIC_KEY`,
 `LUEUR_VAPID_PRIVATE_KEY` et `LUEUR_VAPID_SUBJECT` (facultatives ensemble : absentes, le push est
 désactivé) et `LUEUR_PUSH_TEST_ORIGIN` (tests e2e seulement, `http://127.0.0.1[:port]`, jamais

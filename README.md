@@ -3,9 +3,12 @@
 Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffrées de bout en bout :
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
-> Projet en cours de construction. Étape 7b-2 en cours : notifications web push sans contenu,
-> activées appareil par appareil dans « Réglages > Notifications » (texte fixe affiché par le
-> service worker du site ; [ADR 0021](docs/adr/0021-notifications-web-push.md)). Étape 7b-1
+> Projet en cours de construction. Étape 8a en cours : hygiène des données (route interne de
+> maintenance appelée chaque heure : purges des données échues, des calendriers supprimés et des
+> envois abandonnés, nettoyage des fichiers chiffrés orphelins ; compteur par compte des dépôts ;
+> [ADR 0022](docs/adr/0022-hygiene-des-donnees.md)). Étape 7b-2 terminée : notifications web push
+> sans contenu, activées appareil par appareil dans « Réglages > Notifications » (texte fixe
+> affiché par le service worker du site ; [ADR 0021](docs/adr/0021-notifications-web-push.md)). Étape 7b-1
 > terminée : notifications du jour de révélation par email (au plus un email par jour local, sans
 > contenu ni lien ; [ADR 0020](docs/adr/0020-notifications-email.md)). Étape 7a terminée : vue destinataire, ouverture et déchiffrement des photos dans le
 > navigateur, animation d'ouverture et aperçu de l'expéditeur
@@ -169,6 +172,31 @@ l'exécution par `generateVapidKeys` (`apps/web/e2e/support/push-service.ts`), j
 le dépôt ; le `PushManager` du navigateur est remplacé pour renvoyer une adresse de ce faux
 service.
 
+### Maintenance planifiée (étape 8a)
+
+La route interne `POST /api/internal/maintenance` exécute un passage d'hygiène des données : purge
+du journal de sécurité de plus d'un an, des compteurs de tentatives, des pseudos gelés et des
+invitations échus, des calendriers supprimés depuis plus de 24 h et des envois de photos
+abandonnés depuis plus de 24 h, puis suppression des fichiers chiffrés orphelins du bucket
+`item-media` (désignés par la base, supprimés par l'API de stockage). En bêta, un déclencheur cron
+de l'hébergeur l'appelle **une fois par heure** (étape 9) ; en local, à la main. Elle est protégée
+**par le même secret que la route des notifications** : `LUEUR_NOTIFICATION_DISPATCH_SECRET`
+protège les deux routes internes (absente : les deux sont désactivées et répondent un 404 vide).
+
+Pour essayer en local, avec le site lancé comme pour les notifications (variable exportée avant
+`pnpm dev`) :
+
+```sh
+curl -i -X POST -H "Authorization: Bearer $LUEUR_NOTIFICATION_DISPATCH_SECRET" \
+  http://127.0.0.1:3000/api/internal/maintenance
+```
+
+La réponse ne contient que des compteurs (`{"rows":0,"files":0,"failed":0}`) : lignes purgées,
+fichiers supprimés, fichiers dont la suppression a échoué (repris au passage suivant). Un fichier
+n'est désigné qu'une heure après son dépôt, et un calendrier supprimé qu'au bout de 24 h : un
+essai immédiat ne supprime donc rien. Les dépôts de fichiers sont aussi limités par compte depuis
+8a (`media_upload`, 800 par 24 h).
+
 Parcours d'une inscription : `/inscription` → lien de confirmation reçu par email (dans Mailpit)
 → `/bienvenue` (pseudo) → `/bienvenue/cles` (12 mots à noter, 3 à ressaisir) → `/espace`. Les
 clés privées restent dans le navigateur (IndexedDB) ; dans un autre navigateur, `/bienvenue/cles`
@@ -193,12 +221,13 @@ bêta et en production, l'hébergeur les fournit. Les variables SMTP des emails 
 jour de révélation (7b-1).
 
 `LUEUR_NOTIFICATION_DISPATCH_SECRET` (7b-1, facultative) : secret que le planificateur présente
-à la route interne des notifications. Absente, la route est désactivée. Forme imposée : base64url
+aux **deux** routes internes, celle des notifications et, depuis 8a, celle de la maintenance
+(le nom date de 7b-1). Absente, les deux routes sont désactivées. Forme imposée : base64url
 (`A-Z`, `a-z`, `0-9`, `-`, `_`) de 43 à 512 caractères, soit 256 bits au moins tirés au hasard ;
 toute autre valeur fait refuser la configuration au démarrage. Génération :
 `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='` (43 caractères). À générer pour la bêta, à
-ne jamais réutiliser entre environnements, et à remplacer (hébergeur et planificateur en même
-temps) en cas de doute : voir [SECURITY.md](SECURITY.md).
+ne jamais réutiliser entre environnements, et à remplacer (hébergeur et **les deux**
+déclencheurs du planificateur en même temps) en cas de doute : voir [SECURITY.md](SECURITY.md).
 
 ## Commandes
 
@@ -270,9 +299,12 @@ reçu dans `app/recus/` (7a), notifications du jour de révélation dans
 `features/notifications/{application,infrastructure,interface}` avec leur page
 `app/reglages/notifications/` et la route interne du planificateur
 `app/api/internal/notifications/dispatch/` (7b-1), puis les abonnements web push et leur envoi
-(7b-2 : `server/notifications/push-sender.ts`, service worker `apps/web/public/sw.js`), services
-du serveur dans `server/{config,http,security,supabase,notifications,observability}` (détail dans
-[ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-7b-2)).
+(7b-2 : `server/notifications/push-sender.ts`, service worker `apps/web/public/sw.js`), maintenance
+planifiée dans `features/maintenance/{application,infrastructure,interface}` avec sa route
+interne `app/api/internal/maintenance/` (8a), services du serveur dans
+`server/{config,http,security,supabase,notifications,observability}` (dont le contrôle partagé des
+routes internes, `server/http/internal-route.ts`, 8a ; détail dans
+[ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-8a)).
 
 Points d'entrée de `packages/crypto` : `@lueur/crypto` (partout), `@lueur/crypto/server`
 (serveur seulement ; dont le jeton VAPID du web push depuis 7b-2), `@lueur/crypto/web` (navigateur seulement : coffre local des clés),

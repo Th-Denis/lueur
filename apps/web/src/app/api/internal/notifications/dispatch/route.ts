@@ -33,35 +33,11 @@ import {
   createDispatchDependencies,
   createPushDispatchDependencies,
 } from '../../../../../features/notifications/interface/composition';
-import { getServerEnvironment } from '../../../../../server/config/environment';
-import { reportTechnicalEvent } from '../../../../../server/observability/technical-events';
-import { getServerCrypto } from '../../../../../server/security/server-crypto';
-
-/** En-têtes de toute réponse : jamais mise en cache, jamais interprétée. */
-const BASE_HEADERS = {
-  'Cache-Control': 'no-store',
-  'X-Content-Type-Options': 'nosniff',
-} as const;
-
-/** Réponse de tout refus : la même, sans corps. */
-function notFound(): Response {
-  return new Response(null, { status: 404, headers: BASE_HEADERS });
-}
-
-/**
- * Lit le jeton d'un en-tête `Authorization: Bearer …`.
- *
- * Forme stricte : schéma `Bearer` exact, un seul espace, 1 à 512 caractères
- * sans blanc (la borne de `matchesBearerSecret`). Tout le reste donne `null`,
- * donc le même refus qu'un secret faux.
- *
- * @param header - Valeur de l'en-tête.
- * @returns Le jeton, ou `null`.
- */
-function readBearer(header: string | null): string | null {
-  const match = header === null ? null : /^Bearer (\S{1,512})$/.exec(header);
-  return match?.[1] ?? null;
-}
+import {
+  INTERNAL_ROUTE_HEADERS as BASE_HEADERS,
+  internalNotFound as notFound,
+  isAuthorizedInternalRequest,
+} from '../../../../../server/http/internal-route';
 
 /**
  * Lance un passage d'envoi des notifications.
@@ -73,16 +49,9 @@ function readBearer(header: string | null): string | null {
  *   échoue pendant la comparaison (`getServerCrypto`, `matchesBearerSecret`).
  */
 export async function POST(request: NextRequest): Promise<Response> {
-  const expected = getServerEnvironment().LUEUR_NOTIFICATION_DISPATCH_SECRET;
-  if (expected === undefined) {
-    return notFound();
-  }
-  const presented = readBearer(request.headers.get('authorization'));
-  const serverCrypto = await getServerCrypto();
-  if (!serverCrypto.matchesBearerSecret(presented, expected)) {
-    // Signalé pour repérer une force brute (specs 7 bis, alertes), sans
-    // l'en-tête ni la valeur présentée (règle 5).
-    reportTechnicalEvent('warn', 'internal_route_refused');
+  // Contrôle partagé des routes internes (secret, temps constant, refus
+  // signalé) : `server/http/internal-route.ts`.
+  if (!(await isAuthorizedInternalRequest(request))) {
     return notFound();
   }
   const email = await dispatchEmailNotifications(await createDispatchDependencies());

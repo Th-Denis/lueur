@@ -628,6 +628,12 @@ export type Database = {
         Args: { p_challenge: string; p_session_id: string; p_user_id: string };
         Returns: undefined;
       };
+      list_orphan_media: {
+        Args: { p_limit: number };
+        Returns: {
+          name: string;
+        }[];
+      };
       mark_device_verified: {
         Args: { p_session_id: string; p_user_id: string };
         Returns: undefined;
@@ -700,6 +706,18 @@ export type Database = {
       reset_abandoned_signup: {
         Args: { p_session_id: string; p_user_id: string };
         Returns: undefined;
+      };
+      run_maintenance_purges: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          audit_events: number;
+          auth_attempts: number;
+          calendars: number;
+          contact_invitation_cooldowns: number;
+          contact_invitations: number;
+          pending_items: number;
+          released_pseudos: number;
+        }[];
       };
       send_contact_invitation: {
         Args: {

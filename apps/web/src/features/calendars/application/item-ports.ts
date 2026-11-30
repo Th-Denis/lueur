@@ -254,8 +254,8 @@ export interface MediaStore {
    * Supprime les fichiers des révisions d'un item STRICTEMENT PLUS ANCIENNES
    * que `keepRevision` (toutes si `null`). Une révision plus récente n'est
    * jamais touchée (relecture 5c-2, N1). Ne lève jamais : une panne est
-   * signalée sans détail et les orphelins seront rattrapés par la
-   * réconciliation de l'étape 8.
+   * signalée sans détail et les orphelins sont rattrapés par le nettoyage
+   * horaire de la maintenance (étape 8a, ADR 0022, D3).
    *
    * @param calendarId - Calendrier.
    * @param itemId - Item.

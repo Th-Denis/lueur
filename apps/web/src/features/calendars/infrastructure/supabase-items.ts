@@ -365,7 +365,8 @@ export function createSupabaseMediaStore(serviceClient: LueurSupabaseClient): Me
         // Les révisions présentes sont lues plutôt que déduites : une purge
         // précédente a pu échouer et laisser une révision plus ancienne.
         // Au plus 100 dossiers lus par purge : au-delà (purges échouées en
-        // série), le reste est laissé à la réconciliation de l'étape 8.
+        // série), le reste est laissé au nettoyage horaire des orphelins
+        // (étape 8a, ADR 0022, D3).
         const { data, error } = await bucket().list(prefix, { limit: 100 });
         if (error !== null) {
           reportTechnicalEvent('error', 'media_purge_failed');

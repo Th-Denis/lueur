@@ -712,6 +712,12 @@ gel définitif en place à l'étape 6 ; vue destinataire et ouverture des photos
   - corps `application/octet-stream` exigé (400 sinon) ;
   - session vérifiée et étape MFA (401), segments du chemin revalidés par Zod (400), compteur
     par IP `calendar_change` (429) ;
+  - **compteur par compte** `media_upload` (étape 8a, ADR 0022, D4 ; relecture 5c-2, N2), réservé
+    de façon atomique **après** celui de l'IP (une IP verrouillée ne consomme pas le budget du
+    compte) et **avant** toute lecture du corps : 800 dépôts par 24 h, refus compris (300 photos
+    et leurs miniatures, plus 200 de marge pour les reprises ; relecture 8a, N3), puis verrou de
+    24 h (429). Le sujet est l'empreinte à clé du compte, jamais son identifiant en clair ; un
+    compteur qui ne répond pas donne 503 (refus fermé) ;
   - item lu **sous RLS** : du compte, dans un calendrier non supprimé (relecture 5c-2, N6), en
     `pending`, à **cette** révision ; tout autre cas donne le même 400, sans distinction ;
   - **place d'envoi** (`server/security/upload-slots.ts`, relecture 5c-2, N2) prise **avant** de
@@ -734,7 +740,8 @@ gel définitif en place à l'étape 6 ; vue destinataire et ouverture des photos
   (révisions lues dans le bucket) ; une révision plus récente, confirmée depuis un autre onglet,
   n'est jamais touchée (relecture 5c-2, N1). Après un retrait, tous les fichiers de l'item. Purges
   exécutées après la réponse (`after()`), sans jamais lever ; un échec est signalé par
-  `media_purge_failed` et rattrapé à l'étape 8.
+  `media_purge_failed` et rattrapé par le nettoyage horaire des fichiers orphelins (voir
+  [Hygiène des données](#hygiène-des-données-et-maintenance-planifiée-étape-8a)).
 - **Accès d'un destinataire ajouté** (`extendItemGrant`, `packages/crypto`, règle 6) : la clé de
   contenu existante est enveloppée pour lui, sans rechiffrer la photo. Avant d'ouvrir la clé, le
   propriétaire vérifie **sa propre signature** sur les champs de l'item et sur son propre accès,
@@ -960,7 +967,10 @@ parcours :
   `Authorization: Bearer`. Un appel autorisé ne peut que déclencher un passage d'envoi, que la
   base rend inoffensif s'il est répété (au plus un email par destinataire et par jour local) ; il
   ne lit aucune donnée et la réponse ne contient que des compteurs (`{ sent, failed }`), jamais
-  une adresse ni un identifiant (règle 5).
+  une adresse ni un identifiant (règle 5). Depuis 8a, le **même secret** protège aussi la route
+  de maintenance (`POST /api/internal/maintenance`, voir
+  [Hygiène des données](#hygiène-des-données-et-maintenance-planifiée-étape-8a)) : le contrôle
+  décrit ici est commun aux deux routes (`server/http/internal-route.ts`).
 - **Forme imposée** (relecture 7b-1, N3) : base64url de 43 à 512 caractères, soit 256 bits au
   moins s'il est tiré au hasard (`openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`). Toute
   autre valeur fait refuser la configuration au démarrage, sans que le message cite la valeur.
@@ -980,9 +990,11 @@ parcours :
 - **Rotation** : un seul secret est accepté à la fois, et la configuration n'est lue qu'au
   démarrage du serveur. Pour en changer (fuite supposée, départ d'une personne qui y avait accès ;
   au moins une fois par an, et aussitôt en cas de doute ou de départ d'une personne qui y avait accès) : générer une nouvelle valeur, la poser dans l'hébergeur puis redémarrer le
-  site, et mettre à jour le déclencheur cron dans la foulée. Entre les deux, les appels sont
-  refusés (codes `internal_route_refused` attendus) : au pire un passage est manqué, jamais un
-  email doublé. Un secret de test (e2e) n'est jamais réutilisé hors de la pile locale.
+  site, et mettre à jour dans la foulée **les deux déclencheurs cron** (notifications toutes les
+  10 minutes, maintenance toutes les heures, depuis 8a). Entre les deux, les appels sont
+  refusés (codes `internal_route_refused` attendus) : au pire un passage est manqué (notification
+  du jour perdue, purges reportées au passage suivant), jamais un email doublé. Un secret de test
+  (e2e) n'est jamais réutilisé hors de la pile locale.
 - **À confirmer avant l'étape 9** (ADR 0020, D1, question 1) : que le déclencheur cron de
   Scaleway sait envoyer l'en-tête `Authorization`. Sinon, revoir le mode de transmission du
   secret sans jamais affaiblir la comparaison.
@@ -1098,6 +1110,60 @@ abonnements échouent ensuite ; ceux pour lesquels le service répond 404 ou 410
 autres restent en base jusque-là. Une clé de test (e2e) est tirée à chaque lancement et n'est
 jamais réutilisée.
 
+## Hygiène des données et maintenance planifiée (étape 8a)
+
+Décisions : [ADR 0022](docs/adr/0022-hygiene-des-donnees.md) ; fonctions et purges :
+[DATA_MODEL.md](docs/DATA_MODEL.md#hygiène-des-données-étape-8a) ; parcours :
+[ARCHITECTURE.md](ARCHITECTURE.md#hygiène-des-données-étape-8a).
+
+**Route interne de maintenance** (`POST /api/internal/maintenance`, D1) : appelée **une fois par
+heure** par le déclencheur cron de l'hébergeur (Terraform, étape 9). Même contrôle que la route
+des notifications (`server/http/internal-route.ts`) : `Authorization: Bearer` avec le secret
+`LUEUR_NOTIFICATION_DISPATCH_SECRET`, comparé à temps constant ; variable absente, secret absent
+ou faux, toute autre méthode que POST : le même 404 vide, chaque refus de secret signalé par
+`internal_route_refused`. Aucune session, aucun compteur de débit : un appel autorisé ne peut que
+lancer un passage, que la base rend inoffensif s'il est répété (verrou consultatif, purges
+idempotentes). Réponse : des compteurs seulement (`{ rows, files, failed }`), jamais un nom de
+fichier ni un identifiant (règle 5) ; 503 si la base ne répond pas.
+
+**Purges de lignes** (D2, `public.run_maintenance_purges`, `service_role` seulement), dans
+l'ordre : journal de sécurité de plus d'un an, compteurs de tentatives oubliables, pseudos gelés
+échus, invitations de contact closes ou expirées et délais de réinvitation échus, puis :
+
+- **calendriers supprimés depuis plus de 24 h** : la ligne disparaît (cascade : destinataires,
+  items, clés), 50 par passage. La suppression logique fermait déjà tout accès ; les 24 h laissent
+  une marge à une tâche en cours. **Aucune restauration** n'existe, ni avant ni après la purge ;
+- **items en attente depuis plus de 24 h** (`updated_at`, pour qu'un remplacement en cours d'un
+  item ancien ne soit pas supprimé) : envoi abandonné, la ligne disparaît (cascade : clés), 1 000
+  par passage.
+
+Un verrou consultatif empêche deux passages simultanés (le second ne fait rien).
+
+**Nettoyage des fichiers orphelins** (D3) : **la base désigne, l'API de stockage supprime**.
+`public.list_orphan_media` (`service_role`, lecture seule) désigne, par lots de 500 au plus, les
+objets du bucket `item-media` créés depuis **plus d'une heure** (marge pour un dépôt en cours) dont
+le nom n'est ni la photo ni la miniature de la **révision actuelle** d'un **item existant** : la
+révision actuelle n'est donc jamais désignée. Le serveur revalide chaque nom (forme, aucun `..`,
+jamais de chemin hors du bucket) puis le supprime par l'API de stockage (client `service_role`),
+seule à effacer aussi le fichier sur le disque. Rien n'est supprimé sans avoir été désigné ; un
+échec laisse le fichier au passage suivant. Au plus 10 lots (5 000 fichiers) et environ 4 minutes
+par passage. Ce nettoyage rattrape les purges manquées (`media_purge_failed`), les fichiers des
+items et calendriers purgés et ceux des révisions remplacées.
+
+**Durées qui en découlent** (à citer dans la politique de confidentialité, étape 9) : un
+calendrier supprimé disparaît de la base **sous 25 heures**, et ses fichiers chiffrés dans
+**l'heure suivante** (plus longtemps en cas d'échec répété du stockage). Les **sauvegardes** de la
+base peuvent en garder des copies (chiffrées de bout en bout pour les photos et les titres) au-delà,
+selon leur durée de conservation, **à fixer à l'étape 9**. Les destinataires perdent
+définitivement les photos d'un calendrier supprimé, même déjà vues (voir « Suppression d'un
+calendrier » dans les limites assumées).
+
+**Codes techniques** (anonymes, sans nom ni identifiant) : `maintenance_store_unavailable` (les
+purges ou la désignation des orphelins n'ont pas répondu) et `media_cleanup_failed` (le stockage
+a refusé ou n'a pas supprimé tous les fichiers d'un lot ; un seul signalement par passage). Le
+nombre de fichiers comptés supprimés est celui que renvoie le stockage, borné à celui demandé
+(relecture 8a, N5).
+
 ## Comptes, appareils et journal de sécurité
 
 Règles imposées en base (RLS, droits par colonne, triggers, fonctions `SECURITY DEFINER`) et
@@ -1157,8 +1223,9 @@ reste inutilisable sans la phrase de récupération (132 bits).
 - **limites de l'immuabilité** : elle protège contre l'API et les erreurs de code, pas contre le
   propriétaire de la base, qui peut retirer les triggers, ni contre le retour arrière de la
   migration, qui supprime le journal ;
-- purges planifiées du journal, des compteurs de tentatives et des pseudos gelés : prévues à
-  l'étape 8.
+- purges planifiées du journal, des compteurs de tentatives et des pseudos gelés : exécutées
+  chaque heure par la route de maintenance depuis l'étape 8a (voir
+  [Hygiène des données](#hygiène-des-données-et-maintenance-planifiée-étape-8a)).
 
 **Limites de débit** (en place en base, appelées par les actions serveur depuis 3b-1) :
 verrouillage progressif par identifiant haché et par IP hachée, comptés que le compte existe ou
@@ -1172,8 +1239,10 @@ appareils comptées sur `sign_in` et, si MFA, `mfa_verify`, comme une connexion 
 téléchargements des fichiers chiffrés comptés par `item_download`, refus compris (par compte en
 base, par IP dans la route web, étape 6) ; changements des préférences de notification comptés
 par `notification_settings` (par IP dans l'action serveur, 50 par 24 h, étape 7b-1), comme, depuis
-7b-2, l'activation et la désactivation des notifications push d'un appareil. La route
-interne du planificateur n'a pas de compteur : seule l'entropie de son secret la protège (voir
+7b-2, l'activation et la désactivation des notifications push d'un appareil ; dépôts de fichiers
+chiffrés comptés par `media_upload` (par compte, 800 par 24 h, après le compteur par IP
+`calendar_change`, étape 8a). Les deux routes internes du planificateur (notifications et
+maintenance) n'ont pas de compteur : seule l'entropie de leur secret commun les protège (voir
 [Notifications du jour de révélation](#notifications-du-jour-de-révélation-étape-7b-1)).
 
 **Réglages de Supabase Auth à ne pas changer** (`supabase/config.jsonc`, commentés « Lueur ») :
@@ -1210,7 +1279,8 @@ Supabase Cloud** (étape 9).
 - **Suppression d'un calendrier** (relecture 5b, N7, voulu) : le propriétaire peut toujours
   supprimer un calendrier entier, y compris les photos déjà vues par ses destinataires (droit à
   l'effacement, specs 8 bis). Le gel protège une photo contre sa **modification**, pas le
-  calendrier contre sa suppression.
+  calendrier contre sa suppression. Depuis 8a, la suppression est suivie d'une purge définitive
+  (ligne sous 25 h, fichiers dans l'heure suivante), sans aucune restauration possible.
 - **Gel non monotone avant la première livraison** (relecture 5b, N1, levée à l'étape 6 pour les
   photos livrées) : « ouverte » s'évalue sur les destinataires **actuels** et leur fuseau
   **effectif**. Depuis l'étape 6, une photo livrée au moins une fois reste figée pour de bon
@@ -1235,10 +1305,25 @@ Supabase Cloud** (étape 9).
   restent la première barrière, et une telle requête ne peut poser un gel que sur une case déjà
   ouverte pour ce destinataire (elle ne lit rien : la réponse n'est pas lisible par une page
   tierce).
-- **Items abandonnés et fichiers orphelins** : un item resté `pending` et les fichiers d'un
-  calendrier supprimé restent stockés (chiffrés) jusqu'à la purge de l'étape 8. Depuis 5c-2, les
-  révisions remplacées et les items retirés sont purgés après la confirmation ou le retrait ; une
-  purge échouée laisse aussi ses fichiers jusqu'à l'étape 8.
+- **Items abandonnés et fichiers orphelins** (étape 8a, ADR 0022) : un item resté `pending` et un
+  calendrier supprimé restent en base (chiffrés, inaccessibles) jusqu'à 25 h, puis leurs fichiers
+  jusqu'à une heure de plus ; une purge après confirmation ou retrait qui échoue laisse ses
+  fichiers jusqu'au passage horaire suivant. Les sauvegardes de la base peuvent les garder plus
+  longtemps (durée fixée à l'étape 9).
+- **Identifiant d'item réutilisé** (relecture 8a, N1) : l'identifiant d'un item est choisi par
+  le navigateur et redevient libre après la purge d'un item abandonné ou d'un calendrier. S'il
+  est réutilisé pendant qu'un passage supprime les anciens fichiers, le nouveau dépôt peut
+  échouer (409) ou être effacé. Seul le propriétaire est concerné, sans gain pour un tiers ; le
+  destinataire vérifie l'empreinte avant de déchiffrer. Refuser en base un UUID v7 ancien a été
+  écarté : l'horloge des appareils n'est pas fiable.
+- **Un seul secret pour les deux routes internes** (ADR 0022) :
+  `LUEUR_NOTIFICATION_DISPATCH_SECRET` protège la route des notifications **et** celle de la
+  maintenance (même appelant, même niveau de confiance). Sa fuite ouvre les deux ; sa rotation
+  exige de mettre à jour les deux déclencheurs cron. Le nom, hérité de 7b-1, pourra changer avec
+  le Terraform de l'étape 9.
+- **Échecs permanents du nettoyage** (ADR 0022) : plus de 500 fichiers impossibles à supprimer
+  occuperaient chaque lot et bloqueraient le reste du nettoyage ; chaque passage le signale alors
+  par `media_cleanup_failed`, signal à surveiller (supervision, étape 8c).
 - **Repartage d'un item retiré ou d'une ancienne révision depuis un autre appareil**
   (relecture 5c-2, N3) : le plancher de révision des items est propre à chaque navigateur. Un
   autre appareil, ou ce navigateur après effacement des données du site ou l'option « appareil
@@ -1268,10 +1353,12 @@ Supabase Cloud** (étape 9).
   clair vit dans une `Blob` du navigateur ; l'effacement des copies de travail ne garantit pas
   l'absence d'autres copies (voir « Effacement de la mémoire »). Lueur ne l'écrit nulle part
   ailleurs, et le fichier chiffré lui-même n'est pas gardé dans le cache HTTP (`no-store`).
-- **Pas de compteur par compte des dépôts avant l'étape 8** (relecture 5c-2, N2) : les dépôts
-  sont bornés par le compteur par IP, les places d'envoi simultanées (par processus) et les
-  plafonds de la base (200 items par calendrier, 300 envois par 24 h, deux fichiers par item) ;
-  un compteur par compte sur 24 h, tenu en base, est reporté au durcissement de l'étape 8.
+- **Dépôts bornés par compte, refus compris** (relecture 5c-2, N2, levée à l'étape 8a ;
+  relecture 8a, N3) : depuis 8a, les dépôts sont bornés par le compteur par IP, le compteur par
+  compte `media_upload` (800 par 24 h), les places d'envoi simultanées (par processus) et les
+  plafonds de la base (200 items par calendrier, 300 envois par 24 h, deux fichiers par item).
+  Les dépôts refusés sont comptés (contre le sondage et la relance automatisée) : un navigateur
+  qui reprend beaucoup d'envois échoués peut épuiser la marge de 200 et attendre 24 h.
 - **Date de création des identifiants** : les UUID v7 révèlent leur date de création à la
   milliseconde. Ils ne servent jamais de secret ni de jeton
   ([ADR 0003](docs/adr/0003-uuid-v7-fonction-sql.md)).
@@ -1472,7 +1559,8 @@ Supabase Cloud** (étape 9).
   `List-Unsubscribe`, attendu des grands fournisseurs de messagerie pour les envois en volume,
   sera traité avec Scaleway TEM à l'étape 9, dans sa forme `mailto:`, compatible avec la règle
   « aucun lien ».
-- **Existence de la route interne devinable** (7b-1, relecture N4) : voir
+- **Existence des routes internes devinable** (7b-1, relecture N4 ; vaut aussi pour la route de
+  maintenance depuis 8a) : voir
   [Notifications du jour de révélation](#notifications-du-jour-de-révélation-étape-7b-1).
 - **Métadonnées des notifications push chez les services de push** (7b-2, ADR 0021 ; specs
   7 bis) : chaque push passe par le service de push du navigateur, exploité par son éditeur :

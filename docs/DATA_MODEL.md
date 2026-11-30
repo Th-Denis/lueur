@@ -477,17 +477,17 @@ jamais le profil d'un compte qu'il a invité tant que l'invitation n'est pas acc
 Calendriers (étape 5b, [ADR 0015](adr/0015-calendriers-items-stockage.md)). Écrits uniquement par
 les fonctions `service_role` (voir « Calendriers et items (étape 5b) »).
 
-| Colonne                 | Type                           | Contraintes                                                             | Rôle                                                |
-| ----------------------- | ------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------------- |
-| `id`                    | `uuid`                         | PK, défaut `uuid_generate_v7()` ; UUID v7 exigé (`calendars_id_check`)  | Fourni par le client (signé dans le titre)          |
-| `owner_id`              | `uuid`                         | FK `profiles(user_id)` `ON DELETE CASCADE` ; `UNIQUE (id, owner_id)`    | Propriétaire, seul expéditeur en V1                 |
-| `owner_sealed_title`    | `public.sealed_calendar_title` | `NOT NULL` (304 octets)                                                 | Copie du titre scellée pour le propriétaire         |
-| `owner_title_signature` | `public.ed25519_signature`     | `NOT NULL` (64 octets)                                                  | Signature du propriétaire sur sa copie              |
-| `title_revision`        | `integer`                      | `NOT NULL DEFAULT 1`, ≥ 1 ; + 1 exactement à chaque renommage (trigger) | Révision commune à toutes les copies, signée        |
-| `visibility`            | `public.calendar_visibility`   | `NOT NULL DEFAULT 'private'` ; immuable                                 | `private` en V1 (8 ter)                             |
-| `created_at`            | `timestamptz`                  | `NOT NULL`, imposé à `now()` par trigger                                | Création                                            |
-| `updated_at`            | `timestamptz`                  | `NOT NULL DEFAULT now()`, trigger `set_updated_at`                      | Dernière modification                               |
-| `deleted_at`            | `timestamptz`                  | NULL si actif ; ≥ `created_at` ; imposé à `now()` par trigger           | Suppression logique, définitive (purge à l'étape 8) |
+| Colonne                 | Type                           | Contraintes                                                             | Rôle                                               |
+| ----------------------- | ------------------------------ | ----------------------------------------------------------------------- | -------------------------------------------------- |
+| `id`                    | `uuid`                         | PK, défaut `uuid_generate_v7()` ; UUID v7 exigé (`calendars_id_check`)  | Fourni par le client (signé dans le titre)         |
+| `owner_id`              | `uuid`                         | FK `profiles(user_id)` `ON DELETE CASCADE` ; `UNIQUE (id, owner_id)`    | Propriétaire, seul expéditeur en V1                |
+| `owner_sealed_title`    | `public.sealed_calendar_title` | `NOT NULL` (304 octets)                                                 | Copie du titre scellée pour le propriétaire        |
+| `owner_title_signature` | `public.ed25519_signature`     | `NOT NULL` (64 octets)                                                  | Signature du propriétaire sur sa copie             |
+| `title_revision`        | `integer`                      | `NOT NULL DEFAULT 1`, ≥ 1 ; + 1 exactement à chaque renommage (trigger) | Révision commune à toutes les copies, signée       |
+| `visibility`            | `public.calendar_visibility`   | `NOT NULL DEFAULT 'private'` ; immuable                                 | `private` en V1 (8 ter)                            |
+| `created_at`            | `timestamptz`                  | `NOT NULL`, imposé à `now()` par trigger                                | Création                                           |
+| `updated_at`            | `timestamptz`                  | `NOT NULL DEFAULT now()`, trigger `set_updated_at`                      | Dernière modification                              |
+| `deleted_at`            | `timestamptz`                  | NULL si actif ; ≥ `created_at` ; imposé à `now()` par trigger           | Suppression logique ; ligne purgée 24 h après (8a) |
 
 - **Trigger** `apply_rules` (`private.calendars_apply_rules`, tous rôles) : insertion en révision 1,
   non supprimé, dates du serveur ; `id`, `owner_id`, `visibility` immuables ; un calendrier
@@ -502,7 +502,11 @@ les fonctions `service_role` (voir « Calendriers et items (étape 5b) »).
   les politiques de `calendars` et `calendar_recipients`). Appareil vérifié exigé. Le destinataire
   voit `owner_sealed_title`, scellé pour la clé du propriétaire, illisible pour lui.
 - **Index** : `calendars_owner_id_idx` (liste et plafond des calendriers d'un compte, clé
-  étrangère).
+  étrangère) ; `calendars_deleted_at_idx` (8a, partiel `WHERE deleted_at IS NOT NULL`) : purge
+  définitive des calendriers supprimés depuis plus de 24 h (`private.purge_deleted_calendars`).
+- **Purge définitive** (8a, voir « Hygiène des données ») : 24 h après `deleted_at`, la ligne est
+  supprimée avec ses destinataires, items (livrés compris) et clés, en cascade. Aucune
+  restauration.
 
 ### `public.calendar_recipients`
 
@@ -593,8 +597,12 @@ empreintes et des tailles.
   d'items, clés d'un destinataire retiré, clé étrangère composite par le préfixe) ;
   `items_reveal_local_ready_idx` (7b-1, partiel `WHERE status = 'ready'`) : items prêts dans une
   fenêtre de dates, **tous calendriers confondus**, pour `claim_due_notifications` (l'index
-  précédent commence par `calendar_id` et ne sert qu'un calendrier à la fois). Pas d'index sur
-  `sender_id` seul : aucune requête ne liste les items d'un expéditeur hors d'un calendrier.
+  précédent commence par `calendar_id` et ne sert qu'un calendrier à la fois) ;
+  `items_pending_updated_at_idx` (8a, partiel `WHERE status = 'pending'`) : purge des envois
+  abandonnés (`private.purge_abandoned_items`). Pas d'index sur `sender_id` seul : aucune requête
+  ne liste les items d'un expéditeur hors d'un calendrier.
+- **Purge des envois abandonnés** (8a) : un item resté `pending` plus de 24 h, comptées depuis
+  `updated_at` (création ou dernier remplacement), est supprimé avec ses clés.
 
 ### `public.item_keys`
 
@@ -635,8 +643,10 @@ par l'Edge Function de révélation (étape 6). Chemins : `{calendar_id}/{item_i
 fait qu'un remplacement n'écrase jamais l'ancien fichier. Les fichiers remplacés ou retirés sont
 supprimés par l'API de stockage (Supabase interdit la suppression SQL), après la réponse : après
 une confirmation, ceux des révisions strictement plus anciennes de l'item ; après un retrait,
-tous ceux de l'item (5c-2). Les orphelins (purge échouée, calendrier supprimé) et les items
-restés `pending` seront purgés par la réconciliation de l'étape 8.
+tous ceux de l'item (5c-2). Les **orphelins** (révision remplacée, item retiré ou purgé,
+calendrier purgé, chemin inconnu, créés depuis plus d'1 h) sont désignés par
+`public.list_orphan_media` et supprimés par la route de maintenance, par l'API de stockage (8a,
+voir « Hygiène des données »).
 
 ### `audit.audit_log`
 
@@ -697,6 +707,7 @@ Règles (`private.auth_attempt_policy`, valeurs fixées à l'étape 3a, ajustabl
 | `calendar_change`          | (règle déclarée, non atteinte : invariant du test 007)        | 1000 par 24 h ; 1 h, doublé, plafond 24 h     |
 | `item_download`            | 2000 par 24 h (compte, tenu en base) ; verrou de 24 h         | 3000 par 24 h ; verrou de 24 h                |
 | `notification_settings`    | (règle déclarée, non atteinte : invariant du test 007)        | 50 par 24 h ; 1 h, doublé, plafond 24 h       |
+| `media_upload`             | 800 par 24 h (compte, compté par la route) ; verrou de 24 h   | (règle gardée pour l'invariant, non atteinte) |
 
 Plafond de 1 h par identifiant pour `password_reset` et `magic_link` : un tiers qui connaît
 l'email d'un compte peut retarder sa réinitialisation ou sa connexion par lien d'au plus 1 h.
@@ -763,6 +774,22 @@ Le même compteur `notification_settings` par IP couvre, depuis 7b-2 (migration 
 abonnement web push (`public.register_push_subscription`, `public.remove_push_subscription`) :
 même domaine (réglages des notifications), même risque (martèlement de l'API). Aucune valeur
 d'enum nouvelle, donc aucune reconstruction de type au retour arrière.
+
+`media_upload` (8a, migration `20261204090000`, [ADR 0022](adr/0022-hygiene-des-donnees.md), D4 ;
+relecture 5c-2, N2) : fichiers chiffrés déposés, **par compte**, comptés par la route de dépôt
+`PUT /api/item-media/…` avant l'écriture, par
+`consume_auth_attempt('media_upload', 'identifier', <empreinte à clé du compte>)` (la même
+empreinte que `mfa_verify` par compte : `hashAttemptSubject('account', userId)`), refus compris
+(un 409 « déjà en place » coûte un dépôt). 800 = 300 items créés ou remplacés par 24 h
+(`item_upload`) × 2 fichiers, plus 200 de marge pour les reprises (place d'envoi refusée, 409,
+rejet) : un usage légitime complet ne doit pas verrouiller le compte (relecture 8a, N3). Verrou de 24 h d'emblée,
+comme `item_upload` et `item_download` (budget journalier). Pourquoi par la route et non en base :
+le dépôt écrit directement dans le stockage (ADR 0017, D3), aucune fonction de la base ne le
+fait ; le couple ('media_upload', 'identifier') est donc dans la liste fermée des enveloppes, en
+comptage seulement (jamais effacé : un dépôt réussi ne rend pas de budget). Une action serveur
+boguée pourrait gonfler ce compteur, pas l'effacer. L'IP de la route reste comptée par
+`calendar_change` ; la règle par IP de `media_upload` n'est atteinte par aucune enveloppe
+(invariant du test 007).
 
 Le comptage par compte passe par `private.consume_account_attempt` : contrôle et comptage
 atomiques sous verrou de ligne (même schéma que `consume_auth_attempt`, B2), contrairement à
@@ -1016,7 +1043,7 @@ enregistrée), au plus 10 par compte. Jamais exposée ; aucun droit pour les rô
 | `public.pseudo`                    | Domaine `text` : `^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$` (ASCII minuscule, 3 à 30 caractères, sans sosie Unicode)                                                                                                                                                                                                            |
 | `public.argon2id_kdf_params`       | Domaine `jsonb` : exactement `algorithm` (`argon2id13`), `opsLimit` (3 à 10), `memLimitBytes` (64 à 256 Mio), `salt` (32 hex min.)                                                                                                                                                                                        |
 | `audit.audit_action`               | Enum des événements journalisés (liste ci-dessous)                                                                                                                                                                                                                                                                        |
-| `private.auth_attempt_action`      | Enum `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `pseudo_change`, `key_backup_delivery`, `device_verification`, `contact_invitation`, `contact_invitation_email`, `contact_change`, `item_upload`, `calendar_change`, `item_download`, `notification_settings`                                    |
+| `private.auth_attempt_action`      | Enum `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `pseudo_change`, `key_backup_delivery`, `device_verification`, `contact_invitation`, `contact_invitation_email`, `contact_change`, `item_upload`, `calendar_change`, `item_download`, `notification_settings`, `media_upload`                    |
 | `private.push_endpoint`            | Domaine `text` (7b-2) : 2048 caractères au plus ; `https://` sur `fcm.googleapis.com`, `updates.push.services.mozilla.com`, un sous-domaine de `push.apple.com` ou de `notify.windows.com` (minuscules, sans port ni identifiants), ou `http://127.0.0.1[:port]` (e2e) ; chemin facultatif en ASCII visible (0x21 à 0x7E) |
 | `public.notification_channel`      | Enum `email`, `push` (7b-1 ; `push` utilisé à 7b-2, créé d'emblée pour ne pas reconstruire le type)                                                                                                                                                                                                                       |
 | `public.media_type`                | Enum `photo` (5b ; vidéo et message vocal avec un format v2)                                                                                                                                                                                                                                                              |
@@ -1113,6 +1140,12 @@ réservation dans `private.notification_claims` (l'effacer en silence pourrait f
 second email le même jour). `profiles.notify_by_email` est supprimée sans garde (réglage de
 confort, revenu à vrai si la migration est réappliquée). `public.notification_channel` est un
 type neuf, créé complet : son retour arrière est un simple `DROP TYPE`.
+
+Exception (8a) : `media_upload` de `private.auth_attempt_action`, ajoutée par la migration
+`20261204090000`. Même technique (`check_function_bodies = off` pour `auth_attempt_policy`, seul
+objet qui utilise la valeur). Le retour arrière reconstruit le type à l'identique (15 valeurs),
+recrée les cinq fonctions des compteurs, restaure la liste fermée des enveloppes, et **refuse** de
+s'exécuter s'il existe un compteur `media_upload`.
 
 ## Fonctions
 
@@ -1231,6 +1264,11 @@ Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUT
 | `public.push_endpoints_for(uuid[])`                                                                                   | 7b-2 : renvoie (`user_id`, `endpoint`) des comptes réservés (500 au plus) et pose `last_used_at` (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                     | `service_role`                            |
 | `public.set_notification_preferences(uuid, uuid, boolean)`                                                            | 7b-1 : écrit `profiles.notify_by_email` depuis une session liée à un appareil vérifié ; idempotente (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                  | `service_role`                            |
 | `public.authorize_item_delivery(uuid, uuid, uuid, text)`                                                              | 6 : décision de livraison d'un fichier (`photo` ou `thumbnail`) : appareil vérifié, étape MFA (`aal2` si facteur vérifié), compteur `item_download`, `can_access_item` (NULL pour tout refus, compté), gel définitif et `item_first_delivered` à la première livraison à un destinataire ; renvoie le chemin de la révision actuelle (`SECURITY DEFINER`, `VOLATILE`) | `service_role`                            |
+| `public.run_maintenance_purges()`                                                                                     | 8a : purges de lignes de la tâche horaire (cinq purges existantes, calendriers supprimés depuis plus de 24 h, items en attente depuis plus de 24 h) ; une ligne de comptes par catégorie ; verrou consultatif (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                        | `service_role`                            |
+| `public.list_orphan_media(integer)`                                                                                   | 8a : noms des fichiers orphelins du bucket `item-media` (1 à 500) ; `SECURITY DEFINER`, `STABLE`                                                                                                                                                                                                                                                                      | `service_role`                            |
+| `private.purge_deleted_calendars()`                                                                                   | 8a : suppression définitive de 50 calendriers au plus, supprimés depuis plus de 24 h, en cascade (`SECURITY DEFINER`)                                                                                                                                                                                                                                                 | Aucun (interne)                           |
+| `private.purge_abandoned_items()`                                                                                     | 8a : suppression de 1 000 items au plus, en attente depuis plus de 24 h (`updated_at`), avec leurs clés (`SECURITY DEFINER`)                                                                                                                                                                                                                                          | Aucun (interne)                           |
+| `private.item_media_object_item_id(text)`                                                                             | 8a : identifiant de l'item d'un chemin de la forme exacte `{calendar_id}/{item_id}/{revision}/photo\|thumbnail`, NULL sinon (`IMMUTABLE`)                                                                                                                                                                                                                             | Aucun (interne)                           |
 
 ### Enveloppes des actions serveur (étape 3b)
 
@@ -1242,13 +1280,13 @@ liste fermée **avant** leur conversion vers l'enum (une conversion directe d'un
 lèverait `22P02` avec la valeur en écho). Toute valeur hors liste, tout argument NULL et toute
 empreinte qui n'a pas 32 octets lèvent `22023` avec le même message neutre, `paramètres invalides`.
 
-| Enveloppe                  | Couples (opération, sujet) ou événements acceptés                                                                                                                                                                                                          |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth_attempt_retry_after` | `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `device_verification` × (`identifier`, `ip`) ; `pseudo_change`, `key_backup_delivery` et `contact_invitation` et `contact_change` × `ip` seulement ; jamais `contact_invitation_email` |
-| `record_auth_attempt`      | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                                               |
-| `consume_auth_attempt`     | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                                               |
-| `clear_auth_attempts`      | `sign_in`, `mfa_verify`, `password_reset`, `magic_link`, `device_verification` × `identifier` seulement                                                                                                                                                    |
-| `record_auth_event`        | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_removed` ; `ip_hash` NULL ou 32 octets                                            |
+| Enveloppe                  | Couples (opération, sujet) ou événements acceptés                                                                                                                                                                                                                                                                                                                                     |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth_attempt_retry_after` | `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `device_verification` × (`identifier`, `ip`) ; `pseudo_change`, `key_backup_delivery`, `contact_invitation`, `contact_change`, `calendar_change`, `item_download` et `notification_settings` × `ip` seulement ; `media_upload` × `identifier` seulement (8a) ; jamais `contact_invitation_email` ni `item_upload` |
+| `record_auth_attempt`      | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                                                                                                                                                                          |
+| `consume_auth_attempt`     | Mêmes couples que `auth_attempt_retry_after`                                                                                                                                                                                                                                                                                                                                          |
+| `clear_auth_attempts`      | `sign_in`, `mfa_verify`, `password_reset`, `magic_link`, `device_verification` × `identifier` seulement                                                                                                                                                                                                                                                                               |
+| `record_auth_event`        | `sign_up`, `sign_in_succeeded`, `sign_in_failed`, `sign_in_throttled`, `sign_out`, `password_changed`, `password_reset_requested`, `email_change_requested`, `mfa_factor_removed` ; `ip_hash` NULL ou 32 octets                                                                                                                                                                       |
 
 Pourquoi ces listes (défense en profondeur, même si la clé `service_role` reste côté serveur) :
 
@@ -1808,6 +1846,57 @@ fois », ADR 0020, D2).
 | `forget_push_endpoint`       | NULL                                          | (rôle sans `EXECUTE`) | sans erreur si l'adresse est inconnue                 |
 | `push_endpoints_for`         | NULL, plus de 500 comptes                     | (rôle sans `EXECUTE`) | éléments NULL ignorés ; par `user_id` puis `endpoint` |
 
+### Hygiène des données (étape 8a)
+
+Migration `20261204090000`, [ADR 0022](adr/0022-hygiene-des-donnees.md). La route interne
+`POST /api/internal/maintenance` (une fois par heure, client `service_role`) appelle d'abord
+`public.run_maintenance_purges()`, puis `public.list_orphan_media(500)`, et supprime les noms
+renvoyés par l'API de stockage. Elle ne journalise ni nom ni identifiant : compteurs seulement.
+
+**Purges de lignes** (`run_maintenance_purges`), dans l'ordre :
+
+| Colonne renvoyée               | Purge                                        | Règle                                                                                   |
+| ------------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `audit_events`                 | `private.purge_audit_log`                    | événements de plus d'un an                                                              |
+| `auth_attempts`                | `private.purge_auth_attempts`                | compteurs oubliables (24 h sans tentative ni verrou)                                    |
+| `released_pseudos`             | `private.purge_released_pseudos`             | réservations de pseudo échues (30 jours)                                                |
+| `contact_invitations`          | `private.purge_contact_invitations`          | invitations en attente expirées et invitations closes                                   |
+| `contact_invitation_cooldowns` | `private.purge_contact_invitation_cooldowns` | délais de réinvitation échus (30 jours)                                                 |
+| `calendars`                    | `private.purge_deleted_calendars`            | supprimés logiquement depuis plus de 24 h ; 50 par appel ; cascade                      |
+| `pending_items`                | `private.purge_abandoned_items`              | en attente depuis plus de 24 h (`updated_at`) ; 1 000 par appel ; cascade vers les clés |
+
+- **Réponse** : une ligne de sept `bigint` (lignes supprimées par catégorie, cascades non
+  comptées), aucune ligne si un autre appel tient le verrou ; la route n'en garde que la somme.
+- **Gel définitif et cascade** : la suppression d'un calendrier entraîne celle de ses items, même
+  livrés (`first_delivered_at`). Le trigger `items_apply_rules` ne bloque pas : la règle du gel
+  exige un calendrier existant et non supprimé (ADR 0015, N7 ; ADR 0018, D1). Un item en attente
+  n'est jamais gelé.
+- **Pourquoi `updated_at` pour les envois abandonnés** (précision de l'ADR 0022, D2) : un
+  remplacement repasse un item ancien en attente sans changer `created_at` ; `updated_at` est la
+  date d'entrée dans l'état d'attente.
+- **Lots** : seules les deux nouvelles purges sont bornées (cascades potentiellement lourdes :
+  jusqu'à 200 items et 6 200 clés par calendrier) ; `for update skip locked` laisse au passage
+  suivant une ligne tenue par une autre transaction. Les cinq purges existantes, sans cascade et
+  servies par leurs index, ne le sont pas.
+- **Concurrence** : verrou consultatif de transaction
+  (`hashtextextended('lueur.run_maintenance_purges', 0)`) : un second appel simultané ne fait rien.
+
+**Fichiers orphelins** (`list_orphan_media(p_limit)`, `p_limit` de 1 à 500, `22023` sinon) :
+objets du bucket `item-media` créés depuis plus d'1 h dont le nom n'est ni la photo ni la
+miniature de la **révision actuelle** d'un **item existant**. Seules `bucket_id`, `name` et
+`created_at` de `storage.objects` sont lues (présentes dans toutes les versions de l'API de
+stockage) ; un `created_at` NULL n'est jamais désigné. La jointure passe par
+`private.item_media_object_item_id(name)` (identifiant de l'item extrait d'un nom de la forme exacte,
+NULL sinon, sans erreur de conversion) puis compare le nom exact : anti-jointure linéaire (par
+hachage, ou boucle imbriquée sur `items_pkey`), sans tri. Aucun index n'est créé dans le schéma
+`storage` (il appartient au service de stockage). Les fichiers d'un calendrier supprimé mais pas
+encore purgé ne sont pas désignés (l'item existe encore) ; ils le sont après la purge de la ligne.
+
+| Fonction                 | `22023` `paramètres invalides` | `42501`               | Autres                                           |
+| ------------------------ | ------------------------------ | --------------------- | ------------------------------------------------ |
+| `run_maintenance_purges` | (aucun argument)               | (rôle sans `EXECUTE`) | aucune ligne si le verrou est tenu ; idempotente |
+| `list_orphan_media`      | NULL, hors de 1 à 500          | (rôle sans `EXECUTE`) | ordre non garanti ; lecture seule (`STABLE`)     |
+
 ## Conventions (vérifiées automatiquement)
 
 Les règles ci-dessous sont contrôlées sur **toute** table ou fonction, présente ou future, des
@@ -1879,6 +1968,7 @@ RLS : un utilisateur anonyme pourrait vider une table. La migration de base rév
 | `20261201090000` | `item_delivery`                   | Étape MFA en base (`session_satisfies_mfa`), colonne `items.first_delivered_at` (gel définitif à la première livraison, posée une fois, illisible par les clients, sans effet sur `updated_at`), règle du gel étendue, trigger des items, fonction `authorize_item_delivery` (service_role), valeur `item_first_delivered`, compteur `item_download` (2000 par compte en base, 3000 par IP par la route web) ; retour arrière avec reconstruction des enums, refusé s'il reste un événement, un compteur ou une livraison (6)                             |
 | `20261202090000` | `notifications`                   | Colonne `profiles.notify_by_email`, type `public.notification_channel`, table `private.notification_claims` (réservations par compte, jour local et canal, purgées après 7 jours), index `items_reveal_local_ready_idx`, fonctions `claim_due_notifications` et `set_notification_preferences` (service_role), compteur `notification_settings` (par IP) ; retour arrière avec reconstruction de l'enum, refusé s'il reste un compteur ou une réservation (7b-1)                                                                                          |
 | `20261203090000` | `push_subscriptions`              | Domaine `private.push_endpoint` (liste fermée des services de push et bouclage des e2e), table `private.push_subscriptions` (au plus 10 par compte, adresse unique, cascade), fonctions `register_push_subscription`, `remove_push_subscription`, `forget_push_endpoint` et `push_endpoints_for` (service_role), `claim_due_notifications` remplacée (push exige un abonnement, signature inchangée), compteur `notification_settings` réutilisé ; retour arrière refusé s'il reste un abonnement (7b-2)                                                  |
+| `20261204090000` | `data_hygiene`                    | Valeur `media_upload` de `private.auth_attempt_action` (par compte, 800 par 24 h, verrou de 24 h) et couple ('media_upload', 'identifier') dans la liste fermée (comptage seulement), index partiels `calendars_deleted_at_idx` et `items_pending_updated_at_idx`, purges `private.purge_deleted_calendars` et `private.purge_abandoned_items`, `public.run_maintenance_purges` et `public.list_orphan_media` (service_role) ; retour arrière avec reconstruction de l'enum (8a)                                                                          |
 
 ## Contraintes du format cryptographique
 

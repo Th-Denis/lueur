@@ -89,8 +89,8 @@ export async function createReceivedDependencies(): Promise<ReceivedDependencies
  *
  * Pourquoi `after()` pour les purges : supprimer les fichiers d'une révision
  * remplacée ou d'un item retiré ne doit ni retarder ni faire échouer la
- * réponse ; une purge manquée est rattrapée par la réconciliation de
- * l'étape 8.
+ * réponse ; une purge manquée est rattrapée par le nettoyage horaire des
+ * fichiers orphelins (étape 8a, ADR 0022, D3).
  *
  * Pourquoi des places d'envoi partagées par le processus et non créées par
  * requête : elles bornent les envois SIMULTANÉS, donc doivent survivre à la
