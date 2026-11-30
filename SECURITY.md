@@ -9,7 +9,10 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > emails d'alerte en place, étape 3b-2 ; clés générées dans le navigateur, coffre local et défi
 > signé en place, étape 3c-1 ; nouvel appareil par la phrase, reprise d'une inscription abandonnée
 > et alerte du premier jeu usurpé en place, étape 3c-2 ; gestion des appareils et
-> réauthentification sans nouvelle session en place, étape 3d ; étapes 1 et 2 terminées).
+> réauthentification sans nouvelle session en place, étape 3d ; étapes 1 et 2 terminées ;
+> contacts, invitations et vérification signée des clés en place, étape 4 ; design system, étape
+> 5a ; schéma des calendriers, des items, des clés d'items et du stockage chiffré en place, étape
+> 5b, sans écran avant 5c ni livraison des fichiers avant l'étape 6).
 > Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
@@ -69,6 +72,8 @@ informations ; un test de la CI échoue 30 jours avant son expiration pour rappe
   bien celui de la case affichée (item, calendrier, expéditeur), la révision (refus du rejeu
   d'une version remplacée, voir les limites) et l'empreinte du fichier **avant** tout
   déchiffrement ;
+- titre d'un calendrier rempli à une taille fixe, scellé pour chaque membre et signé par le
+  propriétaire (étape 5b, voir [Calendriers et photos programmées](#calendriers-et-photos-programmées)) ;
 - phrase de récupération **générée** (12 mots, 132 bits), clé dérivée par Argon2id (3 passes,
   64 Mio), sauvegarde liée au compte ; paramètres trop faibles ou démesurés refusés ;
 - empreintes de sécurité (≈ 99 bits) et numéro de sécurité identique sur les deux appareils ;
@@ -78,9 +83,12 @@ informations ; un test de la CI échoue 30 jours avant son expiration pour rappe
   au web et au mobile, couverture des tests à 100 % ; l'écran de conformité mobile n'existe que
   dans les builds de développement.
 
-**Verrouillage temporel côté serveur** (prévu, étape 6) — bucket privé ; fichier livré uniquement
-par l'Edge Function de révélation, après `can_access_item`, avec l'horloge du serveur dans le
-fuseau effectif du destinataire, via une URL signée de 60 secondes jamais journalisée.
+**Verrouillage temporel côté serveur** (règle d'accès et bucket privé en place, étape 5b ;
+livraison prévue, étape 6) — bucket privé sans aucune politique pour les rôles de l'API ; accès
+au contenu d'un item décidé par la seule fonction `can_access_item`, avec l'horloge du serveur
+dans le fuseau effectif du destinataire ; fichier livré uniquement par l'Edge Function de
+révélation, via une URL signée de 60 secondes jamais journalisée. Détail :
+[Calendriers et photos programmées](#calendriers-et-photos-programmées).
 
 **Base de données** (en place) :
 
@@ -543,6 +551,82 @@ Limites de la vérification (voir aussi [Limites assumées](#limites-assumées))
   alors « non vérifié », jamais « vérifié » à tort. Aucune alerte de disparition (il faudrait un
   état local) : reporté.
 
+## Calendriers et photos programmées
+
+Schéma, règles d'accès, stockage et format chiffré des titres en place à l'étape 5b ; écrans,
+actions serveur, schémas Zod et limitation par IP en 5c ; livraison des fichiers (Edge Function,
+URL signée de 60 s) à l'étape 6. Décisions et raisons :
+[ADR 0015](docs/adr/0015-calendriers-items-stockage.md) ; détail des tables :
+[DATA_MODEL.md](docs/DATA_MODEL.md).
+
+**Titres chiffrés** (`packages/crypto/src/calendar-title.ts`, règle 6) :
+
+- le titre est scellé (`crypto_box_seal`) **séparément pour chaque membre**, propriétaire et
+  destinataires ; le serveur stocke une copie par membre et n'en ouvre aucune ;
+- **taille fixe** : le titre (1 à 80 caractères, 254 octets UTF-8 au plus) est rempli à 256 octets
+  avant le scellement, et chaque scellé fait exactement 304 octets (`CHECK` en base). Le serveur
+  n'apprend même pas la longueur du titre ;
+- **signature** : une « sealed box » n'authentifie pas son auteur. Le propriétaire signe donc, pour
+  chaque membre, le message `lueur/calendar-title/v1`, calendrier, propriétaire, révision du
+  titre, membre et empreinte BLAKE2b-256 du scellé. Un serveur ne peut ni fabriquer un titre, ni
+  servir le titre d'un autre calendrier, ni la copie d'un autre membre ;
+- **ordre d'ouverture imposé** (`openCalendarTitle`) : la copie est bien la mienne, la signature
+  est vérifiée avec la clé du propriétaire (coffre local, ou clé du contact vérifiée en 4c),
+  puis la révision, et seulement ensuite le scellé est ouvert et son remplissage contrôlé
+  strictement. Un scellé qui ne s'ouvre pas et un remplissage invalide donnent la même erreur
+  (`DECRYPTION_FAILED`, aucun oracle) ;
+- **anti-rejeu** : chaque renommage incrémente la révision du titre ; l'appareil retient la plus
+  haute révision vue et refuse une révision plus ancienne (`STALE_REVISION`). Limite : voir
+  [Limites assumées](#limites-assumées).
+
+**Accès aux items par `can_access_item` seulement** :
+
+- `private.can_access_item(compte, item)` est la **seule** règle d'accès au contenu d'un item
+  (clés enveloppées, empreintes, révision) : item confirmé, calendrier non supprimé, et compte
+  expéditeur, ou destinataire **actuel** qui possède sa clé et pour qui l'heure du serveur atteint
+  l'instant `reveal_local` lu dans son fuseau **effectif** (règle des 24 h). Jamais l'heure de
+  l'appareil. Des instants sont comparés, et non des heures murales : aux changements d'heure,
+  une case s'ouvre une seule fois et ne se referme jamais (heure répétée : seconde occurrence ;
+  heure inexistante : décalage d'avant le changement) ;
+- elle n'est exécutable par aucun client (elle dirait si un autre compte a ouvert une case, donc
+  son fuseau) : la RLS de `items` et `item_keys` passe par une variante limitée au compte de la
+  requête, et l'Edge Function de l'étape 6 l'appellera par le serveur ;
+- toute lecture exige une session liée à un appareil **actif et vérifié** ; un destinataire ne lit
+  que sa propre ligne de destinataire et ses propres clés (les destinataires ne se voient pas
+  entre eux) ; avant l'ouverture, il ne voit d'une case que son identifiant, sa date, son type et
+  « fermée » (`calendar_item_slots`), jamais les empreintes, les tailles ni la révision ;
+- un destinataire retiré, ou dont le lien de contact est retiré, perd **immédiatement** l'accès,
+  y compris aux photos déjà ouvertes : ses clés sont supprimées, et la règle exige un destinataire
+  actuel. Une écriture concurrente ne peut pas lui laisser une clé (verrou des liens de contact,
+  relecture 5b, N4) ;
+- un destinataire est forcément un **contact** du propriétaire (clé étrangère composite en base).
+
+**Écritures par le serveur seulement** : aucun droit d'écriture pour les rôles de l'API sur les
+calendriers, destinataires, items et clés ; dix fonctions `SECURITY DEFINER` réservées à
+`service_role`, appelées par les actions serveur, reçoivent le compte et la session tirés du JWT
+vérifié et exigent un appareil vérifié. Un objet d'un autre compte, inexistant ou supprimé donne la
+même réponse (pas d'IDOR ni d'énumération). Plafonds : 50 calendriers actifs par compte, 30
+destinataires par calendrier, 200 items par calendrier, 300 items créés ou remplacés par 24 h et
+par compte ; journal des créations, renommages, suppressions, ajouts et retraits.
+
+**Stockage** :
+
+- bucket `item-media` **privé**, **sans aucune politique** sur `storage.objects` pour `anon` et
+  `authenticated` : seul le serveur y accède, par URL signées ; taille maximale d'un fichier égale
+  à l'enveloppe chiffrée maximale (25 Mio + 41 octets), type `application/octet-stream` seul ;
+- chemins déterministes sans nom lisible (`{calendar_id}/{item_id}/{revision}/photo` et
+  `/thumbnail`) ; une nouvelle révision n'écrase jamais l'ancien fichier ;
+- **envoi en deux temps** : l'item est créé `pending` avec ses empreintes, ses tailles et toutes
+  ses clés, invisible des destinataires ; il ne passe `ready` qu'après la vérification, en base,
+  que les deux fichiers existent avec les tailles annoncées. Les empreintes sont vérifiées par le
+  destinataire avant déchiffrement (ADR 0007), pas par le serveur.
+
+**Gel des photos** : remplacer ou retirer une photo est refusé dès que sa case est ouverte pour au
+moins un destinataire actuel, par la fonction d'écriture **et** par un trigger (défense en
+profondeur, tous rôles). Le gel est évalué à l'heure réelle (`clock_timestamp()`) : une écriture
+qui attendait un verrou pendant que la date passait est refusée (relecture 5b, N2). Il ne dépend
+pas des clés, pour qu'on ne puisse pas le contourner en supprimant d'abord les clés.
+
 ## Comptes, appareils et journal de sécurité
 
 Règles imposées en base (RLS, droits par colonne, triggers, fonctions `SECURITY DEFINER`) et
@@ -628,7 +712,33 @@ Supabase Cloud** (étape 9).
 ## Limites assumées
 
 - **Métadonnées visibles par le serveur** : qui envoie à qui, combien de photos, leurs dates de
-  révélation, leur taille approximative et les horaires de connexion.
+  révélation, leur taille approximative et les horaires de connexion. Pour les calendriers
+  (étape 5b) : le propriétaire et la liste des destinataires de chaque calendrier, le nombre de
+  cases et leurs dates de révélation (`reveal_local`), le type de média, la taille exacte des deux
+  fichiers chiffrés de chaque photo, l'état de l'envoi, le nombre de renommages (révision du
+  titre) et de remplacements (révision de l'item), et les dates de création et de suppression.
+  Le titre, lui, a une taille fixe : sa longueur n'est pas connue.
+- **Fuseau d'un destinataire déductible par le propriétaire** (relecture 5b, N3) : le propriétaire
+  voit quelles cases sont ouvertes, puisqu'il doit savoir lesquelles sont figées. Avec un seul
+  destinataire, l'instant où une case passe « ouverte » trahit son décalage horaire. Le fuseau
+  lui-même n'est jamais lu par un autre compte. Métadonnée assumée.
+- **Rejeu d'un ancien titre de calendrier** : comme pour les items, il n'est refusé que si
+  l'appareil a déjà vu une révision plus récente du titre. Un appareil neuf, ou dont les données
+  locales ont été effacées, peut se voir servir un ancien titre correctement signé.
+- **Suppression d'un calendrier** (relecture 5b, N7, voulu) : le propriétaire peut toujours
+  supprimer un calendrier entier, y compris les photos déjà vues par ses destinataires (droit à
+  l'effacement, specs 8 bis). Le gel protège une photo contre sa **modification**, pas le
+  calendrier contre sa suppression.
+- **Gel non monotone jusqu'à l'étape 6** (relecture 5b, N1) : « ouverte » s'évalue sur les
+  destinataires **actuels** et leur fuseau **effectif**. Une photo déjà vue redevient modifiable
+  si le seul destinataire pour qui elle était ouverte est retiré, ou s'il passe à un fuseau plus à
+  l'ouest (après 24 h ; la case se referme alors aussi pour lui). Aucune confidentialité n'est en
+  jeu (contenu chiffré et signé, nouvelle révision visible comme telle), mais une photo vue ne
+  devrait plus changer. L'étape 6 enregistrera la première livraison et rendra le gel définitif ;
+  **condition bloquante** avant toute mise en service de l'URL de téléchargement signée.
+- **Items abandonnés et fichiers orphelins** : un item resté `pending` et les fichiers d'une
+  révision remplacée ou d'un calendrier supprimé restent stockés (chiffrés) jusqu'à la purge de
+  l'étape 8.
 - **Date de création des identifiants** : les UUID v7 révèlent leur date de création à la
   milliseconde. Ils ne servent jamais de secret ni de jeton
   ([ADR 0003](docs/adr/0003-uuid-v7-fonction-sql.md)).

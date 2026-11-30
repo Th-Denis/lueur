@@ -5,7 +5,8 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 sécurité dans [SECURITY.md](SECURITY.md).
 
 > État : **étape 5** (création de calendriers et envoi de photos ; design system de la piste A,
-> étape 5a, en place), après les étapes 1 (fondations), 2 (bibliothèque cryptographique),
+> étape 5a, en place ; base de données, stockage et format chiffré des titres, étape 5b, en
+> place ; écrans web en 5c), après les étapes 1 (fondations), 2 (bibliothèque cryptographique),
 > 3 (authentification et appareils : schéma, étape 3a ; authentification web, 3b-1 ; MFA, 3b-2 ;
 > clés générées dans le navigateur et vérification des appareils, 3c-1 ; nouvel appareil par la
 > phrase et reprise d'une inscription abandonnée, 3c-2 ; gestion des appareils et
@@ -108,11 +109,12 @@ Détail et commandes : [packages/crypto/README.md](packages/crypto/README.md) ; 
 flowchart TD
   App["Applications<br/>loadLueurCrypto()"] --> API["api.ts<br/>LueurCrypto"]
   API --> Item["item.ts<br/>sealItem · openItemMedia"]
+  API --> Title["calendar-title.ts<br/>sealCalendarTitle · openCalendarTitle"]
   API --> Keys["keys.ts · fingerprint.ts · recovery.ts"]
   Item --> Media["media.ts<br/>XChaCha20-Poly1305"]
   Item --> Wrap["key-wrapping.ts<br/>crypto_box_seal"]
   Item --> Sig["signature.ts<br/>Ed25519"]
-  Media & Wrap & Sig & Keys --> Backend["SodiumBackend<br/>(intersection web / mobile)"]
+  Media & Wrap & Sig & Keys & Title --> Backend["SodiumBackend<br/>(intersection web / mobile)"]
   Backend --> WebLib["backend.ts<br/>libsodium-wrappers-sumo (WebAssembly)"]
   Backend --> NativeLib["backend.native.ts<br/>react-native-libsodium (JSI)"]
 ```
@@ -136,6 +138,11 @@ Points d'entrée du paquet, chacun réservé à son environnement :
 | `@lueur/crypto/csp-nonce`   | Proxy Next.js          | Nonce CSP (ADR 0004)                                                                                                             |
 | `@lueur/crypto/conformance` | Tests                  | Suite de conformité                                                                                                              |
 
+- `calendar-title.ts` (5b) remplit le titre d'un calendrier à 256 octets, le scelle
+  (`crypto_box_seal`) pour chaque membre et signe chaque copie (`lueur/calendar-title/v1`,
+  calendrier, propriétaire, révision du titre, membre, empreinte du scellé) ; à l'ouverture,
+  signature et révision sont vérifiées avant le scellé
+  ([ADR 0015](docs/adr/0015-calendriers-items-stockage.md)).
 - `device-challenge.ts` (3c-1) construit le message canonique du défi de vérification
   (`lueur/device-challenge/v1`, compte, session, défi), le signe sur l'appareil et le vérifie sur
   le serveur ([ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md)).
@@ -556,22 +563,54 @@ Limite à lever avant toute rotation des clés : retour à un ancien jeu de clé
 - Les compteurs de tentatives et le journal de sécurité, dans `private` et `audit`, sont atteints
   par cinq enveloppes `public` réservées à `service_role`, à listes fermées (étape 3b-1,
   [ADR 0009](docs/adr/0009-authentification-web-serveur.md)).
-- L'accès à un item passe uniquement par `can_access_item` (prévu, étape 6).
+- Calendriers et items (étape 5b, [ADR 0015](docs/adr/0015-calendriers-items-stockage.md)) :
+  `calendars` (titre scellé pour le propriétaire, révision du titre, suppression logique),
+  `calendar_recipients` (destinataire forcément contact, avec sa copie du titre),
+  `items` (date `reveal_local`, empreintes et tailles des fichiers, révision, état `pending` ou
+  `ready`), `item_keys` (clé enveloppée et signature par destinataire et pour l'expéditeur), et le
+  bucket privé `item-media`, sans aucune politique pour les rôles de l'API. Lecture sous RLS
+  depuis un appareil vérifié, cases fermées par `public.calendar_item_slots` ; écritures par dix
+  fonctions `public` réservées à `service_role` (créer, renommer, supprimer un calendrier ; ajouter
+  ou retirer un destinataire ; créer un item, confirmer son envoi, remplacer sa photo, le retirer,
+  ajouter les clés d'un nouveau destinataire), appelées par les actions serveur de 5c. Compteurs
+  `item_upload` (par compte, en base) et `calendar_change` (par IP, actions serveur).
+- L'accès au contenu d'un item passe uniquement par `private.can_access_item` (en place depuis
+  5b) : la RLS l'utilise pour le compte de la requête, l'Edge Function de révélation l'appellera à
+  l'étape 6. Le gel d'une photo ouverte passe par `private.item_is_open_for_any_recipient`.
 - Garde-fous automatiques et retours arrière vérifiés : voir [DATA_MODEL.md](docs/DATA_MODEL.md).
 
 ## Flux principaux (prévus)
 
-La cryptographie de ces flux est en place (étape 2, `sealItem` et `openItemMedia`) ; leur
-branchement sur le serveur viendra aux étapes indiquées.
+La cryptographie de ces flux est en place (étape 2, `sealItem` et `openItemMedia` ; étape 5b,
+`sealCalendarTitle` et `openCalendarTitle`), ainsi que leur côté base de données (étape 5b) ; les
+actions serveur et les écrans viennent en 5c, la livraison des fichiers à l'étape 6.
 
-**Envoi d'une photo** (étape 5) : suppression des EXIF et redimensionnement sur l'appareil →
-`sealItem` : clé aléatoire par révision → chiffrement XChaCha20-Poly1305 de la photo et de la
-miniature → clé enveloppée pour chaque destinataire et pour l'expéditeur → signature Ed25519
-**par destinataire** → fichiers chiffrés dans le Storage, champs de l'item (révision, empreintes)
-dans `items`, clés enveloppées et signatures dans `item_keys`.
+**Création d'un calendrier** (5b en base, 5c à l'écran) : l'appareil génère l'identifiant (UUID
+v7) → `sealCalendarTitle` (titre rempli à 256 octets, scellé et signé pour chaque membre) →
+action serveur → `public.create_calendar` (`service_role`). Un renommage rescelle pour **tous** les
+membres à la révision suivante (`set_calendar_title`) ; un nouveau destinataire reçoit sa copie à
+la révision actuelle (`add_calendar_recipient`), puis ses clés pour les items existants
+(`add_item_keys`).
+
+**Envoi d'une photo, en deux temps** (5b en base, 5c à l'écran) : suppression des EXIF et
+redimensionnement sur l'appareil → `sealItem` : clé aléatoire par révision → chiffrement
+XChaCha20-Poly1305 de la photo et de la miniature → clé enveloppée pour chaque destinataire et
+pour l'expéditeur → signature Ed25519 **par destinataire**. Puis :
+
+1. action serveur → `public.create_item` (`service_role`) : item en `pending` avec ses empreintes,
+   ses tailles et toutes ses clés, en une transaction ; l'action délivre deux URL d'envoi signées
+   vers `{calendar_id}/{item_id}/{revision}/photo` et `/thumbnail` ;
+2. le navigateur dépose les deux fichiers chiffrés dans le bucket `item-media` ;
+3. action serveur → `public.mark_item_uploaded` : vérifie dans `storage.objects` que les deux
+   fichiers existent avec les tailles annoncées, puis passe l'item en `ready`. Avant, l'item n'est
+   visible que de son expéditeur.
+
+Le remplacement (`replace_item_media`) suit le même chemin à la révision suivante, puis l'action
+serveur supprime les anciens fichiers ; il est refusé, comme le retrait, dès que la case est
+ouverte pour un destinataire (gel).
 
 **Révélation** (étape 6) : le client appelle l'Edge Function → authentification, destinataire,
-`now()` du serveur dans le fuseau effectif du destinataire ≥ `reveal_local`, via
+`now()` du serveur ≥ l'instant `reveal_local` lu dans le fuseau effectif du destinataire, via
 `can_access_item` → URL signée de 60 s → téléchargement → `openItemMedia` : accès, signature,
 révision, empreinte du fichier, puis seulement déchiffrement sur l'appareil.
 

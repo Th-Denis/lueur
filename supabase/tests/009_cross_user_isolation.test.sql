@@ -13,8 +13,10 @@
 -- chacun avec profil, clés, sauvegarde, appareil et session. Étape 4a : C
 -- (cccc…), contact de A (contrôle positif : A lit le pseudo et les clés de C,
 -- jamais sa sauvegarde ni son fuseau) et auteur d'une invitation en attente
--- vers B ; D (dddd…), contact de B, dont B a vérifié les clés (étape 4c). A
--- agit depuis un
+-- vers B ; D (dddd…), contact de B, dont B a vérifié les clés (étape 4c).
+-- Étape 5b : B a un calendrier dont D est destinataire, avec un item ouvert
+-- (date passée) ; A a un calendrier dont C est destinataire (contrôle
+-- positif). A agit depuis un
 -- appareil actif et vient de s'authentifier (claim amr récent) : chaque refus
 -- ci-dessous vient donc de l'isolation entre comptes (RLS, droits), et non de
 -- la règle d'appareil actif ou d'authentification récente. Transaction
@@ -24,7 +26,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(39);
+select plan(51);
 
 -- -----------------------------------------------------------------------------
 -- Arrange (propriétaire de la base)
@@ -76,6 +78,31 @@ insert into public.contact_invitations (id, inviter_id, invitee_id) values
 update public.contacts
 set verified_key_id = '0ddddddd-0000-7000-8000-000000000001', verification_signature = decode(repeat('5b', 64), 'hex')
 where owner_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' and contact_id = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+
+-- Étape 5b (écritures directes du propriétaire de la base, triggers actifs) :
+-- calendrier de B (destinataire D) avec un item prêt à date passée et ses
+-- clés ; calendrier de A (destinataire C).
+insert into public.calendars (id, owner_id, owner_sealed_title, owner_title_signature) values
+  ('0190b000-0000-7000-8000-0000000000b1', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+   decode(repeat('b3', 304), 'hex'), decode(repeat('b4', 64), 'hex')),
+  ('0190a000-0000-7000-8000-0000000000a1', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+   decode(repeat('a3', 304), 'hex'), decode(repeat('a4', 64), 'hex'));
+insert into public.calendar_recipients (calendar_id, owner_id, recipient_id, sealed_title, title_signature) values
+  ('0190b000-0000-7000-8000-0000000000b1', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+   'dddddddd-dddd-4ddd-8ddd-dddddddddddd', decode(repeat('b5', 304), 'hex'), decode(repeat('b6', 64), 'hex')),
+  ('0190a000-0000-7000-8000-0000000000a1', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+   'cccccccc-cccc-4ccc-8ccc-cccccccccccc', decode(repeat('a5', 304), 'hex'), decode(repeat('a6', 64), 'hex'));
+insert into public.items (id, calendar_id, sender_id, reveal_local, media_type, photo_hash, thumbnail_hash,
+                          photo_size, thumbnail_size) values
+  ('0190b000-0000-7000-8000-0000000017b1', '0190b000-0000-7000-8000-0000000000b1',
+   'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', '2020-12-01 00:00:00', 'photo',
+   decode(repeat('b7', 32), 'hex'), decode(repeat('b8', 32), 'hex'), 1000, 100);
+insert into public.item_keys (item_id, item_revision, recipient_id, wrapped_key, signature) values
+  ('0190b000-0000-7000-8000-0000000017b1', 1, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+   decode(repeat('b9', 80), 'hex'), decode(repeat('ba', 64), 'hex')),
+  ('0190b000-0000-7000-8000-0000000017b1', 1, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+   decode(repeat('bb', 80), 'hex'), decode(repeat('bc', 64), 'hex'));
+update public.items set status = 'ready' where id = '0190b000-0000-7000-8000-0000000017b1';
 
 select set_config('request.jwt.claims', '{"session_id":"a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1"}', true);
 insert into public.devices (id, user_id, name, platform, session_id) values
@@ -306,7 +333,79 @@ select throws_ok(
   'contacts : A ne se déclare pas vérifié en écrivant sa propre ligne (fonction service_role seulement)'
 );
 
+-- -----------------------------------------------------------------------------
+-- Étape 5b : calendriers, destinataires, items, clés d'items
+-- -----------------------------------------------------------------------------
+
+select results_eq(
+  'select id from public.calendars',
+  $$ values ('0190a000-0000-7000-8000-0000000000a1'::uuid) $$,
+  'calendars : A ne voit que son calendrier, même sans filtre (contrôle positif)'
+);
+select results_eq(
+  'select calendar_id, recipient_id from public.calendar_recipients',
+  $$ values ('0190a000-0000-7000-8000-0000000000a1'::uuid, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'::uuid) $$,
+  'calendar_recipients : A ne voit que les destinataires de son calendrier'
+);
+select is_empty(
+  $$ select 1 from public.calendars where id = '0190b000-0000-7000-8000-0000000000b1' $$,
+  'calendars : A ne lit pas le calendrier de B, même visé par son identifiant'
+);
+select is_empty(
+  $$ select 1 from public.items where id = '0190b000-0000-7000-8000-0000000017b1' $$,
+  'items : A ne lit pas l''item de B, pourtant ouvert pour D'
+);
+select is_empty(
+  $$ select 1 from public.item_keys where item_id = '0190b000-0000-7000-8000-0000000017b1' $$,
+  'item_keys : A ne lit aucune clé de l''item de B (ni celle de B, ni celle de D)'
+);
+select is_empty(
+  $$ select 1 from public.calendar_item_slots('0190b000-0000-7000-8000-0000000000b1') $$,
+  'calendar_item_slots : A ne voit aucune case du calendrier de B'
+);
+select throws_ok(
+  $$ insert into public.calendars (id, owner_id, owner_sealed_title, owner_title_signature)
+     values ('0190a000-0000-7000-8000-0000000000a2', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+             decode(repeat('a3', 304), 'hex'), decode(repeat('a4', 64), 'hex')) $$,
+  '42501', null,
+  'calendars : A ne crée pas de calendrier au nom de B'
+);
+select throws_ok(
+  $$ update public.calendars set deleted_at = now() where id = '0190b000-0000-7000-8000-0000000000b1' $$,
+  '42501', null,
+  'calendars : A ne supprime pas le calendrier de B'
+);
+select throws_ok(
+  $$ insert into public.calendar_recipients (calendar_id, owner_id, recipient_id, sealed_title, title_signature)
+     values ('0190b000-0000-7000-8000-0000000000b1', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+             'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', decode(repeat('a5', 304), 'hex'), decode(repeat('a6', 64), 'hex')) $$,
+  '42501', null,
+  'calendar_recipients : A ne s''ajoute pas aux destinataires de B'
+);
+select throws_ok(
+  $$ insert into public.item_keys (item_id, item_revision, recipient_id, wrapped_key, signature)
+     values ('0190b000-0000-7000-8000-0000000017b1', 1, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+             decode(repeat('aa', 80), 'hex'), decode(repeat('ab', 64), 'hex')) $$,
+  '42501', null,
+  'item_keys : A ne se dépose pas de clé sur l''item de B'
+);
+select throws_ok(
+  $$ delete from public.items where id = '0190b000-0000-7000-8000-0000000017b1' $$,
+  '42501', null,
+  'items : A ne retire pas l''item de B'
+);
+
 reset role;
+
+select results_eq(
+  $$ select (select count(*) from public.calendars
+             where id = '0190b000-0000-7000-8000-0000000000b1' and deleted_at is null),
+            (select count(*) from public.calendar_recipients where calendar_id = '0190b000-0000-7000-8000-0000000000b1'),
+            (select count(*) from public.items where id = '0190b000-0000-7000-8000-0000000017b1'),
+            (select count(*) from public.item_keys where item_id = '0190b000-0000-7000-8000-0000000017b1') $$,
+  $$ values (1::bigint, 1::bigint, 1::bigint, 2::bigint) $$,
+  'calendrier, destinataire, item et clés de B intacts'
+);
 
 select results_eq(
   $$ select (select count(*) from public.contacts

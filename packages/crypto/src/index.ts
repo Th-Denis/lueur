@@ -24,6 +24,18 @@ export {
   MAX_MEDIA_BYTES,
   RECOVERY_PHRASE_WORD_COUNT,
 } from './constants';
+// Titre chiffré d'un calendrier (5b) : limites et taille du scellé, reprises
+// par les schémas Zod et par les `CHECK` de la base.
+export {
+  MAX_CALENDAR_TITLE_BYTES,
+  MAX_CALENDAR_TITLE_CHARACTERS,
+  SEALED_CALENDAR_TITLE_BYTES,
+  type CalendarTitleMember,
+  type ExpectedCalendarContext,
+  type OpenCalendarTitleInput,
+  type SealCalendarTitleInput,
+  type SealedCalendarTitle,
+} from './calendar-title';
 export { CSP_NONCE_BYTE_LENGTH, generateCspNonce } from './csp-nonce';
 // Défi de vérification d'un appareil (3c-1) : seuls la taille et le type sont
 // publics ici ; la signature passe par `LueurCrypto.signDeviceChallenge`, le

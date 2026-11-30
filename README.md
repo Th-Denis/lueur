@@ -5,7 +5,8 @@ ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
 > Projet en cours de construction (étape 5 du plan de développement : création de calendriers et
 > envoi de photos ; design system de la piste A « Chaleureux et nostalgique », étape 5a, en
-> place). Étapes 1 à 4 terminées : fondations, bibliothèque cryptographique, authentification et
+> place ; base de données des calendriers et des photos, stockage chiffré et titres chiffrés,
+> étape 5b, en place, sans écran avant 5c). Étapes 1 à 4 terminées : fondations, bibliothèque cryptographique, authentification et
 > appareils (schéma de la base, authentification web, MFA TOTP, clés générées dans le navigateur
 > avec vérification de l'appareil et restauration par la phrase, gestion des appareils
 > connectés), puis contacts et invitations (schéma, page `/contacts`, vérification signée des clés

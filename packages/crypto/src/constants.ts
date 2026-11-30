@@ -80,6 +80,10 @@ export const DOMAIN = {
   // propriétaire. Étiquette distincte : cette signature ne peut servir ni de
   // signature d'item ni de réponse à un défi d'appareil.
   contactVerification: 'lueur/contact-verification/v1',
+  // Étape 5b (ADR 0015) : copie du titre d'un calendrier, signée par le
+  // propriétaire pour chaque membre. Étiquette distincte : cette signature ne
+  // peut servir ni de signature d'item ni de vérification de contact.
+  calendarTitle: 'lueur/calendar-title/v1',
 } as const;
 
 /**
