@@ -10,7 +10,9 @@
  *   les jetons posés par @supabase/ssr (le test, lui, a le droit de les lire ;
  *   le JavaScript de la page, non) ;
  * - `decodeJwtPayload` : lit les claims d'un JWT (sans vérifier la signature :
- *   simple observation dans un test).
+ *   simple observation dans un test) ;
+ * - `NOTIFICATION_DISPATCH_SECRET` : secret de test de la route interne du
+ *   planificateur des notifications (étape 7b-1).
  */
 import { randomBytes } from '@noble/hashes/utils.js';
 import type { BrowserContext } from '@playwright/test';
@@ -23,6 +25,25 @@ export const SUPABASE_URL = 'http://127.0.0.1:54321';
 
 /** Mot de passe valide des tests (jamais fuité selon le bouchon HIBP). */
 export const TEST_PASSWORD = 'une phrase de passe e2e assez longue';
+
+/**
+ * Secret du planificateur des notifications (étape 7b-1, ADR 0020, D1),
+ * transmis au serveur testé par playwright.config.ts
+ * (`LUEUR_NOTIFICATION_DISPATCH_SECRET`) et présenté par
+ * e2e/notifications.spec.ts.
+ *
+ * Pourquoi assemblé à l'exécution : aucune valeur ressemblant à un secret
+ * n'est écrite d'un seul tenant dans le dépôt (gitleaks). Valeur de test
+ * uniquement, jamais utilisée hors de la pile locale.
+ */
+export const NOTIFICATION_DISPATCH_SECRET = [
+  'e2e',
+  'planificateur',
+  'notifications',
+  'local',
+  'lueur',
+  'test',
+].join('-');
 
 /** Mot de passe que le bouchon HIBP déclare fuité. */
 export const PWNED_PASSWORD = 'fuite-connue-e2e-2026';

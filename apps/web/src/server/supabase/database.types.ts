@@ -370,6 +370,7 @@ export type Database = {
           created_at: string;
           key_bootstrap_opened_at: string;
           key_bootstrap_session_id: string | null;
+          notify_by_email: boolean;
           pseudo: string | null;
           timezone: string;
           timezone_effective_at: string | null;
@@ -384,6 +385,7 @@ export type Database = {
           created_at?: string;
           key_bootstrap_opened_at?: string;
           key_bootstrap_session_id?: string | null;
+          notify_by_email?: boolean;
           pseudo?: string | null;
           timezone: string;
           timezone_effective_at?: string | null;
@@ -397,6 +399,7 @@ export type Database = {
           created_at?: string;
           key_bootstrap_opened_at?: string;
           key_bootstrap_session_id?: string | null;
+          notify_by_email?: boolean;
           pseudo?: string | null;
           timezone?: string;
           timezone_effective_at?: string | null;
@@ -543,6 +546,13 @@ export type Database = {
           item_id: string;
           media_type: Database['public']['Enums']['media_type'];
           reveal_local: string;
+        }[];
+      };
+      claim_due_notifications: {
+        Args: { p_channel: Database['public']['Enums']['notification_channel']; p_limit: number };
+        Returns: {
+          email: string;
+          recipient_id: string;
         }[];
       };
       claim_totp_code: { Args: { p_code_hash: string; p_user_id: string }; Returns: boolean };
@@ -708,6 +718,10 @@ export type Database = {
         };
         Returns: boolean;
       };
+      set_notification_preferences: {
+        Args: { p_notify_by_email: boolean; p_session_id: string; p_user_id: string };
+        Returns: undefined;
+      };
       set_pseudo: {
         Args: { p_pseudo: string; p_session_id?: string; p_user_id: string };
         Returns: undefined;
@@ -722,6 +736,7 @@ export type Database = {
       device_platform: 'web' | 'ios' | 'android';
       item_status: 'pending' | 'ready';
       media_type: 'photo';
+      notification_channel: 'email' | 'push';
     };
     CompositeTypes: {
       [_ in never]: never;
@@ -840,6 +855,7 @@ export const Constants = {
       device_platform: ['web', 'ios', 'android'],
       item_status: ['pending', 'ready'],
       media_type: ['photo'],
+      notification_channel: ['email', 'push'],
     },
   },
 } as const;

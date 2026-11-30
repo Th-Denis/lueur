@@ -138,6 +138,56 @@ describe('parseServerEnvironment', () => {
   });
 });
 
+describe('LUEUR_NOTIFICATION_DISPATCH_SECRET (étape 7b-1, ADR 0020, D1)', () => {
+  /**
+   * Secret factice d'une longueur donnée, assemblé à l'exécution (aucune
+   * valeur ressemblant à un secret dans le dépôt).
+   *
+   * @param length - Longueur voulue.
+   * @returns La chaîne.
+   */
+  function fakeSecret(length: number): string {
+    return ['planif', 'factice'].join('-').padEnd(length, 'x').slice(0, length);
+  }
+
+  it('est facultative : absente, la route du planificateur reste désactivée', () => {
+    expect(parseServerEnvironment(VALID).LUEUR_NOTIFICATION_DISPATCH_SECRET).toBeUndefined();
+  });
+
+  it('accepte un secret base64url de 43 caractères exactement', () => {
+    const secret = fakeSecret(43);
+    expect(
+      parseServerEnvironment({ ...VALID, LUEUR_NOTIFICATION_DISPATCH_SECRET: secret })
+        .LUEUR_NOTIFICATION_DISPATCH_SECRET,
+    ).toBe(secret);
+  });
+
+  it.each([0, 1, 42, 513])('refuse un secret de %i caractères, sans citer sa valeur', (length) => {
+    // Arrange
+    const secret = fakeSecret(length);
+
+    // Act
+    const error = configurationError({ ...VALID, LUEUR_NOTIFICATION_DISPATCH_SECRET: secret });
+
+    // Assert
+    expect(error.variableNames).toEqual(['LUEUR_NOTIFICATION_DISPATCH_SECRET']);
+    // Valeur assez longue pour être reconnaissable dans le message.
+    if (secret.length >= 8) {
+      expect(`${error.message} ${String(error.stack)}`).not.toContain(secret);
+    }
+  });
+
+  it.each([
+    ['un espace', ' '],
+    ['un caractère hors base64url', '+'],
+    ['un retour à la ligne', String.fromCharCode(10)],
+  ])('refuse un secret qui contient %s', (_name, character) => {
+    const secret = `${fakeSecret(30)}${character}${fakeSecret(30)}`;
+    const error = configurationError({ ...VALID, LUEUR_NOTIFICATION_DISPATCH_SECRET: secret });
+    expect(error.variableNames).toEqual(['LUEUR_NOTIFICATION_DISPATCH_SECRET']);
+  });
+});
+
 describe('parseServerEnvironment en production', () => {
   /** Configuration de production complète. */
   const PRODUCTION = { ...VALID, NODE_ENV: 'production', LUEUR_TRUST_PROXY: 'true' };

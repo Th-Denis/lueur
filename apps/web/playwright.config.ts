@@ -17,6 +17,7 @@
  */
 import { defineConfig, devices } from '@playwright/test';
 
+import { NOTIFICATION_DISPATCH_SECRET } from './e2e/support/local-stack';
 import { localSupabaseEnvironment } from './scripts/local-supabase-config.mjs';
 
 const PORT = 3100;
@@ -64,7 +65,13 @@ export default defineConfig({
       url: BASE_URL,
       reuseExistingServer: !isCi,
       timeout: 180_000,
-      env: serverEnvironment(),
+      env: {
+        ...serverEnvironment(),
+        // Active la route interne du planificateur des notifications (7b-1)
+        // avec un secret de test assemblé à l'exécution (aucun fichier de
+        // configuration secrète).
+        LUEUR_NOTIFICATION_DISPATCH_SECRET: NOTIFICATION_DISPATCH_SECRET,
+      },
     },
   ],
 });

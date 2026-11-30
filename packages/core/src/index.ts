@@ -150,3 +150,7 @@ export {
   type DeviceChallengeResponse,
   type KeyPublicationInput,
 } from './keys/schemas';
+export {
+  notificationSettingsSchema,
+  type NotificationSettingsInput,
+} from './notifications/schemas';

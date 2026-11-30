@@ -15,7 +15,8 @@ ce document les rassemble et explique les conventions.
 > calendriers et de leurs destinataires sont en place depuis 5c-1, sans changement de schéma
 > ([ADR 0016](adr/0016-ecrans-calendriers-web.md)) ; ceux des photos depuis 5c-2, sans
 > changement de schéma ([ADR 0017](adr/0017-envoi-des-photos-web.md)) ; la révélation (Edge
-> Function, URL signée de 60 s) vient à l'étape 6. Le
+> Function, URL signée de 60 s) à l'étape 6 ; les **notifications du jour de révélation** (7b-1,
+> planification et préférence email ; [ADR 0020](adr/0020-notifications-email.md)). Le
 > modèle cible est décrit dans [SPECS.md](SPECS.md), section 6.
 
 ## Schémas
@@ -148,19 +149,20 @@ révocation).
 Profil minimal, 1-1 avec `auth.users`, créé par l'utilisateur à la fin de son inscription (pas de
 trigger sur `auth.users` : voir l'ADR 0008), sans pseudo.
 
-| Colonne                    | Type                   | Contraintes                                                                       | Rôle                                                                                     |
-| -------------------------- | ---------------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `user_id`                  | `uuid`                 | PK ; FK `auth.users(id)` `ON DELETE CASCADE`                                      | Identifiant du compte                                                                    |
-| `pseudo`                   | `public.pseudo`        | `UNIQUE` ; NULL tant qu'il n'est pas choisi                                       | Identifiant d'invitation (étape 4), écrit par `public.set_pseudo` seul                   |
-| `timezone`                 | `public.iana_timezone` | `NOT NULL`                                                                        | Fuseau en vigueur ; jamais écrit directement après la création                           |
-| `timezone_pending`         | `public.iana_timezone` | différent de `timezone`                                                           | Fuseau demandé, en attente                                                               |
-| `timezone_effective_at`    | `timestamptz`          | NULL si et seulement si `timezone_pending` est NULL                               | Demande + 24 h (heure du serveur), calculé par trigger                                   |
-| `timezone_requested_at`    | `timestamptz`          | pendant une demande : `timezone_effective_at` = cette date + 24 h                 | Dernière nouvelle demande, conservée après annulation (limite horaire)                   |
-| `key_bootstrap_opened_at`  | `timestamptz`          | `NOT NULL` ; confirmation de l'email à la création (trigger) ; aucun droit client | Ouverture de la fenêtre d'amorçage des clés (1 h), rouverte par `reset_abandoned_signup` |
-| `key_bootstrap_session_id` | `uuid`                 | NULL à la création ; sans FK ; aucun droit client                                 | Session à laquelle l'amorçage est réservé après une réinitialisation                     |
-| `account_type`             | `public.account_type`  | `NOT NULL DEFAULT 'personal'`                                                     | Type de compte (specs 8 ter), non modifiable par l'utilisateur                           |
-| `created_at`               | `timestamptz`          | `NOT NULL DEFAULT now()`                                                          | Création                                                                                 |
-| `updated_at`               | `timestamptz`          | `NOT NULL DEFAULT now()`, trigger `set_updated_at`                                | Dernière modification                                                                    |
+| Colonne                    | Type                   | Contraintes                                                                       | Rôle                                                                                      |
+| -------------------------- | ---------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `user_id`                  | `uuid`                 | PK ; FK `auth.users(id)` `ON DELETE CASCADE`                                      | Identifiant du compte                                                                     |
+| `pseudo`                   | `public.pseudo`        | `UNIQUE` ; NULL tant qu'il n'est pas choisi                                       | Identifiant d'invitation (étape 4), écrit par `public.set_pseudo` seul                    |
+| `timezone`                 | `public.iana_timezone` | `NOT NULL`                                                                        | Fuseau en vigueur ; jamais écrit directement après la création                            |
+| `timezone_pending`         | `public.iana_timezone` | différent de `timezone`                                                           | Fuseau demandé, en attente                                                                |
+| `timezone_effective_at`    | `timestamptz`          | NULL si et seulement si `timezone_pending` est NULL                               | Demande + 24 h (heure du serveur), calculé par trigger                                    |
+| `timezone_requested_at`    | `timestamptz`          | pendant une demande : `timezone_effective_at` = cette date + 24 h                 | Dernière nouvelle demande, conservée après annulation (limite horaire)                    |
+| `key_bootstrap_opened_at`  | `timestamptz`          | `NOT NULL` ; confirmation de l'email à la création (trigger) ; aucun droit client | Ouverture de la fenêtre d'amorçage des clés (1 h), rouverte par `reset_abandoned_signup`  |
+| `key_bootstrap_session_id` | `uuid`                 | NULL à la création ; sans FK ; aucun droit client                                 | Session à laquelle l'amorçage est réservé après une réinitialisation                      |
+| `account_type`             | `public.account_type`  | `NOT NULL DEFAULT 'personal'`                                                     | Type de compte (specs 8 ter), non modifiable par l'utilisateur                            |
+| `notify_by_email`          | `boolean`              | `NOT NULL DEFAULT true` ; aucun droit d'écriture client                           | Email du jour de révélation (7b-1), écrit par `public.set_notification_preferences` seule |
+| `created_at`               | `timestamptz`          | `NOT NULL DEFAULT now()`                                                          | Création                                                                                  |
+| `updated_at`               | `timestamptz`          | `NOT NULL DEFAULT now()`, trigger `set_updated_at`                                | Dernière modification                                                                     |
 
 - **Dénormalisation assumée** : `timezone_requested_at` répète, pendant une demande, une
   information déductible de `timezone_effective_at` (− 24 h). Elle est nécessaire parce que la date
@@ -169,7 +171,10 @@ trigger sur `auth.users` : voir l'ADR 0008), sans pseudo.
   `profiles_timezone_effective_at_requested_at_check`.
 - **Droits** (`authenticated`) : `SELECT` ; `INSERT (user_id, timezone)` ;
   `UPDATE (timezone_pending)`. Aucun droit sur `pseudo`. Pas de `DELETE` : la suppression du compte
-  passe par Supabase Auth, en cascade.
+  passe par Supabase Auth, en cascade. `notify_by_email` (7b-1) est couverte par le `SELECT` par
+  table (lue par son seul titulaire, RLS ; les contacts ne voient que `user_id` et `pseudo` par
+  `contact_profiles`) et n'est dans aucun droit d'écriture par colonne : seule
+  `public.set_notification_preferences` (`service_role`) l'écrit.
 - **RLS** : `profiles_select_own`, `profiles_insert_own` (propriétaire seul),
   `profiles_update_own` (propriétaire, **depuis un appareil vérifié**, N3).
 - **Trigger** `apply_timezone_rules` : premier fuseau appliqué tout de suite ; ensuite, une
@@ -584,7 +589,10 @@ empreintes et des tailles.
 - **Pas d'index** sur `first_delivered_at` : lue seulement sur la ligne d'un item trouvé par sa clé
   primaire.
 - **Index** : `items_calendar_id_reveal_local_idx` (cases d'un calendrier par date, plafond
-  d'items, clés d'un destinataire retiré, clé étrangère composite par le préfixe). Pas d'index sur
+  d'items, clés d'un destinataire retiré, clé étrangère composite par le préfixe) ;
+  `items_reveal_local_ready_idx` (7b-1, partiel `WHERE status = 'ready'`) : items prêts dans une
+  fenêtre de dates, **tous calendriers confondus**, pour `claim_due_notifications` (l'index
+  précédent commence par `calendar_id` et ne sert qu'un calendrier à la fois). Pas d'index sur
   `sender_id` seul : aucune requête ne liste les items d'un expéditeur hors d'un calendrier.
 
 ### `public.item_keys`
@@ -687,6 +695,7 @@ Règles (`private.auth_attempt_policy`, valeurs fixées à l'étape 3a, ajustabl
 | `item_upload`              | 300 par 24 h (compte, tenu en base) ; verrou de 24 h          | (règle gardée pour l'invariant, non atteinte) |
 | `calendar_change`          | (règle déclarée, non atteinte : invariant du test 007)        | 1000 par 24 h ; 1 h, doublé, plafond 24 h     |
 | `item_download`            | 2000 par 24 h (compte, tenu en base) ; verrou de 24 h         | 3000 par 24 h ; verrou de 24 h                |
+| `notification_settings`    | (règle déclarée, non atteinte : invariant du test 007)        | 50 par 24 h ; 1 h, doublé, plafond 24 h       |
 
 Plafond de 1 h par identifiant pour `password_reset` et `magic_link` : un tiers qui connaît
 l'email d'un compte peut retarder sa réinitialisation ou sa connexion par lien d'au plus 1 h.
@@ -736,6 +745,17 @@ de 2000 ; au-delà, l'usage ressemble à une aspiration. 3000 par IP pour un foy
 IP. Verrou de 24 h d'emblée (et non 1 h doublé) : avec 1 h doublé, un script reprendrait 2000
 téléchargements après 1 h, 2 h, 4 h…, soit plusieurs fois le plafond dans la journée ; le verrou de
 24 h fait respecter le budget journalier tel quel.
+
+`notification_settings` (7b-1, migration `20261202090000`,
+[ADR 0020](adr/0020-notifications-email.md), D4) : l'action serveur « Réglages > Notifications »
+appelle `consume_auth_attempt('notification_settings', 'ip', …)` avant
+`public.set_notification_preferences`, comme les autres réglages et écritures (`pseudo_change`,
+`contact_change`, `calendar_change` : un compteur par IP propre à chaque domaine). Par IP
+seulement : l'écriture ne touche que la propre ligne du compte, sans coût ni effet visible par un
+autre compte ; la limite vise le martèlement de l'API. 50 par 24 h (un réglage se change quelques
+fois ; marge pour un foyer derrière une IP) ; verrou d'1 h doublé jusqu'à 24 h (aucun budget
+journalier à faire respecter, une IP partagée ne doit pas être bloquée une journée). La règle par
+identifiant n'est atteinte par aucune enveloppe (invariant du test 007).
 
 Le comptage par compte passe par `private.consume_account_attempt` : contrôle et comptage
 atomiques sous verrou de ligne (même schéma que `consume_auth_attempt`, B2), contrairement à
@@ -915,29 +935,60 @@ preuve **en base**, supprime la session jetable et enregistre la preuve pour la 
 - **Index** : clé primaire (lecture par `request_is_recently_authenticated`, upsert, cascade depuis
   `auth.sessions`) ; `session_reauthentications_user_id_idx` (cascade depuis `auth.users`).
 
+### `private.notification_claims`
+
+Notifications du jour de révélation **réservées** (étape 7b-1,
+[ADR 0020](adr/0020-notifications-email.md), D2) : au plus une par compte, par jour local et par
+canal, quel que soit le nombre de cases ou de calendriers. Réservée **avant** l'envoi (« au plus
+une fois » : une panne SMTP fait perdre une notification, un envoi répété serait du harcèlement).
+Jamais exposée ; aucun droit pour les rôles de l'API, `service_role` compris ; RLS activée sans
+politique. Écrite et purgée par `public.claim_due_notifications` seule.
+
+| Colonne        | Type                          | Contraintes                                           | Rôle                                                            |
+| -------------- | ----------------------------- | ----------------------------------------------------- | --------------------------------------------------------------- |
+| `recipient_id` | `uuid`                        | PK (1/3) ; FK `profiles(user_id)` `ON DELETE CASCADE` | Compte notifié                                                  |
+| `local_date`   | `date`                        | PK (2/3) ; de 2020-01-01 inclus à 2101-01-01 exclu    | Jour local du compte (date de `now()` dans son fuseau effectif) |
+| `channel`      | `public.notification_channel` | PK (3/3)                                              | `email` (7b-1) ou `push` (7b-2), réservés indépendamment        |
+| `created_at`   | `timestamptz`                 | `NOT NULL DEFAULT now()`                              | Date de la réservation ; purge après 7 jours                    |
+
+- **Pourquoi dans `private`** (et non `public` sans droit) : aucun lecteur client prévu, ni en
+  7b-1 ni en 7b-2 ; hors de `public`, la table n'est même pas décrite par PostgREST, et une
+  erreur de `GRANT` future ne l'ouvrirait pas (précédents : `contact_invitation_cooldowns`,
+  `mfa_totp_codes_used`).
+- **Minimisation** : ni calendrier, ni item, ni nombre de cases ; la base n'apprend rien de plus
+  que ce qu'elle sait déjà (une case s'est ouverte pour ce compte ce jour-là). Effacée après
+  7 jours (à chaque appel de `claim_due_notifications`).
+- **Pourquoi `local_date`** : « aujourd'hui » est le jour local du destinataire, qui ne se
+  déduit pas de `created_at` sans le fuseau effectif **au moment** de la réservation (il peut
+  changer ensuite). Au même instant, UTC+14 et UTC−12 sont à deux jours différents.
+- **Pas d'`updated_at`** : une réservation n'est jamais modifiée (insérée, puis purgée).
+- **Index** : clé primaire (« déjà réservé ? », `on conflict`, cascade par le préfixe
+  `recipient_id`) ; `notification_claims_created_at_idx` (purge).
+
 ## Types et domaines
 
-| Type                               | Définition                                                                                                                                                                                                                                                    |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `public.account_type`              | Enum `personal`, `creator` (8 ter ; `creator` non utilisable en V1)                                                                                                                                                                                           |
-| `public.contact_invitation_status` | Enum `pending`, `accepted`, `declined`, `cancelled` (`cancelled` réservé, écrit par aucune fonction en 4a)                                                                                                                                                    |
-| `public.device_platform`           | Enum `web`, `ios`, `android`                                                                                                                                                                                                                                  |
-| `public.iana_timezone`             | Domaine `text` : nom présent dans `pg_timezone_names`, casse exacte, hors `posix/`, `right/` et pseudo-fuseaux                                                                                                                                                |
-| `public.pseudo`                    | Domaine `text` : `^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$` (ASCII minuscule, 3 à 30 caractères, sans sosie Unicode)                                                                                                                                                |
-| `public.argon2id_kdf_params`       | Domaine `jsonb` : exactement `algorithm` (`argon2id13`), `opsLimit` (3 à 10), `memLimitBytes` (64 à 256 Mio), `salt` (32 hex min.)                                                                                                                            |
-| `audit.audit_action`               | Enum des événements journalisés (liste ci-dessous)                                                                                                                                                                                                            |
-| `private.auth_attempt_action`      | Enum `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `pseudo_change`, `key_backup_delivery`, `device_verification`, `contact_invitation`, `contact_invitation_email`, `contact_change`, `item_upload`, `calendar_change`, `item_download` |
-| `public.media_type`                | Enum `photo` (5b ; vidéo et message vocal avec un format v2)                                                                                                                                                                                                  |
-| `public.audience_type`             | Enum `direct` (5b ; abonnés, acheteurs, public avec la monétisation, 8 ter)                                                                                                                                                                                   |
-| `public.calendar_visibility`       | Enum `private` (5b ; `public` réservé aux publications futures)                                                                                                                                                                                               |
-| `public.item_status`               | Enum `pending`, `ready` (5b : envoi en deux temps)                                                                                                                                                                                                            |
-| `public.sealed_calendar_title`     | Domaine `bytea` : 304 octets exactement (titre rempli à 256 octets + 48 de scellé)                                                                                                                                                                            |
-| `public.ed25519_signature`         | Domaine `bytea` : 64 octets exactement                                                                                                                                                                                                                        |
-| `public.blake2b_256_digest`        | Domaine `bytea` : 32 octets exactement                                                                                                                                                                                                                        |
-| `public.wrapped_item_key`          | Domaine `bytea` : 80 octets exactement (clé de 32 octets en sealed box)                                                                                                                                                                                       |
-| `public.media_envelope_size`       | Domaine `bigint` : 41 (contenu vide) à 26 214 441 (25 Mio + 41), comme `MAX_MEDIA_ENVELOPE_BYTES` de `@lueur/crypto`                                                                                                                                          |
-| `public.reveal_local_timestamp`    | Domaine `timestamp without time zone` : seconde entière, de 2020-01-01 inclus à 2101-01-01 exclu                                                                                                                                                              |
-| `private.auth_attempt_subject`     | Enum `identifier`, `ip`                                                                                                                                                                                                                                       |
+| Type                               | Définition                                                                                                                                                                                                                                                                             |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `public.account_type`              | Enum `personal`, `creator` (8 ter ; `creator` non utilisable en V1)                                                                                                                                                                                                                    |
+| `public.contact_invitation_status` | Enum `pending`, `accepted`, `declined`, `cancelled` (`cancelled` réservé, écrit par aucune fonction en 4a)                                                                                                                                                                             |
+| `public.device_platform`           | Enum `web`, `ios`, `android`                                                                                                                                                                                                                                                           |
+| `public.iana_timezone`             | Domaine `text` : nom présent dans `pg_timezone_names`, casse exacte, hors `posix/`, `right/` et pseudo-fuseaux                                                                                                                                                                         |
+| `public.pseudo`                    | Domaine `text` : `^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$` (ASCII minuscule, 3 à 30 caractères, sans sosie Unicode)                                                                                                                                                                         |
+| `public.argon2id_kdf_params`       | Domaine `jsonb` : exactement `algorithm` (`argon2id13`), `opsLimit` (3 à 10), `memLimitBytes` (64 à 256 Mio), `salt` (32 hex min.)                                                                                                                                                     |
+| `audit.audit_action`               | Enum des événements journalisés (liste ci-dessous)                                                                                                                                                                                                                                     |
+| `private.auth_attempt_action`      | Enum `sign_in`, `sign_up`, `password_reset`, `magic_link`, `mfa_verify`, `pseudo_change`, `key_backup_delivery`, `device_verification`, `contact_invitation`, `contact_invitation_email`, `contact_change`, `item_upload`, `calendar_change`, `item_download`, `notification_settings` |
+| `public.notification_channel`      | Enum `email`, `push` (7b-1 ; `push` utilisé à 7b-2, créé d'emblée pour ne pas reconstruire le type)                                                                                                                                                                                    |
+| `public.media_type`                | Enum `photo` (5b ; vidéo et message vocal avec un format v2)                                                                                                                                                                                                                           |
+| `public.audience_type`             | Enum `direct` (5b ; abonnés, acheteurs, public avec la monétisation, 8 ter)                                                                                                                                                                                                            |
+| `public.calendar_visibility`       | Enum `private` (5b ; `public` réservé aux publications futures)                                                                                                                                                                                                                        |
+| `public.item_status`               | Enum `pending`, `ready` (5b : envoi en deux temps)                                                                                                                                                                                                                                     |
+| `public.sealed_calendar_title`     | Domaine `bytea` : 304 octets exactement (titre rempli à 256 octets + 48 de scellé)                                                                                                                                                                                                     |
+| `public.ed25519_signature`         | Domaine `bytea` : 64 octets exactement                                                                                                                                                                                                                                                 |
+| `public.blake2b_256_digest`        | Domaine `bytea` : 32 octets exactement                                                                                                                                                                                                                                                 |
+| `public.wrapped_item_key`          | Domaine `bytea` : 80 octets exactement (clé de 32 octets en sealed box)                                                                                                                                                                                                                |
+| `public.media_envelope_size`       | Domaine `bigint` : 41 (contenu vide) à 26 214 441 (25 Mio + 41), comme `MAX_MEDIA_ENVELOPE_BYTES` de `@lueur/crypto`                                                                                                                                                                   |
+| `public.reveal_local_timestamp`    | Domaine `timestamp without time zone` : seconde entière, de 2020-01-01 inclus à 2101-01-01 exclu                                                                                                                                                                                       |
+| `private.auth_attempt_subject`     | Enum `identifier`, `ip`                                                                                                                                                                                                                                                                |
 
 Valeurs de `audit.audit_action` (cible `target_id` entre parenthèses quand elle est fixée) :
 
@@ -1011,6 +1062,16 @@ restaure la liste fermée des enveloppes, les règles des items (trigger, gel, d
 **refuse** de s'exécuter si le journal contient un événement `item_first_delivered`, s'il existe un
 compteur `item_download`, ou si un item porte une date de première livraison (supprimer la
 colonne lèverait le gel d'une photo déjà vue).
+
+Exception (7b-1) : `notification_settings` de `private.auth_attempt_action`, ajoutée par la
+migration `20261202090000`. Même technique (`check_function_bodies = off` pour
+`auth_attempt_policy`, seul objet qui utilise la valeur). Le retour arrière reconstruit le type à
+l'identique (14 valeurs), recrée les cinq fonctions des compteurs, restaure la liste fermée des
+enveloppes, et **refuse** de s'exécuter s'il existe un compteur `notification_settings` ou une
+réservation dans `private.notification_claims` (l'effacer en silence pourrait faire envoyer un
+second email le même jour). `profiles.notify_by_email` est supprimée sans garde (réglage de
+confort, revenu à vrai si la migration est réappliquée). `public.notification_channel` est un
+type neuf, créé complet : son retour arrière est un simple `DROP TYPE`.
 
 ## Fonctions
 
@@ -1122,6 +1183,8 @@ Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUT
 | `public.delete_item(uuid, uuid, uuid)`                                                                                | 5b : retire un item fermé et ses clés ; gel ; renvoie la révision retirée (`SECURITY DEFINER`)                                                                                                                                                                                                                                                                        | `service_role`                            |
 | `public.add_item_keys(uuid, uuid, uuid, uuid, uuid[], integer[], bytea[], bytea[])`                                   | 5b : clés d'un destinataire ajouté pour des items existants (révision actuelle) ; renvoie le nombre déposé (`SECURITY DEFINER`)                                                                                                                                                                                                                                       | `service_role`                            |
 | `private.session_satisfies_mfa(uuid, uuid)`                                                                           | 6 (N3) : étape MFA d'une session donnée : aucun facteur vérifié, ou session du compte en `aal2` (`STABLE`)                                                                                                                                                                                                                                                            | Aucun (interne)                           |
+| `public.claim_due_notifications(public.notification_channel, integer)`                                                | 7b-1 : réserve et renvoie (`recipient_id`, `email`) les comptes dont une case s'est ouverte aujourd'hui dans leur fuseau effectif (`can_access_item`), une fois par jour local et par canal ; verrou consultatif par canal ; purge à 7 jours (`SECURITY DEFINER`, `VOLATILE`)                                                                                         | `service_role`                            |
+| `public.set_notification_preferences(uuid, uuid, boolean)`                                                            | 7b-1 : écrit `profiles.notify_by_email` depuis une session liée à un appareil vérifié ; idempotente (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                  | `service_role`                            |
 | `public.authorize_item_delivery(uuid, uuid, uuid, text)`                                                              | 6 : décision de livraison d'un fichier (`photo` ou `thumbnail`) : appareil vérifié, étape MFA (`aal2` si facteur vérifié), compteur `item_download`, `can_access_item` (NULL pour tout refus, compté), gel définitif et `item_first_delivered` à la première livraison à un destinataire ; renvoie le chemin de la révision actuelle (`SECURITY DEFINER`, `VOLATILE`) | `service_role`                            |
 
 ### Enveloppes des actions serveur (étape 3b)
@@ -1612,6 +1675,49 @@ Erreurs (messages neutres, sans écho des valeurs) :
 | `add_item_keys`             | NULL, tableaux, doublons, tailles                          | idem                  | calendrier ; « destinataire introuvable »                    | item d'un autre calendrier ou révision ≠ actuelle | —                                                    |
 | `authorize_item_delivery`   | NULL, rôle de fichier inconnu                              | idem                  | — (tout refus d'accès : `NULL`, compté)                      | —                                                 | `23514` « trop de téléchargements » (avant l'accès)  |
 
+### Notifications du jour de révélation (étape 7b-1)
+
+Migration `20261202090000`, [ADR 0020](adr/0020-notifications-email.md). La route interne
+`POST /api/internal/notifications/dispatch` (secret, planificateur externe toutes les 10 minutes)
+appelle `public.claim_due_notifications(p_channel, p_limit)` avec le client `service_role`, puis
+envoie à chaque compte renvoyé un email à texte fixe, sans contenu ni lien.
+
+**Qui est dû.** À `now()` (heure du serveur, comme `can_access_item`) : destinataire **actuel**
+d'un calendrier non supprimé dont au moins un item prêt, avec sa clé, est **déjà ouvert** pour lui
+(`private.can_access_item`, seule règle d'accès) **et** daté d'**aujourd'hui** dans son fuseau
+effectif (`private.effective_timezone` : un changement en attente n'a pas encore d'effet) ; compte
+ni supprimé ni banni (`auth.users`) ; pour `email`, `notify_by_email` vrai et adresse confirmée ;
+aucune réservation ce jour local sur ce canal. L'expéditeur n'est jamais notifié de ses propres
+cases (il n'est pas destinataire de son calendrier). Pour `push`, aucune condition de plus en
+7b-1 : 7b-2 ajoutera l'abonnement en remplaçant la fonction (signature inchangée).
+
+**Efficacité.** Seuls les items prêts datés dans la fenêtre « minuit UTC − 2 jours » (inclus) à
+« maintenant UTC + 1 jour » (exclu) sont lus (index `items_reveal_local_ready_idx`). Elle
+contient toutes les cases utiles : les décalages vont de UTC−12 à UTC+14, une case du jour local
+est donc datée au plus tôt la veille UTC et au plus tard 15 h après l'heure UTC ; les marges
+couvrent le reste. La décision exacte reste la date locale et `can_access_item`.
+
+**Une fois.** Les réservations sont insérées dans la même transaction (`on conflict do nothing`
+sur la clé primaire), puis renvoyées ; au plus `p_limit` (1 à 500) par `recipient_id` croissant,
+les autres attendent l'appel suivant. Verrou consultatif de **transaction** par canal
+(`pg_try_advisory_xact_lock`) : un appel simultané sur le même canal ne renvoie rien, sans
+attendre. Les réservations de plus de 7 jours sont effacées au passage.
+
+**Limite connue.** Une case qui s'ouvre dans les 10 dernières minutes d'un jour local peut ne pas
+être notifiée (l'appel suivant tombe le lendemain, où elle est « ouverte hier ») : conséquence
+assumée du « un message par jour local, au plus une fois » de l'ADR 0020.
+
+**Préférence.** `public.set_notification_preferences(p_user_id, p_session_id, p_notify_by_email)`,
+`service_role` seulement, appelée par l'action serveur des réglages (Zod, session, MFA, compteur
+`notification_settings` par IP) : session liée à un appareil actif et vérifié (42501, même
+contrôle que les écritures de 5b), sans compteur par compte ni journal ; n'écrit la ligne que si
+la valeur change.
+
+| Fonction                       | `22023` `paramètres invalides`  | `42501`               | Autres                                             |
+| ------------------------------ | ------------------------------- | --------------------- | -------------------------------------------------- |
+| `claim_due_notifications`      | NULL, `p_limit` hors de 1 à 500 | (rôle sans `EXECUTE`) | aucune ligne si un appel simultané tient le verrou |
+| `set_notification_preferences` | NULL                            | sans appareil vérifié | aucune écriture si la valeur est déjà la bonne     |
+
 ## Conventions (vérifiées automatiquement)
 
 Les règles ci-dessous sont contrôlées sur **toute** table ou fonction, présente ou future, des
@@ -1681,6 +1787,7 @@ RLS : un utilisateur anonyme pourrait vider une table. La migration de base rév
 | `20261130120000` | `contact_verification`            | Colonnes `verified_key_id`, `verification_signature`, `verified_at` de `public.contacts` (trio, 64 octets, clé étrangère composite vers la nouvelle clé candidate `user_keys_user_id_id_key`, `ON DELETE NO ACTION`), trigger `apply_rules` des contacts, fonction `set_contact_verification` (service_role), valeur `contact_verified` ; compteur `contact_change` réutilisé ; retour arrière avec reconstruction de l'enum, refusé s'il reste un événement (4c)                                                                                         |
 | `20261130130000` | `calendars_items`                 | `public.calendars`, `public.calendar_recipients` (destinataire = contact, clés étrangères composites), `public.items`, `public.item_keys` (révision par clé étrangère composite), enums et domaines du format v1, `can_access_item`, gel, RLS en lecture et `calendar_item_slots`, dix fonctions `service_role`, bucket privé `item-media`, huit événements du journal, compteurs `item_upload` (par compte) et `calendar_change` (par IP) ; retour arrière avec reconstruction des enums, refusé s'il reste un événement, un compteur ou un fichier (5b) |
 | `20261201090000` | `item_delivery`                   | Étape MFA en base (`session_satisfies_mfa`), colonne `items.first_delivered_at` (gel définitif à la première livraison, posée une fois, illisible par les clients, sans effet sur `updated_at`), règle du gel étendue, trigger des items, fonction `authorize_item_delivery` (service_role), valeur `item_first_delivered`, compteur `item_download` (2000 par compte en base, 3000 par IP par la route web) ; retour arrière avec reconstruction des enums, refusé s'il reste un événement, un compteur ou une livraison (6)                             |
+| `20261202090000` | `notifications`                   | Colonne `profiles.notify_by_email`, type `public.notification_channel`, table `private.notification_claims` (réservations par compte, jour local et canal, purgées après 7 jours), index `items_reveal_local_ready_idx`, fonctions `claim_due_notifications` et `set_notification_preferences` (service_role), compteur `notification_settings` (par IP) ; retour arrière avec reconstruction de l'enum, refusé s'il reste un compteur ou une réservation (7b-1)                                                                                          |
 
 ## Contraintes du format cryptographique
 

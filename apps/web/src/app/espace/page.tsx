@@ -50,6 +50,9 @@ export default async function SpacePage(): Promise<ReactNode> {
         <Link href="/contacts">Mes contacts</Link>
       </p>
       <p>
+        <Link href="/reglages/notifications">Notifications</Link>
+      </p>
+      <p>
         <Link href="/reglages/securite">Sécurité du compte</Link>
       </p>
       <SignOutForm userId={session.userId} signOut={signOutAction} />

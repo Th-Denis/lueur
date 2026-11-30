@@ -1,0 +1,66 @@
+/**
+ * Page « Réglages > Notifications » (étape 7b-1, ADR 0020, D4) : recevoir ou
+ * non un email le jour où une case s'ouvre.
+ *
+ * Gardes : session (et étape MFA), pseudo choisi (sinon « /bienvenue »), puis
+ * jeu de clés publié et appareil vérifié (la fonction d'écriture refuse un
+ * appareil non vérifié). La préférence est lue sous RLS (son profil
+ * seulement).
+ */
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import type { ReactNode } from 'react';
+
+import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
+import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
+import { readNotificationSettings } from '../../../features/notifications/application/settings';
+import { NotificationSettingsForm } from '../../../features/notifications/interface/components/notification-settings-form';
+import { createSettingsDependencies } from '../../../features/notifications/interface/composition';
+
+/** Titre de l'onglet. */
+export const metadata: Metadata = { title: 'Notifications · Lueur' };
+
+/**
+ * Erreur levée quand les préférences ne peuvent pas être lues (refus fermé).
+ * Non exportée : un fichier de page Next.js n'accepte que ses exports réservés.
+ */
+class NotificationSettingsUnavailableError extends Error {
+  public constructor() {
+    super('Préférences indisponibles.');
+    this.name = 'NotificationSettingsUnavailableError';
+  }
+}
+
+/**
+ * Page serveur des préférences de notification.
+ *
+ * @returns La page.
+ * @throws {MfaStateUnavailableError} si l'état de la MFA ne peut pas être lu.
+ * @throws {KeyStatusUnavailableError} si l'état des clés ne peut pas être lu.
+ * @throws {NotificationSettingsUnavailableError} si les préférences ne peuvent pas être lues.
+ */
+export default async function NotificationSettingsPage(): Promise<ReactNode> {
+  const { session, pseudo } = await requireSignedInPage();
+  if (pseudo === null) {
+    redirect('/bienvenue');
+  }
+  await requireVerifiedDevicePage(session);
+  const result = await readNotificationSettings(await createSettingsDependencies());
+  if (result.outcome !== 'found') {
+    throw new NotificationSettingsUnavailableError();
+  }
+  return (
+    <main className="auth-page">
+      <h1>Notifications</h1>
+      <p>
+        Le jour où une case d’un calendrier que l’on vous a offert s’ouvre, Lueur peut vous prévenir
+        par email.
+      </p>
+      <NotificationSettingsForm notifyByEmail={result.settings.notifyByEmail} />
+      <p>
+        <Link href="/espace">Retour à mon espace</Link>
+      </p>
+    </main>
+  );
+}

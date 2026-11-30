@@ -48,7 +48,10 @@ export type AttemptAction =
   | 'calendar_change'
   // Téléchargements de fichiers chiffrés, comptés par IP par la route web de
   // révélation (étape 6, ADR 0018, D6) ; le compteur par compte est en base.
-  | 'item_download';
+  | 'item_download'
+  // Changement des préférences de notification, compté par IP par l'action
+  // serveur (étape 7b-1, ADR 0020, D4).
+  | 'notification_settings';
 
 /** Nature du sujet compté. */
 export type AttemptSubjectKind = 'identifier' | 'ip';
