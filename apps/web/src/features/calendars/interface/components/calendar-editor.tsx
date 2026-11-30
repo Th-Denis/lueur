@@ -14,6 +14,11 @@
  *   (copie scellée à la révision actuelle), retrait. Un contact non vérifié
  *   est signalé, avec un lien vers la vérification.
  * - Suppression : après confirmation explicite, définitive.
+ * - Photos (étape 5c-2, ADR 0017) : section `CalendarItems`, qui scelle pour
+ *   les mêmes destinataires, avec la même règle de clé changée. Un
+ *   destinataire ajouté reçoit aussitôt l'accès aux photos déjà prêtes
+ *   (`extendGrants`) ; si ce partage échoue, le bouton « Partager les photos »
+ *   permet de le reprendre (le dépôt est idempotent côté base).
  *
  * L'état de vérification de chaque contact est recalculé ici, avec la clé du
  * coffre local, puis confronté aux clés épinglées sur cet appareil
@@ -32,6 +37,7 @@ import {
   type VerifiableContact,
   type VerificationStatus,
 } from '../../../contacts/interface/verification-status';
+import type { OwnedItem } from '../../application/item-ports';
 import {
   addCalendarRecipientAction,
   deleteCalendarAction,
@@ -39,6 +45,8 @@ import {
   renameCalendarAction,
   type CalendarActionResult,
 } from '../actions';
+import { addItemKeysAction } from '../item-actions';
+import { extendGrants } from '../item-sealing';
 import {
   canSealFor,
   openOwnerTitle,
@@ -46,9 +54,20 @@ import {
   type OwnerTitleCopy,
   type TitleRecipient,
 } from '../title-copies';
+import { CalendarItems } from './calendar-items';
 import { CalendarTitleText } from './calendar-title-text';
-import { calendarErrorMessage, GENERIC_ERROR, KEYS_UNAVAILABLE } from './messages';
-import { OwnerKeysUnavailableError, sharedTitleRevisionMemory, withOwnerKeys } from './owner-keys';
+import {
+  calendarErrorMessage,
+  GENERIC_ERROR,
+  itemErrorMessage,
+  KEYS_UNAVAILABLE,
+} from './messages';
+import {
+  OwnerKeysUnavailableError,
+  sharedItemRevisionMemory,
+  sharedTitleRevisionMemory,
+  withOwnerKeys,
+} from './owner-keys';
 
 /** Contact tel que la page serveur le transmet. */
 export interface CalendarContact extends VerifiableContact {
@@ -66,7 +85,16 @@ export interface CalendarEditorProps {
   readonly recipientIds: readonly string[];
   /** Contacts du compte, triés par pseudo. */
   readonly contacts: readonly CalendarContact[];
+  /** Photos du calendrier, par date d'ouverture (étape 5c-2). */
+  readonly items: readonly OwnedItem[];
 }
+
+/**
+ * Issue d'une opération de la page : réponse d'une action, blocage par la clé
+ * d'un destinataire, ou message déjà rédigé.
+ */
+type EditorOutcome =
+  CalendarActionResult | 'blocked' | { readonly status: 'message'; readonly message: string };
 
 /** État de l'ouverture du titre. */
 type TitleView =
@@ -82,9 +110,20 @@ const STATUS_NOTES: Record<VerificationStatus, string> = {
   unavailable: 'clés illisibles pour le moment',
 };
 
-/** Message d'un renommage bloqué par la clé d'un destinataire. */
+/** Destinataire ajouté, mais photos existantes non partagées. */
+const PHOTOS_NOT_SHARED =
+  'Le destinataire a été ajouté, mais les photos déjà envoyées n’ont pas pu lui être partagées. Utilisez « Partager les photos » à côté de son nom.';
+
+/** Certaines photos n'ont pas passé la vérification de leur accès. */
+const PHOTOS_PARTLY_SHARED =
+  'Certaines photos n’ont pas pu être vérifiées sur cet appareil et n’ont pas été partagées. Rechargez la page et réessayez.';
+
+/**
+ * Message d'une opération (renommage, ajout, partage des photos) bloquée par
+ * la clé d'un destinataire.
+ */
 const RENAME_BLOCKED =
-  'La clé d’un destinataire a changé ou est illisible : vérifiez-le de nouveau, ou retirez-le, avant de renommer.';
+  'La clé d’un destinataire a changé ou est illisible : vérifiez-le de nouveau, ou retirez-le, avant de continuer.';
 
 /**
  * Ouvre le titre du calendrier dans le navigateur.
@@ -159,7 +198,7 @@ function browserErrorMessage(caught: unknown): string {
  * @returns Le contenu.
  * @example
  * ```tsx
- * <CalendarEditor ownerId={userId} calendar={calendar} recipientIds={ids} contacts={contacts} />
+ * <CalendarEditor ownerId={userId} calendar={calendar} recipientIds={ids} contacts={contacts} items={items} />
  * ```
  */
 export function CalendarEditor({
@@ -167,6 +206,7 @@ export function CalendarEditor({
   calendar,
   recipientIds,
   contacts,
+  items,
 }: CalendarEditorProps): ReactNode {
   const router = useRouter();
   const titleView = useOwnerTitle(ownerId, calendar);
@@ -185,7 +225,7 @@ export function CalendarEditor({
    * après un succès (sauf suppression, qui quitte la page).
    */
   const run = async (
-    operation: () => Promise<CalendarActionResult | 'blocked'>,
+    operation: () => Promise<EditorOutcome>,
     onSuccess: () => void = () => {
       router.refresh();
     },
@@ -196,6 +236,9 @@ export function CalendarEditor({
       const result = await operation();
       if (result === 'blocked') {
         setError(RENAME_BLOCKED);
+      } else if (result.status === 'message') {
+        setError(result.message);
+        router.refresh();
       } else if (result.status === 'ok') {
         onSuccess();
       } else {
@@ -207,19 +250,73 @@ export function CalendarEditor({
     setPending(false);
   };
 
+  /**
+   * Tous les destinataires actuels, prêts à recevoir une copie ; `null` si
+   * l'un d'eux ne le peut pas (clé changée, clés illisibles, état en cours de
+   * calcul) ou manque des contacts (lecture décalée : la base refuserait
+   * l'ensemble incomplet, mieux vaut recharger). Sert au titre et aux photos.
+   */
+  const sealRecipients = (): readonly TitleRecipient[] | null => {
+    const titleRecipients: TitleRecipient[] = [];
+    for (const recipient of recipients) {
+      const titleRecipient = toTitleRecipient(recipient, statusOf(recipient.userId));
+      if (titleRecipient === null) {
+        return null;
+      }
+      titleRecipients.push(titleRecipient);
+    }
+    return titleRecipients.length === recipientIds.length ? titleRecipients : null;
+  };
+
+  /**
+   * Donne à un destinataire l'accès aux photos déjà prêtes (étape 5c-2).
+   *
+   * Chaque accès du propriétaire est revérifié (sa signature, le plancher de
+   * révision de cet appareil) avant d'ouvrir la clé (`extendItemGrant`) : un
+   * item retiré ou une révision remplacée resservis par le serveur sont
+   * refusés et comptés dans `refused`.
+   *
+   * @param recipient - Destinataire, déjà jugé scellable.
+   * @returns `ok`, un refus de l'action, ou un message (partage partiel).
+   * @throws {OwnerKeysUnavailableError} si le coffre n'a pas de clés actives.
+   * @throws {CryptoError} si libsodium échoue de façon inattendue.
+   */
+  const shareItems = async (recipient: TitleRecipient): Promise<EditorOutcome> => {
+    const memory = sharedItemRevisionMemory();
+    const { keys, refused } = await withOwnerKeys(ownerId, (crypto, ownerKeys) =>
+      extendGrants(crypto, {
+        calendarId: calendar.id,
+        ownerId,
+        ownerKeys,
+        items,
+        recipient,
+        minimumRevision: (itemId) => memory.get(ownerId, itemId),
+      }),
+    );
+    if (keys.length > 0) {
+      const result = await addItemKeysAction({
+        calendarId: calendar.id,
+        recipientId: recipient.userId,
+        keys,
+      });
+      if (result.status !== 'ok') {
+        return { status: 'message', message: itemErrorMessage(result.reason) };
+      }
+      // Accès vérifiés (signature de l'expéditeur) : leurs révisions peuvent
+      // relever le plancher.
+      for (const key of keys) {
+        memory.remember(ownerId, key.itemId, key.revision);
+      }
+    }
+    return refused > 0 ? { status: 'message', message: PHOTOS_PARTLY_SHARED } : { status: 'ok' };
+  };
+
+  const readyItemCount = items.filter((item) => item.status === 'ready').length;
+
   const rename = (title: string): Promise<void> =>
     run(async () => {
-      const titleRecipients: TitleRecipient[] = [];
-      for (const recipient of recipients) {
-        const titleRecipient = toTitleRecipient(recipient, statusOf(recipient.userId));
-        if (titleRecipient === null) {
-          return 'blocked';
-        }
-        titleRecipients.push(titleRecipient);
-      }
-      // Un destinataire actuel absent des contacts (lecture décalée) : la
-      // base refuserait l'ensemble incomplet ; mieux vaut recharger.
-      if (titleRecipients.length !== recipientIds.length) {
+      const titleRecipients = sealRecipients();
+      if (titleRecipients === null) {
         return 'blocked';
       }
       const titleRevision = calendar.titleRevision + 1;
@@ -280,11 +377,30 @@ export function CalendarEditor({
         // à recharger la page, comme pour une révision périmée.
         return { status: 'error', reason: 'stale' };
       }
-      return addCalendarRecipientAction({
+      const added = await addCalendarRecipientAction({
         calendarId: calendar.id,
         titleRevision: calendar.titleRevision,
         ...copy,
       });
+      if (added.status !== 'ok' || readyItemCount === 0) {
+        return added;
+      }
+      // Photos déjà prêtes : accès donné aussitôt. Un échec n'annule pas
+      // l'ajout ; le bouton « Partager les photos » permet de reprendre.
+      try {
+        const shared = await shareItems(titleRecipient);
+        return shared === 'blocked' || shared.status === 'ok'
+          ? shared
+          : { status: 'message', message: PHOTOS_NOT_SHARED };
+      } catch {
+        return { status: 'message', message: PHOTOS_NOT_SHARED };
+      }
+    });
+
+  const reshareItems = (contact: CalendarContact): Promise<void> =>
+    run(async () => {
+      const titleRecipient = toTitleRecipient(contact, statusOf(contact.userId));
+      return titleRecipient === null ? 'blocked' : shareItems(titleRecipient);
     });
 
   const removeRecipient = (contact: CalendarContact): Promise<void> =>
@@ -345,6 +461,20 @@ export function CalendarEditor({
               >
                 Retirer {recipient.pseudo}
               </button>
+              {readyItemCount > 0 ? (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    disabled={pending || !canSealFor(statusOf(recipient.userId) ?? 'unavailable')}
+                    onClick={() => {
+                      void reshareItems(recipient);
+                    }}
+                  >
+                    Partager les photos avec {recipient.pseudo}
+                  </button>
+                </>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -382,6 +512,14 @@ export function CalendarEditor({
         Un contact non vérifié peut recevoir le calendrier ; comparez votre numéro de sécurité avec
         lui depuis <Link href="/contacts">Mes contacts</Link> pour être sûr de ses clés.
       </p>
+
+      <CalendarItems
+        ownerId={ownerId}
+        calendarId={calendar.id}
+        items={items}
+        sealRecipients={sealRecipients}
+        disabled={pending || keysMissing}
+      />
 
       <DeleteSection disabled={pending} onDelete={deleteCalendar} />
     </>

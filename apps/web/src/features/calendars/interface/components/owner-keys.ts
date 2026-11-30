@@ -13,7 +13,12 @@
 import { loadLueurCrypto, type LueurCrypto, type UserKeyPairs } from '@lueur/crypto';
 import { openBrowserKeyVault } from '@lueur/crypto/web';
 
-import { createTitleRevisionMemory, type TitleRevisionMemory } from '../title-copies';
+import {
+  createTitleRevisionMemory,
+  ITEM_REVISION_PREFIX,
+  TITLE_REVISION_PREFIX,
+  type TitleRevisionMemory,
+} from '../title-copies';
 
 /** Erreur levée quand le coffre de ce navigateur n'a pas de clés actives. */
 export class OwnerKeysUnavailableError extends Error {
@@ -59,18 +64,21 @@ export async function withOwnerKeys<T>(
  * Mémoire des révisions sur le `localStorage` du navigateur, ou en mémoire
  * seulement s'il est inaccessible (ADR 0016, D5).
  *
+ * @param prefix - Préfixe des entrées : titres (par défaut) ou items (5c-2).
  * @returns La mémoire des révisions.
  * @example
  * ```ts
  * const memory = browserTitleRevisionMemory();
  * ```
  */
-export function browserTitleRevisionMemory(): TitleRevisionMemory {
+export function browserTitleRevisionMemory(
+  prefix: string = TITLE_REVISION_PREFIX,
+): TitleRevisionMemory {
   try {
-    return createTitleRevisionMemory(window.localStorage);
+    return createTitleRevisionMemory(window.localStorage, prefix);
   } catch {
     // Accès refusé (réglages de confidentialité stricts).
-    return createTitleRevisionMemory(null);
+    return createTitleRevisionMemory(null, prefix);
   }
 }
 
@@ -90,4 +98,22 @@ let sharedMemory: TitleRevisionMemory | undefined;
 export function sharedTitleRevisionMemory(): TitleRevisionMemory {
   sharedMemory ??= browserTitleRevisionMemory();
   return sharedMemory;
+}
+
+/** Mémoire des révisions des items, partagée par les composants. */
+let sharedItemMemory: TitleRevisionMemory | undefined;
+
+/**
+ * Mémoire partagée des plus hautes révisions vues des items (étape 5c-2,
+ * ADR 0017) : clé `lueur:item-revision:v1:<compte>:<item>`.
+ *
+ * @returns La mémoire partagée.
+ * @example
+ * ```ts
+ * sharedItemRevisionMemory().remember(ownerId, itemId, revision);
+ * ```
+ */
+export function sharedItemRevisionMemory(): TitleRevisionMemory {
+  sharedItemMemory ??= browserTitleRevisionMemory(ITEM_REVISION_PREFIX);
+  return sharedItemMemory;
 }

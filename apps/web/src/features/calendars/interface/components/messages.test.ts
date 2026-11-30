@@ -10,7 +10,14 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { calendarErrorMessage, GENERIC_ERROR, type CalendarErrorReason } from './messages';
+import {
+  calendarErrorMessage,
+  GENERIC_ERROR,
+  itemErrorMessage,
+  PHOTO_REJECTION_MESSAGES,
+  type CalendarErrorReason,
+  type ItemErrorReason,
+} from './messages';
 
 /** Motifs de la liste fermée qui ont un message propre. */
 const SPECIFIC_REASONS: readonly CalendarErrorReason[] = [
@@ -77,5 +84,86 @@ describe('calendarErrorMessage', () => {
 
   it('indique les plafonds réels de la base pour limit_reached', () => {
     expect(calendarErrorMessage('limit_reached')).toMatch(/50 calendriers.*30 destinataires/);
+  });
+});
+
+/** Motifs des actions des photos qui ont un message propre (étape 5c-2). */
+const ITEM_REASONS: readonly ItemErrorReason[] = [
+  'invalid_input',
+  'not_found',
+  'forbidden',
+  'stale',
+  'frozen',
+  'incomplete',
+  'limit_reached',
+  'throttled',
+  'not_signed_in',
+  'mfa_required',
+];
+
+describe('itemErrorMessage (étape 5c-2)', () => {
+  it.each(ITEM_REASONS)('donne un message propre au motif %s', (reason) => {
+    // Act
+    const message = itemErrorMessage(reason);
+
+    // Assert
+    expect(message).not.toBe(GENERIC_ERROR);
+    expect(message.length).toBeGreaterThan(0);
+  });
+
+  it('donne des messages distincts à des motifs distincts', () => {
+    expect(new Set(ITEM_REASONS.map(itemErrorMessage)).size).toBe(ITEM_REASONS.length);
+  });
+
+  it('dit qu’une case déjà ouverte est figée (frozen)', () => {
+    expect(itemErrorMessage('frozen')).toMatch(/déjà ouverte/);
+    expect(itemErrorMessage('frozen')).toMatch(/ne peut plus être modifiée ni retirée/);
+  });
+
+  it('indique les plafonds réels de la base pour limit_reached', () => {
+    expect(itemErrorMessage('limit_reached')).toMatch(/200 photos.*300 envois/);
+  });
+
+  it.each(['unavailable', 'inconnu', '', 'FROZEN'])(
+    'donne le message générique pour %s',
+    (reason) => {
+      expect(itemErrorMessage(reason as ItemErrorReason)).toBe(GENERIC_ERROR);
+    },
+  );
+
+  it.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf'])(
+    'donne le message générique pour un nom hérité d’Object.prototype (%s)',
+    (reason) => {
+      expect(itemErrorMessage(reason as ItemErrorReason)).toBe(GENERIC_ERROR);
+    },
+  );
+
+  it('ne cite ni la base, ni un code SQL, ni un identifiant', () => {
+    // Act
+    const all = [...ITEM_REASONS, 'unavailable' as const].map(itemErrorMessage).join(' | ');
+
+    // Assert
+    expect(all).not.toMatch(
+      /postgres|supabase|sql|rpc|storage|bucket|42501|P0002|40001|55000|23514|22023/i,
+    );
+    expect(all).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/i);
+  });
+});
+
+describe('PHOTO_REJECTION_MESSAGES (étape 5c-2)', () => {
+  it('a un message distinct par motif de refus avant envoi', () => {
+    // Assert
+    expect(Object.keys(PHOTO_REJECTION_MESSAGES).sort()).toEqual([
+      'too_large',
+      'undecodable',
+      'unsupported',
+    ]);
+    expect(new Set(Object.values(PHOTO_REJECTION_MESSAGES)).size).toBe(3);
+  });
+
+  it('nomme la limite et les formats acceptés', () => {
+    expect(PHOTO_REJECTION_MESSAGES.too_large).toMatch(/25 Mo/);
+    expect(PHOTO_REJECTION_MESSAGES.unsupported).toMatch(/JPEG, PNG ou HEIC/);
+    expect(PHOTO_REJECTION_MESSAGES.undecodable).toMatch(/HEIC/);
   });
 });

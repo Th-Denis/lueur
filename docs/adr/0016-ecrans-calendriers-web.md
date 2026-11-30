@@ -3,6 +3,8 @@
 - Statut : accepté (décisions prises en autonomie par Claude le 2026-11-30, selon la consigne de
   Thibaut du 2026-11-29 : options recommandées, consignées ici)
 - Date : 2026-11-30
+- Complété par l'[ADR 0017](0017-envoi-des-photos-web.md) (5c-2) : les fichiers chiffrés ne passent
+  pas par des URL d'envoi signées, mais par une route de notre origine (D3).
 
 ## Contexte
 

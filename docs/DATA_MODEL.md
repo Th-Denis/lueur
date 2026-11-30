@@ -13,7 +13,9 @@ ce document les rassemble et explique les conventions.
 > d'items et bucket des fichiers chiffrés** (5b, schéma et fonctions ;
 > [ADR 0015](adr/0015-calendriers-items-stockage.md)). Les écrans et actions serveur des
 > calendriers et de leurs destinataires sont en place depuis 5c-1, sans changement de schéma
-> ([ADR 0016](adr/0016-ecrans-calendriers-web.md)) ; ceux des photos viennent en 5c-2, la révélation (Edge Function, URL signée de 60 s) à l'étape 6. Le
+> ([ADR 0016](adr/0016-ecrans-calendriers-web.md)) ; ceux des photos depuis 5c-2, sans
+> changement de schéma ([ADR 0017](adr/0017-envoi-des-photos-web.md)) ; la révélation (Edge
+> Function, URL signée de 60 s) vient à l'étape 6. Le
 > modèle cible est décrit dans [SPECS.md](SPECS.md), section 6.
 
 ## Schémas
@@ -593,12 +595,16 @@ Créé par la migration `20261130130000` (insertion SQL : même résultat en loc
 Cloud et en auto-hébergé). **Privé**, `file_size_limit` = 26 214 441 octets (enveloppe maximale,
 domaine `public.media_envelope_size`), `allowed_mime_types` = `application/octet-stream` seul.
 **Aucune politique** sur `storage.objects` : `anon` et `authenticated` n'y lisent ni n'écrivent
-rien ; seul le serveur y accède, par URL signées (envoi en 5c-2, téléchargement de 60 s à
-l'étape 6). Chemins : `{calendar_id}/{item_id}/{revision}/photo` et `.../thumbnail`
+rien ; seul le serveur y accède : écriture par la route d'envoi du site web avec le client
+`service_role` et `upsert: false` (5c-2, un fichier existant n'est jamais remplacé ;
+[ADR 0017](adr/0017-envoi-des-photos-web.md), D3), lecture par une URL signée de 60 s délivrée
+par l'Edge Function de révélation (étape 6). Chemins : `{calendar_id}/{item_id}/{revision}/photo` et `.../thumbnail`
 (`private.item_media_object_name`), sans nom ni métadonnée lisible ; la révision dans le chemin
 fait qu'un remplacement n'écrase jamais l'ancien fichier. Les fichiers remplacés ou retirés sont
-supprimés par l'API de stockage (Supabase interdit la suppression SQL) ; les orphelins et les
-items restés `pending` seront purgés par la réconciliation de l'étape 8.
+supprimés par l'API de stockage (Supabase interdit la suppression SQL), après la réponse : après
+une confirmation, ceux des révisions strictement plus anciennes de l'item ; après un retrait,
+tous ceux de l'item (5c-2). Les orphelins (purge échouée, calendrier supprimé) et les items
+restés `pending` seront purgés par la réconciliation de l'étape 8.
 
 ### `audit.audit_log`
 
@@ -1391,8 +1397,8 @@ Schéma, accès et fonctions en 5b (migration `20261130130000`,
 [ADR 0015](adr/0015-calendriers-items-stockage.md)) ; écrans, actions serveur, schémas Zod et
 limitation par IP des calendriers et des destinataires en 5c-1
 ([ADR 0016](adr/0016-ecrans-calendriers-web.md), sans changement de schéma), ceux des items et
-les URL d'envoi signées en 5c-2. Décisions prises en autonomie (options
-recommandées, 2026-11-30).
+la route d'envoi des fichiers chiffrés en 5c-2 ([ADR 0017](adr/0017-envoi-des-photos-web.md),
+sans changement de schéma). Décisions prises en autonomie (options recommandées, 2026-11-30).
 
 **Accès centralisé.** `private.can_access_item(p_user_id, p_item_id)` est la **seule** règle
 d'accès au contenu d'un item : vraie si l'item est `ready`, son calendrier non supprimé, et
@@ -1455,9 +1461,12 @@ argument invalide.
 compteur par IP `consume_auth_attempt('calendar_change', 'ip', …)` avant chaque fonction) :
 
 1. `create_item` écrit l'item en `pending` avec ses empreintes, ses tailles et **toutes** ses clés
-   (l'expéditeur et chaque destinataire actuel, ensemble exact, sinon 40001) ; l'action serveur
-   délivre deux URL d'envoi signées vers `{calendar_id}/{item_id}/1/photo` et `/thumbnail` ;
-2. le client dépose les deux fichiers chiffrés ;
+   (l'expéditeur et chaque destinataire actuel, ensemble exact, sinon 40001) ;
+2. le client dépose les deux fichiers chiffrés par la route d'envoi du site
+   (`PUT /api/item-media/{item}/{révision}/{photo|thumbnail}`), qui vérifie sous RLS l'item
+   (`pending`, cette révision, calendrier non supprimé) et la taille exacte annoncée, puis écrit
+   `{calendar_id}/{item_id}/{revision}/photo` et `/thumbnail` avec le client `service_role` et
+   `upsert: false` (ADR 0017, D3) ;
 3. `mark_item_uploaded(…, p_revision)` vérifie dans `storage.objects` (bucket `item-media`) que
    les deux fichiers existent avec `metadata->>'size'` égal aux tailles annoncées, puis passe
    l'item en `ready` (55000 « envoi incomplet » sinon ; idempotente). Les empreintes ne sont pas
@@ -1466,8 +1475,9 @@ compteur par IP `consume_auth_attempt('calendar_change', 'ip', …)` avant chaqu
 **Remplacement** (`replace_item_media`) : refusé si la case est ouverte (gel) ; révision + 1 en
 `pending`, nouvelles empreintes, tailles et clés (ensemble exact), anciennes clés supprimées
 **avant** la modification de l'item (clé étrangère en `ON UPDATE RESTRICT`) ; renvoie l'ancienne
-révision, dont l'action serveur supprime les fichiers par l'API de stockage une fois la nouvelle
-confirmée. **Retrait** (`delete_item`) : refusé si la case est ouverte ; renvoie la révision.
+révision. Une fois la nouvelle confirmée, et si l'item est encore à cette révision, le serveur
+supprime par l'API de stockage, après la réponse, les fichiers des révisions strictement plus
+anciennes (lues dans le bucket). **Retrait** (`delete_item`) : refusé si la case est ouverte ; renvoie la révision.
 **Nouveau destinataire** : `add_calendar_recipient` (sa copie du titre à la révision actuelle),
 puis `add_item_keys` pour les items existants (révision actuelle exigée ; une clé déjà présente est
 laissée telle quelle).

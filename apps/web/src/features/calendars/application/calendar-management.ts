@@ -49,15 +49,16 @@ export type CalendarRefusal =
   | { readonly outcome: 'unavailable' };
 
 /**
- * Session vérifiée et étape MFA satisfaite.
+ * Session vérifiée et étape MFA satisfaite. Partagée avec les photos
+ * (`item-management.ts`, étape 5c-2).
  * Pourquoi ici et pas seulement dans la page : une action serveur reste
  * appelable par POST sans afficher la page (même raison qu'en 3b-2, D3).
  *
  * @param dependencies - Ports d'infrastructure.
  * @returns La session, ou le refus à renvoyer.
  */
-async function requireCalendarSession(
-  dependencies: CalendarDependencies,
+export async function requireCalendarSession(
+  dependencies: Pick<CalendarDependencies, 'auth'>,
 ): Promise<{ readonly session: VerifiedSession } | CalendarRefusal> {
   const session = await dependencies.auth.authProvider.getVerifiedSession();
   if (session === null) {
@@ -72,19 +73,21 @@ async function requireCalendarSession(
 
 /**
  * Compte une tentative par IP (`calendar_change`), de façon atomique, AVANT
- * tout appel d'une fonction d'écriture.
+ * tout appel d'une fonction d'écriture. Partagé avec les photos (étape 5c-2).
  *
  * Pourquoi par IP seulement : le plafond par compte est tenu par la base
- * (50 calendriers, 30 destinataires) ; ce compteur borne le martèlement de
- * l'API depuis une même adresse (1 000 par 24 h), pas l'usage.
+ * (50 calendriers, 30 destinataires ; pour les photos, 200 items par
+ * calendrier et 300 envois par 24 h) ; ce compteur borne le martèlement de
+ * l'API depuis une même adresse (1 000 par 24 h), pas l'usage. Un envoi de
+ * photo en consomme quatre (création, deux dépôts, confirmation).
  *
  * @param dependencies - Ports d'infrastructure.
  * @param context - IP de la requête.
  * @returns `allowed`, `throttled`, ou `unavailable` si le compteur ne répond
  *   pas (refus fermé, signalé sans détail).
  */
-async function consumeCalendarAttempt(
-  dependencies: CalendarDependencies,
+export async function consumeCalendarAttempt(
+  dependencies: Pick<CalendarDependencies, 'auth'>,
   context: RequestContext,
 ): Promise<'allowed' | 'throttled' | 'unavailable'> {
   try {

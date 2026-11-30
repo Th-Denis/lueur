@@ -3,11 +3,11 @@
 Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffrées de bout en bout :
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
-> Projet en cours de construction (étape 5 du plan de développement : création de calendriers et
-> envoi de photos ; design system de la piste A « Chaleureux et nostalgique », étape 5a, en
-> place ; base de données des calendriers et des photos, stockage chiffré et titres chiffrés,
-> étape 5b, en place ; pages web des calendriers et de leurs destinataires, étape 5c-1, en place ;
-> envoi des photos à l'écran à venir, étape 5c-2). Étapes 1 à 4 terminées : fondations, bibliothèque cryptographique, authentification et
+> Projet en cours de construction. Étape 5 terminée (création de calendriers et envoi de photos :
+> design system de la piste A « Chaleureux et nostalgique », 5a ; base de données des calendriers
+> et des photos, stockage chiffré et titres chiffrés, 5b ; pages web des calendriers et de leurs
+> destinataires, 5c-1 ; envoi des photos chiffrées depuis le web, 5c-2). Prochaine étape : 6,
+> révélation des photos (Edge Function, URL signée de 60 s). Étapes 1 à 4 terminées : fondations, bibliothèque cryptographique, authentification et
 > appareils (schéma de la base, authentification web, MFA TOTP, clés générées dans le navigateur
 > avec vérification de l'appareil et restauration par la phrase, gestion des appareils
 > connectés), puis contacts et invitations (schéma, page `/contacts`, vérification signée des clés
@@ -46,7 +46,11 @@ redemandé si la dernière authentification par mot de passe ou lien email a plu
 sans ouvrir de nouvelle session), `/contacts` (invitations, contacts et vérification de leurs
 clés), `/calendriers` (mes calendriers et création ; titres chiffrés et ouverts dans le
 navigateur) et `/calendriers/<identifiant>` (renommer, ajouter ou retirer des destinataires
-parmi les contacts, supprimer).
+parmi les contacts, supprimer ; ajouter une photo JPEG, PNG ou HEIC avec sa date d'ouverture, la
+remplacer ou la retirer tant que sa case n'est ouverte pour personne, la partager avec un
+destinataire ajouté). La photo est préparée (sans EXIF) et chiffrée dans le navigateur ; les
+fichiers chiffrés partent par la route `PUT /api/item-media/…` du site. Le HEIC n'est lu que par
+Safari ; aucun aperçu des photos envoyées avant l'étape 6.
 
 Parcours d'une inscription : `/inscription` → lien de confirmation reçu par email (dans Mailpit)
 → `/bienvenue` (pseudo) → `/bienvenue/cles` (12 mots à noter, 3 à ressaisir) → `/espace`. Les
@@ -120,18 +124,20 @@ gestion des appareils et réauthentification dans
 `features/contacts/{application,infrastructure,interface}` (dont la vérification des clés d'un
 contact, calculée dans le navigateur, et l'épinglage local de ses clés), calendriers et
 destinataires dans `features/calendars/{application,infrastructure,interface}` (titres scellés
-et ouverts dans le navigateur), services du serveur dans
-`server/{config,security,supabase,notifications,observability}` (détail
-dans [ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-5c-1)).
+et ouverts dans le navigateur ; photos préparées, scellées et envoyées depuis 5c-2), route
+d'envoi des fichiers chiffrés dans `app/api/item-media/`, services du serveur dans
+`server/{config,http,security,supabase,notifications,observability}` (détail
+dans [ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-5c-2)).
 
 Points d'entrée de `packages/crypto` : `@lueur/crypto` (partout), `@lueur/crypto/server`
 (serveur seulement), `@lueur/crypto/web` (navigateur seulement : coffre local des clés),
 `@lueur/crypto/csp-nonce` et `@lueur/crypto/conformance`. Dans `packages/core` : schémas Zod de
 l'authentification (`auth/schemas.ts`), des échanges de clés (`keys/schemas.ts`), de la
 gestion des appareils (`devices/schemas.ts`), des contacts (`contacts/schemas.ts`) et des
-calendriers (`calendars/schemas.ts`, dont la validation du titre), encodage base64url et
-hexadécimal strict (`encoding/bytes.ts`), identifiants UUID v7 générés par le client
-(`ids/uuid-v7.ts`, avec l'aléa de `@lueur/crypto`).
+calendriers (`calendars/schemas.ts`, dont la validation du titre) et des photos
+(`items/schemas.ts`, dont la date d'ouverture), format réel d'une image
+(`media/image-format.ts`), encodage base64url et hexadécimal strict (`encoding/bytes.ts`),
+identifiants UUID v7 générés par le client (`ids/uuid-v7.ts`, avec l'aléa de `@lueur/crypto`).
 
 ## Documentation
 

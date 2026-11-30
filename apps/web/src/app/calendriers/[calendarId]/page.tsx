@@ -1,15 +1,19 @@
 /**
  * Page d'un calendrier (étape 5c-1, ADR 0016) : titre, renommage,
- * destinataires et suppression, pour son propriétaire.
+ * destinataires et suppression, pour son propriétaire ; depuis l'étape 5c-2
+ * (ADR 0017), ses photos (ajout, remplacement, retrait, partage avec un
+ * destinataire ajouté).
  *
  * Mêmes gardes que « /calendriers ». Un identifiant mal formé, un calendrier
  * absent, supprimé ou d'un autre compte donnent la même page 404 : aucune
  * distinction (A01, IDOR). La RLS reste seule juge de ce qui est lu.
  *
  * Le navigateur reçoit la copie scellée du titre du propriétaire, les
- * destinataires actuels et les contacts du compte avec leur jeu de clés
- * actif et leur vérification enregistrée : il ouvre le titre, recalcule
- * l'état de chaque contact et scelle lui-même les copies (règle 1).
+ * destinataires actuels, les photos (date, état, empreintes et l'accès du
+ * propriétaire, jamais une photo ni un fichier chiffré) et les contacts du
+ * compte avec leur jeu de clés actif et leur vérification enregistrée : il
+ * ouvre le titre, recalcule l'état de chaque contact et scelle lui-même les
+ * copies et les photos (règle 1).
  */
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -18,8 +22,12 @@ import type { ReactNode } from 'react';
 
 import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
 import { readCalendar } from '../../../features/calendars/application/calendar-management';
+import { listItems } from '../../../features/calendars/application/item-management';
 import { CalendarEditor } from '../../../features/calendars/interface/components/calendar-editor';
-import { createCalendarDependencies } from '../../../features/calendars/interface/composition';
+import {
+  createCalendarDependencies,
+  createItemDependencies,
+} from '../../../features/calendars/interface/composition';
 import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
 
 /** Titre de l'onglet : générique, le titre réel n'est connu que du navigateur. */
@@ -57,11 +65,16 @@ export default async function CalendarPage({ params }: CalendarPageProps): Promi
   }
   await requireVerifiedDevicePage(session);
   const { calendarId } = await params;
-  const result = await readCalendar(await createCalendarDependencies(), calendarId);
+  const [result, itemList] = await Promise.all([
+    readCalendar(await createCalendarDependencies(), calendarId),
+    listItems(await createItemDependencies(), calendarId),
+  ]);
   if (result.outcome === 'not_found') {
     notFound();
   }
-  if (result.outcome !== 'found') {
+  // Items lus avec le même filtre que le calendrier (expéditeur = compte) :
+  // un calendrier trouvé a forcément une liste ; tout autre cas est une panne.
+  if (result.outcome !== 'found' || itemList.outcome !== 'listed') {
     throw new CalendarUnavailableError();
   }
   const { calendar, recipientIds } = result.detail;
@@ -82,6 +95,7 @@ export default async function CalendarPage({ params }: CalendarPageProps): Promi
           keys: contact.keys,
           verification: contact.verification,
         }))}
+        items={itemList.items}
       />
       <p>
         <Link href="/calendriers">Retour à mes calendriers</Link>

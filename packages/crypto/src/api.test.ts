@@ -112,6 +112,7 @@ describe('createLueurCrypto', () => {
         'computeKeyFingerprint',
         'computeSafetyNumber',
         'createKeyBackup',
+        'extendItemGrant',
         'generateRecoveryPhrase',
         'generateUserKeyPairs',
         'getPublicKeys',
@@ -147,6 +148,7 @@ describe('createLueurCrypto', () => {
       'sealCalendarTitle',
       'openCalendarTitle',
       'encodeCalendarTitleForSignature',
+      'extendItemGrant',
     ]) {
       expect(packageEntry).not.toHaveProperty(name);
     }

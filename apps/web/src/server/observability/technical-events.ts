@@ -47,6 +47,15 @@ export type TechnicalEvent =
   | 'contact_store_unavailable'
   /** Les calendriers ou leurs destinataires n'ont pas pu être lus ou modifiés (5c-1). */
   | 'calendar_store_unavailable'
+  /** Les photos d'un calendrier n'ont pas pu être lues ou modifiées (5c-2). */
+  | 'item_store_unavailable'
+  /** Les fichiers chiffrés n'ont pas pu être déposés dans le stockage (5c-2). */
+  | 'media_upload_failed'
+  /**
+   * Les fichiers d'une révision remplacée ou d'un item retiré n'ont pas pu
+   * être purgés (5c-2) ; rattrapés par la réconciliation de l'étape 8.
+   */
+  | 'media_purge_failed'
   /** La configuration du serveur est invalide. */
   | 'server_configuration_invalid';
 

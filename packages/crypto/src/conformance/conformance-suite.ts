@@ -297,6 +297,60 @@ export function runConformanceSuiteWith(sodium: SodiumBackend): ConformanceRepor
       check(crypto.generateRecoveryPhrase().length === 12, 'phrase de 12 mots');
     }),
 
+    runCheck('Accès donné après coup à un nouveau destinataire (étape 5c-2)', () => {
+      // L'expéditeur scelle pour lui-même, puis donne l'accès à un nouveau
+      // destinataire à partir de SON accès, sans rechiffrer la photo.
+      const newcomer = crypto.generateUserKeyPairs();
+      const sealed = crypto.sealItem({
+        ...INTEROP_INPUTS.item,
+        photo: utf8(INTEROP_INPUTS.photoText),
+        thumbnail: utf8(INTEROP_INPUTS.thumbnailText),
+        recipients: [
+          {
+            recipientId: INTEROP_INPUTS.item.senderId,
+            encryptionPublicKey: sender.encryption.publicKey,
+          },
+        ],
+        senderSigningPrivateKey: sender.signing.privateKey,
+      });
+      const [senderGrant] = sealed.grants;
+      check(senderGrant !== undefined, 'aucun accès de l’expéditeur');
+      const extendInput = {
+        expected: openPhoto.expected,
+        fields: sealed.fields,
+        senderGrant,
+        senderEncryptionKeyPair: sender.encryption,
+        senderSigningKeyPair: sender.signing,
+        minimumRevision: 1,
+        recipient: {
+          recipientId: INTEROP_INPUTS.recipientId,
+          encryptionPublicKey: newcomer.encryption.publicKey,
+        },
+      };
+      const grant = crypto.extendItemGrant(extendInput);
+      // Le nouveau destinataire ouvre la photo par le chemin ordinaire : un
+      // accès donné après coup doit être indiscernable d'un accès donné à
+      // l'envoi, sur toutes les plateformes.
+      const photo = crypto.openItemMedia({
+        ...openPhoto,
+        fields: sealed.fields,
+        grant,
+        envelope: sealed.photoEnvelope,
+        recipientEncryptionKeyPair: newcomer.encryption,
+      });
+      check(toHex(photo) === toHex(utf8(INTEROP_INPUTS.photoText)), 'aller-retour');
+      // Champs altérés par le serveur : la signature de l'expéditeur échoue
+      // avant toute ouverture de clé.
+      expectCryptoError(
+        () =>
+          crypto.extendItemGrant({
+            ...extendInput,
+            fields: { ...sealed.fields, revealLocal: '2026-12-02T00:00:00' },
+          }),
+        'INVALID_SIGNATURE',
+      );
+    }),
+
     runCheck('Refus d’un item altéré ou rejoué', () => {
       const tamperedEnvelope = fromHex(INTEROP_VECTORS.photoEnvelope);
       flipLowestBit(tamperedEnvelope, 30);
