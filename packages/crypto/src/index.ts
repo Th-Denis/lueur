@@ -29,6 +29,7 @@ export { CSP_NONCE_BYTE_LENGTH, generateCspNonce } from './csp-nonce';
 // publics ici ; la signature passe par `LueurCrypto.signDeviceChallenge`, le
 // tirage et la vérification par `@lueur/crypto/server`.
 export { DEVICE_CHALLENGE_BYTES, type DeviceChallenge } from './device-challenge';
+export type { ContactVerificationStatement } from './contact-verification';
 export { CryptoError, type CryptoErrorCode } from './errors';
 export { RECOVERY_PHRASE_CHECK_COUNT } from './recovery';
 export type { KeyFingerprint, UserIdentity } from './fingerprint';

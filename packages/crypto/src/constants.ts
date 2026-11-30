@@ -76,6 +76,10 @@ export const DOMAIN = {
   // de signature. Étiquette distincte de `itemSignature` : une signature de
   // défi ne peut jamais être présentée comme la signature d'un item.
   deviceChallenge: 'lueur/device-challenge/v1',
+  // Étape 4c (ADR 0013) : vérification des clés d'un contact, signée par le
+  // propriétaire. Étiquette distincte : cette signature ne peut servir ni de
+  // signature d'item ni de réponse à un défi d'appareil.
+  contactVerification: 'lueur/contact-verification/v1',
 } as const;
 
 /**

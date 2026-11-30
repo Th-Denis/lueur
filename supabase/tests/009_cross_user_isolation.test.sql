@@ -13,7 +13,8 @@
 -- chacun avec profil, clés, sauvegarde, appareil et session. Étape 4a : C
 -- (cccc…), contact de A (contrôle positif : A lit le pseudo et les clés de C,
 -- jamais sa sauvegarde ni son fuseau) et auteur d'une invitation en attente
--- vers B ; D (dddd…), contact de B. A agit depuis un
+-- vers B ; D (dddd…), contact de B, dont B a vérifié les clés (étape 4c). A
+-- agit depuis un
 -- appareil actif et vient de s'authentifier (claim amr récent) : chaque refus
 -- ci-dessous vient donc de l'isolation entre comptes (RLS, droits), et non de
 -- la règle d'appareil actif ou d'authentification récente. Transaction
@@ -23,7 +24,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(36);
+select plan(39);
 
 -- -----------------------------------------------------------------------------
 -- Arrange (propriétaire de la base)
@@ -71,6 +72,10 @@ insert into public.contacts (owner_id, contact_id) values
 insert into public.contact_invitations (id, inviter_id, invitee_id) values
   ('0c0c0c0c-0000-7000-8000-000000000001', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
    'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+-- Étape 4c : B a vérifié les clés de D (verified_at imposé par trigger).
+update public.contacts
+set verified_key_id = '0ddddddd-0000-7000-8000-000000000001', verification_signature = decode(repeat('5b', 64), 'hex')
+where owner_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' and contact_id = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 
 select set_config('request.jwt.claims', '{"session_id":"a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1"}', true);
 insert into public.devices (id, user_id, name, platform, session_id) values
@@ -279,15 +284,40 @@ select throws_ok(
   '42501', null,
   'contacts : A ne retire pas les contacts de B'
 );
+-- Étape 4c : vérification signée des clés d'un contact.
+select is_empty(
+  $$ select verified_key_id, verification_signature from public.contacts
+     where owner_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' $$,
+  'contacts : A ne lit pas la vérification des clés de D par B'
+);
+select throws_ok(
+  $$ update public.contacts
+     set verified_key_id = null, verification_signature = null, verified_at = null
+     where owner_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' $$,
+  '42501', null,
+  'contacts : A n''efface pas la vérification de B'
+);
+select throws_ok(
+  $$ update public.contacts
+     set verified_key_id = '0ccccccc-0000-7000-8000-000000000001',
+         verification_signature = decode(repeat('5a', 64), 'hex'), verified_at = now()
+     where owner_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' $$,
+  '42501', null,
+  'contacts : A ne se déclare pas vérifié en écrivant sa propre ligne (fonction service_role seulement)'
+);
 
 reset role;
 
 select results_eq(
   $$ select (select count(*) from public.contacts
              where 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' in (owner_id, contact_id)),
-            (select status::text from public.contact_invitations where id = '0c0c0c0c-0000-7000-8000-000000000001') $$,
-  $$ values (2::bigint, 'pending'::text) $$,
-  'contacts et invitations de B intacts (deux lignes avec D, invitation de C toujours en attente)'
+            (select status::text from public.contact_invitations where id = '0c0c0c0c-0000-7000-8000-000000000001'),
+            (select verified_key_id from public.contacts
+             where owner_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+               and verification_signature = decode(repeat('5b', 64), 'hex')),
+            (select count(*) from public.contacts where verified_key_id is not null) $$,
+  $$ values (2::bigint, 'pending'::text, '0ddddddd-0000-7000-8000-000000000001'::uuid, 1::bigint) $$,
+  'contacts et invitations de B intacts (deux lignes avec D, invitation de C en attente, vérification de D par B inchangée, aucune autre vérification)'
 );
 
 -- -----------------------------------------------------------------------------

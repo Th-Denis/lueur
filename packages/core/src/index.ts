@@ -15,7 +15,8 @@
  * - `devices/schemas` : déconnexion d'un appareil et réauthentification par le
  *   mot de passe (3d) ;
  * - `contacts/schemas` : invitation par email ou pseudo, réponse à une
- *   invitation et retrait d'un contact (4b).
+ *   invitation et retrait d'un contact (4b), vérification signée des clés
+ *   d'un contact (4c).
  */
 export { DomainError } from './errors/domain-error';
 export {
@@ -54,10 +55,12 @@ export {
   contactInvitationInputSchema,
   contactRemovalInputSchema,
   contactUuidSchema,
+  contactVerificationInputSchema,
   invitationResponseInputSchema,
   invitationTargetSchema,
   type ContactInvitationInput,
   type ContactRemovalInput,
+  type ContactVerificationInput,
   type InvitationResponseInput,
   type InvitationTarget,
 } from './contacts/schemas';

@@ -1,8 +1,8 @@
 'use server';
 
 /**
- * Actions serveur des contacts (étape 4b) : inviter, accepter, refuser,
- * retirer.
+ * Actions serveur des contacts (étapes 4b et 4c) : inviter, accepter,
+ * refuser, retirer, enregistrer une vérification signée.
  *
  * Appelées par les composants client de « /contacts ». Protection CSRF native
  * des actions serveur (Origin comparé à Host) ; entrées revalidées par Zod
@@ -23,6 +23,7 @@ import {
   declineInvitation,
   inviteContact,
   removeContact,
+  verifyContact,
 } from '../application/contact-management';
 import { createContactDependencies } from './composition';
 
@@ -120,6 +121,30 @@ export async function declineInvitationAction(input: unknown): Promise<ContactAc
  */
 export async function removeContactAction(input: unknown): Promise<ContactActionResult> {
   const result = await removeContact(
+    await createContactDependencies(),
+    await readRequestContext(),
+    input,
+  );
+  return result.outcome === 'done' ? { status: 'ok' } : { status: 'error', reason: result.outcome };
+}
+
+/**
+ * Enregistre la vérification signée des clés d'un contact (étape 4c). La
+ * signature est produite dans le navigateur, avec la clé privée du coffre
+ * local, après comparaison du numéro de sécurité ; le serveur ne fait que la
+ * stocker.
+ *
+ * @param input - `{ contactId, keyId, signature }` (signature en base64url).
+ * @returns `ok`, ou un motif de la liste fermée (`not_found` : la relation ou
+ *   le jeu de clés a changé, la page doit être rechargée).
+ * @throws {ServerConfigurationError} si la configuration du serveur est invalide.
+ * @example
+ * ```ts
+ * await verifyContactAction({ contactId, keyId, signature: bytesToBase64Url(signature) });
+ * ```
+ */
+export async function verifyContactAction(input: unknown): Promise<ContactActionResult> {
+  const result = await verifyContact(
     await createContactDependencies(),
     await readRequestContext(),
     input,

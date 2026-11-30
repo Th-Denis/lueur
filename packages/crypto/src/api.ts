@@ -17,7 +17,13 @@
  * ajoutés. Seule la SIGNATURE du défi est ici : le tirage et la vérification
  * se font sur le serveur (`@lueur/crypto/server`), le seul à qui l'on puisse
  * confier la décision « appareil vérifié ».
+ *
+ * Étape 4c : `signContactVerification` et `verifyContactVerification`
+ * (vérification des clés d'un contact, signée par le propriétaire, ADR 0013).
+ * La vérification est ici, côté appareil : c'est l'appareil, et non le
+ * serveur, qui décide si un contact est vérifié.
  */
+import { signContactVerification, verifyContactVerification } from './contact-verification';
 import { signDeviceChallenge } from './device-challenge';
 import { computeKeyFingerprint, computeSafetyNumber } from './fingerprint';
 import { openItemMedia, sealItem } from './item';
@@ -47,8 +53,8 @@ type Bound<F> = F extends (sodium: SodiumBackend, ...rest: infer A) => infer R
  * Chaque méthode est la fonction du domaine du même nom, déjà liée à
  * l'implémentation libsodium : paramètres, valeur de retour et erreurs
  * (`@throws`) sont documentés sur cette fonction (item.ts, keys.ts,
- * fingerprint.ts, recovery.ts, device-challenge.ts). Les erreurs documentées
- * sont des `CryptoError`.
+ * fingerprint.ts, recovery.ts, device-challenge.ts, contact-verification.ts).
+ * Les erreurs documentées sont des `CryptoError`.
  */
 export interface LueurCrypto {
   /** Nom de l'implémentation libsodium utilisée (rapports de conformité). */
@@ -77,6 +83,10 @@ export interface LueurCrypto {
   readonly restoreKeyBackup: Bound<typeof restoreKeyBackup>;
   /** Signe le défi de vérification de l'appareil (étape 3c-1). */
   readonly signDeviceChallenge: Bound<typeof signDeviceChallenge>;
+  /** Signe la vérification des clés d'un contact (étape 4c). */
+  readonly signContactVerification: Bound<typeof signContactVerification>;
+  /** Revérifie la vérification d'un contact avec la clé du coffre local (étape 4c). */
+  readonly verifyContactVerification: Bound<typeof verifyContactVerification>;
   /** Efface au mieux un tampon contenant un secret. */
   readonly wipe: (buffer: Uint8Array) => void;
 }
@@ -110,6 +120,8 @@ export function createLueurCrypto(sodium: SodiumBackend): LueurCrypto {
     createKeyBackup: (...args) => createKeyBackup(sodium, ...args),
     restoreKeyBackup: (...args) => restoreKeyBackup(sodium, ...args),
     signDeviceChallenge: (...args) => signDeviceChallenge(sodium, ...args),
+    signContactVerification: (...args) => signContactVerification(sodium, ...args),
+    verifyContactVerification: (...args) => verifyContactVerification(sodium, ...args),
     wipe: (buffer) => {
       sodium.wipe(buffer);
     },

@@ -2,7 +2,8 @@
 -- Tests du visiteur anonyme (pgTAP) : aucun accès, ni en lecture ni en
 -- écriture, aux tables de l'étape 3 (profiles, user_keys, user_key_backups,
 -- devices) et de l'étape 4a (contact_invitations, contacts, vue
--- contact_profiles), aucune fonction service_role exécutable, et aucune
+-- contact_profiles ; vérification des contacts en 4c), aucune fonction
+-- service_role exécutable, et aucune
 -- fonction des schémas private et audit exécutable par anon (CLAUDE.md,
 -- règles 4 et 14).
 --
@@ -16,7 +17,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(38);
+select plan(40);
 
 -- Arrange : un compte complet (profil, clés, sauvegarde, appareil), pour que
 -- chaque refus porte sur des lignes existantes et pas sur une table vide.
@@ -177,6 +178,15 @@ select throws_ok(
   $$ select public.remove_contact('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
        'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb') $$,
   '42501', null, 'anon ne peut pas appeler remove_contact');
+-- Étape 4c : vérification signée des clés d'un contact.
+select throws_ok(
+  $$ select public.set_contact_verification('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+       'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+       '0bbbbbbb-0000-7000-8000-000000000001', decode(repeat('5a', 64), 'hex')) $$,
+  '42501', null, 'anon ne peut pas appeler set_contact_verification');
+select throws_ok(
+  $$ update public.contacts set verified_key_id = null, verification_signature = null, verified_at = null $$,
+  '42501', null, 'anon ne modifie pas la vérification des contacts');
 
 reset role;
 

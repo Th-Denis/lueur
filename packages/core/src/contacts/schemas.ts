@@ -11,10 +11,16 @@
  * n'en contient jamais, voir `PSEUDO_PATTERN`). Le résultat ne dépend que de
  * la saisie, jamais de l'existence d'un compte : il ne permet donc aucune
  * énumération (règle 12).
+ *
+ * Étape 4c : `contactVerificationInputSchema`, vérification signée des clés
+ * d'un contact. La signature n'est pas vérifiée ici (le serveur ne la vérifie
+ * jamais : c'est l'appareil du propriétaire qui la revérifie à chaque
+ * affichage, ADR 0013) ; le schéma n'en impose que la taille.
  */
 import { z } from 'zod';
 
 import { EMAIL_MAX_LENGTH, emailSchema, pseudoSchema } from '../auth/schemas';
+import { base64UrlBytes, SIGNATURE_BYTES } from '../keys/schemas';
 
 /** Message unique d'une saisie invalide, quelle que soit la voie. */
 const INVALID_TARGET_MESSAGE = 'Saisissez l’adresse email ou le pseudo de votre proche.';
@@ -84,9 +90,24 @@ export const contactRemovalInputSchema = z
   })
   .strict();
 
+/**
+ * Vérification signée des clés d'un contact (étape 4c) : le contact, le jeu
+ * de clés comparé en personne (le jeu ACTIF du contact, la base refuse tout
+ * autre) et la signature Ed25519 du propriétaire, en base64url (64 octets).
+ */
+export const contactVerificationInputSchema = z
+  .object({
+    contactId: contactUuidSchema,
+    keyId: contactUuidSchema,
+    signature: base64UrlBytes(SIGNATURE_BYTES),
+  })
+  .strict();
+
 /** Entrée validée d'un envoi d'invitation. */
 export type ContactInvitationInput = z.infer<typeof contactInvitationInputSchema>;
 /** Entrée validée d'une réponse à une invitation. */
 export type InvitationResponseInput = z.infer<typeof invitationResponseInputSchema>;
 /** Entrée validée d'un retrait de contact. */
 export type ContactRemovalInput = z.infer<typeof contactRemovalInputSchema>;
+/** Entrée validée d'une vérification de contact (signature décodée). */
+export type ContactVerificationInput = z.infer<typeof contactVerificationInputSchema>;

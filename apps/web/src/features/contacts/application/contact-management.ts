@@ -1,19 +1,23 @@
 /**
- * Cas d'usage des contacts et des invitations (étape 4b, ADR 0013).
+ * Cas d'usage des contacts et des invitations (étapes 4b et 4c, ADR 0013).
  *
  * - `listContacts` : contacts et invitations reçues du compte ;
  * - `inviteContact` : invitation par email ou pseudo, avec une réponse
  *   IDENTIQUE et de durée CONSTANTE que le compte visé existe ou non
  *   (règle 12, relecture de sécurité 4a, N1) ;
- * - `acceptInvitation`, `declineInvitation`, `removeContact`.
+ * - `acceptInvitation`, `declineInvitation`, `removeContact` ;
+ * - `verifyContact` (4c) : enregistre la vérification SIGNÉE sur l'appareil
+ *   du propriétaire. Le serveur ne vérifie pas la signature et ne décide
+ *   jamais qu'un contact est vérifié : l'appareil la revérifie à chaque
+ *   affichage avec la clé de son coffre local.
  *
  * Toutes les décisions (appareil vérifié, pseudo, éligibilité du compte visé,
  * délais de 30 jours, plafonds par compte et par invité) sont prises par les
  * fonctions de la base. Ces cas d'usage ajoutent ce que la base ne peut pas
  * faire : session et étape MFA, validation Zod (règle 13), compteur par IP,
  * durée de réponse constante et envoi de l'email après la réponse, et un
- * compteur par IP `contact_change` pour accepter, refuser et retirer
- * (relecture de sécurité 4b, N1).
+ * compteur par IP `contact_change` pour accepter, refuser, retirer et
+ * vérifier (relecture de sécurité 4b, N1).
  *
  * Aucun journal ici ne contient d'email, de pseudo ni d'identifiant de compte
  * visé (règle 5) ; la base journalise elle-même les événements de contacts.
@@ -21,6 +25,7 @@
 import {
   contactInvitationInputSchema,
   contactRemovalInputSchema,
+  contactVerificationInputSchema,
   invitationResponseInputSchema,
 } from '@lueur/core';
 
@@ -400,5 +405,49 @@ export async function removeContact(
   }
   return toChangeOutcome(
     await dependencies.writer.removeContact(authorization.session, parsed.data.contactId),
+  );
+}
+
+/**
+ * Enregistre la vérification signée des clés d'un contact (étape 4c), après
+ * comparaison du numéro de sécurité en personne.
+ *
+ * Pourquoi le compteur `contact_change` : même nature que les autres
+ * opérations sur ses propres contacts (borner le martèlement de l'API, pas
+ * l'usage), sans nouvelle règle en base.
+ *
+ * @param dependencies - Ports d'infrastructure.
+ * @param context - IP de la requête (compteur `contact_change`).
+ * @param input - `{ contactId, keyId, signature }` (signature en base64url).
+ * @returns `done`, ou `not_found` si ce compte n'est pas un contact ou si le
+ *   jeu de clés n'est plus son jeu actif (la page doit être rechargée) ; les
+ *   autres motifs fermés (session, MFA, `invalid_input` si la signature n'a pas
+ *   64 octets, `throttled`, `forbidden`, `unavailable`) comme pour un retrait.
+ *   Le contenu de la signature n'est jamais examiné ici.
+ * @example
+ * ```ts
+ * await verifyContact(dependencies, context, { contactId, keyId, signature });
+ * ```
+ */
+export async function verifyContact(
+  dependencies: ContactDependencies,
+  context: RequestContext,
+  input: unknown,
+): Promise<ContactChangeOutcome> {
+  const authorization = await requireContactSession(dependencies);
+  if (!('session' in authorization)) {
+    return authorization;
+  }
+  const parsed = contactVerificationInputSchema.safeParse(input);
+  if (!parsed.success) {
+    return { outcome: 'invalid_input' };
+  }
+  const ipCheck = await consumeIpAttempt(dependencies, context, 'contact_change');
+  if (ipCheck !== 'allowed') {
+    return { outcome: ipCheck };
+  }
+  const { contactId, keyId, signature } = parsed.data;
+  return toChangeOutcome(
+    await dependencies.writer.verifyContact(authorization.session, contactId, keyId, signature),
   );
 }

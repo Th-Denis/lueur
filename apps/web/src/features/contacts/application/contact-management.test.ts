@@ -22,8 +22,12 @@
  *   d'exception ni de détail (règle 5) ;
  * - acceptation, refus, retrait : Zod strict, puis compteur `contact_change`
  *   par IP AVANT la base (verrouillé → `throttled`, en panne → `unavailable`),
- *   mapping des résultats de la base, aucun email (ADR 0013).
+ *   mapping des résultats de la base, aucun email (ADR 0013) ;
+ * - vérification signée (4c) : mêmes contrôles que le retrait ; la signature
+ *   est transmise DÉCODÉE (64 octets) au writer, jamais journalisée ; aucun
+ *   état « vérifié » accepté du client.
  */
+import { bytesToBase64Url } from '@lueur/core';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import {
@@ -40,6 +44,7 @@ import {
   inviteContact,
   listContacts,
   removeContact,
+  verifyContact,
 } from './contact-management';
 import type { ContactWriteResult } from './ports';
 import {
@@ -111,7 +116,15 @@ function useMfaAccount(): void {
   doubles.auth.settings.currentSession = { ...TEST_SESSION, assuranceLevel: 'aal2' };
 }
 
-/** Les cinq opérations, appelées avec une entrée valide. */
+/** Jeu de clés du contact vérifié (UUID de test). */
+const KEY_ID = '0190f0f0-0000-7000-8000-0000000000f1';
+/** Signature de test (64 octets), en clair puis en base64url. */
+const SIGNATURE_BYTES = Uint8Array.from({ length: 64 }, (_value, index) => index);
+const SIGNATURE = bytesToBase64Url(SIGNATURE_BYTES);
+/** Saisie valide d'une vérification. */
+const VERIFICATION_INPUT = { contactId: CONTACT_USER_ID, keyId: KEY_ID, signature: SIGNATURE };
+
+/** Les six opérations, appelées avec une entrée valide. */
 const OPERATIONS = [
   ['listContacts', () => listContacts(doubles.dependencies)],
   ['inviteContact', () => inviteContact(doubles.dependencies, TEST_CONTEXT, { target: 'bea' })],
@@ -127,6 +140,7 @@ const OPERATIONS = [
     'removeContact',
     () => removeContact(doubles.dependencies, TEST_CONTEXT, { contactId: CONTACT_USER_ID }),
   ],
+  ['verifyContact', () => verifyContact(doubles.dependencies, TEST_CONTEXT, VERIFICATION_INPUT)],
 ] as const;
 
 describe('contrôles communs (session, étape MFA)', () => {
@@ -201,8 +215,13 @@ describe('listContacts', () => {
     expect(result).toEqual({
       outcome: 'listed',
       contacts: [
-        { userId: '0190f0f0-0000-7000-8000-0000000000c4', pseudo: 'bea' },
-        { userId: CONTACT_USER_ID, pseudo: 'zoe' },
+        {
+          userId: '0190f0f0-0000-7000-8000-0000000000c4',
+          pseudo: 'bea',
+          keys: null,
+          verification: null,
+        },
+        { userId: CONTACT_USER_ID, pseudo: 'zoe', keys: null, verification: null },
       ],
       invitations: [
         { id: '0190f0f0-0000-7000-8000-0000000000e2', inviterPseudo: 'claire' },
@@ -681,5 +700,141 @@ describe.each(CHANGES)('%s', (_name, run, validInput, setting, method, targetId,
     expect(doubles.background.schedule).not.toHaveBeenCalled();
     expect(doubles.auth.sentMails).toEqual([]);
     expect(doubles.auth.administration.getEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe('verifyContact (étape 4c)', () => {
+  /**
+   * Appelle le cas d'usage avec une saisie donnée.
+   *
+   * @param input - Saisie (non validée).
+   * @returns L'issue.
+   */
+  const run = (input: unknown) => verifyContact(doubles.dependencies, TEST_CONTEXT, input);
+
+  it('transmet au writer la session du JWT, le contact, le jeu et la signature DÉCODÉE ; renvoie done', async () => {
+    // Act
+    const result = await run(VERIFICATION_INPUT);
+
+    // Assert : la signature arrive en octets (64), jamais en texte.
+    expect(result).toEqual({ outcome: 'done' });
+    expect(doubles.writer.verifyContact).toHaveBeenCalledExactlyOnceWith(
+      TEST_SESSION,
+      CONTACT_USER_ID,
+      KEY_ID,
+      SIGNATURE_BYTES,
+    );
+    const signature = vi.mocked(doubles.writer.verifyContact).mock.calls[0]?.[3];
+    expect(signature).toBeInstanceOf(Uint8Array);
+  });
+
+  it.each([
+    ['contactId non UUID', { ...VERIFICATION_INPUT, contactId: 'toutes' }],
+    [
+      'injection de filtre PostgREST',
+      { ...VERIFICATION_INPUT, contactId: `${CONTACT_USER_ID},owner_id.neq.x` },
+    ],
+    ['keyId non UUID', { ...VERIFICATION_INPUT, keyId: 'actif' }],
+    ['signature trop courte', { ...VERIFICATION_INPUT, signature: SIGNATURE.slice(0, 80) }],
+    ['signature démesurée', { ...VERIFICATION_INPUT, signature: 'A'.repeat(10_000) }],
+    ['signature absente', { contactId: CONTACT_USER_ID, keyId: KEY_ID }],
+    ['identité glissée dans le corps', { ...VERIFICATION_INPUT, userId: TEST_SESSION.userId }],
+    ['état « vérifié » fourni par le client', { ...VERIFICATION_INPUT, verified: true }],
+    ['corps nul', null],
+  ])('refuse une saisie invalide (%s) sans compter ni écrire', async (_label, input: unknown) => {
+    // Act
+    const result = await run(input);
+
+    // Assert
+    expect(result).toEqual({ outcome: 'invalid_input' });
+    expect(doubles.calls.filter((call) => /^(limiter\.|writer\.)/.test(call))).toEqual([]);
+  });
+
+  it('consomme le compteur contact_change de l’IP AVANT d’appeler la base', async () => {
+    // Act
+    await run(VERIFICATION_INPUT);
+
+    // Assert
+    const consume = doubles.calls.indexOf(CONSUME_CHANGE_IP);
+    const write = doubles.calls.indexOf(`writer.verifyContact ${CONTACT_USER_ID} ${KEY_ID}`);
+    expect(consume, `appels : ${doubles.calls.join(' | ')}`).toBeGreaterThanOrEqual(0);
+    expect(write).toBeGreaterThan(consume);
+    expect(doubles.calls.filter((call) => call.startsWith('limiter.'))).toEqual([
+      CONSUME_CHANGE_IP,
+    ]);
+  });
+
+  it('refuse (throttled) quand l’IP a épuisé son quota, sans appeler la base', async () => {
+    // Arrange
+    doubles.auth.settings.locked.add(lockKey('contact_change', 'ip', IP_SUBJECT));
+
+    // Act
+    const result = await run(VERIFICATION_INPUT);
+
+    // Assert
+    expect(result).toEqual({ outcome: 'throttled' });
+    expect(doubles.writer.verifyContact).not.toHaveBeenCalled();
+  });
+
+  it('refuse (unavailable) si le compteur ne répond pas : refus fermé, base jamais appelée', async () => {
+    // Arrange
+    doubles.auth.settings.limiterFailsOn = 'consume';
+
+    // Act
+    const result = await run(VERIFICATION_INPUT);
+
+    // Assert
+    expect(result).toEqual({ outcome: 'unavailable' });
+    expect(doubles.writer.verifyContact).not.toHaveBeenCalled();
+    expect(technicalEvents()).toEqual(['attempt_limiter_unavailable']);
+  });
+
+  it('laisse remonter une erreur inattendue du compteur, sans appeler la base', async () => {
+    // Arrange
+    vi.spyOn(doubles.auth.dependencies.limiter, 'consume').mockRejectedValue(
+      new Error('inattendue'),
+    );
+
+    // Act + Assert
+    await expect(run(VERIFICATION_INPUT)).rejects.toThrow('inattendue');
+    expect(doubles.writer.verifyContact).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['not_found (pas un contact, IDOR, ou jeu qui n’est plus actif)', 'not_found', 'not_found'],
+    ['forbidden', 'forbidden', 'forbidden'],
+    ['failed', 'failed', 'unavailable'],
+  ] as const)('traduit le résultat %s de la base', async (_label, base, expected) => {
+    // Arrange
+    doubles.settings.verifyResult = base satisfies ContactWriteResult;
+
+    // Act
+    const result = await run(VERIFICATION_INPUT);
+
+    // Assert
+    expect(result).toEqual({ outcome: expected });
+  });
+
+  it('ne journalise ni la signature, ni le contact, ni le jeu de clés (règle 5)', async () => {
+    // Arrange : panne de la base, cas le plus bavard.
+    doubles.settings.verifyResult = 'failed';
+
+    // Act
+    await run(VERIFICATION_INPUT);
+
+    // Assert
+    const output = rawTechnicalOutput();
+    expect(output).not.toContain(SIGNATURE);
+    expect(output).not.toContain(CONTACT_USER_ID);
+    expect(output).not.toContain(KEY_ID);
+  });
+
+  it('n’envoie aucun email et ne planifie rien (ADR 0013)', async () => {
+    // Act
+    await run(VERIFICATION_INPUT);
+
+    // Assert
+    expect(doubles.background.schedule).not.toHaveBeenCalled();
+    expect(doubles.auth.sentMails).toEqual([]);
   });
 });

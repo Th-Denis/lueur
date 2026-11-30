@@ -1,6 +1,7 @@
 /**
- * Page « Mes contacts » (étape 4b, ADR 0013) : inviter un proche par son email
- * ou son pseudo, répondre aux invitations reçues, retirer un contact.
+ * Page « Mes contacts » (étapes 4b et 4c, ADR 0013) : inviter un proche par
+ * son email ou son pseudo, répondre aux invitations reçues, retirer un
+ * contact, vérifier ses clés (numéro de sécurité).
  *
  * Gardes : session (et étape MFA), pseudo choisi (sinon « /bienvenue » : la
  * base refuse d'inviter ou d'accepter sans pseudo), puis jeu de clés publié et
@@ -10,7 +11,9 @@
  *
  * Le navigateur ne reçoit que des pseudos et les identifiants nécessaires aux
  * actions (invitation reçue, compte d'un contact) ; jamais l'invitation qu'on
- * a envoyée, ni le fuseau ou l'email d'un autre compte.
+ * a envoyée, ni le fuseau ou l'email d'un autre compte. Étape 4c : il reçoit
+ * aussi le jeu de clés publiques actif de chaque contact et la vérification
+ * enregistrée, qu'il revérifie lui-même : le serveur ne dit jamais « vérifié ».
  */
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -65,9 +68,12 @@ export default async function ContactsPage(): Promise<ReactNode> {
         <strong>{pseudo}</strong> : donnez-le à vos proches pour qu’ils vous invitent.
       </p>
       <ContactsPanel
+        ownerId={session.userId}
         contacts={result.contacts.map((contact) => ({
           userId: contact.userId,
           pseudo: contact.pseudo,
+          keys: contact.keys,
+          verification: contact.verification,
         }))}
         invitations={result.invitations.map((invitation) => ({
           id: invitation.id,

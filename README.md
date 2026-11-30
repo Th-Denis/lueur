@@ -4,8 +4,9 @@ Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffr
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
 > Projet en cours de construction (étape 4 du plan de développement : contacts et invitations ;
-> schéma de la base, étape 4a, et page `/contacts` avec ses actions serveur, étape 4b, en place ;
-> vérification des empreintes prévue en 4c). Étapes 1 à 3 terminées : fondations, bibliothèque
+> schéma de la base, étape 4a, page `/contacts` avec ses actions serveur, étape 4b, et
+> vérification signée des clés des contacts par le numéro de sécurité, étape 4c, en place).
+> Étapes 1 à 3 terminées : fondations, bibliothèque
 > cryptographique, puis authentification et appareils (schéma de la base, authentification web,
 > MFA TOTP, clés générées dans le navigateur avec vérification de l'appareil et restauration par
 > la phrase, et gestion des appareils connectés). Les spécifications complètes sont dans
@@ -104,8 +105,10 @@ Dans `apps/web/src` : pages dans `app/`, authentification en couches dans
 `features/keys/{application,infrastructure,interface}` (dont le Web Worker de génération),
 gestion des appareils et réauthentification dans
 `features/devices/{application,infrastructure,interface}`, contacts et invitations dans
-`features/contacts/{application,infrastructure,interface}`, services du serveur dans `server/{config,security,supabase,notifications,observability}` (détail
-dans [ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-4b)).
+`features/contacts/{application,infrastructure,interface}` (dont la vérification des clés d'un
+contact, calculée dans le navigateur), services du serveur dans
+`server/{config,security,supabase,notifications,observability}` (détail
+dans [ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-4c)).
 
 Points d'entrée de `packages/crypto` : `@lueur/crypto` (partout), `@lueur/crypto/server`
 (serveur seulement), `@lueur/crypto/web` (navigateur seulement : coffre local des clés),

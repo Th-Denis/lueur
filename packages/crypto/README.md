@@ -63,7 +63,39 @@ const crypto = await loadLueurCrypto();
 | `createKeyBackup(input)`            | Chiffre les clés privées pour le serveur (Argon2id puis XChaCha20-Poly1305) |
 | `restoreKeyBackup(input)`           | Restaure les clés privées à partir de la sauvegarde et de la phrase         |
 | `signDeviceChallenge(challenge, k)` | Signe le défi de vérification de l'appareil (Ed25519, 3c-1)                 |
+| `signContactVerification(s, k)`     | Signe la vérification des clés d'un contact (Ed25519, 4c)                   |
+| `verifyContactVerification(s, ...)` | Revérifie cette signature avec la clé du coffre local ; `false` si invalide |
 | `wipe(buffer)`                      | Efface au mieux un tampon contenant un secret                               |
+
+### Vérification des clés d'un contact (4c)
+
+Après comparaison en personne du numéro de sécurité, le propriétaire signe sur son appareil le
+message `lueur/contact-verification/v1`, identifiant du propriétaire, identifiant du contact, clé
+X25519 et clé Ed25519 du contact (chaque champ préfixé de sa longueur). Le serveur ne fait que
+stocker la signature ; c'est l'appareil qui décide, à chaque affichage, en revérifiant avec la clé
+publique de signature lue dans son **coffre local** et les clés **actuelles** du contact
+([ADR 0013](../../docs/adr/0013-contacts-et-invitations.md)).
+
+- `encodeContactVerification` refuse un propriétaire égal au contact (`INVALID_INPUT`).
+- `verifyContactVerification` ne lève jamais pour une donnée venue du serveur (signature,
+  identifiants, clés du contact) : toute forme inattendue vaut `false` (échec fermé). Seule une
+  clé du propriétaire mal formée, venue du coffre local, lève `INVALID_INPUT`.
+- Limite : le message ne dit pas quel jeu de clés du contact est le plus récent ; la parade est
+  une condition bloquante de l'étape qui introduira la rotation des clés (ADR 0013, conséquences).
+
+### Étiquettes de séparation de domaine
+
+Définies dans `src/constants.ts` (`DOMAIN`) ; chaque usage d'une clé ou d'une signature commence
+par la sienne, si bien qu'aucune signature ne peut être présentée comme preuve d'autre chose.
+
+| Étiquette                       | Usage                                          |
+| ------------------------------- | ---------------------------------------------- |
+| `lueur/media/v1`                | Chiffrement des fichiers                       |
+| `lueur/key-backup/v1`           | Sauvegarde chiffrée des clés                   |
+| `lueur/item-signature/v1`       | Signature d'un item par l'expéditeur           |
+| `lueur/fingerprint/v1`          | Empreintes et numéro de sécurité               |
+| `lueur/device-challenge/v1`     | Défi de vérification d'un appareil (3c-1)      |
+| `lueur/contact-verification/v1` | Vérification signée des clés d'un contact (4c) |
 
 ### `sealItem` et `openItemMedia`
 
@@ -158,23 +190,24 @@ XChaCha20-Poly1305, Argon2id comparé à `@noble/hashes`) sont dans `src/vectors
 
 ## Organisation
 
-| Fichier                   | Rôle                                                                  |
-| ------------------------- | --------------------------------------------------------------------- |
-| `src/index.ts`            | Exports publics                                                       |
-| `src/api.ts`              | `LueurCrypto`, `loadLueurCrypto`, `createLueurCrypto`                 |
-| `src/item.ts`             | `sealItem`, `openItemMedia`                                           |
-| `src/media.ts`            | Chiffrement des fichiers (XChaCha20-Poly1305, format v1)              |
-| `src/key-wrapping.ts`     | Enveloppement de la clé de contenu (`crypto_box_seal`)                |
-| `src/signature.ts`        | Message canonique signé et signature Ed25519                          |
-| `src/keys.ts`             | Paires de clés de l'utilisateur                                       |
-| `src/fingerprint.ts`      | Empreintes et numéro de sécurité                                      |
-| `src/recovery.ts`         | Phrase de récupération et sauvegarde chiffrée des clés                |
-| `src/constants.ts`        | Tailles, versions de format, contextes, paramètres Argon2id           |
-| `src/bytes.ts`            | Encodages et vérifications d'octets (aucune cryptographie)            |
-| `src/errors.ts`           | `CryptoError`, `guardSodium`                                          |
-| `src/csp-nonce.ts`        | Nonce CSP du site web                                                 |
-| `src/device-challenge.ts` | Défi de vérification d'un appareil : message, signature, vérification |
-| `src/server/`             | Point d'entrée `@lueur/crypto/server` (serveur seulement)             |
-| `src/web/`                | Point d'entrée `@lueur/crypto/web` : coffre local, IndexedDB          |
-| `src/sodium/`             | Interface `SodiumBackend` et ses deux implémentations                 |
-| `src/conformance/`        | Suite de conformité et vecteurs d'interopérabilité                    |
+| Fichier                       | Rôle                                                                  |
+| ----------------------------- | --------------------------------------------------------------------- |
+| `src/index.ts`                | Exports publics                                                       |
+| `src/api.ts`                  | `LueurCrypto`, `loadLueurCrypto`, `createLueurCrypto`                 |
+| `src/item.ts`                 | `sealItem`, `openItemMedia`                                           |
+| `src/media.ts`                | Chiffrement des fichiers (XChaCha20-Poly1305, format v1)              |
+| `src/key-wrapping.ts`         | Enveloppement de la clé de contenu (`crypto_box_seal`)                |
+| `src/signature.ts`            | Message canonique signé et signature Ed25519                          |
+| `src/keys.ts`                 | Paires de clés de l'utilisateur                                       |
+| `src/fingerprint.ts`          | Empreintes et numéro de sécurité                                      |
+| `src/recovery.ts`             | Phrase de récupération et sauvegarde chiffrée des clés                |
+| `src/constants.ts`            | Tailles, versions de format, contextes, paramètres Argon2id           |
+| `src/bytes.ts`                | Encodages et vérifications d'octets (aucune cryptographie)            |
+| `src/errors.ts`               | `CryptoError`, `guardSodium`                                          |
+| `src/csp-nonce.ts`            | Nonce CSP du site web                                                 |
+| `src/device-challenge.ts`     | Défi de vérification d'un appareil : message, signature, vérification |
+| `src/contact-verification.ts` | Vérification signée des clés d'un contact (4c)                        |
+| `src/server/`                 | Point d'entrée `@lueur/crypto/server` (serveur seulement)             |
+| `src/web/`                    | Point d'entrée `@lueur/crypto/web` : coffre local, IndexedDB          |
+| `src/sodium/`                 | Interface `SodiumBackend` et ses deux implémentations                 |
+| `src/conformance/`            | Suite de conformité et vecteurs d'interopérabilité                    |
