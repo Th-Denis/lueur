@@ -4,7 +4,9 @@
  * destinataires à qui une copie peut être scellée, et plus haute révision
  * vue. Depuis l'étape 5c-2 (ADR 0017), la même mémoire des révisions sert aux
  * items (`ITEM_REVISION_PREFIX`), et `canSealFor` décide aussi à qui une
- * photo peut être scellée.
+ * photo peut être scellée. Depuis l'étape 7a (ADR 0019, D2) :
+ * `openRecipientTitle` ouvre la copie d'un destinataire, et `canOpenFrom`
+ * dit si le titre et les photos d'un expéditeur peuvent être ouverts.
  *
  * Fonctions pures (API cryptographique, clés et stockage reçus en
  * paramètre) : testées sans navigateur. Les composants client les appellent
@@ -176,6 +178,84 @@ export function openOwnerTitle(
     // serveur) donne un titre illisible, jamais un titre partiel.
     return null;
   }
+}
+
+/** Copie du titre d'un destinataire, telle que la page la transmet (base64url). */
+export interface RecipientTitleCopy extends OwnerTitleCopy {
+  /** Propriétaire du calendrier, signataire de la copie. */
+  readonly ownerId: string;
+}
+
+/**
+ * Ouvre la copie du titre d'un DESTINATAIRE (étape 7a, ADR 0019, D2), avec
+ * les mêmes vérifications que pour le propriétaire : copie bien la sienne,
+ * signature du propriétaire, révision minimale, remplissage.
+ *
+ * @param crypto - API cryptographique.
+ * @param calendar - Copie transmise par le serveur.
+ * @param memberId - Compte de la session (le destinataire).
+ * @param memberKeys - Clés du destinataire, lues dans le coffre local.
+ * @param ownerSigningPublicKey - Clé de signature du propriétaire, prise dans
+ *   son jeu de clés de contact APRÈS le contrôle de vérification local.
+ * @param minimumTitleRevision - Plus haute révision déjà vue (1 par défaut).
+ * @returns Le titre, ou `null` pour tout refus (« titre illisible »).
+ * @example
+ * ```ts
+ * const title = openRecipientTitle(crypto, copy, userId, keys, ownerKey, 1);
+ * ```
+ */
+export function openRecipientTitle(
+  crypto: LueurCrypto,
+  calendar: RecipientTitleCopy,
+  memberId: string,
+  memberKeys: UserKeyPairs,
+  ownerSigningPublicKey: Uint8Array,
+  minimumTitleRevision: number,
+): string | null {
+  const sealedTitle = base64UrlToBytes(calendar.sealedTitle);
+  const signature = base64UrlToBytes(calendar.titleSignature);
+  if (sealedTitle === null || signature === null) {
+    return null;
+  }
+  try {
+    return crypto.openCalendarTitle({
+      expected: { calendarId: calendar.id, ownerId: calendar.ownerId },
+      titleRevision: calendar.titleRevision,
+      copy: { memberId, sealedTitle, signature },
+      memberId,
+      memberEncryptionKeyPair: memberKeys.encryption,
+      ownerSigningPublicKey,
+      minimumTitleRevision,
+    });
+  } catch {
+    // Échec fermé, comme pour le propriétaire.
+    return null;
+  }
+}
+
+/**
+ * Dit si le titre et les photos d'un expéditeur peuvent être ouverts, selon
+ * l'état de sa vérification recalculé dans le navigateur, épinglage compris
+ * (étape 7a, ADR 0019, D2). Même règle qu'à l'envoi : une clé `changed` (ou
+ * illisible) peut être celle d'un serveur qui se fait passer pour le contact.
+ *
+ * Pourquoi un contact jamais vérifié reste lisible : sa première clé est
+ * épinglée sur l'appareil, comme à l'envoi ; c'est un changement ultérieur
+ * qui bloque. Fonction distincte de `canSealFor`, bien que la règle soit la
+ * même aujourd'hui, pour que l'envoi et l'ouverture puissent diverger sans
+ * effet de bord.
+ *
+ * @param status - État de vérification de l'expéditeur, épinglage compris.
+ * @returns `true` pour un contact vérifié ou non vérifié ; `false` pour
+ *   `changed` et pour des clés illisibles : titre et photos restent alors
+ *   fermés, avec un renvoi vers la vérification en personne.
+ * @example
+ * ```ts
+ * canOpenFrom('changed'); // false
+ * ```
+ */
+export function canOpenFrom(status: VerificationStatus): boolean {
+  return canSealFor(status);
 }
 
 /**

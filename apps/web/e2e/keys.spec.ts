@@ -14,8 +14,9 @@
  * - autre navigateur, sans coffre : écran de restauration, espace fermé ;
  * - « appareil partagé » à la déconnexion : coffre effacé, la nouvelle
  *   connexion dans ce navigateur ne vérifie plus l'appareil seule ; traces
- *   locales du compte (épingles des clés des contacts, révisions des titres)
- *   effacées, celles d'un autre compte conservées (relecture 5c-1, N5).
+ *   locales du compte (épingles des clés des contacts, révisions des titres
+ *   et des items, cases découvertes de l'étape 7a) effacées, celles d'un
+ *   autre compte conservées (relecture 5c-1, N5).
  */
 import { expect, test, type Page } from '@playwright/test';
 
@@ -162,19 +163,26 @@ test.describe('mise en place des clés', () => {
     const email = await reachKeySetup(page);
     await setUpKeys(page);
 
-    // Arrange : traces locales du compte (épingles, révision d'un titre) et
-    // d'un autre compte du même navigateur, aux clés qu'utilisent les écrans.
+    // Arrange : traces locales du compte (épingles, révisions d'un titre et
+    // d'un item, case découverte) et d'un autre compte du même navigateur,
+    // aux clés qu'utilisent les écrans.
     const { userId } = sessionIdentity(await readAccessToken(context));
     const otherUserId = '0190f0f0-0000-7000-8000-0000000000ee';
     const calendarId = '0190f0f0-0000-7000-8000-0000000000d1';
     const contactId = '0190f0f0-0000-7000-8000-0000000000c1';
+    // Depuis l'étape 7a : révision des items et cases déjà découvertes.
+    const itemId = '0190f0f0-0000-7000-8000-0000000000e1';
     const own = [
       `lueur:contact-key-pins:v1:${userId}:${contactId}`,
       `lueur:calendar-title-revision:v1:${userId}:${calendarId}`,
+      `lueur:item-revision:v1:${userId}:${itemId}`,
+      `lueur:item-seen:v1:${userId}:${itemId}`,
     ];
     const others = [
       `lueur:contact-key-pins:v1:${otherUserId}:${contactId}`,
       `lueur:calendar-title-revision:v1:${otherUserId}:${calendarId}`,
+      `lueur:item-revision:v1:${otherUserId}:${itemId}`,
+      `lueur:item-seen:v1:${otherUserId}:${itemId}`,
     ];
     await page.evaluate(
       (keys) => {

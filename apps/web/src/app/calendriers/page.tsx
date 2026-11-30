@@ -1,6 +1,7 @@
 /**
  * Page « Mes calendriers » (étape 5c-1, ADR 0016) : liste des calendriers du
- * compte et création d'un calendrier.
+ * compte et création d'un calendrier ; depuis l'étape 7a (ADR 0019), les
+ * calendriers reçus.
  *
  * Gardes : session (et étape MFA), pseudo choisi (sinon « /bienvenue »), puis
  * jeu de clés publié et appareil vérifié (sinon « /bienvenue/cles » : la RLS
@@ -17,8 +18,13 @@ import type { ReactNode } from 'react';
 
 import { requireSignedInPage } from '../../features/auth/interface/page-guards';
 import { listCalendars } from '../../features/calendars/application/calendar-management';
+import { listReceivedCalendars } from '../../features/calendars/application/received-calendars';
 import { CalendarsOverview } from '../../features/calendars/interface/components/calendars-overview';
-import { createCalendarDependencies } from '../../features/calendars/interface/composition';
+import { ReceivedCalendarsList } from '../../features/calendars/interface/components/received-calendars-list';
+import {
+  createCalendarDependencies,
+  createReceivedDependencies,
+} from '../../features/calendars/interface/composition';
 import { requireVerifiedDevicePage } from '../../features/keys/interface/page-guards';
 
 /** Titre de l'onglet. */
@@ -49,8 +55,11 @@ export default async function CalendarsPage(): Promise<ReactNode> {
     redirect('/bienvenue');
   }
   await requireVerifiedDevicePage(session);
-  const result = await listCalendars(await createCalendarDependencies());
-  if (result.outcome !== 'listed') {
+  const [result, received] = await Promise.all([
+    listCalendars(await createCalendarDependencies()),
+    listReceivedCalendars(await createReceivedDependencies()),
+  ]);
+  if (result.outcome !== 'listed' || received.outcome !== 'listed') {
     // Session et MFA déjà vérifiées par la page : tout autre refus est une
     // panne (refus fermé, sans détail).
     throw new CalendarListUnavailableError();
@@ -69,6 +78,30 @@ export default async function CalendarsPage(): Promise<ReactNode> {
           titleRevision: calendar.titleRevision,
           sealedTitle: calendar.sealedTitle,
           titleSignature: calendar.titleSignature,
+        }))}
+      />
+      {/* Champs recopiés un à un : le composant client ne reçoit que ce dont
+          il a besoin pour ouvrir le titre et contrôler la clé du propriétaire,
+          jamais une ligne entière venue de la base. */}
+      <ReceivedCalendarsList
+        userId={session.userId}
+        calendars={received.calendars.map(({ calendar, owner }) => ({
+          copy: {
+            id: calendar.id,
+            ownerId: calendar.ownerId,
+            titleRevision: calendar.titleRevision,
+            sealedTitle: calendar.sealedTitle,
+            titleSignature: calendar.titleSignature,
+          },
+          owner:
+            owner === null
+              ? null
+              : {
+                  userId: owner.userId,
+                  pseudo: owner.pseudo,
+                  keys: owner.keys,
+                  verification: owner.verification,
+                },
         }))}
       />
       <p>

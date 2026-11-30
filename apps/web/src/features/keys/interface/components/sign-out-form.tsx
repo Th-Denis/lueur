@@ -24,6 +24,7 @@ import {
   ITEM_REVISION_PREFIX,
   TITLE_REVISION_PREFIX,
 } from '../../../calendars/interface/title-copies';
+import { ITEM_SEEN_PREFIX } from '../../../calendars/interface/seen-items';
 import { clearAccountTraces, KEY_PIN_PREFIX } from '../../../contacts/interface/key-pins';
 
 /** Propriétés du formulaire. */
@@ -74,6 +75,8 @@ export function SignOutForm({ userId, signOut }: SignOutFormProps): ReactNode {
           KEY_PIN_PREFIX,
           TITLE_REVISION_PREFIX,
           ITEM_REVISION_PREFIX,
+          // Cases découvertes (étape 7a) : ce que l'utilisateur a déjà vu.
+          ITEM_SEEN_PREFIX,
         ]);
       } catch {
         // Clés effacées, mais traces locales restées : même refus, message exact.

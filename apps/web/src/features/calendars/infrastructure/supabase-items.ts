@@ -52,7 +52,7 @@ const MEDIA_PARTS = ['photo', 'thumbnail'] as const;
  * @param length - Taille attendue en octets.
  * @returns La valeur en base64url, ou `null` pour toute forme inattendue.
  */
-function byteaToBase64Url(value: unknown, length: number): string | null {
+export function byteaToBase64Url(value: unknown, length: number): string | null {
   if (typeof value !== 'string' || !value.startsWith('\\x')) {
     return null;
   }
@@ -64,7 +64,7 @@ function byteaToBase64Url(value: unknown, length: number): string | null {
  * Forme signée d'une date d'ouverture : PostgREST renvoie un `timestamp` sans
  * fuseau sous la forme AAAA-MM-JJTHH:MM:SS (la base l'impose à la seconde).
  */
-const REVEAL_LOCAL_FORM = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
+export const REVEAL_LOCAL_FORM = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
 
 /**
  * Chemin d'un fichier chiffré, identique à `private.item_media_object_name`.

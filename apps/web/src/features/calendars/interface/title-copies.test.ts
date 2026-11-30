@@ -14,6 +14,14 @@
  *   base64url invalide ou un identifiant mal formé venu du serveur ;
  * - `canSealFor` (D4) : jamais de scellement pour une clé changée ou
  *   illisible ;
+ * - `openRecipientTitle` (étape 7a, ADR 0019, D2) : le destinataire ouvre SA
+ *   copie avec ses clés et la clé de signature du propriétaire ; `null` pour
+ *   la copie d'un autre membre, une signature d'un autre compte, une clé de
+ *   signature substituée, un propriétaire annoncé différent, un autre
+ *   calendrier, une révision différente ou sous le plancher, un scellé ou une
+ *   signature altérés, une valeur mal formée ;
+ * - `canOpenFrom` : rien ne s'ouvre d'un expéditeur à la clé changée ou
+ *   illisible ;
  * - `createTitleRevisionMemory` (D5) : jamais de retour en arrière, valeur
  *   stockée illisible → 1, stockage absent ou qui lève toléré (la copie en
  *   mémoire garde la protection pendant la session), révision invalide
@@ -24,12 +32,15 @@ import { CryptoError, loadLueurCrypto, type LueurCrypto, type UserKeyPairs } fro
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import {
+  canOpenFrom,
   canSealFor,
   createTitleRevisionMemory,
   openOwnerTitle,
+  openRecipientTitle,
   sealTitleCopies,
   type KeyValueStorage,
   type OwnerTitleCopy,
+  type RecipientTitleCopy,
   type SealedTitleCopies,
   type SealTitleCopiesInput,
   ITEM_REVISION_PREFIX,
@@ -318,6 +329,174 @@ describe('canSealFor', () => {
     ['unavailable', false],
   ] as const)('pour un contact %s → %s', (status, expected) => {
     expect(canSealFor(status)).toBe(expected);
+  });
+});
+
+/**
+ * Copie d'un destinataire telle que la page « calendrier reçu » la transmet
+ * (étape 7a).
+ *
+ * @param copies - Copies scellées.
+ * @param memberId - Destinataire dont on prend la copie.
+ * @param overrides - Champs annoncés par le serveur à remplacer.
+ * @returns La copie.
+ */
+function recipientCopy(
+  copies: SealedTitleCopies,
+  memberId: string,
+  overrides: Partial<RecipientTitleCopy> = {},
+): RecipientTitleCopy {
+  const copy = copies.recipients.find((candidate) => candidate.recipientId === memberId);
+  if (copy === undefined) {
+    throw new Error('copie absente');
+  }
+  return {
+    id: CALENDAR_ID,
+    ownerId: OWNER_ID,
+    titleRevision: 2,
+    sealedTitle: copy.sealedTitle,
+    titleSignature: copy.titleSignature,
+    ...overrides,
+  };
+}
+
+describe('openRecipientTitle (étape 7a, ADR 0019, D2)', () => {
+  let copies: SealedTitleCopies;
+
+  beforeAll(() => {
+    copies = sealTitleCopies(crypto, sealInput());
+  });
+
+  it('ouvre la copie du destinataire avec ses clés et la clé de signature du propriétaire', () => {
+    // Act
+    const title = openRecipientTitle(
+      crypto,
+      recipientCopy(copies, BEA_ID),
+      BEA_ID,
+      bea,
+      owner.signing.publicKey,
+      1,
+    );
+
+    // Assert
+    expect(title).toBe(TITLE);
+  });
+
+  it('accepte un plancher égal à la révision signée', () => {
+    expect(
+      openRecipientTitle(
+        crypto,
+        recipientCopy(copies, BEA_ID),
+        BEA_ID,
+        bea,
+        owner.signing.publicKey,
+        2,
+      ),
+    ).toBe(TITLE);
+  });
+
+  it('renvoie null pour la copie d’un autre membre, même ouverte avec les clés de ce membre', () => {
+    // Arrange : le serveur sert à Béa la copie de Marc.
+    const marcCopy = recipientCopy(copies, MARC_ID);
+
+    // Act + Assert : Béa ne peut ni la déchiffrer, ni la faire passer pour sienne.
+    expect(
+      openRecipientTitle(crypto, marcCopy, BEA_ID, bea, owner.signing.publicKey, 1),
+    ).toBeNull();
+    expect(
+      openRecipientTitle(crypto, marcCopy, BEA_ID, marc, owner.signing.publicKey, 1),
+    ).toBeNull();
+  });
+
+  it('renvoie null pour une copie signée par un autre que le propriétaire', () => {
+    // Arrange : copie scellée pour Béa, signée avec la clé d'un attaquant.
+    const forged = sealTitleCopies(
+      crypto,
+      sealInput({ ownerKeys: { encryption: owner.encryption, signing: attacker.signing } }),
+    );
+
+    // Act + Assert : vérifiée avec la clé du propriétaire → refus.
+    expect(
+      openRecipientTitle(
+        crypto,
+        recipientCopy(forged, BEA_ID),
+        BEA_ID,
+        bea,
+        owner.signing.publicKey,
+        1,
+      ),
+    ).toBeNull();
+  });
+
+  it('renvoie null si la clé de signature fournie n’est pas celle du propriétaire (clé substituée)', () => {
+    expect(
+      openRecipientTitle(
+        crypto,
+        recipientCopy(copies, BEA_ID),
+        BEA_ID,
+        bea,
+        attacker.signing.publicKey,
+        1,
+      ),
+    ).toBeNull();
+  });
+
+  it('renvoie null si le serveur annonce un autre propriétaire que le signataire', () => {
+    expect(
+      openRecipientTitle(
+        crypto,
+        recipientCopy(copies, BEA_ID, { ownerId: MARC_ID }),
+        BEA_ID,
+        bea,
+        owner.signing.publicKey,
+        1,
+      ),
+    ).toBeNull();
+  });
+
+  it.each([
+    ['un autre calendrier', { id: OTHER_CALENDAR_ID }],
+    ['une révision différente de celle signée', { titleRevision: 3 }],
+    ['un scellé altéré d’un seul bit', 'sealed'],
+    ['une signature altérée d’un seul bit', 'signature'],
+    ['un scellé non base64url', { sealedTitle: '+/+/' }],
+    ['une signature tronquée', { titleSignature: 'AAAA' }],
+  ] as const)('renvoie null pour %s, sans lever', (_label, change) => {
+    // Arrange
+    const base = recipientCopy(copies, BEA_ID);
+    const copy =
+      change === 'sealed'
+        ? { ...base, sealedTitle: flipBit(base.sealedTitle, 100) }
+        : change === 'signature'
+          ? { ...base, titleSignature: flipBit(base.titleSignature) }
+          : { ...base, ...change };
+
+    // Act + Assert
+    expect(openRecipientTitle(crypto, copy, BEA_ID, bea, owner.signing.publicKey, 1)).toBeNull();
+  });
+
+  it('renvoie null pour une révision inférieure au plancher (rejeu)', () => {
+    expect(
+      openRecipientTitle(
+        crypto,
+        recipientCopy(copies, BEA_ID),
+        BEA_ID,
+        bea,
+        owner.signing.publicKey,
+        3,
+      ),
+    ).toBeNull();
+  });
+});
+
+describe('canOpenFrom (étape 7a, ADR 0019, D2)', () => {
+  it.each([
+    ['verified', true],
+    ['unverified', true],
+    ['changed', false],
+    ['unavailable', false],
+  ] as const)('pour un expéditeur %s → %s', (status, expected) => {
+    expect(canOpenFrom(status)).toBe(expected);
   });
 });
 
