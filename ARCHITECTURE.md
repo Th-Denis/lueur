@@ -4,12 +4,13 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **étape 3** (authentification et appareils ; schéma de la base en place, étape 3a ;
-> authentification web en place, étape 3b-1 ; MFA en place, étape 3b-2 ; clés générées dans le
-> navigateur et vérification des appareils en place, étape 3c-1 ; nouvel appareil par la phrase
-> et reprise d'une inscription abandonnée en place, étape 3c-2 ; gestion des appareils et
-> réauthentification sans nouvelle session en place, étape 3d), après les étapes 1
-> (fondations) et 2 (bibliothèque cryptographique). Les sections
+> État : **étape 4** (contacts et invitations ; schéma de la base en place, étape 4a ; interface
+> et actions serveur prévues en 4b, vérification des empreintes en 4c), après les étapes 1
+> (fondations), 2 (bibliothèque cryptographique) et 3 (authentification et appareils : schéma,
+> étape 3a ; authentification web, 3b-1 ; MFA, 3b-2 ; clés générées dans le navigateur et
+> vérification des appareils, 3c-1 ; nouvel appareil par la phrase et reprise d'une inscription
+> abandonnée, 3c-2 ; gestion des appareils et réauthentification sans nouvelle session, 3d). Les
+> sections
 > marquées « prévu » décrivent la cible des [spécifications](docs/SPECS.md) et seront complétées
 > au fil des étapes.
 
@@ -409,6 +410,14 @@ refus fermé.
   `private.session_reauthentications` (preuve de réauthentification, une par session, écrite
   seulement par `public.record_session_reauthentication`, réservée à `service_role`,
   [ADR 0012](docs/adr/0012-gestion-des-appareils-et-reauthentification.md)).
+- Contacts (étape 4a, [ADR 0013](docs/adr/0013-contacts-et-invitations.md)) :
+  `contact_invitations` (invitations orientées, lisibles par l'invité seul), `contacts` (une ligne
+  par sens, symétrie imposée par une clé étrangère réflexive), vue `contact_profiles` (`user_id`
+  et pseudo des contacts et des invitants, jamais le fuseau), politique
+  `user_keys_select_contacts` (clés publiques des contacts, lecture de `user_keys` par colonne),
+  et dans `private` les délais de réinvitation après un refus ou un retrait. Écritures par quatre
+  fonctions `public` réservées à `service_role` (envoi, acceptation, refus, retrait), appelées par
+  les actions serveur de 4b (prévu).
 - Une session n'accède aux données sensibles que si elle est liée à un appareil actif et vérifié
   (`private.current_session_is_active_device()`, exigée par la RLS).
 - Les écritures sensibles qui combinent plusieurs règles (pseudo, vérification d'un appareil,

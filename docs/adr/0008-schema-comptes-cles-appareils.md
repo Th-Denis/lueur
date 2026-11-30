@@ -183,7 +183,8 @@ et session réservée (application de la décision « amorçage borné à 1 h »
   stockage ne sont définis ; colonne additive plus tard.
 - Lecture du profil et des clés publiques par les autres comptes : **reportée à l'étape 4**
   (contacts), par des politiques additives. En 3a, propriétaire seul : aucun compte ne peut lister
-  les autres.
+  les autres. Fait en 4a : voir l’[ADR 0013](0013-contacts-et-invitations.md) (vue
+  `contact_profiles`, politique `user_keys_select_contacts`).
 
 ### Pseudo
 

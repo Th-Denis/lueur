@@ -10,7 +10,10 @@
 -- empêche un test d'isolation de passer sur une table vide.
 --
 -- Utilisateurs fictifs : A (aaaa…), l'attaquant, et B (bbbb…), la victime,
--- chacun avec profil, clés, sauvegarde, appareil et session. A agit depuis un
+-- chacun avec profil, clés, sauvegarde, appareil et session. Étape 4a : C
+-- (cccc…), contact de A (contrôle positif : A lit le pseudo et les clés de C,
+-- jamais sa sauvegarde ni son fuseau) et auteur d'une invitation en attente
+-- vers B ; D (dddd…), contact de B. A agit depuis un
 -- appareil actif et vient de s'authentifier (claim amr récent) : chaque refus
 -- ci-dessous vient donc de l'isolation entre comptes (RLS, droits), et non de
 -- la règle d'appareil actif ou d'authentification récente. Transaction
@@ -20,7 +23,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(26);
+select plan(36);
 
 -- -----------------------------------------------------------------------------
 -- Arrange (propriétaire de la base)
@@ -28,10 +31,14 @@ select plan(26);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a@example.test'),
-  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'b@example.test');
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'b@example.test'),
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'c@example.test'),
+  ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'd@example.test');
 insert into public.profiles (user_id, pseudo, timezone) values
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'alice', 'Europe/Paris'),
-  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'bea', 'America/New_York');
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'bea', 'America/New_York'),
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'chloe', 'Asia/Tokyo'),
+  ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'dan', 'Europe/Paris');
 insert into auth.sessions (id, user_id) values
   ('a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'),
   ('b1b1b1b1-b1b1-4b1b-8b1b-b1b1b1b1b1b1', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
@@ -41,12 +48,29 @@ insert into public.user_keys (id, user_id, enc_public_key, sign_public_key) valu
   ('0aaaaaaa-0000-7000-8000-000000000001', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
    decode(repeat('a1', 32), 'hex'), decode(repeat('a2', 32), 'hex')),
   ('0bbbbbbb-0000-7000-8000-000000000001', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-   decode(repeat('b1', 32), 'hex'), decode(repeat('b2', 32), 'hex'));
+   decode(repeat('b1', 32), 'hex'), decode(repeat('b2', 32), 'hex')),
+  ('0ccccccc-0000-7000-8000-000000000001', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+   decode(repeat('c1', 32), 'hex'), decode(repeat('c2', 32), 'hex')),
+  ('0ddddddd-0000-7000-8000-000000000001', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+   decode(repeat('d1', 32), 'hex'), decode(repeat('d2', 32), 'hex'));
 insert into public.user_key_backups (user_key_id, encrypted_private_key_backup, kdf_params) values
   ('0aaaaaaa-0000-7000-8000-000000000001', decode('01' || repeat('aa', 168), 'hex'),
    '{"algorithm":"argon2id13","opsLimit":3,"memLimitBytes":67108864,"salt":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'),
   ('0bbbbbbb-0000-7000-8000-000000000001', decode('01' || repeat('bb', 168), 'hex'),
-   '{"algorithm":"argon2id13","opsLimit":3,"memLimitBytes":67108864,"salt":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}');
+   '{"algorithm":"argon2id13","opsLimit":3,"memLimitBytes":67108864,"salt":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}'),
+  ('0ccccccc-0000-7000-8000-000000000001', decode('01' || repeat('cc', 168), 'hex'),
+   '{"algorithm":"argon2id13","opsLimit":3,"memLimitBytes":67108864,"salt":"cccccccccccccccccccccccccccccccc"}');
+
+-- Étape 4a (écritures directes du propriétaire de la base) : A et C en
+-- contact, B et D en contact, invitation en attente de C vers B.
+insert into public.contacts (owner_id, contact_id) values
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'),
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'),
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'),
+  ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+insert into public.contact_invitations (id, inviter_id, invitee_id) values
+  ('0c0c0c0c-0000-7000-8000-000000000001', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+   'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
 
 select set_config('request.jwt.claims', '{"session_id":"a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1"}', true);
 insert into public.devices (id, user_id, name, platform, session_id) values
@@ -115,9 +139,9 @@ select throws_ok(
 -- -----------------------------------------------------------------------------
 
 select results_eq(
-  'select id from public.user_keys',
-  $$ values ('0aaaaaaa-0000-7000-8000-000000000001'::uuid) $$,
-  'user_keys : A ne voit que son jeu de clés'
+  'select id from public.user_keys order by id',
+  $$ values ('0aaaaaaa-0000-7000-8000-000000000001'::uuid), ('0ccccccc-0000-7000-8000-000000000001'::uuid) $$,
+  'user_keys : A ne voit que son jeu de clés et celui de son contact C (ni B ni D, qui ne sont pas ses contacts)'
 );
 select throws_ok(
   $$ insert into public.user_keys (user_id, enc_public_key, sign_public_key)
@@ -204,7 +228,67 @@ select throws_ok(
   'devices : A ne transfère pas son appareil au compte de B'
 );
 
+-- -----------------------------------------------------------------------------
+-- Étape 4a : contacts, invitations, profils des contacts
+-- -----------------------------------------------------------------------------
+
+select results_eq(
+  'select owner_id, contact_id from public.contacts',
+  $$ values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'::uuid) $$,
+  'contacts : A ne voit que sa propre ligne de contact, même sans filtre'
+);
+select is_empty(
+  $$ select 1 from public.contacts where owner_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+        or contact_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' $$,
+  'contacts : A ne lit pas les contacts de B, même en les visant'
+);
+select is_empty(
+  $$ select 1 from public.contact_invitations $$,
+  'contact_invitations : A ne voit ni l''invitation reçue par B ni celle envoyée par C (son contact)'
+);
+select results_eq(
+  'select user_id, pseudo from public.contact_profiles',
+  $$ values ('cccccccc-cccc-4ccc-8ccc-cccccccccccc'::uuid, 'chloe'::text) $$,
+  'contact_profiles : A ne voit que le pseudo de son contact C (ni B, ni D)'
+);
+select is_empty(
+  $$ select 1 from public.profiles where user_id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' $$,
+  'profiles : même le profil complet (fuseau) d''un contact reste illisible par la table'
+);
+select throws_ok(
+  $$ insert into public.contacts (owner_id, contact_id) values
+       ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
+       ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa') $$,
+  '42501', null,
+  'contacts : A ne s''ajoute pas lui-même comme contact de B'
+);
+select throws_ok(
+  $$ insert into public.contact_invitations (inviter_id, invitee_id)
+     values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb') $$,
+  '42501', null,
+  'contact_invitations : A ne crée pas d''invitation directement (fonction service_role seulement)'
+);
+select throws_ok(
+  $$ update public.contact_invitations set status = 'accepted'
+     where id = '0c0c0c0c-0000-7000-8000-000000000001' $$,
+  '42501', null,
+  'contact_invitations : A n''accepte pas l''invitation de B en la modifiant'
+);
+select throws_ok(
+  $$ delete from public.contacts where owner_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' $$,
+  '42501', null,
+  'contacts : A ne retire pas les contacts de B'
+);
+
 reset role;
+
+select results_eq(
+  $$ select (select count(*) from public.contacts
+             where 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' in (owner_id, contact_id)),
+            (select status::text from public.contact_invitations where id = '0c0c0c0c-0000-7000-8000-000000000001') $$,
+  $$ values (2::bigint, 'pending'::text) $$,
+  'contacts et invitations de B intacts (deux lignes avec D, invitation de C toujours en attente)'
+);
 
 -- -----------------------------------------------------------------------------
 -- Assert : les lignes de B sont intactes (lecture en propriétaire de la base)

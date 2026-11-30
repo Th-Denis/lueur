@@ -473,6 +473,27 @@ il fallait se reconnecter : nouvelle session, donc nouvel appareil (une place su
   message de la base ni de Supabase Auth n'est relayé. Le mot de passe n'est jamais conservé ni
   renvoyé, et le composant l'efface dès la réponse.
 
+## Contacts et invitations
+
+Schéma en place à l'étape 4a ; invitations côté web en 4b, empreintes vérifiées en 4c. Décisions
+et raisons : [ADR 0013](docs/adr/0013-contacts-et-invitations.md).
+
+- **Écritures par le serveur seulement** : envoi, acceptation, refus et retrait passent par des
+  fonctions `service_role` qui reçoivent la session et exigent un appareil vérifié. Aucune
+  politique d'écriture pour les rôles de l'API.
+- **Aucune énumération de comptes** : tous les cas où rien n'est créé (compte inconnu, non
+  éligible, soi-même, déjà contact, invitation en attente, délai en cours, invitation réciproque
+  visée par email) donnent le même résultat et consomment le même compteur. L'invitant ne voit
+  jamais ses invitations envoyées ; il voit le contact apparaître à l'acceptation. Une invitation
+  réciproque ne vaut acceptation que par pseudo (relecture 4a, B1).
+- **Limites** : 20 invitations par 24 h par compte (en base), 50 par IP (serveur), un seul email
+  de synthèse par 24 h par invité, sans pseudo ni contenu.
+- **Ce que voit un contact** : pseudo et clés publiques (actives et remplacées), jamais le fuseau
+  ni l'identifiant d'un appareil (vue `contact_profiles`, droit par colonne sur `user_keys`). La
+  sauvegarde chiffrée reste au propriétaire seul.
+- **Refus et retrait silencieux** : l'autre compte n'est jamais prévenu ; il ne peut pas réinviter
+  pendant 30 jours. Personne ne peut lire qui a refusé ou retiré qui.
+
 ## Comptes, appareils et journal de sécurité
 
 Règles imposées en base (RLS, droits par colonne, triggers, fonctions `SECURITY DEFINER`) et
@@ -722,6 +743,12 @@ Supabase Cloud** (étape 9).
 - **Pas d'alerte sur les autres appareils** : sans push sur le web, seul l'email
   `device_revoked` prévient le titulaire, jusqu'à l'application mobile. Le nom d'un appareil
   n'est pas modifiable (reporté, ADR 0012).
+- **Pas de blocage durable d'un compte** (4a, ADR 0013) : un compte refusé ou retiré peut
+  réinviter tous les 30 jours, et chaque invité peut recevoir au plus un email de synthèse par
+  24 h, quel que soit le nombre d'invitants. Accepté pour la bêta entre amis ; « bloquer ce compte » viendra avant toute
+  ouverture publique.
+- **Temps de réponse des invitations** : la base répond plus vite dans les cas silencieux ; l'action
+  serveur de 4b impose une durée constante et envoie l'email hors du chemin de la réponse.
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
   accidents mais ne résiste pas à un contournement volontaire.
 

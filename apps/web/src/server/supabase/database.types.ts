@@ -13,6 +13,93 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export type Database = {
   public: {
     Tables: {
+      contact_invitations: {
+        Row: {
+          created_at: string;
+          expires_at: string;
+          id: string;
+          invitee_id: string;
+          inviter_id: string;
+          responded_at: string | null;
+          status: Database['public']['Enums']['contact_invitation_status'];
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          expires_at: string;
+          id?: string;
+          invitee_id: string;
+          inviter_id: string;
+          responded_at?: string | null;
+          status?: Database['public']['Enums']['contact_invitation_status'];
+        };
+        Update: {
+          created_at?: string;
+          expires_at?: string;
+          id?: string;
+          invitee_id?: string;
+          inviter_id?: string;
+          responded_at?: string | null;
+          status?: Database['public']['Enums']['contact_invitation_status'];
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'contact_invitations_invitee_id_fkey';
+            columns: ['invitee_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['user_id'];
+          },
+          {
+            foreignKeyName: 'contact_invitations_inviter_id_fkey';
+            columns: ['inviter_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['user_id'];
+          },
+        ];
+      };
+      contacts: {
+        Row: {
+          contact_id: string;
+          created_at: string;
+          owner_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          contact_id: string;
+          created_at?: string;
+          owner_id: string;
+        };
+        Update: {
+          contact_id?: string;
+          created_at?: string;
+          owner_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'contacts_contact_id_fkey';
+            columns: ['contact_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['user_id'];
+          },
+          {
+            foreignKeyName: 'contacts_contact_id_owner_id_fkey';
+            columns: ['contact_id', 'owner_id'];
+            isOneToOne: false;
+            referencedRelation: 'contacts';
+            referencedColumns: ['owner_id', 'contact_id'];
+          },
+          {
+            foreignKeyName: 'contacts_owner_id_fkey';
+            columns: ['owner_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['user_id'];
+          },
+        ];
+      };
       devices: {
         Row: {
           created_at: string;
@@ -188,9 +275,20 @@ export type Database = {
       };
     };
     Views: {
-      [_ in never]: never;
+      contact_profiles: {
+        Row: {
+          pseudo: string | null;
+          user_id: string | null;
+        };
+        ComputedFields: never;
+        Relationships: [];
+      };
     };
     Functions: {
+      accept_contact_invitation: {
+        Args: { p_invitation_id: string; p_session_id: string; p_user_id: string };
+        Returns: string;
+      };
       active_key_backup_exists: { Args: { p_user_id: string }; Returns: boolean };
       auth_attempt_retry_after: {
         Args: { p_action: string; p_subject_hash: string; p_subject_kind: string };
@@ -215,6 +313,10 @@ export type Database = {
       consume_mfa_recovery_code: {
         Args: { p_code_hash: string; p_user_id: string };
         Returns: string;
+      };
+      decline_contact_invitation: {
+        Args: { p_invitation_id: string; p_session_id: string; p_user_id: string };
+        Returns: undefined;
       };
       deliver_key_backup: {
         Args: { p_session_id: string; p_user_id: string };
@@ -249,9 +351,22 @@ export type Database = {
         Returns: undefined;
       };
       remaining_mfa_recovery_codes: { Args: { p_user_id: string }; Returns: number };
+      remove_contact: {
+        Args: { p_contact_id: string; p_session_id: string; p_user_id: string };
+        Returns: boolean;
+      };
       reset_abandoned_signup: {
         Args: { p_session_id: string; p_user_id: string };
         Returns: undefined;
+      };
+      send_contact_invitation: {
+        Args: {
+          p_invitee_email?: string;
+          p_invitee_pseudo?: string;
+          p_inviter_id: string;
+          p_session_id: string;
+        };
+        Returns: string;
       };
       set_pseudo: {
         Args: { p_pseudo: string; p_session_id?: string; p_user_id: string };
@@ -261,6 +376,7 @@ export type Database = {
     };
     Enums: {
       account_type: 'personal' | 'creator';
+      contact_invitation_status: 'pending' | 'accepted' | 'declined' | 'cancelled';
       device_platform: 'web' | 'ios' | 'android';
     };
     CompositeTypes: {
@@ -374,6 +490,7 @@ export const Constants = {
   public: {
     Enums: {
       account_type: ['personal', 'creator'],
+      contact_invitation_status: ['pending', 'accepted', 'declined', 'cancelled'],
       device_platform: ['web', 'ios', 'android'],
     },
   },
