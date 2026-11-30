@@ -1,0 +1,5 @@
+{
+  "imports": {
+    "zod": "../_shared/vendor/zod.js"
+  }
+}

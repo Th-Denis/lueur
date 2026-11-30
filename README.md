@@ -3,11 +3,13 @@
 Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffrées de bout en bout :
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
-> Projet en cours de construction. Étape 5 terminée (création de calendriers et envoi de photos :
-> design system de la piste A « Chaleureux et nostalgique », 5a ; base de données des calendriers
-> et des photos, stockage chiffré et titres chiffrés, 5b ; pages web des calendriers et de leurs
-> destinataires, 5c-1 ; envoi des photos chiffrées depuis le web, 5c-2). Prochaine étape : 6,
-> révélation des photos (Edge Function, URL signée de 60 s). Étapes 1 à 4 terminées : fondations, bibliothèque cryptographique, authentification et
+> Projet en cours de construction. Étape 6 en cours : révélation des fichiers chiffrés par l'Edge
+> Function `reveal-item` et une URL signée de 60 s, gel définitif d'une photo à sa première
+> livraison ([ADR 0018](docs/adr/0018-revelation-et-urls-signees.md)). Étape 5 terminée
+> (création de calendriers et envoi de photos : design system de la piste A « Chaleureux et
+> nostalgique », 5a ; base de données des calendriers et des photos, stockage chiffré et titres
+> chiffrés, 5b ; pages web des calendriers et de leurs destinataires, 5c-1 ; envoi des photos
+> chiffrées depuis le web, 5c-2). Étapes 1 à 4 terminées : fondations, bibliothèque cryptographique, authentification et
 > appareils (schéma de la base, authentification web, MFA TOTP, clés générées dans le navigateur
 > avec vérification de l'appareil et restauration par la phrase, gestion des appareils
 > connectés), puis contacts et invitations (schéma, page `/contacts`, vérification signée des clés
@@ -50,7 +52,10 @@ parmi les contacts, supprimer ; ajouter une photo JPEG, PNG ou HEIC avec sa date
 remplacer ou la retirer tant que sa case n'est ouverte pour personne, la partager avec un
 destinataire ajouté). La photo est préparée (sans EXIF) et chiffrée dans le navigateur ; les
 fichiers chiffrés partent par la route `PUT /api/item-media/…` du site. Le HEIC n'est lu que par
-Safari ; aucun aperçu des photos envoyées avant l'étape 6.
+Safari ; aucun aperçu des photos envoyées avant l'étape 7. Depuis l'étape 6, les fichiers
+chiffrés se téléchargent par la route `GET /api/item-reveal/<item>/<photo|thumbnail>` du site,
+qui passe par l'Edge Function `reveal-item` (servie en local par la pile Supabase,
+`edge-runtime`) ; la vue destinataire qui l'utilise vient à l'étape 7.
 
 Parcours d'une inscription : `/inscription` → lien de confirmation reçu par email (dans Mailpit)
 → `/bienvenue` (pseudo) → `/bienvenue/cles` (12 mots à noter, 3 à ressaisir) → `/espace`. Les
@@ -99,6 +104,17 @@ Cryptographie (détail dans [packages/crypto/README.md](packages/crypto/README.m
 | `pnpm --filter @lueur/mobile e2e:maestro`      | Suite de conformité sur émulateur (build de développement)     |
 | `pnpm --filter @lueur/crypto vectors:generate` | Régénère les vecteurs d'interopérabilité (nouveau format seul) |
 
+Edge Functions (paquet `@lueur/edge-functions`, dans `supabase/functions/_shared`,
+[ADR 0018](docs/adr/0018-revelation-et-urls-signees.md), D5) : leur code est testé par
+`pnpm test`, linté et typé avec le reste du monorepo, sans Deno ; la fonction réelle est exercée
+par les tests e2e, la pile locale la servant. Aucun paquet distant n'est résolu par Deno : `zod`
+est servi depuis une copie versionnée, `supabase/functions/_shared/vendor/zod.js`, à ne jamais
+modifier à la main.
+
+| Commande                                         | Rôle                                                                                                 |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `pnpm --filter @lueur/edge-functions vendor:zod` | Régénère `vendor/zod.js` après une mise à jour de `zod` dans le catalogue (sinon `pnpm test` échoue) |
+
 ## Organisation
 
 | Dossier                  | Rôle                                                                  |
@@ -109,6 +125,7 @@ Cryptographie (détail dans [packages/crypto/README.md](packages/crypto/README.m
 | `packages/core`          | Types, schémas de validation, erreurs métier, client API              |
 | `packages/design-tokens` | Jetons de design partagés web et mobile : couleurs, polices, arrondis |
 | `supabase`               | Configuration locale, migrations, retours arrière, tests              |
+| `supabase/functions`     | Edge Functions : point d'entrée Deno, code testé dans `_shared`       |
 
 Design system (détail dans [packages/design-tokens/README.md](packages/design-tokens/README.md),
 [ADR 0014](docs/adr/0014-design-system-piste-a.md)) : les composants n'utilisent que les rôles de
@@ -124,10 +141,11 @@ gestion des appareils et réauthentification dans
 `features/contacts/{application,infrastructure,interface}` (dont la vérification des clés d'un
 contact, calculée dans le navigateur, et l'épinglage local de ses clés), calendriers et
 destinataires dans `features/calendars/{application,infrastructure,interface}` (titres scellés
-et ouverts dans le navigateur ; photos préparées, scellées et envoyées depuis 5c-2), route
-d'envoi des fichiers chiffrés dans `app/api/item-media/`, services du serveur dans
-`server/{config,http,security,supabase,notifications,observability}` (détail
-dans [ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-5c-2)).
+et ouverts dans le navigateur ; photos préparées, scellées et envoyées depuis 5c-2 ; livraison
+des fichiers chiffrés par l'Edge Function depuis 6), route d'envoi des fichiers chiffrés dans
+`app/api/item-media/`, route de livraison dans `app/api/item-reveal/` (6), services du serveur
+dans `server/{config,http,security,supabase,notifications,observability}` (détail dans
+[ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-6)).
 
 Points d'entrée de `packages/crypto` : `@lueur/crypto` (partout), `@lueur/crypto/server`
 (serveur seulement), `@lueur/crypto/web` (navigateur seulement : coffre local des clés),

@@ -529,6 +529,16 @@
     // },
   },
 
+  // Lueur, étape 6 (ADR 0018) : Edge Function de révélation. `verify_jwt` :
+  // la passerelle refuse toute requête sans jeton valide AVANT la fonction,
+  // qui revérifie le jeton auprès de Supabase Auth. Le code est dans
+  // supabase/functions/reveal-item (point d'entrée) et _shared (paquet testé).
+  "functions": {
+    "reveal-item": {
+      "verify_jwt": true,
+    },
+  },
+
   "analytics": {
     // Lueur : désactivé en local (service lourd, et des journaux ne doivent rien contenir de
     // sensible : règle 5). L'observabilité de production est traitée à part.

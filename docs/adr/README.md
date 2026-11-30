@@ -22,6 +22,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0015](0015-calendriers-items-stockage.md)                  | Calendriers, items, clés d'items et stockage des fichiers chiffrés   | Accepté (remplacé en partie par 0017, D3) |
 | [0016](0016-ecrans-calendriers-web.md)                      | Écrans web des calendriers et des destinataires                      | Accepté                                   |
 | [0017](0017-envoi-des-photos-web.md)                        | Envoi des photos chiffrées depuis le web                             | Accepté                                   |
+| [0018](0018-revelation-et-urls-signees.md)                  | Révélation des photos : Edge Function, URL signées et gel définitif  | Accepté                                   |
 
 ## Modèle
 

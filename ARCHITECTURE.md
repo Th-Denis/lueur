@@ -4,11 +4,12 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **étape 5** (création de calendriers et envoi de photos ; design system de la piste A,
-> étape 5a, en place ; base de données, stockage et format chiffré des titres, étape 5b, en
-> place ; écrans web des calendriers et des destinataires, étape 5c-1, en place ; envoi des
-> photos chiffrées depuis le web, étape 5c-2, en place : étape 5 terminée ; suite : étape 6,
-> révélation), après les étapes 1 (fondations), 2 (bibliothèque cryptographique),
+> État : **étape 6** en cours (révélation des fichiers chiffrés par l'Edge Function
+> `reveal-item` et une URL signée de 60 s, gel définitif à la première livraison ; voir
+> [Révélation des fichiers chiffrés](#révélation-des-fichiers-chiffrés-étape-6)), après l'étape 5
+> (création de calendriers et envoi de photos ; design system de la piste A, étape 5a ; base de
+> données, stockage et format chiffré des titres, étape 5b ; écrans web des calendriers et des
+> destinataires, étape 5c-1 ; envoi des photos chiffrées depuis le web, étape 5c-2) et les étapes 1 (fondations), 2 (bibliothèque cryptographique),
 > 3 (authentification et appareils : schéma, étape 3a ; authentification web, 3b-1 ; MFA, 3b-2 ;
 > clés générées dans le navigateur et vérification des appareils, 3c-1 ; nouvel appareil par la
 > phrase et reprise d'une inscription abandonnée, 3c-2 ; gestion des appareils et
@@ -35,7 +36,7 @@ flowchart LR
   subgraph Supabase["Supabase (UE)"]
     API["API PostgREST<br/>schéma public, RLS"]
     Auth["Auth"]
-    Reveal["Edge Function<br/>de révélation (prévu)"]
+    Reveal["Edge Function<br/>reveal-item"]
     DB[("Postgres<br/>public · private · audit")]
     Storage[("Storage privé<br/>fichiers chiffrés")]
     API --> DB
@@ -51,6 +52,11 @@ flowchart LR
 Le serveur ne reçoit que des données chiffrées sur l'appareil ; il connaît les dates et qui envoie
 à qui, jamais le contenu (règle 1 du CLAUDE.md).
 
+Ce schéma montre la cible logique. Sur le web, le navigateur ne parle jamais directement à
+Supabase (CSP `connect-src 'self'`, jetons en cookies `httpOnly`, ADR 0009) : les appels partent
+du serveur Next.js (actions serveur et routes `/api/…`), qui appelle Supabase et l'Edge Function
+au nom de l'utilisateur. L'application mobile (étape 10) appellera l'Edge Function directement.
+
 ## Organisation du dépôt
 
 | Dossier                  | Rôle                                                                                 |
@@ -61,6 +67,7 @@ Le serveur ne reçoit que des données chiffrées sur l'appareil ; il connaît l
 | `packages/core`          | Types du domaine, schémas Zod, erreurs métier, client API                            |
 | `packages/design-tokens` | Jetons de design (piste A) : couleurs par rôle, polices, arrondis ; thème Tailwind 4 |
 | `supabase/`              | Configuration locale, migrations, retours arrière, tests pgTAP                       |
+| `supabase/functions/`    | Edge Functions : points d'entrée Deno ; code testé dans `_shared` (étape 6)          |
 | `docs/`                  | Spécifications, modèle de données, ADR, documents légaux                             |
 | `.github/`               | CI, analyses de sécurité, Dependabot                                                 |
 | `.claude/`               | Sous-agents, hooks et permissions de Claude Code                                     |
@@ -77,7 +84,13 @@ flowchart TD
   mobile["@lueur/mobile"] --> core
   mobile --> crypto
   mobile -.->|étape 10| tokens
+  edge["@lueur/edge-functions<br/>(supabase/functions/_shared)"]
 ```
+
+`@lueur/edge-functions` (étape 6) ne dépend d'aucun paquet du monorepo : son code est servi par
+Deno (edge-runtime), qui ne voit que les fichiers de `supabase/functions/`. Sa seule dépendance
+d'exécution est `zod`, servie par une copie locale (voir
+[Révélation des fichiers chiffrés](#révélation-des-fichiers-chiffrés-étape-6)).
 
 Les paquets partagés sont consommés directement en TypeScript (sans étape de build) et ne
 dépendent d'aucune API propre à une plateforme. Seule exception assumée : `@lueur/crypto` a deux
@@ -101,6 +114,13 @@ Dépendances externes ajoutées à l'étape 5a
   de la feuille de style, rien n'est livré au navigateur en dehors du CSS produit ;
 - `@fontsource-variable/fraunces` et `@fontsource-variable/nunito` (dépendances du web) : fichiers
   de polices et feuille `@font-face`, sans code exécuté.
+
+Dépendance externe ajoutée à l'étape 6
+([ADR 0018](docs/adr/0018-revelation-et-urls-signees.md), D5), même catalogue :
+
+- `rolldown` (dépendance de **développement** de `@lueur/edge-functions`, déjà présent dans le
+  lockfile par Vite, même version) : construit `supabase/functions/_shared/vendor/zod.js`, la
+  copie de `zod` servie à l'Edge Function. Rien de Rolldown n'est livré.
 
 ## Paquet `@lueur/crypto` (étape 2)
 
@@ -242,34 +262,37 @@ photos s'ajoutent à `features/calendars` : schémas Zod dans `packages/core/src
 (entrées des actions, date d'ouverture, adresse d'un dépôt) et reconnaissance du format réel
 d'une image dans `packages/core/src/media/image-format.ts` (fonctions pures, réutilisables par le
 mobile ; le décodage et le redimensionnement restent propres à chaque plateforme). Le contrôle
-d'origine des routes serveur est dans `server/http/same-origin.ts`.
+d'origine des routes serveur est dans `server/http/same-origin.ts`. En 6, la livraison des
+fichiers chiffrés s'ajoute à `features/calendars` (`application/item-reveal.ts`,
+`application/download-limit.ts`, `infrastructure/edge-revealer.ts`) ; la décision d'accès reste
+en base, derrière l'Edge Function.
 
-### Couches de `apps/web/src` (étapes 3b à 5c-2)
+### Couches de `apps/web/src` (étapes 3b à 6)
 
-| Dossier                              | Couche         | Contenu                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `app/`                               | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA), `/reglages/securite` (3b-2), `/bienvenue/cles` (3c-1), `/bienvenue/reprise` (3c-2), `/reglages/appareils` (3d), `/contacts` (4b), `/calendriers` et `/calendriers/[calendarId]` (5c-1), route d'envoi des fichiers chiffrés `PUT /api/item-media/[itemId]/[revision]/[part]` (5c-2)                                                                                                                                                                                                                                |
-| `features/auth/application/`         | Application    | Cas d'usage (inscription, connexion, liens email, session, MFA, sécurité du compte), ports, durées plancher                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `features/auth/infrastructure/`      | Infrastructure | Adaptateurs Supabase Auth (GoTrue, API admin) et profil, appareil, pseudo, registre des enrôlements MFA                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `features/auth/interface/`           | Interface      | Actions serveur (dont celles des réglages de sécurité), racine de composition, gardes de page, formulaires client, messages                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `features/keys/application/`         | Application    | Cas d'usage des clés : premier jeu et défi signé (3c-1, `key-setup.ts`) ; remise de la sauvegarde et reprise d'une inscription abandonnée (3c-2, `key-recovery.ts`) ; contrôles communs (`authorization.ts`) ; ports ; doublures de test (`test-doubles.ts`)                                                                                                                                                                                                                                                                                                                                                 |
-| `features/keys/infrastructure/`      | Infrastructure | Adaptateurs Supabase : clés et sauvegarde au nom de l'utilisateur (RLS d'amorçage) ; défis, `mark_device_verified`, `deliver_key_backup`, `reset_abandoned_signup` (`service_role`)                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `features/keys/interface/`           | Interface      | Actions serveur des clés, racine de composition, garde « appareil vérifié », Web Worker des clés (génération et restauration), composants client (clés, reprise, déconnexion)                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `features/devices/application/`      | Application    | Cas d'usage des appareils (3d, `device-management.ts`) : liste, réauthentification par une session de preuve, déconnexion d'un autre appareil ; ports ; doublures de test (`test-doubles.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `features/devices/infrastructure/`   | Infrastructure | Adaptateurs Supabase : registre des appareils (client utilisateur, RLS), ouvreur de sessions de preuve (client isolé), `record_session_reauthentication` (`service_role`)                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `features/devices/interface/`        | Interface      | Actions serveur des appareils, racine de composition, composant client `DeviceList`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `features/contacts/application/`     | Application    | Cas d'usage des contacts (4b, `contact-management.ts`) : lecture, invitation à durée constante (1 s) avec email planifié après la réponse, acceptation, refus, retrait, enregistrement d'une vérification signée (4c) ; ports (dont `BackgroundTasks`) ; doublures de test (`test-doubles.ts`)                                                                                                                                                                                                                                                                                                               |
-| `features/contacts/infrastructure/`  | Infrastructure | Adaptateurs Supabase : lecture sous RLS (`contacts` avec la vérification enregistrée, `contact_invitations`, vue `contact_profiles`, jeux actifs de `user_keys`) ; `send_contact_invitation`, `accept_contact_invitation`, `decline_contact_invitation`, `remove_contact`, `set_contact_verification` (`service_role`)                                                                                                                                                                                                                                                                                       |
-| `features/contacts/interface/`       | Interface      | Actions serveur des contacts, racine de composition (`after()` de Next.js pour les tâches après la réponse), composant client `ContactsPanel` ; état de vérification calculé dans le navigateur (`verification-status.ts`, `components/contact-verification.tsx`, 4c) et confronté aux clés épinglées sur l'appareil (`key-pins.ts`, 5c-1)                                                                                                                                                                                                                                                                   |
-| `features/calendars/application/`    | Application    | Cas d'usage des calendriers (5c-1, `calendar-management.ts`) : liste et lecture d'un calendrier avec les contacts du compte, création, renommage, suppression, ajout et retrait d'un destinataire, compteur `calendar_change` par IP avant chaque écriture ; photos (5c-2, `item-management.ts`) : liste, création, remplacement, dépôt d'un fichier chiffré, confirmation et purge après la réponse, retrait, accès d'un destinataire ajouté ; ports (`ports.ts`, `item-ports.ts`) ; doublures de test (`test-doubles.ts`, `item-test-doubles.ts`)                                                          |
-| `features/calendars/infrastructure/` | Infrastructure | Adaptateurs Supabase : lecture sous RLS (`calendars`, `calendar_recipients`, colonnes nommées, lectures bornées) ; `create_calendar`, `set_calendar_title`, `delete_calendar`, `add_calendar_recipient`, `remove_calendar_recipient` (`service_role`), codes SQLSTATE traduits en liste fermée ; photos (5c-2, `supabase-items.ts`) : lecture sous RLS (`items`, sa propre ligne de `item_keys`), `create_item`, `replace_item_media`, `mark_item_uploaded`, `delete_item`, `add_item_keys` (`service_role`), dépôt (`upsert: false`) et purge des fichiers du bucket `item-media` (`service_role`)          |
-| `features/calendars/interface/`      | Interface      | Actions serveur des calendriers, racine de composition ; scellement et ouverture des titres et plancher de révision (`title-copies.ts`, fonctions pures) ; composants client qui scellent dans le navigateur (`CalendarsOverview`, `CalendarEditor`, clés du coffre le temps d'une opération dans `owner-keys.ts`) et affichage isolé du titre (`CalendarTitleText`, `<bdi>`) ; photos (5c-2) : actions serveur (`item-actions.ts`), scellement et accès d'un destinataire ajouté (`item-sealing.ts`, fonctions pures), préparation de l'image (`components/image-processing.ts`) et section `CalendarItems` |
-| `server/config/`                     | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `server/security/`                   | Infrastructure | Compteurs de tentatives, journal de sécurité, Have I Been Pwned, IP du client, accès à `@lueur/crypto/server`, places d'envoi simultanées des fichiers chiffrés (`upload-slots.ts`, 5c-2)                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `server/supabase/`                   | Infrastructure | Clients Supabase (utilisateur sous RLS, `service_role` pour les enveloppes RPC et l'API admin, client anonyme isolé des sessions de preuve en 3d), types générés                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `server/notifications/`              | Infrastructure | Emails de sécurité du serveur web (`security-mailer.ts`, nodemailer, SMTP), textes fixes sans lien (3b-2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `server/observability/`              | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `security/`, `proxy.ts`              | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page (sauf la route d'envoi `/api/item-media/`, exclue du proxy, 5c-2)                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Dossier                              | Couche         | Contenu                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app/`                               | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA), `/reglages/securite` (3b-2), `/bienvenue/cles` (3c-1), `/bienvenue/reprise` (3c-2), `/reglages/appareils` (3d), `/contacts` (4b), `/calendriers` et `/calendriers/[calendarId]` (5c-1), route d'envoi des fichiers chiffrés `PUT /api/item-media/[itemId]/[revision]/[part]` (5c-2), route de livraison `GET /api/item-reveal/[itemId]/[part]` (6)                                                                                                                                                                                                                                                                                                                                                          |
+| `features/auth/application/`         | Application    | Cas d'usage (inscription, connexion, liens email, session, MFA, sécurité du compte), ports, durées plancher                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `features/auth/infrastructure/`      | Infrastructure | Adaptateurs Supabase Auth (GoTrue, API admin) et profil, appareil, pseudo, registre des enrôlements MFA                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `features/auth/interface/`           | Interface      | Actions serveur (dont celles des réglages de sécurité), racine de composition, gardes de page, formulaires client, messages                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `features/keys/application/`         | Application    | Cas d'usage des clés : premier jeu et défi signé (3c-1, `key-setup.ts`) ; remise de la sauvegarde et reprise d'une inscription abandonnée (3c-2, `key-recovery.ts`) ; contrôles communs (`authorization.ts`) ; ports ; doublures de test (`test-doubles.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `features/keys/infrastructure/`      | Infrastructure | Adaptateurs Supabase : clés et sauvegarde au nom de l'utilisateur (RLS d'amorçage) ; défis, `mark_device_verified`, `deliver_key_backup`, `reset_abandoned_signup` (`service_role`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `features/keys/interface/`           | Interface      | Actions serveur des clés, racine de composition, garde « appareil vérifié », Web Worker des clés (génération et restauration), composants client (clés, reprise, déconnexion)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `features/devices/application/`      | Application    | Cas d'usage des appareils (3d, `device-management.ts`) : liste, réauthentification par une session de preuve, déconnexion d'un autre appareil ; ports ; doublures de test (`test-doubles.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `features/devices/infrastructure/`   | Infrastructure | Adaptateurs Supabase : registre des appareils (client utilisateur, RLS), ouvreur de sessions de preuve (client isolé), `record_session_reauthentication` (`service_role`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `features/devices/interface/`        | Interface      | Actions serveur des appareils, racine de composition, composant client `DeviceList`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `features/contacts/application/`     | Application    | Cas d'usage des contacts (4b, `contact-management.ts`) : lecture, invitation à durée constante (1 s) avec email planifié après la réponse, acceptation, refus, retrait, enregistrement d'une vérification signée (4c) ; ports (dont `BackgroundTasks`) ; doublures de test (`test-doubles.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `features/contacts/infrastructure/`  | Infrastructure | Adaptateurs Supabase : lecture sous RLS (`contacts` avec la vérification enregistrée, `contact_invitations`, vue `contact_profiles`, jeux actifs de `user_keys`) ; `send_contact_invitation`, `accept_contact_invitation`, `decline_contact_invitation`, `remove_contact`, `set_contact_verification` (`service_role`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `features/contacts/interface/`       | Interface      | Actions serveur des contacts, racine de composition (`after()` de Next.js pour les tâches après la réponse), composant client `ContactsPanel` ; état de vérification calculé dans le navigateur (`verification-status.ts`, `components/contact-verification.tsx`, 4c) et confronté aux clés épinglées sur l'appareil (`key-pins.ts`, 5c-1)                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `features/calendars/application/`    | Application    | Cas d'usage des calendriers (5c-1, `calendar-management.ts`) : liste et lecture d'un calendrier avec les contacts du compte, création, renommage, suppression, ajout et retrait d'un destinataire, compteur `calendar_change` par IP avant chaque écriture ; photos (5c-2, `item-management.ts`) : liste, création, remplacement, dépôt d'un fichier chiffré, confirmation et purge après la réponse, retrait, accès d'un destinataire ajouté ; livraison d'un fichier chiffré (6, `item-reveal.ts`) et compteur `item_download` par IP (`download-limit.ts`) ; ports (`ports.ts`, `item-ports.ts`, port `ItemRevealer`) ; doublures de test (`test-doubles.ts`, `item-test-doubles.ts`)                                                                                                              |
+| `features/calendars/infrastructure/` | Infrastructure | Adaptateurs Supabase : lecture sous RLS (`calendars`, `calendar_recipients`, colonnes nommées, lectures bornées) ; `create_calendar`, `set_calendar_title`, `delete_calendar`, `add_calendar_recipient`, `remove_calendar_recipient` (`service_role`), codes SQLSTATE traduits en liste fermée ; photos (5c-2, `supabase-items.ts`) : lecture sous RLS (`items`, sa propre ligne de `item_keys`), `create_item`, `replace_item_media`, `mark_item_uploaded`, `delete_item`, `add_item_keys` (`service_role`), dépôt (`upsert: false`) et purge des fichiers du bucket `item-media` (`service_role`) ; adaptateur de l'Edge Function de révélation (6, `edge-revealer.ts`) : appel au nom de la session, puis téléchargement par le chemin signé préfixé par l'adresse de Supabase de la configuration |
+| `features/calendars/interface/`      | Interface      | Actions serveur des calendriers, racine de composition (dont `createRevealDependencies`, 6) ; scellement et ouverture des titres et plancher de révision (`title-copies.ts`, fonctions pures) ; composants client qui scellent dans le navigateur (`CalendarsOverview`, `CalendarEditor`, clés du coffre le temps d'une opération dans `owner-keys.ts`) et affichage isolé du titre (`CalendarTitleText`, `<bdi>`) ; photos (5c-2) : actions serveur (`item-actions.ts`), scellement et accès d'un destinataire ajouté (`item-sealing.ts`, fonctions pures), préparation de l'image (`components/image-processing.ts`) et section `CalendarItems`                                                                                                                                                     |
+| `server/config/`                     | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `server/security/`                   | Infrastructure | Compteurs de tentatives, journal de sécurité, Have I Been Pwned, IP du client, accès à `@lueur/crypto/server`, places d'envoi simultanées des fichiers chiffrés (`upload-slots.ts`, 5c-2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `server/supabase/`                   | Infrastructure | Clients Supabase (utilisateur sous RLS, `service_role` pour les enveloppes RPC et l'API admin, client anonyme isolé des sessions de preuve en 3d), types générés                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `server/notifications/`              | Infrastructure | Emails de sécurité du serveur web (`security-mailer.ts`, nodemailer, SMTP), textes fixes sans lien (3b-2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `server/observability/`              | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `security/`, `proxy.ts`              | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page (sauf la route d'envoi `/api/item-media/`, exclue du proxy, 5c-2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 - Depuis 5a, les pages sont stylées par le design system (voir
   [Design system](#design-system-étape-5a)) ; leur structure et leurs classes n'ont pas changé.
@@ -680,9 +703,82 @@ révision local, puis enveloppe la clé de contenu pour le nouveau destinataire 
 sont déposés par `addItemKeysAction` (`add_item_keys`). Un item refusé n'est pas partagé ; un
 partage échoué se reprend par « Partager les photos avec … ».
 
-Aucun aperçu des photos envoyées : il supposerait un téléchargement, qui passera par l'Edge
-Function de révélation (étape 6). La liste ne montre que la date d'ouverture (affichée telle
-quelle, sans conversion de fuseau) et l'état.
+Aucun aperçu des photos envoyées avant l'étape 7 : il suppose un téléchargement, qui passe par
+l'Edge Function de révélation (étape 6, ci-dessous). La liste ne montre que la date d'ouverture
+(affichée telle quelle, sans conversion de fuseau) et l'état.
+
+### Révélation des fichiers chiffrés (étape 6)
+
+Un fichier chiffré n'est livré qu'après sa date `reveal_local`, évaluée dans le fuseau effectif du
+destinataire avec l'heure du serveur, par l'Edge Function `reveal-item` et une URL signée de 60 s
+(règle 3). Décisions : [ADR 0018](docs/adr/0018-revelation-et-urls-signees.md).
+
+```mermaid
+sequenceDiagram
+  participant N as Navigateur
+  participant R as Route GET /api/item-reveal
+  participant F as Edge Function reveal-item
+  participant A as Supabase Auth
+  participant DB as Postgres
+  participant S as Stockage (item-media)
+  N->>R: GET /api/item-reveal/{item}/{photo|thumbnail} (cookies)
+  R->>R: Sec-Fetch-Site, session et étape MFA, Zod, compteur item_download par IP
+  R->>F: POST { itemId, part }, Bearer jeton de la session
+  F->>A: GET /auth/v1/user (jeton revérifié)
+  F->>DB: authorize_item_delivery (service_role)
+  DB->>DB: appareil vérifié, aal2 si MFA, compteur par compte, can_access_item, gel
+  DB-->>F: chemin de l'objet, ou NULL (404)
+  F->>S: signature de l'URL (60 s)
+  F-->>R: { path relatif, expiresIn }
+  R->>S: GET adresse de la configuration + chemin signé
+  S-->>R: fichier chiffré
+  R-->>N: application/octet-stream, no-store
+```
+
+1. **Route de notre origine** (`app/api/item-reveal/[itemId]/[part]/route.ts`) : le navigateur ne
+   détient pas son jeton et ne parle pas à Supabase. La route refuse un `Sec-Fetch-Site` autre que
+   `same-origin`, puis `revealItemMedia` (`features/calendars/application/item-reveal.ts`) exige la
+   session et l'étape MFA, revalide `{ itemId, part }` par Zod et consomme le compteur
+   `item_download` par IP (`download-limit.ts`).
+2. **Edge Function** (`edge-revealer.ts` côté web) : `POST {SUPABASE_URL}/functions/v1/reveal-item`
+   avec le jeton de la session, lu dans les cookies côté serveur. La passerelle vérifie le jeton
+   (`verify_jwt`), la fonction le revérifie auprès de Supabase Auth et lit l'identifiant de
+   session dans le jeton.
+3. **Décision en base** : `public.authorize_item_delivery` (`service_role`) exige un appareil actif
+   et vérifié et l'étape MFA (`aal2` si le compte a un facteur vérifié), consomme le compteur
+   `item_download` par compte, puis applique `private.can_access_item`. Tout refus d'accès renvoie
+   NULL (404), sans distinction et compté. Pour un destinataire, la première livraison pose
+   `items.first_delivered_at` : le gel de la photo devient définitif.
+4. **URL signée** : la fonction signe l'objet pour 60 s et ne renvoie que le chemin **relatif**
+   (`/storage/v1/object/sign/item-media/…?token=…`).
+5. **Téléchargement par le serveur web** : le chemin, revérifié, est préfixé par l'adresse de
+   Supabase de la configuration (jamais un hôte reçu), redirections refusées, taille annoncée
+   bornée à 25 Mio + 41 octets ; le fichier est relayé tel quel. L'URL signée ne quitte jamais le
+   serveur.
+
+Le navigateur vérifiera signature, révision et empreinte avant de déchiffrer (`openItemMedia`,
+étape 7).
+
+**Paquet des Edge Functions** (`supabase/functions/`, ADR 0018, D5) :
+
+| Fichier                         | Rôle                                                                                           |
+| ------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `reveal-item/index.ts`          | Point d'entrée Deno, un seul appel à `serveRevealItem`                                         |
+| `reveal-item/deno.json`         | Seule table d'imports : `zod` pointe vers `../_shared/vendor/zod.js`                           |
+| `_shared/src/reveal-item.ts`    | Traitement de la requête (`handleRevealRequest`), à dépendances injectées, testé par Vitest    |
+| `_shared/src/main.ts`           | Dépendances réelles : trois appels `fetch` (Auth, RPC PostgREST, signature), puis `Deno.serve` |
+| `_shared/src/vendor-bundle.ts`  | Construction de `vendor/zod.js` par Rolldown, en ASCII seulement                               |
+| `_shared/scripts/vendor-zod.ts` | Script `vendor:zod` qui régénère `vendor/zod.js`                                               |
+| `_shared/vendor/zod.js`         | Copie produite de `zod`, versionnée, jamais modifiée à la main                                 |
+| `_shared/deno-globals.d.ts`     | Déclarations minimales de `Deno.env` et `Deno.serve` pour le typecheck sans Deno               |
+
+Le préfixe `_` empêche Supabase de servir `_shared` comme une fonction. Ce paquet de l'espace de
+travail (`@lueur/edge-functions`) est linté, typé et testé avec le monorepo ; Deno n'est pas
+installé dans la CI, la fonction réelle est exercée par les tests e2e, que la pile locale sert
+(`edge-runtime`). **Aucun paquet distant** : edge-runtime résout les spécificateurs `npm:` hors
+du lockfile pnpm et ignore `deno.lock` ; d'où `fetch` sans `@supabase/supabase-js`, et `zod` en
+copie locale construite depuis la version installée par pnpm. Un test reconstruit cette copie et
+exige qu'elle soit identique au fichier versionné ; un autre interdit tout import distant.
 
 ## Base de données
 
@@ -734,8 +830,11 @@ quelle, sans conversion de fuseau) et l'état.
   5c-2 avec le client `service_role` (`upsert: false`). Compteurs
   `item_upload` (par compte, en base) et `calendar_change` (par IP, actions serveur).
 - L'accès au contenu d'un item passe uniquement par `private.can_access_item` (en place depuis
-  5b) : la RLS l'utilise pour le compte de la requête, l'Edge Function de révélation l'appellera à
-  l'étape 6. Le gel d'une photo ouverte passe par `private.item_is_open_for_any_recipient`.
+  5b) : la RLS l'utilise pour le compte de la requête, et depuis l'étape 6 l'Edge Function de
+  révélation l'atteint par `public.authorize_item_delivery` (`service_role`), qui compte chaque
+  appel (`item_download`, par compte) et pose `items.first_delivered_at` à la première livraison
+  à un destinataire. Le gel d'une photo ouverte passe par `private.item_is_open_for_any_recipient`,
+  vraie pour de bon dès cette première livraison (gel définitif, ADR 0018, D1).
 - Garde-fous automatiques et retours arrière vérifiés : voir [DATA_MODEL.md](docs/DATA_MODEL.md).
 
 ## Flux principaux (prévus)
@@ -743,7 +842,8 @@ quelle, sans conversion de fuseau) et l'état.
 La cryptographie de ces flux est en place (étape 2, `sealItem` et `openItemMedia` ; étape 5b,
 `sealCalendarTitle` et `openCalendarTitle` ; étape 5c-2, `extendItemGrant`), ainsi que leur côté
 base de données (étape 5b) ; les actions serveur et les écrans des calendriers sont en place
-depuis 5c-1, ceux des photos depuis 5c-2 ; la livraison des fichiers vient à l'étape 6.
+depuis 5c-1, ceux des photos depuis 5c-2 ; la livraison des fichiers depuis l'étape 6 ; la vue
+destinataire et le déchiffrement viennent à l'étape 7.
 
 **Création d'un calendrier** (5b en base, 5c-1 à l'écran, en place ; détail dans
 [Calendriers et destinataires](#calendriers-et-destinataires-étape-5c-1)) : l'appareil génère
@@ -774,10 +874,13 @@ Le remplacement (`replace_item_media`) suit le même chemin à la révision suiv
 purge, après la réponse, les fichiers des révisions strictement plus anciennes ; il est refusé,
 comme le retrait, dès que la case est ouverte pour un destinataire (gel).
 
-**Révélation** (étape 6) : le client appelle l'Edge Function → authentification, destinataire,
-`now()` du serveur ≥ l'instant `reveal_local` lu dans le fuseau effectif du destinataire, via
-`can_access_item` → URL signée de 60 s → téléchargement → `openItemMedia` : accès, signature,
-révision, empreinte du fichier, puis seulement déchiffrement sur l'appareil.
+**Révélation** (livraison en place à l'étape 6, déchiffrement à l'étape 7 ; détail dans
+[Révélation des fichiers chiffrés](#révélation-des-fichiers-chiffrés-étape-6)) : le client
+appelle l'Edge Function (le web par sa route `GET /api/item-reveal/…`) → authentification,
+appareil vérifié, étape MFA, destinataire, `now()` du serveur ≥ l'instant `reveal_local` lu dans
+le fuseau effectif du destinataire, via `authorize_item_delivery` et `can_access_item` → URL
+signée de 60 s → téléchargement → `openItemMedia` : accès, signature, révision, empreinte du
+fichier, puis seulement déchiffrement sur l'appareil.
 
 ## Environnements et hébergement
 
@@ -808,11 +911,11 @@ exigé en production sauf adresse de bouclage), `LUEUR_SMTP_USER`, `LUEUR_SMTP_P
 
 ## Qualité et CI
 
-| Workflow       | Contrôles                                                                                                                                                                     |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ci.yml`       | Format, lint, typecheck, tests unitaires, `pnpm audit`, e2e Playwright (contre la pile Supabase locale), conformité crypto dans Chromium, base (lint, pgTAP, retours arrière) |
-| `security.yml` | gitleaks, Semgrep, actionlint, zizmor, revue des dépendances                                                                                                                  |
-| `codeql.yml`   | CodeQL `security-extended` (TypeScript et workflows)                                                                                                                          |
+| Workflow       | Contrôles                                                                                                                                                                                                              |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci.yml`       | Format, lint, typecheck, tests unitaires, `pnpm audit`, e2e Playwright (contre la pile Supabase locale, `edge-runtime` compris depuis l'étape 6), conformité crypto dans Chromium, base (lint, pgTAP, retours arrière) |
+| `security.yml` | gitleaks, Semgrep, actionlint, zizmor, revue des dépendances                                                                                                                                                           |
+| `codeql.yml`   | CodeQL `security-extended` (TypeScript et workflows)                                                                                                                                                                   |
 
 En local, les hooks Claude Code formatent, lintent et typent chaque fichier modifié et lancent les
 tests concernés avant la fin d'une tâche ([.claude/README.md](.claude/README.md)).

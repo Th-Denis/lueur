@@ -48,6 +48,9 @@ export default tseslint.config(
       '**/test-results/**',
       '**/next-env.d.ts',
       '**/expo-env.d.ts',
+      // Copie de zod PRODUITE pour l'Edge Function (étape 6, B1) : code tiers
+      // généré, vérifié octet pour octet par deno-imports.test.ts.
+      'supabase/functions/_shared/vendor/**',
     ],
   },
 

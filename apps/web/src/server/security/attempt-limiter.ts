@@ -45,7 +45,10 @@ export type AttemptAction =
   | 'contact_change'
   // Écritures des calendriers et de leurs destinataires, comptées par IP
   // (étape 5c-1, ADR 0016, D6) ; les plafonds par compte sont tenus par la base.
-  | 'calendar_change';
+  | 'calendar_change'
+  // Téléchargements de fichiers chiffrés, comptés par IP par la route web de
+  // révélation (étape 6, ADR 0018, D6) ; le compteur par compte est en base.
+  | 'item_download';
 
 /** Nature du sujet compté. */
 export type AttemptSubjectKind = 'identifier' | 'ip';

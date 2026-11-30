@@ -306,6 +306,7 @@ export type Database = {
           audience_type: Database['public']['Enums']['audience_type'];
           calendar_id: string;
           created_at: string;
+          first_delivered_at: string | null;
           id: string;
           media_type: Database['public']['Enums']['media_type'];
           photo_hash: string;
@@ -323,6 +324,7 @@ export type Database = {
           audience_type?: Database['public']['Enums']['audience_type'];
           calendar_id: string;
           created_at?: string;
+          first_delivered_at?: string | null;
           id?: string;
           media_type: Database['public']['Enums']['media_type'];
           photo_hash: string;
@@ -339,6 +341,7 @@ export type Database = {
           audience_type?: Database['public']['Enums']['audience_type'];
           calendar_id?: string;
           created_at?: string;
+          first_delivered_at?: string | null;
           id?: string;
           media_type?: Database['public']['Enums']['media_type'];
           photo_hash?: string;
@@ -527,6 +530,10 @@ export type Database = {
       };
       auth_attempt_retry_after: {
         Args: { p_action: string; p_subject_hash: string; p_subject_kind: string };
+        Returns: string;
+      };
+      authorize_item_delivery: {
+        Args: { p_item_id: string; p_part: string; p_session_id: string; p_user_id: string };
         Returns: string;
       };
       calendar_item_slots: {

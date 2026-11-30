@@ -291,8 +291,10 @@ select set_eq(
 -- 2. Droits
 -- -----------------------------------------------------------------------------
 
+-- has_any_column_privilege : depuis l'étape 6 (migration 20261201090000),
+-- items est lisible colonne par colonne (first_delivered_at exclue, test 036).
 select ok(
-  (select bool_and(has_table_privilege('authenticated', t, 'select')
+  (select bool_and(has_any_column_privilege('authenticated', t, 'select')
                    and not has_table_privilege('authenticated', t, 'insert')
                    and not has_table_privilege('authenticated', t, 'update')
                    and not has_table_privilege('authenticated', t, 'delete')
