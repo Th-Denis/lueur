@@ -60,6 +60,15 @@ export type TechnicalEvent =
   | 'reveal_function_unavailable'
   /** Un fichier chiffré n'a pas pu être téléchargé par son URL signée (étape 6). */
   | 'media_download_failed'
+  /** Les notifications dues n'ont pas pu être réservées en base (étape 7b-1). */
+  | 'notification_store_unavailable'
+  /** Un email de notification n'a pas pu partir (étape 7b-1). */
+  | 'notification_email_failed'
+  /**
+   * Appel refusé d'une route interne (secret absent ou faux, étape 7b-1,
+   * relecture N5) : sans en-tête, ni valeur, ni adresse.
+   */
+  | 'internal_route_refused'
   /** La configuration du serveur est invalide. */
   | 'server_configuration_invalid';
 

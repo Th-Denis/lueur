@@ -3,7 +3,8 @@
  * d'environnement et validée par Zod.
  *
  * Rôle : centraliser les secrets et adresses dont ont besoin les actions
- * serveur (Supabase, secret du serveur, Have I Been Pwned, SMTP), et refuser de
+ * serveur et les routes internes (Supabase, secret du serveur, Have I Been
+ * Pwned, SMTP, secret du planificateur des notifications), et refuser de
  * démarrer une action si l'un d'eux manque ou est mal formé, plutôt que de
  * fonctionner en mode dégradé silencieux.
  *
@@ -88,7 +89,8 @@ const environmentSchema = z
     /**
      * Serveur SMTP des emails de sécurité envoyés par le serveur web (code de
      * secours utilisé, déconnexion de tous les appareils, facteur MFA inconnu
-     * retiré). Mailpit en local ; Scaleway TEM à l'étape 9.
+     * retiré) et des notifications du jour de révélation (7b-1, ADR 0020).
+     * Mailpit en local ; Scaleway TEM à l'étape 9.
      */
     LUEUR_SMTP_HOST: z.string().min(1),
     /** Port du serveur SMTP. */
@@ -103,8 +105,25 @@ const environmentSchema = z
     LUEUR_SMTP_USER: z.string().min(1).optional(),
     /** Mot de passe SMTP (facultatif en local). Jamais journalisé. */
     LUEUR_SMTP_PASSWORD: z.string().min(1).optional(),
-    /** Adresse d'expédition des emails de sécurité. */
+    /** Adresse d'expédition des emails de sécurité et des notifications. */
     LUEUR_MAIL_FROM: z.email(),
+    /**
+     * Secret du planificateur des notifications (étape 7b-1, ADR 0020) : il
+     * l'envoie en `Authorization: Bearer` à `POST
+     * /api/internal/notifications/dispatch`. Absent : la route est désactivée
+     * (404). Jamais journalisé.
+     *
+     * Forme imposée (relecture de sécurité 7b-1, N3) : base64url de 43 à 512
+     * caractères, soit 256 bits au moins s'il est tiré au hasard (par exemple
+     * `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`). La route n'a pas de
+     * limite de débit : seule l'entropie du secret protège contre la force
+     * brute. Plus de 512 caractères, ou un espace, rendraient la route
+     * inutilisable sans bruit : refusés dès le démarrage.
+     */
+    LUEUR_NOTIFICATION_DISPATCH_SECRET: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{43,512}$/)
+      .optional(),
     /** Mode d'exécution de Node.js (`production` pour un build servi). */
     NODE_ENV: z.string().optional(),
   })

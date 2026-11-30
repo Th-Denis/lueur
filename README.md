@@ -3,10 +3,12 @@
 Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffrées de bout en bout :
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
-> Projet en cours de construction. Étape 7a en cours : vue destinataire, ouverture et
-> déchiffrement des photos dans le navigateur, animation d'ouverture et aperçu de l'expéditeur
-> ([ADR 0019](docs/adr/0019-vue-destinataire-web.md)) ; les notifications viendront en 7b.
-> Étape 6 terminée : révélation des fichiers chiffrés par l'Edge Function `reveal-item` et une
+> Projet en cours de construction. Étape 7b-1 en cours : notifications du jour de révélation par
+> email (au plus un email par jour local, sans contenu ni lien, préférence dans « Réglages >
+> Notifications » ; [ADR 0020](docs/adr/0020-notifications-email.md)) ; le web push viendra en
+> 7b-2. Étape 7a terminée : vue destinataire, ouverture et déchiffrement des photos dans le
+> navigateur, animation d'ouverture et aperçu de l'expéditeur
+> ([ADR 0019](docs/adr/0019-vue-destinataire-web.md)). Étape 6 terminée : révélation des fichiers chiffrés par l'Edge Function `reveal-item` et une
 > URL signée de 60 s, gel définitif d'une photo à sa première livraison
 > ([ADR 0018](docs/adr/0018-revelation-et-urls-signees.md)). Étape 5 terminée
 > (création de calendriers et envoi de photos : design system de la piste A « Chaleureux et
@@ -44,7 +46,8 @@ Pages principales du site en local : `/inscription`, `/connexion`, `/connexion/v
 (création des clés, phrase de récupération, vérification de l'appareil, ou restauration par la
 phrase sur un nouvel appareil), `/bienvenue/reprise` (reprise d'une inscription abandonnée, par
 le lien reçu par email), `/espace`, `/reglages/securite` (validation en deux étapes, codes de
-secours, mot de passe, déconnexion de tous les appareils) et `/reglages/appareils` (appareils
+secours, mot de passe, déconnexion de tous les appareils), `/reglages/notifications` (recevoir ou
+non l'email du jour où une case s'ouvre, depuis un appareil vérifié) et `/reglages/appareils` (appareils
 connectés au compte, déconnexion d'un autre appareil, suivie d'un email « appareil déconnecté »
 dans Mailpit ; le mot de passe, plus le code TOTP si la validation en deux étapes est active, est
 redemandé si la dernière authentification par mot de passe ou lien email a plus de 10 minutes,
@@ -78,6 +81,34 @@ Pour essayer en local : deux comptes contacts l'un de l'autre, un calendrier du 
 second pour destinataire et une photo à une date passée ; le second la voit ouverte sur
 `/recus/<identifiant>`.
 
+### Notifications du jour de révélation (étape 7b-1)
+
+Le jour où une case s'ouvre, le destinataire reçoit un seul email « Lueur : une case s'est
+ouverte », sans titre, sans expéditeur, sans nombre et sans lien ; il le coupe sur
+`/reglages/notifications` (lien « Notifications » de `/espace`). Les emails partent quand la route
+interne `POST /api/internal/notifications/dispatch` est appelée : en bêta, par un déclencheur cron
+de l'hébergeur toutes les 10 minutes (étape 9) ; en local, à la main. La route n'existe que si
+`LUEUR_NOTIFICATION_DISPATCH_SECRET` est définie (sinon, et pour tout appel refusé, elle répond un
+404 vide) ; `pnpm dev` ne la définit pas.
+
+Pour essayer en local : générer un secret, lancer le site avec, puis appeler la route avec ce
+secret. La réponse ne contient que des compteurs (`{"sent":1,"failed":0}`), l'email arrive dans
+Mailpit. Un second appel le même jour n'envoie rien pour le même destinataire.
+
+```sh
+export LUEUR_NOTIFICATION_DISPATCH_SECRET="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+pnpm dev
+# dans un autre terminal, avec la même valeur :
+curl -i -X POST -H "Authorization: Bearer $LUEUR_NOTIFICATION_DISPATCH_SECRET" \
+  http://127.0.0.1:3000/api/internal/notifications/dispatch
+```
+
+Sous PowerShell : `$env:LUEUR_NOTIFICATION_DISPATCH_SECRET = '<valeur>'` avant `pnpm dev`, puis
+`curl.exe` avec le même en-tête. Les tests e2e (`apps/web/e2e/notifications.spec.ts`) utilisent
+leur propre secret de test, assemblé à l'exécution dans `apps/web/e2e/support/local-stack.ts` et
+passé au serveur testé par `apps/web/playwright.config.ts` ; il n'est jamais écrit d'un seul
+tenant dans le dépôt (gitleaks). Ne réutilisez jamais un secret de test ailleurs qu'en local.
+
 Parcours d'une inscription : `/inscription` → lien de confirmation reçu par email (dans Mailpit)
 → `/bienvenue` (pseudo) → `/bienvenue/cles` (12 mots à noter, 3 à ressaisir) → `/espace`. Les
 clés privées restent dans le navigateur (IndexedDB) ; dans un autre navigateur, `/bienvenue/cles`
@@ -98,7 +129,16 @@ dans [apps/web/src/server/config/environment.ts](apps/web/src/server/config/envi
 bêta et en production, l'hébergeur les fournit. Les variables SMTP des emails de sécurité
 (`LUEUR_SMTP_HOST`, `LUEUR_SMTP_PORT`, `LUEUR_SMTP_TLS`, `LUEUR_SMTP_USER`,
 `LUEUR_SMTP_PASSWORD`, `LUEUR_MAIL_FROM`) sont remplies en local pour Mailpit ; en production,
-`LUEUR_SMTP_TLS` doit valoir `implicit` ou `starttls`.
+`LUEUR_SMTP_TLS` doit valoir `implicit` ou `starttls`. Elles servent aussi aux notifications du
+jour de révélation (7b-1).
+
+`LUEUR_NOTIFICATION_DISPATCH_SECRET` (7b-1, facultative) : secret que le planificateur présente
+à la route interne des notifications. Absente, la route est désactivée. Forme imposée : base64url
+(`A-Z`, `a-z`, `0-9`, `-`, `_`) de 43 à 512 caractères, soit 256 bits au moins tirés au hasard ;
+toute autre valeur fait refuser la configuration au démarrage. Génération :
+`openssl rand -base64 32 | tr '+/' '-_' | tr -d '='` (43 caractères). À générer pour la bêta, à
+ne jamais réutiliser entre environnements, et à remplacer (hébergeur et planificateur en même
+temps) en cas de doute : voir [SECURITY.md](SECURITY.md).
 
 ## Commandes
 
@@ -166,9 +206,12 @@ et ouverts dans le navigateur ; photos préparées, scellées et envoyées depui
 des fichiers chiffrés par l'Edge Function depuis 6 ; vue destinataire, ouverture des photos dans
 le navigateur et aperçu de l'expéditeur depuis 7a), route d'envoi des fichiers chiffrés dans
 `app/api/item-media/`, route de livraison dans `app/api/item-reveal/` (6), page d'un calendrier
-reçu dans `app/recus/` (7a), services du serveur dans
+reçu dans `app/recus/` (7a), notifications du jour de révélation dans
+`features/notifications/{application,infrastructure,interface}` avec leur page
+`app/reglages/notifications/` et la route interne du planificateur
+`app/api/internal/notifications/dispatch/` (7b-1), services du serveur dans
 `server/{config,http,security,supabase,notifications,observability}` (détail dans
-[ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-7a)).
+[ARCHITECTURE.md](ARCHITECTURE.md#couches-de-appswebsrc-étapes-3b-à-7b-1)).
 
 Points d'entrée de `packages/crypto` : `@lueur/crypto` (partout), `@lueur/crypto/server`
 (serveur seulement), `@lueur/crypto/web` (navigateur seulement : coffre local des clés),

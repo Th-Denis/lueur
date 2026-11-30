@@ -16,7 +16,8 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > chiffrées depuis le web en place, étape 5c-2 ; étape 5 terminée ; livraison des fichiers
 > chiffrés par l'Edge Function de révélation, URL signée de 60 s et gel définitif en place,
 > étape 6 ; vue destinataire, ouverture et déchiffrement des photos dans le navigateur et aperçu
-> de l'expéditeur en cours, étape 7a).
+> de l'expéditeur en place, étape 7a ; notifications du jour de révélation par email en cours,
+> étape 7b-1).
 > Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
@@ -867,7 +868,7 @@ parcours : [ARCHITECTURE.md](ARCHITECTURE.md#révélation-des-fichiers-chiffrés
 
 ### Vue destinataire et ouverture des photos (étape 7a)
 
-En cours à l'étape 7a ; décisions : [ADR 0019](docs/adr/0019-vue-destinataire-web.md) ; parcours :
+En place depuis l'étape 7a ; décisions : [ADR 0019](docs/adr/0019-vue-destinataire-web.md) ; parcours :
 [ARCHITECTURE.md](ARCHITECTURE.md#vue-destinataire-et-ouverture-des-photos-étape-7a). Pages
 `/calendriers` (section « Calendriers reçus ») et `/recus/[identifiant]`.
 
@@ -935,6 +936,85 @@ En cours à l'étape 7a ; décisions : [ADR 0019](docs/adr/0019-vue-destinataire
   (ADR 0018, D1) : l'aperçu ne fige rien.
 - **Animation sans dépendance** : CSS seulement (aucune bibliothèque ajoutée), mouvement réduit à
   un fondu avec `prefers-reduced-motion`.
+
+### Notifications du jour de révélation (étape 7b-1)
+
+En cours à l'étape 7b-1 ; décisions : [ADR 0020](docs/adr/0020-notifications-email.md) ;
+parcours :
+[ARCHITECTURE.md](ARCHITECTURE.md#notifications-du-jour-de-révélation-étape-7b-1). La section
+7 bis des specs exige d'assumer et de documenter les métadonnées : c'est l'objet de cette section
+(relecture de sécurité 7b-1, N6).
+
+**Route interne du planificateur** (`POST /api/internal/notifications/dispatch`, D1) :
+
+- **Surface d'attaque** : la seule route de Lueur sans session ni cookie. Elle est publique (le
+  déclencheur cron de l'hébergeur l'appelle depuis l'extérieur), sans limite de débit : son
+  **seul contrôle est le secret** `LUEUR_NOTIFICATION_DISPATCH_SECRET`, présenté en
+  `Authorization: Bearer`. Un appel autorisé ne peut que déclencher un passage d'envoi, que la
+  base rend inoffensif s'il est répété (au plus un email par destinataire et par jour local) ; il
+  ne lit aucune donnée et la réponse ne contient que des compteurs (`{ sent, failed }`), jamais
+  une adresse ni un identifiant (règle 5).
+- **Forme imposée** (relecture 7b-1, N3) : base64url de 43 à 512 caractères, soit 256 bits au
+  moins s'il est tiré au hasard (`openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`). Toute
+  autre valeur fait refuser la configuration au démarrage, sans que le message cite la valeur.
+  La variable est facultative : absente, la route est **désactivée**.
+- **Comparaison** : à temps constant, par `@lueur/crypto/server` (`matchesBearerSecret`, règle 2) :
+  les deux valeurs sont réduites par BLAKE2b-256, puis comparées par `timingSafeEqual` ; ni la
+  longueur du secret ni le nombre de caractères justes ne se mesurent. Le secret n'est jamais
+  journalisé ni stocké en base (raison du rejet de pg_cron et pg_net).
+- **Refus identiques et signalés** : variable absente, en-tête absent ou mal formé, autre schéma
+  que `Bearer`, secret faux ou autre méthode que POST donnent le même 404 vide (statut, corps,
+  en-têtes `no-store` et `nosniff`). Chaque refus d'un secret est signalé par le code technique
+  anonyme `internal_route_refused` (relecture 7b-1, N5), sans l'en-tête, la valeur présentée ni
+  l'adresse : une rafale de ces codes signale une force brute.
+- **Limite assumée (relecture 7b-1, N4)** : ce 404 vide diffère du 404 HTML d'une adresse
+  inconnue, et une route désactivée répond sans calculer d'empreinte. L'existence de la route se
+  devine donc ; le secret, lui, ne fuit pas.
+- **Rotation** : un seul secret est accepté à la fois, et la configuration n'est lue qu'au
+  démarrage du serveur. Pour en changer (fuite supposée, départ d'une personne qui y avait accès ;
+  au moins une fois par an, et aussitôt en cas de doute ou de départ d'une personne qui y avait accès) : générer une nouvelle valeur, la poser dans l'hébergeur puis redémarrer le
+  site, et mettre à jour le déclencheur cron dans la foulée. Entre les deux, les appels sont
+  refusés (codes `internal_route_refused` attendus) : au pire un passage est manqué, jamais un
+  email doublé. Un secret de test (e2e) n'est jamais réutilisé hors de la pile locale.
+- **À confirmer avant l'étape 9** (ADR 0020, D1, question 1) : que le déclencheur cron de
+  Scaleway sait envoyer l'en-tête `Authorization`. Sinon, revoir le mode de transmission du
+  secret sans jamais affaiblir la comparaison.
+
+**Décision en base et réservation** (D2) :
+
+- `public.claim_due_notifications` (`service_role` seulement) décide seule qui notifier, avec
+  `private.can_access_item` (heure du serveur, fuseau effectif du destinataire) : une case doit
+  être **déjà ouverte** pour lui. Le planificateur ne peut donc rien annoncer avant la date, et un
+  appel en avance n'enverrait rien. Compte supprimé ou banni, adresse non confirmée, option
+  coupée : jamais notifié. L'expéditeur n'est jamais notifié de ses propres cases.
+- **Au plus une fois** : l'envoi est réservé dans la même transaction, avant l'email. Une panne
+  SMTP fait perdre une notification, jamais en envoyer deux (un envoi répété serait du
+  harcèlement). Deux appels simultanés ne notifient pas deux fois (clé primaire et verrou
+  consultatif par canal).
+- **`private.notification_claims`** : une ligne par compte, **jour local** et canal (plus la date
+  de la réservation), sans calendrier, item, nombre de cases ni adresse. Hors du schéma exposé,
+  aucun droit pour les rôles de l'API (pas même `service_role`), RLS activée ; écrite et purgée
+  par la seule fonction. **Conservée 7 jours** (purge à chaque passage), effacée avec le compte
+  (cascade). La base n'y apprend rien de plus que ce qu'elle sait déjà (une case s'est ouverte
+  pour ce compte ce jour-là). Les sauvegardes de la base peuvent garder ces lignes plus
+  longtemps, selon leur propre durée de conservation.
+- L'adresse email, seule donnée nominative renvoyée, est lue par la base dans Supabase Auth et ne
+  passe que par le serveur web, jamais journalisée.
+
+**Contenu de l'email** (D3, règle 10) : sujet et texte fixes, choisis dans la liste fermée du
+mailer (« Lueur : une case s'est ouverte » ; « Une case de l'un de vos calendriers s'est ouverte
+aujourd'hui sur Lueur. »), sans titre, expéditeur, nombre de cases ni date. **Aucun lien ni
+aucune image** (ni pixel de suivi, ni ressource distante) : ouvrir l'email ne contacte aucun
+serveur, **aucun accusé de lecture n'est possible**, ni pour Lueur ni pour l'expéditeur. Il ne
+peut pas non plus servir de modèle d'hameçonnage : il rappelle de taper soi-même l'adresse du
+site.
+
+**Préférence** (D4) : `profiles.notify_by_email`, vrai par défaut, lisible par son seul
+titulaire, écrite uniquement par `public.set_notification_preferences` (`service_role`), appelée
+par l'action serveur de `/reglages/notifications` : session et étape MFA, Zod des deux côtés
+(règle 13), compteur `notification_settings` par IP (50 par 24 h) **avant** l'écriture, puis
+session liée à un appareil vérifié exigée par la base (42501 sinon). Le compte et la session
+viennent du JWT vérifié, jamais du formulaire.
 
 ## Comptes, appareils et journal de sécurité
 
@@ -1008,7 +1088,10 @@ défis de vérification des appareils et reprise d'une inscription abandonnée c
 (par IP dans l'action serveur, par compte en base, 3c-2) ; réauthentifications des réglages des
 appareils comptées sur `sign_in` et, si MFA, `mfa_verify`, comme une connexion (3d) ;
 téléchargements des fichiers chiffrés comptés par `item_download`, refus compris (par compte en
-base, par IP dans la route web, étape 6).
+base, par IP dans la route web, étape 6) ; changements des préférences de notification comptés
+par `notification_settings` (par IP dans l'action serveur, 50 par 24 h, étape 7b-1). La route
+interne du planificateur n'a pas de compteur : seule l'entropie de son secret la protège (voir
+[Notifications du jour de révélation](#notifications-du-jour-de-révélation-étape-7b-1)).
 
 **Réglages de Supabase Auth à ne pas changer** (`supabase/config.jsonc`, commentés « Lueur ») :
 `double_confirm_changes` reste activé et l'authentification par téléphone (`sms.enabled`) reste
@@ -1286,6 +1369,28 @@ Supabase Cloud** (étape 9).
   le processus aussitôt ; le compteur quotidien étant déjà consommé, l'invité n'a pas d'email
   pendant 24 h (invitations visibles dans l'application). Corrigé par l'envoi différé de
   l'étape 8.
+- **Métadonnées des notifications chez des tiers** (7b-1, ADR 0020 ; specs 7 bis) : l'email du
+  jour de révélation passe par le fournisseur SMTP de Lueur (Scaleway TEM à l'étape 9) puis par
+  le fournisseur de messagerie du destinataire. Même sans contenu, les deux apprennent que
+  **cette adresse utilise Lueur** et **quand ses cases s'ouvrent** : l'heure d'envoi suit
+  l'ouverture de moins de 10 minutes, une suite d'emails quotidiens trahit un calendrier de
+  l'Avent, et une case qui s'ouvre à minuit chez le destinataire trahit son fuseau horaire.
+  Accepté (relecture 7b-1, question 3) : la notification est la raison d'être d'un calendrier
+  offert ; qui ne le veut pas coupe l'option dans « Réglages > Notifications ». Le fournisseur
+  SMTP voit aussi le texte fixe, sans autre donnée que l'adresse.
+- **Notification perdue autour de minuit local** (7b-1, ADR 0020) : une case qui s'ouvre dans les
+  10 dernières minutes d'une journée locale peut ne jamais être notifiée, le passage suivant
+  tombant le lendemain, où elle est « ouverte hier ». Une période de grâce rendrait possibles deux
+  emails autour de minuit : la règle « au plus un par jour » prime. De même, une panne SMTP ou un
+  passage manqué (rotation du secret) fait perdre la notification du jour, sans réessai.
+- **Désinscription sans appareil vérifié** (7b-1, ADR 0020, D4, relecture question 2) : couper
+  les emails exige un appareil vérifié. Une personne qui a perdu tous ses appareils et sa phrase
+  de récupération ne peut plus les couper qu'en supprimant son compte. L'en-tête
+  `List-Unsubscribe`, attendu des grands fournisseurs de messagerie pour les envois en volume,
+  sera traité avec Scaleway TEM à l'étape 9, dans sa forme `mailto:`, compatible avec la règle
+  « aucun lien ».
+- **Existence de la route interne devinable** (7b-1, relecture N4) : voir
+  [Notifications du jour de révélation](#notifications-du-jour-de-révélation-étape-7b-1).
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
   accidents mais ne résiste pas à un contournement volontaire.
 

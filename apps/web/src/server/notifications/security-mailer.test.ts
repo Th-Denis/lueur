@@ -40,6 +40,7 @@ const NOTICES: readonly SecurityNotice[] = [
   'key_set_conflict',
   'device_revoked',
   'contact_invitation_received',
+  'item_opened_today',
 ];
 
 /** Configuration SMTP de test (aucun secret réel). */
@@ -201,14 +202,69 @@ describe('composeSecurityEmail', () => {
     expect(paragraphs.at(-1)).toBe('L’équipe Lueur');
   });
 
-  it.each(NOTICES.filter((notice) => notice !== 'contact_invitation_received'))(
-    'garde pour %s les paragraphes de fin communs',
-    (notice) => {
-      expect(composeSecurityEmail(notice).text).toContain(
-        'Si c’est bien vous, vous n’avez rien à faire.',
-      );
-    },
-  );
+  it.each(
+    NOTICES.filter(
+      (notice) => notice !== 'contact_invitation_received' && notice !== 'item_opened_today',
+    ),
+  )('garde pour %s les paragraphes de fin communs', (notice) => {
+    expect(composeSecurityEmail(notice).text).toContain(
+      'Si c’est bien vous, vous n’avez rien à faire.',
+    );
+  });
+
+  it('donne à item_opened_today le sujet fixe attendu par les tests e2e', () => {
+    expect(composeSecurityEmail('item_opened_today').subject).toBe(
+      'Lueur : une case s’est ouverte',
+    );
+  });
+
+  it('ne révèle pour item_opened_today ni titre, ni expéditeur, ni nombre, ni lien (règle 10)', () => {
+    // Act
+    const { subject, text, html } = composeSecurityEmail('item_opened_today');
+
+    // Assert : aucun lien, aucune donnée variable (chiffre, date, identifiant,
+    // empreinte) ; seuls guillemets : les noms de pages du site.
+    for (const part of [subject, text, html]) {
+      expect(part).not.toMatch(/https?:/i);
+      expect(part).not.toMatch(/www\./i);
+      expect(part).not.toMatch(/href|src=|<a\b/i);
+      expect(part).not.toMatch(/@/);
+      expect(part).not.toMatch(/\d/);
+      expect(part).not.toMatch(/[A-Za-z0-9_-]{24,}/);
+    }
+    expect(text.match(/«[^»]*»/g)).toEqual(['« Mes calendriers »', '« Notifications »']);
+    expect(text).toContain('Une case de l’un de vos calendriers s’est ouverte aujourd’hui');
+  });
+
+  it('ne parle pour item_opened_today ni de sécurité ni de mot de passe', () => {
+    // Act
+    const { text } = composeSecurityEmail('item_opened_today');
+
+    // Assert : paragraphes de fin propres à la notification.
+    expect(text).not.toMatch(/si c’est bien vous|si ce n’est pas vous|mot de passe/i);
+    expect(text).toContain('ne plus recevoir ces emails');
+    const paragraphs = text.split('\n\n');
+    expect(paragraphs.at(0)).toBe('Bonjour,');
+    expect(paragraphs.at(-1)).toBe('L’équipe Lueur');
+  });
+
+  it('envoie item_opened_today à l’identique quel que soit le destinataire', async () => {
+    // Arrange : deux envois à deux adresses, transport factice.
+    const sendMail = vi.fn((message: unknown) => Promise.resolve({ message }));
+    const mailer = createSecurityMailer(CONFIGURATION, fakeTransport(sendMail));
+
+    // Act
+    await mailer.send('alice@exemple.test', 'item_opened_today');
+    await mailer.send('bea@exemple.test', 'item_opened_today');
+
+    // Assert : seul le destinataire change.
+    const [first, second] = sendMail.mock.calls.map(
+      ([message]) => message as Record<string, unknown> | undefined,
+    );
+    expect(first?.['to']).toBe('alice@exemple.test');
+    expect(second?.['to']).toBe('bea@exemple.test');
+    expect({ ...first, to: null }).toEqual({ ...second, to: null });
+  });
 
   it('invite à taper soi-même l’adresse du site plutôt qu’à suivre un lien', () => {
     expect(composeSecurityEmail('mfa_recovery_code_used').text).toContain(

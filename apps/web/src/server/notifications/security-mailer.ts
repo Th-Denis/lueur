@@ -20,7 +20,9 @@
  * - de nouvelles invitations de contact attendent le titulaire (4b, ADR
  *   0013) : un seul email de synthèse par 24 h (compté par la base), sans le
  *   pseudo de l'invitant ni aucun aperçu, envoyé APRÈS la réponse à
- *   l'invitant pour que la durée de sa réponse ne dépende pas de l'envoi.
+ *   l'invitant pour que la durée de sa réponse ne dépende pas de l'envoi ;
+ * - une case d'un calendrier reçu s'est ouverte aujourd'hui (7b-1, ADR 0020) :
+ *   au plus un email par jour local (réservé en base), sans aucun contenu.
  * Les alertes « mot de passe changé », « adresse changée », « MFA ajoutée »
  * et « MFA retirée » sont envoyées par Supabase Auth (supabase/config.jsonc).
  *
@@ -28,8 +30,10 @@
  * - textes fixes, choisis dans une liste fermée : aucun contenu personnel,
  *   aucune adresse IP, aucun nom d'appareil, aucun lien (règle 10 ; un email
  *   de sécurité sans lien ne peut pas servir de modèle d'hameçonnage) ;
- * - l'adresse du destinataire vient de Supabase Auth (API admin), jamais du
- *   formulaire ;
+ * - l'adresse du destinataire vient de Supabase Auth (API admin, ou, pour
+ *   `item_opened_today`, lue dans `auth.users` par la fonction
+ *   `public.claim_due_notifications`, adresse confirmée seulement), jamais
+ *   du formulaire ;
  * - un échec d'envoi ne bloque pas l'action et n'est signalé que par un code
  *   technique anonyme (règle 5) : refuser une action de sécurité parce que le
  *   SMTP est en panne offrirait un déni de service.
@@ -64,15 +68,21 @@ export type SecurityNotice =
   /** Un appareil du compte a été déconnecté depuis les réglages (3d). */
   | 'device_revoked'
   /** De nouvelles invitations de contact attendent le titulaire (4b). */
-  | 'contact_invitation_received';
+  | 'contact_invitation_received'
+  /**
+   * Une case d'un calendrier reçu s'est ouverte aujourd'hui (7b-1, ADR 0020) :
+   * au plus un email par jour local, sans titre, expéditeur ni nombre.
+   */
+  | 'item_opened_today';
 
 /** Port de la couche application : envoi d'un email de sécurité. */
 export interface SecurityMailer {
   /**
    * Envoie l'email correspondant à l'événement ; ne lève jamais.
    *
-   * @param to - Adresse du titulaire, lue par l'API admin de Supabase Auth
-   *   (jamais un champ de formulaire).
+   * @param to - Adresse du titulaire, lue dans Supabase Auth (API admin, ou
+   *   `claim_due_notifications` pour les notifications), jamais un champ de
+   *   formulaire.
    * @param notice - Événement à signaler (texte fixe).
    * @returns `false` si l'envoi a échoué.
    */
@@ -88,8 +98,8 @@ const NOTICES: Readonly<
       sentence: string;
       /**
        * Paragraphes de fin propres à l'email, à la place de `CLOSING` : une
-       * invitation n'est pas une action du titulaire, « si c'est bien vous »
-       * n'aurait pas de sens.
+       * invitation ou une case ouverte n'est pas une action du titulaire,
+       * « si c'est bien vous » n'aurait pas de sens.
        */
       closing?: readonly string[];
     }
@@ -138,6 +148,15 @@ const NOTICES: Readonly<
       'L’équipe Lueur',
     ],
   },
+  item_opened_today: {
+    subject: 'Lueur : une case s’est ouverte',
+    sentence: 'Une case de l’un de vos calendriers s’est ouverte aujourd’hui sur Lueur.',
+    closing: [
+      'Pour la découvrir, ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, puis allez dans « Mes calendriers ».',
+      'Vous pouvez ne plus recevoir ces emails depuis votre espace, rubrique « Notifications ».',
+      'L’équipe Lueur',
+    ],
+  },
 };
 
 /** Paragraphes communs, identiques aux gabarits de Supabase Auth. */
@@ -152,7 +171,9 @@ const CLOSING = [
  * Pourquoi court : la plupart des actions attendent l'envoi ; un SMTP lent ne
  * doit pas les suspendre indéfiniment. L'email de synthèse des invitations
  * (4b) part après la réponse, mais la tâche `after()` doit elle aussi finir
- * vite pour ne pas retenir le processus.
+ * vite pour ne pas retenir le processus. Les notifications du jour (7b-1)
+ * partent l'une après l'autre : ce délai borne aussi la durée d'un passage
+ * du planificateur.
  */
 const SMTP_TIMEOUT_MS = 5000;
 

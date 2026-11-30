@@ -8,7 +8,8 @@
  * pseudonymisation des sujets et des IP, cookie d'appareil connu, préparation
  * de la requête Have I Been Pwned, codes de secours de la MFA et empreintes
  * anti-rejeu des codes TOTP (étape 3b-2, ADR 0010), tirage et vérification
- * des défis de vérification d'appareil (étape 3c-1, ADR 0011).
+ * des défis de vérification d'appareil (étape 3c-1, ADR 0011), comparaison
+ * à temps constant du secret des routes internes (étape 7b-1, ADR 0020).
  *
  * Chaque usage a sa propre clé dérivée (voir server-keys.ts) : les codes de
  * secours utilisent `mfaRecoveryCode`, l'anti-rejeu TOTP `totpReplay`. Les
@@ -36,6 +37,7 @@ import {
   type DeviceCookieVerification,
 } from './device-cookie';
 import { isSuffixInHibpRange, prepareHibpRangeQuery, type HibpRangeQuery } from './hibp';
+import { matchesBearerSecret } from './bearer-secret';
 import { generateMfaRecoveryCodes, hashMfaRecoveryCode } from './mfa-recovery-codes';
 import { hashTotpCode } from './totp-replay';
 import { hashAttemptSubject, hashAuditIp, type AttemptSubjectKind } from './pseudonymization';
@@ -97,6 +99,11 @@ export interface ServerCrypto {
     signature: unknown,
     signingPublicKey: Uint8Array,
   ) => boolean;
+  /**
+   * Compare à temps constant le secret présenté à une route interne
+   * (planificateur des notifications, étape 7b-1). Voir `bearer-secret.ts`.
+   */
+  readonly matchesBearerSecret: (presented: unknown, expected: string) => boolean;
 }
 
 /**
@@ -148,6 +155,8 @@ export function createServerCrypto(sodium: SodiumBackend, secretBase64: string):
     generateDeviceChallenge: () => generateDeviceChallenge(sodium),
     verifyDeviceChallenge: (challenge, signature, signingPublicKey) =>
       verifyDeviceChallenge(sodium, challenge, signature, signingPublicKey),
+    // Secret d'appel interne (7b-1) : sans clé du serveur, simple comparaison.
+    matchesBearerSecret: (presented, expected) => matchesBearerSecret(sodium, presented, expected),
   } satisfies ServerCrypto);
 }
 
