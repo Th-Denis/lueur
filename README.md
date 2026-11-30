@@ -3,13 +3,13 @@
 Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffrées de bout en bout :
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
-> Projet en cours de construction (étape 4 du plan de développement : contacts et invitations ;
-> schéma de la base, étape 4a, page `/contacts` avec ses actions serveur, étape 4b, et
-> vérification signée des clés des contacts par le numéro de sécurité, étape 4c, en place).
-> Étapes 1 à 3 terminées : fondations, bibliothèque
-> cryptographique, puis authentification et appareils (schéma de la base, authentification web,
-> MFA TOTP, clés générées dans le navigateur avec vérification de l'appareil et restauration par
-> la phrase, et gestion des appareils connectés). Les spécifications complètes sont dans
+> Projet en cours de construction (étape 5 du plan de développement : création de calendriers et
+> envoi de photos ; design system de la piste A « Chaleureux et nostalgique », étape 5a, en
+> place). Étapes 1 à 4 terminées : fondations, bibliothèque cryptographique, authentification et
+> appareils (schéma de la base, authentification web, MFA TOTP, clés générées dans le navigateur
+> avec vérification de l'appareil et restauration par la phrase, gestion des appareils
+> connectés), puis contacts et invitations (schéma, page `/contacts`, vérification signée des clés
+> des contacts par le numéro de sécurité). Les spécifications complètes sont dans
 > [docs/SPECS.md](docs/SPECS.md).
 
 ## Prérequis
@@ -92,15 +92,22 @@ Cryptographie (détail dans [packages/crypto/README.md](packages/crypto/README.m
 
 ## Organisation
 
-| Dossier           | Rôle                                                         |
-| ----------------- | ------------------------------------------------------------ |
-| `apps/web`        | Site web responsive (Next.js, App Router)                    |
-| `apps/mobile`     | Application mobile (Expo), squelette développé après la bêta |
-| `packages/crypto` | Toute la cryptographie, et uniquement là                     |
-| `packages/core`   | Types, schémas de validation, erreurs métier, client API     |
-| `supabase`        | Configuration locale, migrations, retours arrière, tests     |
+| Dossier                  | Rôle                                                                  |
+| ------------------------ | --------------------------------------------------------------------- |
+| `apps/web`               | Site web responsive (Next.js, App Router, Tailwind 4)                 |
+| `apps/mobile`            | Application mobile (Expo), squelette développé après la bêta          |
+| `packages/crypto`        | Toute la cryptographie, et uniquement là                              |
+| `packages/core`          | Types, schémas de validation, erreurs métier, client API              |
+| `packages/design-tokens` | Jetons de design partagés web et mobile : couleurs, polices, arrondis |
+| `supabase`               | Configuration locale, migrations, retours arrière, tests              |
 
-Dans `apps/web/src` : pages dans `app/`, authentification en couches dans
+Design system (détail dans [packages/design-tokens/README.md](packages/design-tokens/README.md),
+[ADR 0014](docs/adr/0014-design-system-piste-a.md)) : les composants n'utilisent que les rôles de
+couleur des jetons (`bg-surface`, `text-text-muted`…), la palette par défaut de Tailwind est
+retirée, et les polices (Fraunces, Nunito) sont auto-hébergées.
+
+Dans `apps/web/src` : pages dans `app/` (dont `globals.css`, styles de base et classes
+historiques restylées avec les jetons), authentification en couches dans
 `features/auth/{application,infrastructure,interface}`, clés et vérification de l'appareil dans
 `features/keys/{application,infrastructure,interface}` (dont le Web Worker de génération),
 gestion des appareils et réauthentification dans

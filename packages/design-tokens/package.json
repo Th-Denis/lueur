@@ -1,0 +1,23 @@
+{
+  "name": "@lueur/design-tokens",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Jetons de design de Lueur (piste A, chaleureux et nostalgique), partagés web (Tailwind) et mobile (NativeWind).",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./theme.css": "./src/theme.css"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

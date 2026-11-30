@@ -96,7 +96,12 @@ fuseau effectif du destinataire, via une URL signée de 60 secondes jamais journ
 (seul `'wasm-unsafe-eval'` est admis depuis 3c-1, pour compiler le WebAssembly de libsodium :
 voir [Clés et appareils sur le web](#clés-et-appareils-sur-le-web)), HSTS,
 `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy` restrictive, aucune
-ressource tierce, pas de source map en production.
+ressource tierce, pas de source map en production. Depuis le design system (étape 5a,
+[ADR 0014](docs/adr/0014-design-system-piste-a.md)), la CSP est inchangée : les styles sont
+compilés par Tailwind en une feuille statique servie par le site (aucun style en ligne ni
+CSS-in-JS), et les polices sont auto-hébergées (paquets Fontsource, `font-src 'self'`) ; aucune
+requête vers Google Fonts ou un autre tiers ne révèle l'adresse IP ou les visites des
+utilisateurs. Un test des jetons refuse toute URL externe dans le thème.
 
 **Authentification** (web en place, étapes 3b-1 et 3b-2 ; clés et vérification des appareils sur
 le web en place, étape 3c-1 ; restauration sur un nouvel appareil en place, étape 3c-2 ; gestion

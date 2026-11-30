@@ -8,6 +8,11 @@ packages:
 
 catalog:
   '@eslint/js': 9.39.5
+  # Polices de la piste A (ADR 0014), auto-hébergées : fichiers WOFF2 et une
+  # feuille @font-face, aucun code exécuté, licence OFL. Évite toute requête
+  # vers Google Fonts (vie privée, CSP font-src 'self').
+  '@fontsource-variable/fraunces': 5.3.0
+  '@fontsource-variable/nunito': 5.3.0
   # Tests uniquement : implémentation indépendante (auditée) servant d'oracle
   # pour vérifier BLAKE2b et Argon2id de libsodium (packages/crypto), et HMAC
   # des codes TOTP calculés par les tests e2e du web (étape 3b-2). Jamais
@@ -51,12 +56,17 @@ catalog:
   # libsodium natif pour React Native (iOS, Android), même API que
   # libsodium-wrappers pour le sous-ensemble utilisé (ADR 0007).
   react-native-libsodium: 1.7.0
-  # CLI Supabase : base locale (Docker), migrations, tests pgTAP. Version figée
-  # pour que tous les postes et la CI utilisent les mêmes images Postgres.
   # Garde-fou de Next.js : un module serveur qui l'importe fait échouer le build
   # s'il est importé par un composant client (clé service_role, secrets).
   server-only: 0.0.1
+  # CLI Supabase : base locale (Docker), migrations, tests pgTAP. Version figée
+  # pour que tous les postes et la CI utilisent les mêmes images Postgres.
   supabase: 3.2.0
+  # Tailwind 4 (ADR 0014) : outil de BUILD seulement (compilation de la
+  # feuille de style statique, compatible avec la CSP sans style en ligne) ;
+  # rien n'est livré au navigateur en dehors du CSS produit.
+  '@tailwindcss/postcss': 4.3.5
+  tailwindcss: 4.3.5
   turbo: 2.11.13
   # TypeScript 6 et non 7 : typescript-eslint 8 exige typescript < 6.1.
   typescript: 6.0.3

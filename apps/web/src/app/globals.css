@@ -1,176 +1,231 @@
 /*
- * Styles provisoires et sobres de l'app web (décision de Thibaut du
- * 2026-11-29 : pas de design system avant le choix du design, specs §10).
+ * Feuille de style globale de l'app web : piste A « Chaleureux et
+ * nostalgique » (choix de Thibaut du 2026-11-30, ADR 0014).
+ *
+ * - Tailwind 4 et le thème de `@lueur/design-tokens` : les couleurs, polices
+ *   et arrondis viennent tous des jetons (aucune valeur en dur ici, sauf le
+ *   fond blanc du QR code, qui doit le rester).
+ * - Les classes historiques (`auth-page`, `auth-form`…) sont gardées et
+ *   restylées : les pages existantes et leurs tests e2e n'ont pas à changer.
+ *   Les nouveaux composants utilisent directement les classes Tailwind.
  *
  * Pourquoi une feuille de style servie par le site et aucun attribut `style` :
  * la CSP de production (`style-src 'self' 'nonce-…'`) interdit les styles en
  * ligne.
  *
- * Accessibilité : contraste élevé, focus visible, tailles relatives (le zoom
- * du navigateur s'applique), mise en page en une colonne responsive.
+ * Accessibilité : contrastes AA vérifiés par les tests des jetons, focus
+ * visible, texte de base à 18 px, tailles relatives (le zoom s'applique),
+ * mise en page en une colonne responsive.
+ *
+ * Thème clair seulement : la piste A est un univers de papier et de carton ;
+ * un thème sombre viendra, si besoin, comme un second jeu de jetons.
  */
-:root {
-  color-scheme: light dark;
-  --text: #111111;
-  --background: #ffffff;
-  --muted: #555555;
-  --border: #8a8a8a;
-  --accent: #6b4f1d;
-  --error: #a4161a;
-  font-family:
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    sans-serif;
-  line-height: 1.5;
-}
+@import 'tailwindcss';
+@import '@lueur/design-tokens/theme.css';
 
-@media (prefers-color-scheme: dark) {
+/* Pourquoi `@layer` : les règles de base et les classes historiques restent
+   moins prioritaires que les utilitaires Tailwind, qui peuvent donc les
+   surcharger dans les nouveaux composants. */
+@layer base {
   :root {
-    --text: #f2f2f2;
-    --background: #161616;
-    --muted: #b5b5b5;
-    --border: #8a8a8a;
-    --accent: #e0bd7a;
-    --error: #ff8a8a;
+    /* Thème clair imposé : les contrôles natifs (cases, barres de défilement)
+       ne passent pas en sombre sur un fond crème. */
+    color-scheme: light;
+    /* Texte de base à 18 px (`baseFontSize` des jetons, à garder en phase). En
+       pourcentage, et non en px, pour respecter la taille choisie par
+       l'utilisateur dans son navigateur. */
+    font-size: 112.5%;
+    line-height: 1.6;
+  }
+
+  body {
+    margin: 0;
+    font-family: var(--font-body);
+    color: var(--color-text);
+    background: var(--color-background);
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--color-accent);
+  }
+
+  h1 {
+    font-size: 2rem;
+    margin: 0 0 1rem;
+  }
+
+  h2 {
+    font-size: 1.4rem;
+    margin: 2rem 0 0.75rem;
+    color: var(--color-link);
+  }
+
+  a {
+    color: var(--color-link);
+    text-underline-offset: 0.2em;
+  }
+
+  a:hover {
+    color: var(--color-link-hover);
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  button {
+    font: inherit;
+    font-weight: 700;
+    padding: 0.65rem 1.1rem;
+    border: 0;
+    border-radius: var(--radius-md);
+    color: var(--color-on-accent);
+    background: var(--color-accent);
+    cursor: pointer;
+  }
+
+  button:hover {
+    background: var(--color-accent-hover);
+  }
+
+  button:disabled {
+    opacity: 0.6;
+    cursor: progress;
+  }
+
+  input {
+    font: inherit;
   }
 }
 
-body {
-  margin: 0;
-  color: var(--text);
-  background: var(--background);
-}
+@layer components {
+  .auth-page {
+    box-sizing: border-box;
+    max-width: 32rem;
+    margin: 2rem auto;
+    padding: 2rem 1.25rem;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+  }
 
-a {
-  color: var(--accent);
-}
+  .auth-page__links {
+    padding-left: 1.25rem;
+  }
 
-:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 2px;
-}
+  /* Listes des appareils et des contacts : séparateurs kraft. */
+  .device-list,
+  .contact-list {
+    list-style: none;
+    margin: 1.5rem 0;
+    padding: 0;
+  }
 
-.auth-page {
-  box-sizing: border-box;
-  max-width: 28rem;
-  margin: 0 auto;
-  padding: 2rem 1rem;
-}
+  .device-list__item,
+  .contact-list__item {
+    padding: 1rem 0;
+    border-bottom: 1px dashed var(--color-border);
+  }
 
-.auth-page__links {
-  padding-left: 1.25rem;
-}
+  .contact-list__status {
+    color: var(--color-text-muted);
+  }
 
-/* Liste des appareils (réglages, étape 3d) : style provisoire, comme le reste
-   de l'interface, en attendant packages/design-tokens. */
-.device-list,
-.contact-list {
-  list-style: none;
-  margin: 1.5rem 0;
-  padding: 0;
-}
+  /* Numéro de sécurité (4c) : chiffres à chasse fixe, chaque ligne du numéro
+     affichée seule, pour une lecture à voix haute sans se perdre. */
+  .safety-number {
+    margin: 0.75rem 0;
+    padding: 1rem;
+    background: var(--color-background);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+  }
 
-.device-list__item,
-.contact-list__item {
-  padding: 1rem 0;
-  border-bottom: 1px solid currentColor;
-}
+  .safety-number__digits {
+    font-family: var(--font-mono);
+    font-size: 1.15rem;
+    letter-spacing: 0.05em;
+  }
 
-/* Numéro de sécurité (4c) : chiffres à chasse fixe, une ligne de 4 groupes
-   par ligne, pour une lecture à voix haute sans se perdre. */
-.safety-number__digits {
-  font-family: ui-monospace, monospace;
-  font-size: 1.125rem;
-  letter-spacing: 0.05em;
-}
+  .safety-number__line {
+    display: block;
+  }
 
-.safety-number__line {
-  display: block;
-}
+  .auth-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    margin: 1.5rem 0;
+  }
 
-.auth-form {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  margin: 1.5rem 0;
-}
+  .auth-form__field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
 
-.auth-form__field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
+  .auth-form input {
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    color: inherit;
+    background: var(--color-background);
+  }
 
-.auth-form input {
-  font: inherit;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 0.375rem;
-  color: inherit;
-  background: transparent;
-}
+  .auth-form__hint {
+    margin: 0;
+    color: var(--color-text-muted);
+    font-size: 0.9rem;
+  }
 
-.auth-form__hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.875rem;
-}
+  .auth-form__message {
+    margin: 0;
+    color: var(--color-success);
+  }
 
-button {
-  font: inherit;
-  padding: 0.65rem 1rem;
-  border: 0;
-  border-radius: 0.375rem;
-  color: var(--background);
-  background: var(--text);
-  cursor: pointer;
-}
+  .auth-form__message--error {
+    color: var(--color-danger);
+    font-weight: 700;
+  }
 
-button:disabled {
-  opacity: 0.6;
-  cursor: progress;
-}
+  /* Case à cocher accompagnée de son libellé (déconnexion, appareil partagé). */
+  .auth-form__checkbox {
+    display: flex;
+    gap: 0.5rem;
+    align-items: flex-start;
+  }
 
-.auth-form__message {
-  margin: 0;
-}
+  /* Validation en deux étapes (étape 3b-2). */
+  .totp-qr-code {
+    display: block;
+    margin: 1rem 0;
+    /* Fond blanc : un QR code doit rester lisible quel que soit le thème. */
+    background: #ffffff;
+    padding: 0.5rem;
+  }
 
-.auth-form__message--error {
-  color: var(--error);
-}
+  .totp-secret,
+  .recovery-codes code {
+    font-family: var(--font-mono);
+    word-break: break-all;
+  }
 
-/* Validation en deux étapes (étape 3b-2). */
-.totp-qr-code {
-  display: block;
-  margin: 1rem 0;
-  /* Fond blanc : un QR code doit rester lisible en thème sombre. */
-  background: #ffffff;
-  padding: 0.5rem;
-}
+  .recovery-codes {
+    columns: 2;
+    padding-left: 1.25rem;
+  }
 
-.totp-secret,
-.recovery-codes code {
-  font-family: ui-monospace, 'Cascadia Mono', Menlo, monospace;
-  word-break: break-all;
-}
-
-.recovery-codes {
-  columns: 2;
-  padding-left: 1.25rem;
-}
-
-/* Phrase de récupération (étape 3c-1) : deux colonnes, numérotées. */
-.recovery-phrase {
-  columns: 2;
-  padding-left: 2rem;
-  font-family: ui-monospace, 'Cascadia Mono', Menlo, monospace;
-  font-size: 1.1rem;
-}
-
-/* Case à cocher accompagnée de son libellé (déconnexion, appareil partagé). */
-.auth-form__checkbox {
-  display: flex;
-  gap: 0.5rem;
-  align-items: flex-start;
+  /* Phrase de récupération (étape 3c-1) : deux colonnes, numérotées. */
+  .recovery-phrase {
+    columns: 2;
+    padding-left: 2rem;
+    font-family: var(--font-mono);
+    font-size: 1.1rem;
+  }
 }
