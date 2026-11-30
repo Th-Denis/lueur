@@ -110,8 +110,11 @@ jobs:
       # Étape 5c-2 (validé par Thibaut le 2026-11-30) : le stockage
       # (storage-api) est démarré pour les tests e2e de l'envoi des photos
       # chiffrées (dépôt, refus de réécriture, purge).
-      - name: Démarrer la pile Supabase locale (Auth, API, stockage, emails)
-        run: pnpm exec supabase start -x studio,imgproxy,logflare,vector,supavisor,edge-runtime,realtime,postgres-meta
+      # Étape 6 (validé par Thibaut le 2026-11-30) : edge-runtime est démarré
+      # pour servir l'Edge Function de révélation (supabase/functions) aux
+      # tests e2e (avant / après la date, autre compte, gel définitif).
+      - name: Démarrer la pile Supabase locale (Auth, API, stockage, fonctions, emails)
+        run: pnpm exec supabase start -x studio,imgproxy,logflare,vector,supavisor,realtime,postgres-meta
 
       - name: Tests end-to-end (build de production)
         run: pnpm test:e2e

@@ -1,0 +1,11 @@
+{
+  // Scripts de développement exécutés par Node (régénération de vendor/zod.js) :
+  // seuls à avoir les types de Node, que le code de la fonction (Deno) n'a pas.
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "lib": ["ES2023", "DOM"],
+    "types": ["node"]
+  },
+  "include": [".", "../src/vendor-bundle.ts"]
+}

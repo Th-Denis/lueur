@@ -9,6 +9,8 @@ playwright-report/
 test-results/
 **/next-env.d.ts
 **/expo-env.d.ts
+# Copie de zod produite pour l'Edge Function (étape 6, B1), vérifiée octet pour octet.
+supabase/functions/_shared/vendor/
 
 # Documents de référence rédigés à la main : jamais reformatés automatiquement
 # (CLAUDE.md, les sous-agents et les réglages Claude Code ne se modifient

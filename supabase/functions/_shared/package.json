@@ -1,0 +1,24 @@
+{
+  "name": "@lueur/edge-functions",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Code des Edge Functions Supabase (r\u00e9v\u00e9lation des photos), testable sans Deno.",
+  "type": "module",
+  "sideEffects": false,
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
+    "test": "vitest run",
+    "vendor:zod": "node scripts/vendor-zod.ts"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "rolldown": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

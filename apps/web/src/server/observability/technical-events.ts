@@ -56,6 +56,10 @@ export type TechnicalEvent =
    * être purgés (5c-2) ; rattrapés par la réconciliation de l'étape 8.
    */
   | 'media_purge_failed'
+  /** L'Edge Function de révélation n'a pas répondu comme attendu (étape 6). */
+  | 'reveal_function_unavailable'
+  /** Un fichier chiffré n'a pas pu être téléchargé par son URL signée (étape 6). */
+  | 'media_download_failed'
   /** La configuration du serveur est invalide. */
   | 'server_configuration_invalid';
 

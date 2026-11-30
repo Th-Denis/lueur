@@ -261,6 +261,9 @@ catalogs:
     react-native-libsodium:
       specifier: 1.7.0
       version: 1.7.0
+    rolldown:
+      specifier: 1.2.19
+      version: 1.2.19
     server-only:
       specifier: 0.0.1
       version: 0.0.1
@@ -519,6 +522,28 @@ importers:
       eslint:
         specifier: 'catalog:'
         version: 9.39.5(jiti@2.7.0)(supports-color@8.1.1)
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.1(@types/node@26.6.6)(@vitest/browser-playwright@5.1.1)(@vitest/coverage-v8@5.1.1)(@vitest/ui@5.1.1)(vite@8.3.8(@types/node@26.6.6)(jiti@2.7.0)(terser@5.51.2))
+
+  supabase/functions/_shared:
+    dependencies:
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.6
+      eslint:
+        specifier: 'catalog:'
+        version: 9.39.5(jiti@2.7.0)(supports-color@8.1.1)
+      rolldown:
+        specifier: 'catalog:'
+        version: 1.2.19
       typescript:
         specifier: 'catalog:'
         version: 6.0.3

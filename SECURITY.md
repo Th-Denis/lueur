@@ -13,8 +13,9 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > contacts, invitations et vérification signée des clés en place, étape 4 ; design system, étape
 > 5a ; schéma des calendriers, des items, des clés d'items et du stockage chiffré en place, étape
 > 5b ; écrans web des calendriers et des destinataires en place, étape 5c-1 ; envoi des photos
-> chiffrées depuis le web en place, étape 5c-2 ; étape 5 terminée ; livraison des fichiers à
-> l'étape 6).
+> chiffrées depuis le web en place, étape 5c-2 ; étape 5 terminée ; livraison des fichiers
+> chiffrés par l'Edge Function de révélation, URL signée de 60 s et gel définitif en place,
+> étape 6).
 > Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
@@ -86,11 +87,11 @@ informations ; un test de la CI échoue 30 jours avant son expiration pour rappe
   dans les builds de développement.
 
 **Verrouillage temporel côté serveur** (règle d'accès et bucket privé en place, étape 5b ;
-livraison prévue, étape 6) — bucket privé sans aucune politique pour les rôles de l'API ; accès
+livraison en place, étape 6) — bucket privé sans aucune politique pour les rôles de l'API ; accès
 au contenu d'un item décidé par la seule fonction `can_access_item`, avec l'horloge du serveur
 dans le fuseau effectif du destinataire ; fichier livré uniquement par l'Edge Function de
-révélation, via une URL signée de 60 secondes jamais journalisée. Détail :
-[Calendriers et photos programmées](#calendriers-et-photos-programmées).
+révélation, via une URL signée de 60 secondes jamais journalisée ni remise au navigateur.
+Détail : [Révélation et livraison des fichiers](#révélation-et-livraison-des-fichiers-étape-6).
 
 **Base de données** (en place) :
 
@@ -127,7 +128,9 @@ MFA TOTP proposée, avec codes de secours et emails d'alerte sans contenu. Déta
 **Chaîne d'approvisionnement et CI** (en place) — versions figées, aucune version de moins de
 7 jours, sources exotiques interdites, actions épinglées par SHA, CodeQL, Semgrep, gitleaks,
 zizmor, `pnpm audit`, dependency-review ([ADR 0002](docs/adr/0002-versions-et-chaine-approvisionnement.md),
-[ADR 0005](docs/adr/0005-outils-securite-ci.md)).
+[ADR 0005](docs/adr/0005-outils-securite-ci.md)). Depuis l'étape 6, l'Edge Function de révélation
+n'importe **aucun paquet distant** (voir
+[Révélation et livraison des fichiers](#révélation-et-livraison-des-fichiers-étape-6)).
 
 **Développement agentique** (en place) — hooks Claude Code qui refusent l'accès aux fichiers de
 secrets et demandent une confirmation humaine avant toute commande destructrice ; sous-agent de
@@ -564,10 +567,12 @@ Limites de la vérification (voir aussi [Limites assumées](#limites-assumées))
 
 Schéma, règles d'accès, stockage et format chiffré des titres en place à l'étape 5b ; écrans,
 actions serveur, schémas Zod et limitation par IP des calendriers et des destinataires en place
-en 5c-1, ceux des photos en 5c-2 ; livraison des fichiers (Edge Function, URL signée de 60 s) à
-l'étape 6. Décisions et raisons : [ADR 0015](docs/adr/0015-calendriers-items-stockage.md) (base),
-[ADR 0016](docs/adr/0016-ecrans-calendriers-web.md) (écrans web) et
-[ADR 0017](docs/adr/0017-envoi-des-photos-web.md) (envoi des photos) ; détail des tables :
+en 5c-1, ceux des photos en 5c-2 ; livraison des fichiers (Edge Function, URL signée de 60 s) et
+gel définitif en place à l'étape 6. Décisions et raisons :
+[ADR 0015](docs/adr/0015-calendriers-items-stockage.md) (base),
+[ADR 0016](docs/adr/0016-ecrans-calendriers-web.md) (écrans web),
+[ADR 0017](docs/adr/0017-envoi-des-photos-web.md) (envoi des photos) et
+[ADR 0018](docs/adr/0018-revelation-et-urls-signees.md) (révélation) ; détail des tables :
 [DATA_MODEL.md](docs/DATA_MODEL.md).
 
 **Titres chiffrés** (`packages/crypto/src/calendar-title.ts`, règle 6) :
@@ -732,8 +737,9 @@ l'étape 6. Décisions et raisons : [ADR 0015](docs/adr/0015-calendriers-items-s
   plus le faire repartager depuis cet appareil (relecture 5c-2, N3). Effacé avec l'option
   « appareil partagé ».
 - **Erreurs** : la liste fermée des calendriers, plus `frozen` (case déjà ouverte : ni
-  remplacement ni retrait) et `incomplete` (envoi inachevé). Pas d'aperçu des photos envoyées :
-  il supposerait un téléchargement, qui passera par l'Edge Function de révélation (étape 6).
+  remplacement ni retrait) et `incomplete` (envoi inachevé). Pas d'aperçu des photos envoyées
+  avant l'étape 7 : il suppose un téléchargement, qui passe par l'Edge Function de révélation
+  (étape 6).
 
 **Accès aux items par `can_access_item` seulement** :
 
@@ -746,7 +752,8 @@ l'étape 6. Décisions et raisons : [ADR 0015](docs/adr/0015-calendriers-items-s
   heure inexistante : décalage d'avant le changement) ;
 - elle n'est exécutable par aucun client (elle dirait si un autre compte a ouvert une case, donc
   son fuseau) : la RLS de `items` et `item_keys` passe par une variante limitée au compte de la
-  requête, et l'Edge Function de l'étape 6 l'appellera par le serveur ;
+  requête, et l'Edge Function de révélation (étape 6) l'atteint par
+  `public.authorize_item_delivery`, réservée à `service_role` ;
 - toute lecture exige une session liée à un appareil **actif et vérifié** ; un destinataire ne lit
   que sa propre ligne de destinataire et ses propres clés (les destinataires ne se voient pas
   entre eux) ; avant l'ouverture, il ne voit d'une case que son identifiant, sa date, son type et
@@ -770,7 +777,7 @@ par compte ; journal des créations, renommages, suppressions, ajouts et retrait
 - bucket `item-media` **privé**, **sans aucune politique** sur `storage.objects` pour `anon` et
   `authenticated` : seul le serveur y accède (écriture par la route d'envoi avec le client
   `service_role` depuis 5c-2 ; lecture par une URL signée de 60 s délivrée par l'Edge Function de
-  révélation à l'étape 6) ; taille maximale d'un fichier égale
+  révélation depuis l'étape 6) ; taille maximale d'un fichier égale
   à l'enveloppe chiffrée maximale (25 Mio + 41 octets), type `application/octet-stream` seul ;
 - chemins déterministes sans nom lisible (`{calendar_id}/{item_id}/{revision}/photo` et
   `/thumbnail`) ; une nouvelle révision n'écrase jamais l'ancien fichier, et un fichier déposé
@@ -784,7 +791,74 @@ par compte ; journal des créations, renommages, suppressions, ajouts et retrait
 moins un destinataire actuel, par la fonction d'écriture **et** par un trigger (défense en
 profondeur, tous rôles). Le gel est évalué à l'heure réelle (`clock_timestamp()`) : une écriture
 qui attendait un verrou pendant que la date passait est refusée (relecture 5b, N2). Il ne dépend
-pas des clés, pour qu'on ne puisse pas le contourner en supprimant d'abord les clés.
+pas des clés, pour qu'on ne puisse pas le contourner en supprimant d'abord les clés. Depuis
+l'étape 6, il est **définitif** dès la première livraison à un destinataire (voir ci-dessous).
+
+### Révélation et livraison des fichiers (étape 6)
+
+En place à l'étape 6 ; décisions : [ADR 0018](docs/adr/0018-revelation-et-urls-signees.md) ;
+parcours : [ARCHITECTURE.md](ARCHITECTURE.md#révélation-des-fichiers-chiffrés-étape-6).
+
+- **Règle 3, un seul guichet** : un fichier chiffré n'est livré que par l'Edge Function
+  `reveal-item`, après décision en base (`public.authorize_item_delivery`, `service_role`
+  seulement), qui applique `private.can_access_item` : item prêt, calendrier non supprimé,
+  expéditeur ou destinataire actuel avec sa clé, et heure **du serveur** au moins égale à
+  l'instant `reveal_local` lu dans son fuseau **effectif**. L'URL signée vaut **60 s** et ne vise
+  que l'objet de la révision actuelle. Le web passe par sa route `GET /api/item-reveal/…`, le
+  mobile appellera la fonction directement : une seule porte pour tous les clients.
+- **Aucun oracle** : item inconnu, d'un autre calendrier, pas encore ouvert, destinataire retiré
+  donnent tous la même réponse (NULL en base, 404 pour la fonction et la route). Réponses sans
+  corps ni détail (règle 5), `Cache-Control: no-store`, aucun en-tête CORS sur la fonction.
+- **Jeton revérifié et session liée à un appareil vérifié** : la passerelle vérifie le JWT
+  (`verify_jwt`) ; la fonction le revérifie auprès de Supabase Auth (`GET /auth/v1/user` : une
+  session fermée ou un compte supprimé sont refusés), puis la base exige une session liée à un
+  appareil actif et vérifié (403 sinon).
+- **MFA exigée en base** (relecture 6, N3) : `authorize_item_delivery` exige `aal2` pour un compte
+  ayant un facteur vérifié, comme la route web ; le mobile, qui appellera la fonction directement,
+  est soumis à la même règle. Ce refus ne consomme pas le compteur.
+- **Règle 11, l'URL signée ne sort pas du serveur** : la fonction ne renvoie qu'un chemin relatif
+  au serveur web, qui télécharge le fichier lui-même et le relaie tel quel
+  (`application/octet-stream`, `Content-Disposition: attachment`, `no-store`). Ni le navigateur ni
+  aucun journal de Lueur ne voient l'URL signée ni le jeton ; seuls des codes techniques fixes
+  sont signalés (`reveal_function_unavailable`, `media_download_failed`, et côté fonction
+  `auth_unavailable`, `delivery_failed`, `signing_failed`). Le serveur ne voit qu'un fichier
+  chiffré (règle 1).
+- **Gel définitif à la première livraison** (condition N1 de l'ADR 0015) : quand l'URL est
+  accordée à un destinataire, la base pose `items.first_delivered_at` (une seule fois, jamais
+  effacée, trigger) et journalise `item_first_delivered`. Dès lors, la photo ne peut plus être
+  remplacée ni retirée, quels que soient les destinataires actuels et leurs fuseaux. Le gel est
+  posé à l'octroi de l'URL et non au téléchargement effectif : un gel un peu tôt est sans risque,
+  un gel manqué ne l'est pas. Un téléchargement par l'expéditeur ne gèle rien.
+  `first_delivered_at` n'est lisible par aucun client (droits `SELECT` par colonne) : ni accusé de
+  lecture pour l'expéditeur, ni date de réception d'un autre destinataire.
+- **Compteurs `item_download`, refus comptés** (règle 13) : 2 000 par 24 h **par compte**, tenu en
+  base dans `authorize_item_delivery`, et 3 000 par 24 h **par IP**, tenu par la route web ;
+  verrou de 24 h. Un refus d'accès renvoie NULL plutôt qu'une exception, pour que la transaction
+  soit validée et la tentative **comptée** : c'est la borne de l'énumération des items, et la
+  seule qui vaille pour le mobile, puisque la fonction appelée par le serveur web ne voit pas l'IP
+  de l'utilisateur. Le compteur par compte est consommé avant le contrôle d'accès : un compte
+  verrouillé reçoit la même réponse quel que soit l'item.
+- **Pas de SSRF** : le serveur web ne suit jamais un hôte reçu. Le chemin signé est vérifié par
+  une expression exacte (préfixe `/storage/v1/object/sign/item-media/`, segments UUID, révision,
+  rôle, jeton), puis préfixé par l'adresse de Supabase de **sa** configuration. Dans la fonction,
+  le chemin d'objet renvoyé par la base est revérifié avant tout appel portant la clé
+  service_role (un segment `..` viserait une autre route de l'API de stockage). Tous les appels
+  refusent les redirections (`redirect: 'error'`) et ont un délai maximal.
+- **Taille bornée** : le téléchargement exige une taille annoncée d'au plus 25 Mio + 41 octets et
+  coupe le flux s'il la dépasse.
+- **Contrôle d'origine de la route** : une simple lecture peut poser le gel, d'où
+  `Sec-Fetch-Site: same-origin` exigé quand l'en-tête est présent (une adresse saisie, `none`, est
+  refusée), en plus des cookies `SameSite=Lax`. Limite : voir N4 dans
+  [Limites assumées](#limites-assumées).
+- **Dépendances de la fonction** (relecture 6, B1 ; règle 9) : edge-runtime résout les
+  spécificateurs `npm:` au démarrage, hors du lockfile pnpm, et ignore `deno.lock`, alors que la
+  fonction détient la clé service_role. Elle n'importe donc **aucun paquet distant** : pas de
+  `@supabase/supabase-js` (trois appels `fetch` documentés à la place), et `zod` servi depuis
+  `supabase/functions/_shared/vendor/zod.js`, un seul fichier construit par Rolldown à partir de
+  la copie installée par pnpm (empreinte du lockfile), caractères non ASCII échappés (« Trojan
+  Source »). Des tests imposent que ce fichier soit exactement la construction de la version
+  installée, que `deno.json` ne déclare que lui et qu'aucun fichier servi n'importe autre chose
+  qu'un chemin relatif ou `zod`.
 
 ## Comptes, appareils et journal de sécurité
 
@@ -856,7 +930,9 @@ gel de 30 jours de l'ancien pseudo (y compris pour un compte supprimé) ; public
 défis de vérification des appareils et reprise d'une inscription abandonnée comptés par
 `device_verification` (3c-1, 3c-2) ; remises de la sauvegarde comptées par `key_backup_delivery`
 (par IP dans l'action serveur, par compte en base, 3c-2) ; réauthentifications des réglages des
-appareils comptées sur `sign_in` et, si MFA, `mfa_verify`, comme une connexion (3d).
+appareils comptées sur `sign_in` et, si MFA, `mfa_verify`, comme une connexion (3d) ;
+téléchargements des fichiers chiffrés comptés par `item_download`, refus compris (par compte en
+base, par IP dans la route web, étape 6).
 
 **Réglages de Supabase Auth à ne pas changer** (`supabase/config.jsonc`, commentés « Lueur ») :
 `double_confirm_changes` reste activé et l'authentification par téléphone (`sms.enabled`) reste
@@ -894,13 +970,30 @@ Supabase Cloud** (étape 9).
   supprimer un calendrier entier, y compris les photos déjà vues par ses destinataires (droit à
   l'effacement, specs 8 bis). Le gel protège une photo contre sa **modification**, pas le
   calendrier contre sa suppression.
-- **Gel non monotone jusqu'à l'étape 6** (relecture 5b, N1) : « ouverte » s'évalue sur les
-  destinataires **actuels** et leur fuseau **effectif**. Une photo déjà vue redevient modifiable
-  si le seul destinataire pour qui elle était ouverte est retiré, ou s'il passe à un fuseau plus à
-  l'ouest (après 24 h ; la case se referme alors aussi pour lui). Aucune confidentialité n'est en
-  jeu (contenu chiffré et signé, nouvelle révision visible comme telle), mais une photo vue ne
-  devrait plus changer. L'étape 6 enregistrera la première livraison et rendra le gel définitif ;
-  **condition bloquante** avant toute mise en service de l'URL de téléchargement signée.
+- **Gel non monotone avant la première livraison** (relecture 5b, N1, levée à l'étape 6 pour les
+  photos livrées) : « ouverte » s'évalue sur les destinataires **actuels** et leur fuseau
+  **effectif**. Depuis l'étape 6, une photo livrée au moins une fois reste figée pour de bon
+  (`first_delivered_at`). Une photo dont la case s'est ouverte mais qui n'a été livrée à personne
+  redevient modifiable si le seul destinataire pour qui elle était ouverte est retiré, ou s'il
+  passe à un fuseau plus à l'ouest (après 24 h ; la case se referme alors aussi pour lui) : sans
+  enjeu, puisque personne ne l'a reçue.
+- **Accusé de lecture indirect** (relecture 6, N1 ; ADR 0018) : conséquence du gel définitif, si
+  le seul destinataire d'une photo ouverte est retiré ou si son fuseau recule, la case reste
+  figée s'il l'a reçue et redevient modifiable sinon. L'expéditeur peut donc déduire qu'une
+  livraison a eu lieu. Accepté : indissociable de la règle « une photo vue ne change plus », le
+  retrait est destructif (clés supprimées), et l'information se limite à « reçue au moins une
+  fois ». `first_delivered_at` elle-même n'est lisible par aucun client.
+- **Jeton de l'URL signée dans les journaux de la passerelle** (relecture 6, N2) : le
+  téléchargement par le serveur web traverse la passerelle de Supabase, dont les journaux d'accès
+  peuvent garder la requête complète (`?token=…`). Le code de Lueur ne journalise jamais l'URL
+  (règle 11) ; le jeton vit 60 s et ne donne qu'un fichier chiffré, lisible de toute façon par
+  l'opérateur du stockage. **À faire** à l'auto-hébergement (Scaleway, Terraform) : configurer la
+  passerelle pour ne pas journaliser la requête des chemins `/storage/v1/object/sign/`.
+- **`Sec-Fetch-Site` absent** (relecture 6, N4) : un navigateur ancien qui n'envoie pas cet
+  en-tête passe le contrôle d'origine de `GET /api/item-reveal/…` ; les cookies `SameSite=Lax`
+  restent la première barrière, et une telle requête ne peut poser un gel que sur une case déjà
+  ouverte pour ce destinataire (elle ne lit rien : la réponse n'est pas lisible par une page
+  tierce).
 - **Items abandonnés et fichiers orphelins** : un item resté `pending` et les fichiers d'un
   calendrier supprimé restent stockés (chiffrés) jusqu'à la purge de l'étape 8. Depuis 5c-2, les
   révisions remplacées et les items retirés sont purgés après la confirmation ou le retrait ; une
@@ -921,9 +1014,9 @@ Supabase Cloud** (étape 9).
 - **HEIC hors Safari** : le HEIC n'est décodé que par les navigateurs qui le savent (Safari) ;
   ailleurs, l'utilisateur est invité à convertir la photo en JPEG. Aucune bibliothèque de décodage
   n'est ajoutée (poids, surface d'attaque).
-- **Pas d'aperçu avant l'étape 6** : le propriétaire ne voit de ses photos envoyées que la date
-  d'ouverture et l'état ; un aperçu supposerait un téléchargement, réservé à l'Edge Function de
-  révélation.
+- **Pas d'aperçu avant l'étape 7** : le propriétaire ne voit de ses photos envoyées que la date
+  d'ouverture et l'état ; l'aperçu passera par l'Edge Function de révélation (en place depuis
+  l'étape 6), sans poser de gel.
 - **Pas de compteur par compte des dépôts avant l'étape 8** (relecture 5c-2, N2) : les dépôts
   sont bornés par le compteur par IP, les places d'envoi simultanées (par processus) et les
   plafonds de la base (200 items par calendrier, 300 envois par 24 h, deux fichiers par item) ;

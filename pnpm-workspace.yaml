@@ -5,6 +5,10 @@
 packages:
   - apps/*
   - packages/*
+  # Code des Edge Functions (étape 6, ADR 0018) : paquet testé par Vitest et
+  # soumis au lint et au typecheck ; le préfixe `_` empêche Supabase de le
+  # servir comme une fonction.
+  - supabase/functions/_shared
 
 catalog:
   '@eslint/js': 9.39.5
@@ -59,6 +63,11 @@ catalog:
   # Garde-fou de Next.js : un module serveur qui l'importe fait échouer le build
   # s'il est importé par un composant client (clé service_role, secrets).
   server-only: 0.0.1
+  # Outil de BUILD seulement (étape 6, relecture de sécurité B1) : produit
+  # supabase/functions/_shared/vendor/zod.js, copie en un fichier de zod tel
+  # qu'installé par pnpm (empreinte du lockfile), servie à l'Edge Function sans
+  # aucune résolution npm par Deno. Déjà présent dans le lockfile (Vite), même version.
+  rolldown: 1.2.19
   # CLI Supabase : base locale (Docker), migrations, tests pgTAP. Version figée
   # pour que tous les postes et la CI utilisent les mêmes images Postgres.
   supabase: 3.2.0

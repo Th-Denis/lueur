@@ -1,0 +1,13 @@
+{
+  // Code des Edge Functions (Deno). Pourquoi `allowImportingTsExtensions` :
+  // Deno exige l'extension `.ts` dans les imports relatifs ; TypeScript
+  // l'accepte en mode sans émission. Les globales de Deno utilisées sont
+  // déclarées dans deno-globals.d.ts (Deno n'est pas installé en CI).
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "lib": ["ES2023", "DOM"],
+    "types": []
+  },
+  "include": ["src", "deno-globals.d.ts", "../reveal-item/index.ts"]
+}

@@ -2,7 +2,8 @@
  * Assemblage des dépendances des calendriers (étape 5c-1, ADR 0016) :
  * clients Supabase, dépendances d'authentification et lecture des contacts ;
  * et, depuis l'étape 5c-2 (ADR 0017), celles des photos (stockage, purges
- * après la réponse).
+ * après la réponse) ; depuis l'étape 6 (ADR 0018), celles de la livraison des
+ * fichiers chiffrés (Edge Function de révélation).
  *
  * Pourquoi la lecture des contacts ici : la page d'un calendrier transmet au
  * navigateur les contacts du compte avec leur jeu de clés actif et leur
@@ -15,6 +16,7 @@ import 'server-only';
 
 import { after } from 'next/server';
 
+import { getServerEnvironment } from '../../../server/config/environment';
 import {
   createServiceSupabaseClient,
   createUserSupabaseClient,
@@ -23,6 +25,8 @@ import { processUploadSlots } from '../../../server/security/upload-slots';
 import { createAuthDependencies } from '../../auth/interface/composition';
 import { createSupabaseContactDirectory } from '../../contacts/infrastructure/supabase-contacts';
 import type { ItemDependencies } from '../application/item-ports';
+import type { RevealDependencies } from '../application/item-reveal';
+import { createEdgeRevealer } from '../infrastructure/edge-revealer';
 import type { CalendarDependencies } from '../application/ports';
 import {
   createSupabaseCalendarDirectory,
@@ -88,5 +92,36 @@ export async function createItemDependencies(): Promise<ItemDependencies> {
         after(task);
       },
     },
+  };
+}
+
+/**
+ * Crée les dépendances de la livraison des fichiers chiffrés (étape 6,
+ * ADR 0018, D4) pour la requête courante : authentification, compteurs, et
+ * l'adaptateur de l'Edge Function de révélation (jeton lu dans les cookies,
+ * côté serveur seulement).
+ *
+ * Pourquoi la clé publique et non la clé service_role : l'Edge Function est
+ * appelée AU NOM de l'utilisateur, avec le jeton de sa session ; c'est elle
+ * qui détient la clé service_role pour la décision en base et la signature.
+ * La passerelle exige la clé publique dans `apikey`.
+ *
+ * @returns Les dépendances.
+ * @throws {ServerConfigurationError} si la configuration du serveur est invalide.
+ * @example
+ * ```ts
+ * const result = await revealItemMedia(await createRevealDependencies(), context, params);
+ * ```
+ */
+export async function createRevealDependencies(): Promise<RevealDependencies> {
+  const environment = getServerEnvironment();
+  return {
+    auth: await createAuthDependencies(),
+    revealer: createEdgeRevealer({
+      supabaseUrl: environment.SUPABASE_URL,
+      anonKey: environment.SUPABASE_ANON_KEY,
+      userClient: await createUserSupabaseClient(),
+      fetch,
+    }),
   };
 }
