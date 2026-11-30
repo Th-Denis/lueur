@@ -26,10 +26,16 @@
  * Étape 5b : `sealCalendarTitle` et `openCalendarTitle` (titre d'un
  * calendrier scellé et signé pour chaque membre, ADR 0015). Comme pour les
  * items, l'ouverture impose l'ordre des vérifications.
+ *
+ * Étape 5c-1 : `randomBytes`, l'aléa de libsodium pour les parties
+ * aléatoires des identifiants UUID v7 tirés par le client (ADR 0016, D2).
+ * Pourquoi ici : la règle 2 réserve tout aléa à `packages/crypto` (l'objet
+ * global `crypto` est interdit ailleurs par le lint).
  */
 import { openCalendarTitle, sealCalendarTitle } from './calendar-title';
 import { signContactVerification, verifyContactVerification } from './contact-verification';
 import { signDeviceChallenge } from './device-challenge';
+import { guardRandom } from './errors';
 import { computeKeyFingerprint, computeSafetyNumber } from './fingerprint';
 import { openItemMedia, sealItem } from './item';
 import { generateUserKeyPairs, getPublicKeys } from './keys';
@@ -97,6 +103,23 @@ export interface LueurCrypto {
   readonly sealCalendarTitle: Bound<typeof sealCalendarTitle>;
   /** Vérifie puis ouvre ma copie du titre d'un calendrier (étape 5b). */
   readonly openCalendarTitle: Bound<typeof openCalendarTitle>;
+  /**
+   * Octets aléatoires de libsodium (`randombytes_buf`,
+   * https://doc.libsodium.org/generating_random_data), pour les parties
+   * aléatoires des identifiants UUID v7 (étape 5c-1). Jamais pour une clé :
+   * les clés sont générées par les fonctions qui les utilisent.
+   *
+   * @param length - Nombre d'octets, entier de 1 à 1024.
+   * @returns Un nouveau tableau de `length` octets aléatoires.
+   * @throws {RangeError} si `length` n'est pas un entier de 1 à 1024 (erreur
+   *   de programmation, pas une `CryptoError`).
+   * @throws {CryptoError} `RANDOM_SOURCE_UNAVAILABLE` si le générateur échoue.
+   * @example
+   * ```ts
+   * const calendarId = generateUuidV7((bytes) => bytes.set(crypto.randomBytes(bytes.length)));
+   * ```
+   */
+  readonly randomBytes: (length: number) => Uint8Array;
   /** Efface au mieux un tampon contenant un secret. */
   readonly wipe: (buffer: Uint8Array) => void;
 }
@@ -134,6 +157,17 @@ export function createLueurCrypto(sodium: SodiumBackend): LueurCrypto {
     verifyContactVerification: (...args) => verifyContactVerification(sodium, ...args),
     sealCalendarTitle: (...args) => sealCalendarTitle(sodium, ...args),
     openCalendarTitle: (...args) => openCalendarTitle(sodium, ...args),
+    randomBytes: (length) => {
+      // Borne défensive : un identifiant n'a besoin que de 16 octets ; une
+      // longueur absurde est une erreur de programmation.
+      if (!Number.isSafeInteger(length) || length < 1 || length > 1024) {
+        throw new RangeError('Longueur d’aléa invalide.');
+      }
+      // Aléa de libsodium, `randombytes_buf`
+      // (https://doc.libsodium.org/generating_random_data) ; une panne devient
+      // une `CryptoError` RANDOM_SOURCE_UNAVAILABLE, comme les autres tirages.
+      return guardRandom(() => sodium.randomBytes(length));
+    },
     wipe: (buffer) => {
       sodium.wipe(buffer);
     },

@@ -12,7 +12,8 @@ ce document les rassemble et explique les conventions.
 > actions serveur), **vérification signée des clés d'un contact** (4c), **calendriers, items, clés
 > d'items et bucket des fichiers chiffrés** (5b, schéma et fonctions ;
 > [ADR 0015](adr/0015-calendriers-items-stockage.md)). Les écrans et actions serveur des
-> calendriers viennent en 5c, la révélation (Edge Function, URL signée de 60 s) à l'étape 6. Le
+> calendriers et de leurs destinataires sont en place depuis 5c-1, sans changement de schéma
+> ([ADR 0016](adr/0016-ecrans-calendriers-web.md)) ; ceux des photos viennent en 5c-2, la révélation (Edge Function, URL signée de 60 s) à l'étape 6. Le
 > modèle cible est décrit dans [SPECS.md](SPECS.md), section 6.
 
 ## Schémas
@@ -592,7 +593,7 @@ Créé par la migration `20261130130000` (insertion SQL : même résultat en loc
 Cloud et en auto-hébergé). **Privé**, `file_size_limit` = 26 214 441 octets (enveloppe maximale,
 domaine `public.media_envelope_size`), `allowed_mime_types` = `application/octet-stream` seul.
 **Aucune politique** sur `storage.objects` : `anon` et `authenticated` n'y lisent ni n'écrivent
-rien ; seul le serveur y accède, par URL signées (envoi en 5c, téléchargement de 60 s à
+rien ; seul le serveur y accède, par URL signées (envoi en 5c-2, téléchargement de 60 s à
 l'étape 6). Chemins : `{calendar_id}/{item_id}/{revision}/photo` et `.../thumbnail`
 (`private.item_media_object_name`), sans nom ni métadonnée lisible ; la révision dans le chemin
 fait qu'un remplacement n'écrase jamais l'ancien fichier. Les fichiers remplacés ou retirés sont
@@ -1387,8 +1388,10 @@ Erreurs (messages neutres, sans écho des valeurs) :
 ### Calendriers et items (étape 5b)
 
 Schéma, accès et fonctions en 5b (migration `20261130130000`,
-[ADR 0015](adr/0015-calendriers-items-stockage.md)) ; écrans, actions serveur, schémas Zod,
-limitation par IP et URL d'envoi signées en 5c. Décisions prises en autonomie (options
+[ADR 0015](adr/0015-calendriers-items-stockage.md)) ; écrans, actions serveur, schémas Zod et
+limitation par IP des calendriers et des destinataires en 5c-1
+([ADR 0016](adr/0016-ecrans-calendriers-web.md), sans changement de schéma), ceux des items et
+les URL d'envoi signées en 5c-2. Décisions prises en autonomie (options
 recommandées, 2026-11-30).
 
 **Accès centralisé.** `private.can_access_item(p_user_id, p_item_id)` est la **seule** règle
@@ -1448,7 +1451,7 @@ génère donc `calendars.id` et `items.id` (UUID v7, vérifiés par `private.is_
 contrainte `CHECK`). Un identifiant déjà pris donne 22023 « paramètres invalides », comme tout
 argument invalide.
 
-**Envoi en deux temps** (actions serveur de 5c ; `user_id` et `session_id` tirés du JWT vérifié ;
+**Envoi en deux temps** (actions serveur de 5c-2 ; `user_id` et `session_id` tirés du JWT vérifié ;
 compteur par IP `consume_auth_attempt('calendar_change', 'ip', …)` avant chaque fonction) :
 
 1. `create_item` écrit l'item en `pending` avec ses empreintes, ses tailles et **toutes** ses clés

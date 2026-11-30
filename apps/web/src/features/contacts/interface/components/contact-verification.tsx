@@ -6,7 +6,10 @@
  * - `useContactVerification` : charge les clés du COFFRE LOCAL, garde
  *   seulement les clés publiques (les clés privées sont effacées aussitôt) et
  *   calcule l'état de chaque contact en revérifiant sa signature
- *   (`evaluateVerification`). Le serveur ne dit jamais « vérifié ».
+ *   (`evaluateVerification`). Le serveur ne dit jamais « vérifié ». Depuis
+ *   5c-1, l'état est confronté aux clés épinglées sur cet appareil
+ *   (`key-pins.ts`) : une vérification effacée ou une clé changée en silence
+ *   donne `changed`.
  * - `signContactVerification` : relit la clé privée de signature dans le
  *   coffre au moment de confirmer, signe, puis l'efface.
  * - `SafetyNumberCheck` : affiche le numéro de sécurité à comparer en personne
@@ -21,6 +24,7 @@ import { openBrowserKeyVault } from '@lueur/crypto/web';
 import { useEffect, useState, type ReactNode } from 'react';
 
 import type { ContactKeySet } from '../../application/ports';
+import { applyKeyPin, createKeyPinStore, type KeyPinStore } from '../key-pins';
 import {
   decodeContactKeys,
   evaluateVerification,
@@ -72,6 +76,21 @@ async function loadOwnerPublicKeys(
 }
 
 /**
+ * Épingles des clés des contacts sur le `localStorage` de ce navigateur, ou
+ * en mémoire seulement s'il est inaccessible.
+ *
+ * @param ownerId - Compte de la session.
+ * @returns Le magasin des épingles.
+ */
+function browserKeyPinStore(ownerId: string): KeyPinStore {
+  try {
+    return createKeyPinStore(window.localStorage, ownerId);
+  } catch {
+    return createKeyPinStore(null, ownerId);
+  }
+}
+
+/**
  * Calcule l'état de vérification des contacts, dans le navigateur.
  *
  * @param ownerId - Compte de la session (identifiant, pas un secret).
@@ -105,11 +124,20 @@ export function useContactVerification(
           return;
         }
         const statuses = new Map<string, VerificationStatus>();
+        // Épingles de cet appareil (relecture 5c-1, B1) : une vérification
+        // effacée par le serveur, ou une clé changée en silence, donne
+        // `changed` au lieu de « non vérifié ».
+        const pins = browserKeyPinStore(ownerId);
         for (const contact of contacts) {
-          statuses.set(
-            contact.userId,
+          const pinned = applyKeyPin(
             evaluateVerification(crypto, ownerId, ownerKeys.signingPublicKey, contact),
+            contact.keys,
+            pins.get(contact.userId),
           );
+          if (pinned.pin !== undefined) {
+            pins.set(contact.userId, pinned.pin);
+          }
+          statuses.set(contact.userId, pinned.status);
         }
         setView({ state: 'ready', crypto, ownerKeys, statuses });
       } catch {

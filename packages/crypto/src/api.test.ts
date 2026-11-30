@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createLueurCrypto, loadLueurCrypto } from './api';
 import { utf8 } from './bytes';
+import { CryptoError } from './errors';
 import * as packageEntry from './index';
 import { loadTestBackend } from './test-support';
 
@@ -118,6 +119,7 @@ describe('createLueurCrypto', () => {
         'openCalendarTitle',
         'openItemMedia',
         'pickRecoveryPhraseCheck',
+        'randomBytes',
         'restoreKeyBackup',
         'sealCalendarTitle',
         'sealItem',
@@ -164,6 +166,44 @@ describe('createLueurCrypto', () => {
     expect(crypto.verifyContactVerification(statement, signature, owner.signing.publicKey)).toBe(
       true,
     );
+  });
+
+  it('fournit l’aléa des identifiants et refuse une longueur absurde (étape 5c-1)', async () => {
+    const crypto = createLueurCrypto(await loadTestBackend());
+    const first = crypto.randomBytes(16);
+    const second = crypto.randomBytes(16);
+    expect(first).toHaveLength(16);
+    expect(second).toHaveLength(16);
+    // Deux tirages de 128 bits identiques trahiraient une source cassée.
+    expect(first).not.toEqual(second);
+    expect(crypto.randomBytes(1024)).toHaveLength(1024);
+    for (const length of [0, -1, 1025, 1.5, Number.NaN]) {
+      expect(() => crypto.randomBytes(length)).toThrow(RangeError);
+    }
+  });
+
+  it('transforme une panne de la source d’aléa en CryptoError fermée, sans détail (étape 5c-1)', async () => {
+    // Arrange : backend dont le générateur lève une erreur porteuse d'un détail.
+    const backend = await loadTestBackend();
+    const crypto = createLueurCrypto({
+      ...backend,
+      randomBytes: () => {
+        throw new Error('détail interne du générateur');
+      },
+    });
+
+    // Act
+    let caught: unknown;
+    try {
+      crypto.randomBytes(16);
+    } catch (error) {
+      caught = error;
+    }
+
+    // Assert : code stable, message sans le détail d'origine.
+    expect(caught).toBeInstanceOf(CryptoError);
+    expect((caught as CryptoError).code).toBe('RANDOM_SOURCE_UNAVAILABLE');
+    expect((caught as CryptoError).message).not.toContain('détail interne');
   });
 
   it('scelle puis ouvre le titre d’un calendrier (étape 5b)', async () => {

@@ -67,7 +67,28 @@ const crypto = await loadLueurCrypto();
 | `verifyContactVerification(s, ...)` | Revérifie cette signature avec la clé du coffre local ; `false` si invalide |
 | `sealCalendarTitle(input)`          | Remplit, scelle et signe le titre d'un calendrier pour chaque membre (5b)   |
 | `openCalendarTitle(input)`          | Vérifie puis ouvre ma copie du titre d'un calendrier (5b)                   |
+| `randomBytes(length)`               | Octets aléatoires de libsodium, 1 à 1 024 (identifiants UUID v7, 5c-1)      |
 | `wipe(buffer)`                      | Efface au mieux un tampon contenant un secret                               |
+
+### Aléa pour les identifiants (5c-1)
+
+`randomBytes` expose `randombytes_buf` de libsodium
+([documentation](https://doc.libsodium.org/generating_random_data)) pour une seule raison : les
+parties aléatoires des UUID v7 tirés par le client (`generateUuidV7` de `@lueur/core`, qui reçoit
+l'aléa en paramètre pour rester indépendant de toute plateforme). L'identifiant d'un calendrier
+est signé avec son titre : le client doit le connaître avant l'appel à la base. La règle 2
+réserve tout aléa à ce paquet, et le lint interdit l'objet global `crypto` ailleurs
+([ADR 0016](../../docs/adr/0016-ecrans-calendriers-web.md), D2).
+
+- Le tirage passe par `guardRandom` : une panne du générateur devient une `CryptoError`
+  `RANDOM_SOURCE_UNAVAILABLE`, comme pour les autres tirages du paquet.
+- Une longueur qui n'est pas un entier de 1 à 1 024 lève une `RangeError` (erreur de
+  programmation, pas une `CryptoError`).
+- Jamais pour une clé : les clés sont tirées par les fonctions qui les utilisent.
+
+```ts
+const calendarId = generateUuidV7((bytes) => bytes.set(crypto.randomBytes(bytes.length)));
+```
 
 ### Vérification des clés d'un contact (4c)
 
@@ -119,7 +140,8 @@ membre en double ou une liste vide donnent `INVALID_INPUT`.
 6. effacement du bloc ouvert.
 
 Limite : comme pour les items, un appareil neuf (sans révision retenue) ne détecte pas qu'un
-serveur lui sert un ancien titre correctement signé.
+serveur lui sert un ancien titre correctement signé. Sur le web, la plus haute révision vue est
+retenue dans le `localStorage` du navigateur depuis 5c-1 (ADR 0016, D5).
 
 ### Étiquettes de séparation de domaine
 

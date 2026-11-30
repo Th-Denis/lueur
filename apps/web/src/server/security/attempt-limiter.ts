@@ -42,7 +42,10 @@ export type AttemptAction =
   | 'contact_invitation'
   // Acceptation, refus d'une invitation ou retrait d'un contact, comptés par
   // IP (relecture de sécurité 4b, N1 ; règle 13).
-  | 'contact_change';
+  | 'contact_change'
+  // Écritures des calendriers et de leurs destinataires, comptées par IP
+  // (étape 5c-1, ADR 0016, D6) ; les plafonds par compte sont tenus par la base.
+  | 'calendar_change';
 
 /** Nature du sujet compté. */
 export type AttemptSubjectKind = 'identifier' | 'ip';

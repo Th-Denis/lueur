@@ -6,7 +6,8 @@ sécurité dans [SECURITY.md](SECURITY.md).
 
 > État : **étape 5** (création de calendriers et envoi de photos ; design system de la piste A,
 > étape 5a, en place ; base de données, stockage et format chiffré des titres, étape 5b, en
-> place ; écrans web en 5c), après les étapes 1 (fondations), 2 (bibliothèque cryptographique),
+> place ; écrans web des calendriers et des destinataires, étape 5c-1, en place ; photos à
+> l'écran en 5c-2), après les étapes 1 (fondations), 2 (bibliothèque cryptographique),
 > 3 (authentification et appareils : schéma, étape 3a ; authentification web, 3b-1 ; MFA, 3b-2 ;
 > clés générées dans le navigateur et vérification des appareils, 3c-1 ; nouvel appareil par la
 > phrase et reprise d'une inscription abandonnée, 3c-2 ; gestion des appareils et
@@ -132,7 +133,7 @@ Points d'entrée du paquet, chacun réservé à son environnement :
 
 | Import                      | Environnement          | Contenu                                                                                                                          |
 | --------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `@lueur/crypto`             | Partout                | API `LueurCrypto` (dont `pickRecoveryPhraseCheck` et `signDeviceChallenge`, 3c-1), types, `CryptoError`                          |
+| `@lueur/crypto`             | Partout                | API `LueurCrypto` (dont `pickRecoveryPhraseCheck` et `signDeviceChallenge`, 3c-1 ; `randomBytes`, 5c-1), types, `CryptoError`    |
 | `@lueur/crypto/server`      | Serveur Node seulement | Pseudonymisation, cookie d'appareil, HIBP, codes de secours, anti-rejeu TOTP, tirage et vérification des défis d'appareil (3c-1) |
 | `@lueur/crypto/web`         | Navigateur seulement   | Coffre local des clés privées (`openBrowserKeyVault` : IndexedDB, AES-GCM de WebCrypto à clé non extractable, ADR 0011), 3c-1    |
 | `@lueur/crypto/csp-nonce`   | Proxy Next.js          | Nonce CSP (ADR 0004)                                                                                                             |
@@ -143,6 +144,11 @@ Points d'entrée du paquet, chacun réservé à son environnement :
   calendrier, propriétaire, révision du titre, membre, empreinte du scellé) ; à l'ouverture,
   signature et révision sont vérifiées avant le scellé
   ([ADR 0015](docs/adr/0015-calendriers-items-stockage.md)).
+- `randomBytes` (5c-1) expose l'aléa de libsodium (`randombytes_buf`, borné à 1 024 octets,
+  panne convertie en `CryptoError` `RANDOM_SOURCE_UNAVAILABLE` par `guardRandom`) pour les
+  parties aléatoires des UUID v7 tirés par le client (`generateUuidV7` de `@lueur/core`, qui
+  reçoit l'aléa en paramètre) ; jamais pour une clé
+  ([ADR 0016](docs/adr/0016-ecrans-calendriers-web.md), D2).
 - `device-challenge.ts` (3c-1) construit le message canonique du défi de vérification
   (`lueur/device-challenge/v1`, compte, session, défi), le signe sur l'appareil et le vérifie sur
   le serveur ([ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md)).
@@ -214,37 +220,46 @@ et invitations (`features/contacts`) suivent le même découpage, avec leurs sch
 étape MFA, compteurs, horloge, API admin, emails), dans le même sens de dépendance. En 4c, la
 vérification des clés d'un contact s'y ajoute : signature et revérification par
 `@lueur/crypto` (`contact-verification.ts`) dans le navigateur seulement, avec le coffre local de
-`@lueur/crypto/web`.
+`@lueur/crypto/web`. En 5c-1, les calendriers et leurs destinataires (`features/calendars`)
+suivent le même découpage : schémas Zod dans `packages/core/src/calendars/schemas.ts` (titre
+validé dans le navigateur, entrées des actions validées des deux côtés) et identifiants dans
+`packages/core/src/ids/uuid-v7.ts` (fonction pure qui reçoit l'heure et l'aléa). Ils dépendent de
+`features/auth` (session, étape MFA, compteurs) et de `features/contacts` (lecture des contacts
+et de leurs clés, état de vérification, épinglage), jamais l'inverse ; seul le formulaire de
+déconnexion de `features/keys` importe les préfixes des traces locales à effacer.
 
-### Couches de `apps/web/src` (étapes 3b à 4c)
+### Couches de `apps/web/src` (étapes 3b à 5c-1)
 
-| Dossier                             | Couche         | Contenu                                                                                                                                                                                                                                                                                                                |
-| ----------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app/`                              | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA), `/reglages/securite` (3b-2), `/bienvenue/cles` (3c-1), `/bienvenue/reprise` (3c-2), `/reglages/appareils` (3d) et `/contacts` (4b)                                                                                           |
-| `features/auth/application/`        | Application    | Cas d'usage (inscription, connexion, liens email, session, MFA, sécurité du compte), ports, durées plancher                                                                                                                                                                                                            |
-| `features/auth/infrastructure/`     | Infrastructure | Adaptateurs Supabase Auth (GoTrue, API admin) et profil, appareil, pseudo, registre des enrôlements MFA                                                                                                                                                                                                                |
-| `features/auth/interface/`          | Interface      | Actions serveur (dont celles des réglages de sécurité), racine de composition, gardes de page, formulaires client, messages                                                                                                                                                                                            |
-| `features/keys/application/`        | Application    | Cas d'usage des clés : premier jeu et défi signé (3c-1, `key-setup.ts`) ; remise de la sauvegarde et reprise d'une inscription abandonnée (3c-2, `key-recovery.ts`) ; contrôles communs (`authorization.ts`) ; ports ; doublures de test (`test-doubles.ts`)                                                           |
-| `features/keys/infrastructure/`     | Infrastructure | Adaptateurs Supabase : clés et sauvegarde au nom de l'utilisateur (RLS d'amorçage) ; défis, `mark_device_verified`, `deliver_key_backup`, `reset_abandoned_signup` (`service_role`)                                                                                                                                    |
-| `features/keys/interface/`          | Interface      | Actions serveur des clés, racine de composition, garde « appareil vérifié », Web Worker des clés (génération et restauration), composants client (clés, reprise, déconnexion)                                                                                                                                          |
-| `features/devices/application/`     | Application    | Cas d'usage des appareils (3d, `device-management.ts`) : liste, réauthentification par une session de preuve, déconnexion d'un autre appareil ; ports ; doublures de test (`test-doubles.ts`)                                                                                                                          |
-| `features/devices/infrastructure/`  | Infrastructure | Adaptateurs Supabase : registre des appareils (client utilisateur, RLS), ouvreur de sessions de preuve (client isolé), `record_session_reauthentication` (`service_role`)                                                                                                                                              |
-| `features/devices/interface/`       | Interface      | Actions serveur des appareils, racine de composition, composant client `DeviceList`                                                                                                                                                                                                                                    |
-| `features/contacts/application/`    | Application    | Cas d'usage des contacts (4b, `contact-management.ts`) : lecture, invitation à durée constante (1 s) avec email planifié après la réponse, acceptation, refus, retrait, enregistrement d'une vérification signée (4c) ; ports (dont `BackgroundTasks`) ; doublures de test (`test-doubles.ts`)                         |
-| `features/contacts/infrastructure/` | Infrastructure | Adaptateurs Supabase : lecture sous RLS (`contacts` avec la vérification enregistrée, `contact_invitations`, vue `contact_profiles`, jeux actifs de `user_keys`) ; `send_contact_invitation`, `accept_contact_invitation`, `decline_contact_invitation`, `remove_contact`, `set_contact_verification` (`service_role`) |
-| `features/contacts/interface/`      | Interface      | Actions serveur des contacts, racine de composition (`after()` de Next.js pour les tâches après la réponse), composant client `ContactsPanel` ; état de vérification calculé dans le navigateur (`verification-status.ts`, `components/contact-verification.tsx`, 4c)                                                  |
-| `server/config/`                    | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`)                                                                                                                                                                                                                                              |
-| `server/security/`                  | Infrastructure | Compteurs de tentatives, journal de sécurité, Have I Been Pwned, IP du client, accès à `@lueur/crypto/server`                                                                                                                                                                                                          |
-| `server/supabase/`                  | Infrastructure | Clients Supabase (utilisateur sous RLS, `service_role` pour les enveloppes RPC et l'API admin, client anonyme isolé des sessions de preuve en 3d), types générés                                                                                                                                                       |
-| `server/notifications/`             | Infrastructure | Emails de sécurité du serveur web (`security-mailer.ts`, nodemailer, SMTP), textes fixes sans lien (3b-2)                                                                                                                                                                                                              |
-| `server/observability/`             | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                                                                                                                                                                                                                                    |
-| `security/`, `proxy.ts`             | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page                                                                                                                                                                                                                                      |
+| Dossier                              | Couche         | Contenu                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app/`                               | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA), `/reglages/securite` (3b-2), `/bienvenue/cles` (3c-1), `/bienvenue/reprise` (3c-2), `/reglages/appareils` (3d), `/contacts` (4b), `/calendriers` et `/calendriers/[calendarId]` (5c-1)                                                                                              |
+| `features/auth/application/`         | Application    | Cas d'usage (inscription, connexion, liens email, session, MFA, sécurité du compte), ports, durées plancher                                                                                                                                                                                                                                                                   |
+| `features/auth/infrastructure/`      | Infrastructure | Adaptateurs Supabase Auth (GoTrue, API admin) et profil, appareil, pseudo, registre des enrôlements MFA                                                                                                                                                                                                                                                                       |
+| `features/auth/interface/`           | Interface      | Actions serveur (dont celles des réglages de sécurité), racine de composition, gardes de page, formulaires client, messages                                                                                                                                                                                                                                                   |
+| `features/keys/application/`         | Application    | Cas d'usage des clés : premier jeu et défi signé (3c-1, `key-setup.ts`) ; remise de la sauvegarde et reprise d'une inscription abandonnée (3c-2, `key-recovery.ts`) ; contrôles communs (`authorization.ts`) ; ports ; doublures de test (`test-doubles.ts`)                                                                                                                  |
+| `features/keys/infrastructure/`      | Infrastructure | Adaptateurs Supabase : clés et sauvegarde au nom de l'utilisateur (RLS d'amorçage) ; défis, `mark_device_verified`, `deliver_key_backup`, `reset_abandoned_signup` (`service_role`)                                                                                                                                                                                           |
+| `features/keys/interface/`           | Interface      | Actions serveur des clés, racine de composition, garde « appareil vérifié », Web Worker des clés (génération et restauration), composants client (clés, reprise, déconnexion)                                                                                                                                                                                                 |
+| `features/devices/application/`      | Application    | Cas d'usage des appareils (3d, `device-management.ts`) : liste, réauthentification par une session de preuve, déconnexion d'un autre appareil ; ports ; doublures de test (`test-doubles.ts`)                                                                                                                                                                                 |
+| `features/devices/infrastructure/`   | Infrastructure | Adaptateurs Supabase : registre des appareils (client utilisateur, RLS), ouvreur de sessions de preuve (client isolé), `record_session_reauthentication` (`service_role`)                                                                                                                                                                                                     |
+| `features/devices/interface/`        | Interface      | Actions serveur des appareils, racine de composition, composant client `DeviceList`                                                                                                                                                                                                                                                                                           |
+| `features/contacts/application/`     | Application    | Cas d'usage des contacts (4b, `contact-management.ts`) : lecture, invitation à durée constante (1 s) avec email planifié après la réponse, acceptation, refus, retrait, enregistrement d'une vérification signée (4c) ; ports (dont `BackgroundTasks`) ; doublures de test (`test-doubles.ts`)                                                                                |
+| `features/contacts/infrastructure/`  | Infrastructure | Adaptateurs Supabase : lecture sous RLS (`contacts` avec la vérification enregistrée, `contact_invitations`, vue `contact_profiles`, jeux actifs de `user_keys`) ; `send_contact_invitation`, `accept_contact_invitation`, `decline_contact_invitation`, `remove_contact`, `set_contact_verification` (`service_role`)                                                        |
+| `features/contacts/interface/`       | Interface      | Actions serveur des contacts, racine de composition (`after()` de Next.js pour les tâches après la réponse), composant client `ContactsPanel` ; état de vérification calculé dans le navigateur (`verification-status.ts`, `components/contact-verification.tsx`, 4c) et confronté aux clés épinglées sur l'appareil (`key-pins.ts`, 5c-1)                                    |
+| `features/calendars/application/`    | Application    | Cas d'usage des calendriers (5c-1, `calendar-management.ts`) : liste et lecture d'un calendrier avec les contacts du compte, création, renommage, suppression, ajout et retrait d'un destinataire, compteur `calendar_change` par IP avant chaque écriture ; ports ; doublures de test (`test-doubles.ts`)                                                                    |
+| `features/calendars/infrastructure/` | Infrastructure | Adaptateurs Supabase : lecture sous RLS (`calendars`, `calendar_recipients`, colonnes nommées, lectures bornées) ; `create_calendar`, `set_calendar_title`, `delete_calendar`, `add_calendar_recipient`, `remove_calendar_recipient` (`service_role`), codes SQLSTATE traduits en liste fermée                                                                                |
+| `features/calendars/interface/`      | Interface      | Actions serveur des calendriers, racine de composition ; scellement et ouverture des titres et plancher de révision (`title-copies.ts`, fonctions pures) ; composants client qui scellent dans le navigateur (`CalendarsOverview`, `CalendarEditor`, clés du coffre le temps d'une opération dans `owner-keys.ts`) et affichage isolé du titre (`CalendarTitleText`, `<bdi>`) |
+| `server/config/`                     | Infrastructure | Variables d'environnement du serveur, validées par Zod (`environment.ts`)                                                                                                                                                                                                                                                                                                     |
+| `server/security/`                   | Infrastructure | Compteurs de tentatives, journal de sécurité, Have I Been Pwned, IP du client, accès à `@lueur/crypto/server`                                                                                                                                                                                                                                                                 |
+| `server/supabase/`                   | Infrastructure | Clients Supabase (utilisateur sous RLS, `service_role` pour les enveloppes RPC et l'API admin, client anonyme isolé des sessions de preuve en 3d), types générés                                                                                                                                                                                                              |
+| `server/notifications/`              | Infrastructure | Emails de sécurité du serveur web (`security-mailer.ts`, nodemailer, SMTP), textes fixes sans lien (3b-2)                                                                                                                                                                                                                                                                     |
+| `server/observability/`              | Infrastructure | Journal technique à codes fermés, seul point d'écriture vers la sortie du processus                                                                                                                                                                                                                                                                                           |
+| `security/`, `proxy.ts`              | Interface      | CSP à nonce, en-têtes de sécurité, renouvellement de la session avant chaque page                                                                                                                                                                                                                                                                                             |
 
 - Depuis 5a, les pages sont stylées par le design system (voir
   [Design system](#design-system-étape-5a)) ; leur structure et leurs classes n'ont pas changé.
 - Les cas d'usage ne dépendent que des ports (`features/auth/application/ports.ts`,
   `features/keys/application/ports.ts`, `features/devices/application/ports.ts`,
-  `features/contacts/application/ports.ts`) : ils se testent en unitaire avec des doublures,
+  `features/contacts/application/ports.ts`, `features/calendars/application/ports.ts`) : ils se testent en unitaire avec des doublures,
   l'infrastructure en e2e contre la pile locale.
 - Les modules qui lisent la configuration du serveur, manipulent un secret ou créent un client
   Supabase importent `server-only` : le build échoue s'ils sont importés côté client.
@@ -527,6 +542,61 @@ par le serveur.
 Limite à lever avant toute rotation des clés : retour à un ancien jeu de clés (voir
 [SECURITY.md](SECURITY.md#contacts-et-invitations) et l'ADR 0013).
 
+**Épinglage des clés** (5c-1, `features/contacts/interface/key-pins.ts`) : après
+`evaluateVerification`, `useContactVerification` confronte l'état à l'épingle du contact dans le
+`localStorage` (une entrée par compte et par contact : identifiants et clés publiques). Une
+vérification valide épingle les clés « vérifiées » ; un contact jamais vu sans vérification est
+épinglé « non vérifié » ; une vérification disparue pour un contact épinglé « vérifié », ou des
+clés différentes de l'épingle, donnent `changed`. Cet état sert à `/contacts` comme aux
+calendriers ([ADR 0016](docs/adr/0016-ecrans-calendriers-web.md), D4).
+
+### Calendriers et destinataires (étape 5c-1)
+
+`/calendriers` (lien depuis « Mon espace ») liste les calendriers du compte et propose la
+création ; `/calendriers/[calendarId]` permet de renommer, d'ajouter ou de retirer des
+destinataires parmi les contacts, et de supprimer avec confirmation. Gardes : session et étape
+MFA, pseudo choisi (sinon `/bienvenue`), clés publiées et appareil vérifié (sinon
+`/bienvenue/cles`). Un identifiant mal formé et un calendrier absent, supprimé ou d'un autre
+compte donnent la même page 404. Les calendriers reçus (vue destinataire) viennent à l'étape 7.
+Décisions : [ADR 0016](docs/adr/0016-ecrans-calendriers-web.md).
+
+**Lecture** (pages serveur, `features/calendars/application/calendar-management.ts`) : client
+Supabase sous le JWT de l'utilisateur (RLS) : `calendars` (copie scellée du titre du
+propriétaire, signature, révision) et `calendar_recipients` (identifiants des destinataires),
+ainsi que les contacts du compte avec leur jeu de clés actif et leur vérification enregistrée
+(même lecture que `/contacts`). Le navigateur ne reçoit que des copies scellées en base64url.
+
+**Dans le navigateur** (composants client `CalendarsOverview` et `CalendarEditor`) :
+
+1. les clés du propriétaire sont relues dans le coffre local pour chaque opération, puis effacées
+   (`withOwnerKeys`) ;
+2. ouverture : `openOwnerTitle` (`openCalendarTitle` : copie bien la sienne, signature, révision
+   au moins égale au plancher local, puis scellé) ; une copie refusée s'affiche « Titre
+   illisible » ; le plancher (`localStorage`, par compte et par calendrier) ne monte qu'après une
+   ouverture ou une écriture réussie ;
+3. création : `calendarTitleSchema`, puis `generateUuidV7` avec l'aléa de `randomBytes`, puis
+   `sealTitleCopies` pour le seul propriétaire (révision 1) ;
+4. renommage : `calendarTitleSchema`, puis copies pour le propriétaire et **chaque** destinataire
+   actuel, à la révision suivante ; bloqué si un destinataire est à l'état `changed` ou a des
+   clés illisibles ;
+5. ajout d'un destinataire : le titre est rouvert depuis la copie du propriétaire, puis scellé
+   pour ce seul contact à la révision actuelle, si son état le permet (`canSealFor`) ;
+6. le titre affiché est isolé (`CalendarTitleText`, `<bdi>`).
+
+**Écritures** : actions `createCalendarAction`, `renameCalendarAction`, `deleteCalendarAction`,
+`addCalendarRecipientAction`, `removeCalendarRecipientAction` → session et étape MFA, Zod
+(`@lueur/core`, forme des copies seulement), compteur `calendar_change` par IP (1 000 par 24 h,
+verrou d'1 h doublé, plafond 24 h) **avant** la base, puis la fonction `service_role` de 5b
+(`create_calendar`, `set_calendar_title`, `delete_calendar`, `add_calendar_recipient`,
+`remove_calendar_recipient`), qui décide seule (appareil vérifié, propriété, plafonds, révision,
+ensemble exact des destinataires). Les codes SQLSTATE deviennent une liste fermée (`invalid_input`,
+`forbidden`, `not_found`, `stale`, `limit_reached`, plus `throttled`, `unavailable`,
+`not_signed_in`, `mfa_required`) ; toute autre erreur est signalée par le seul événement
+technique `calendar_store_unavailable`.
+
+**Déconnexion « appareil partagé »** : le formulaire de `features/keys` efface, avec le coffre,
+les épingles et les planchers de révision du compte (`clearAccountTraces`).
+
 ## Base de données
 
 - Schémas `public` (exposé, sous RLS), `private` (fonctions internes), `audit` (journal).
@@ -572,7 +642,8 @@ Limite à lever avant toute rotation des clés : retour à un ancien jeu de clé
   depuis un appareil vérifié, cases fermées par `public.calendar_item_slots` ; écritures par dix
   fonctions `public` réservées à `service_role` (créer, renommer, supprimer un calendrier ; ajouter
   ou retirer un destinataire ; créer un item, confirmer son envoi, remplacer sa photo, le retirer,
-  ajouter les clés d'un nouveau destinataire), appelées par les actions serveur de 5c. Compteurs
+  ajouter les clés d'un nouveau destinataire), appelées par les actions serveur de 5c (calendriers
+  et destinataires depuis 5c-1, items en 5c-2). Compteurs
   `item_upload` (par compte, en base) et `calendar_change` (par IP, actions serveur).
 - L'accès au contenu d'un item passe uniquement par `private.can_access_item` (en place depuis
   5b) : la RLS l'utilise pour le compte de la requête, l'Edge Function de révélation l'appellera à
@@ -583,16 +654,18 @@ Limite à lever avant toute rotation des clés : retour à un ancien jeu de clé
 
 La cryptographie de ces flux est en place (étape 2, `sealItem` et `openItemMedia` ; étape 5b,
 `sealCalendarTitle` et `openCalendarTitle`), ainsi que leur côté base de données (étape 5b) ; les
-actions serveur et les écrans viennent en 5c, la livraison des fichiers à l'étape 6.
+actions serveur et les écrans des calendriers sont en place depuis 5c-1, ceux des photos viennent
+en 5c-2, la livraison des fichiers à l'étape 6.
 
-**Création d'un calendrier** (5b en base, 5c à l'écran) : l'appareil génère l'identifiant (UUID
-v7) → `sealCalendarTitle` (titre rempli à 256 octets, scellé et signé pour chaque membre) →
-action serveur → `public.create_calendar` (`service_role`). Un renommage rescelle pour **tous** les
-membres à la révision suivante (`set_calendar_title`) ; un nouveau destinataire reçoit sa copie à
-la révision actuelle (`add_calendar_recipient`), puis ses clés pour les items existants
-(`add_item_keys`).
+**Création d'un calendrier** (5b en base, 5c-1 à l'écran, en place ; détail dans
+[Calendriers et destinataires](#calendriers-et-destinataires-étape-5c-1)) : l'appareil génère
+l'identifiant (UUID v7) → `sealCalendarTitle` (titre rempli à 256 octets, scellé et signé pour
+chaque membre) → action serveur → `public.create_calendar` (`service_role`). Un renommage
+rescelle pour **tous** les membres à la révision suivante (`set_calendar_title`) ; un nouveau
+destinataire reçoit sa copie à la révision actuelle (`add_calendar_recipient`), puis, en 5c-2,
+ses clés pour les items existants (`add_item_keys`).
 
-**Envoi d'une photo, en deux temps** (5b en base, 5c à l'écran) : suppression des EXIF et
+**Envoi d'une photo, en deux temps** (5b en base, 5c-2 à l'écran) : suppression des EXIF et
 redimensionnement sur l'appareil → `sealItem` : clé aléatoire par révision → chiffrement
 XChaCha20-Poly1305 de la photo et de la miniature → clé enveloppée pour chaque destinataire et
 pour l'expéditeur → signature Ed25519 **par destinataire**. Puis :

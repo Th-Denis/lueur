@@ -9,9 +9,16 @@
  * la phrase. Sur un ordinateur partagé, cocher l'option efface le coffre avant
  * la déconnexion : quelqu'un qui connaîtrait ensuite le mot de passe n'y
  * trouverait plus de clés, et devrait fournir la phrase de récupération.
+ *
+ * Étape 5c-1 (relecture de sécurité, N5) : l'option efface aussi les traces
+ * locales du compte (clés épinglées des contacts, révisions des titres), qui
+ * révéleraient l'identifiant du compte et de ses contacts.
  */
 import { openBrowserKeyVault } from '@lueur/crypto/web';
 import { useId, useState, type ReactNode } from 'react';
+
+import { TITLE_REVISION_PREFIX } from '../../../calendars/interface/title-copies';
+import { clearAccountTraces, KEY_PIN_PREFIX } from '../../../contacts/interface/key-pins';
 
 /** Propriétés du formulaire. */
 export interface SignOutFormProps {
@@ -40,7 +47,8 @@ export function SignOutForm({ userId, signOut }: SignOutFormProps): ReactNode {
   const [error, setError] = useState<string | null>(null);
 
   /**
-   * Efface le coffre si l'appareil est partagé, puis déconnecte.
+   * Efface le coffre et les traces locales du compte (épingles, révisions)
+   * si l'appareil est partagé, puis déconnecte.
    *
    * @param formData - Case « appareil partagé ».
    */
@@ -52,6 +60,15 @@ export function SignOutForm({ userId, signOut }: SignOutFormProps): ReactNode {
         // Pas de déconnexion silencieuse avec des clés restées sur l'appareil.
         setError(
           'Vos clés n’ont pas pu être effacées de cet appareil. Réessayez, ou effacez les données du site dans votre navigateur.',
+        );
+        return;
+      }
+      try {
+        clearAccountTraces(window.localStorage, userId, [KEY_PIN_PREFIX, TITLE_REVISION_PREFIX]);
+      } catch {
+        // Clés effacées, mais traces locales restées : même refus, message exact.
+        setError(
+          'Vos clés ont été effacées, mais pas les autres données de Lueur sur cet appareil. Réessayez, ou effacez les données du site dans votre navigateur.',
         );
         return;
       }
