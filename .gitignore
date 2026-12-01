@@ -49,3 +49,12 @@ Thumbs.db
 # jamais versionnés, régénérés à partir de app.json.
 apps/mobile/android/
 apps/mobile/ios/
+
+# Terraform : état (contient les secrets en clair) et caches, jamais versionnés
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
+# Configuration de l'alpha (secrets) : vit sur l'instance seulement
+infra/alpha/runtime.conf

@@ -1,0 +1,37 @@
+# Site web de l'alpha sur l'instance partagée « dev » (ADR 0025).
+#
+# Installé dans /opt/lueur par infra/alpha/deploy.sh. Le site n'écoute que sur
+# la boucle locale : Caddy, déjà présent sur l'instance, le publie en HTTPS.
+#
+# Configuration : /opt/lueur/runtime.conf (root, mode 600), jamais versionnée ;
+# modèle commenté dans infra/alpha/runtime.conf.example.
+
+name: lueur-alpha
+
+services:
+  web:
+    image: lueur-web:${LUEUR_IMAGE_TAG:?LUEUR_IMAGE_TAG manquant}
+    restart: unless-stopped
+    env_file:
+      - /opt/lueur/runtime.conf
+    ports:
+      # Boucle locale seulement : jamais exposé directement sur Internet.
+      - '127.0.0.1:8080:8080'
+    # Durcissement : système de fichiers en lecture seule, aucun privilège.
+    read_only: true
+    tmpfs:
+      - /tmp
+      # Cache de Next.js (seul répertoire écrit par le serveur).
+      - /app/apps/web/.next/cache:uid=1000,gid=1000
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Instance partagée avec d'autres projets : plafonds explicites.
+    mem_limit: 768m
+    cpus: 1.5
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'

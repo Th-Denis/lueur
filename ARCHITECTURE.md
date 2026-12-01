@@ -1311,10 +1311,17 @@ fichier, puis seulement déchiffrement sur l'appareil.
 | Environnement | Base et services                    | Site web                           |
 | ------------- | ----------------------------------- | ---------------------------------- |
 | Local         | Supabase local (Docker), `pnpm dev` | `next dev` (http://127.0.0.1:3000) |
+| Alpha         | Supabase Cloud, région UE           | Instance Scaleway existante        |
 | Bêta          | Supabase Cloud, région UE           | Scaleway Serverless Containers     |
 | Après la bêta | Supabase auto-hébergé sur Scaleway  | Scaleway Serverless Containers     |
 
-Aucune fonctionnalité propre au cloud Supabase ; infrastructure décrite en Terraform (prévu).
+Aucune fonctionnalité propre au cloud Supabase. Alpha ([ADR 0025](docs/adr/0025-hebergement-alpha.md),
+pas-à-pas [docs/deploiement/alpha.md](docs/deploiement/alpha.md)) : image du site
+`apps/web/Dockerfile` (sortie autonome de Next.js, utilisateur non privilégié, aucun secret dans
+l'image), installée par `infra/alpha/deploy.sh` sur l'instance Scaleway existante, derrière son
+Caddy (HTTPS, routes internes non publiées), avec deux minuteries systemd pour les tâches
+planifiées ; Supabase Cloud mis en place par la CLI (`db push`, `functions deploy`,
+`config push`) et la console. La bêta reviendra à Serverless Containers et Terraform.
 
 **Configuration du serveur web** : variables d'environnement validées par Zod dans
 `apps/web/src/server/config/environment.ts` (liste et rôle de chacune dans ce fichier) :

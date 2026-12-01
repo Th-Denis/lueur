@@ -1,0 +1,36 @@
+# Modèle de /opt/lueur/runtime.conf (ADR 0025). Le vrai fichier vit sur
+# l'instance seulement (root, mode 600) ; il n'est jamais versionné ni copié
+# ailleurs. deploy.sh le crée à partir de ce modèle s'il n'existe pas, et
+# génère sur le serveur les deux secrets du site.
+
+NODE_ENV=production
+
+# --- Supabase Cloud (Project Settings, API) : à remplir par Thibaut ---------
+SUPABASE_URL=https://REMPLACER.supabase.co
+SUPABASE_ANON_KEY=REMPLACER
+SUPABASE_SERVICE_ROLE_KEY=REMPLACER
+
+# --- Site --------------------------------------------------------------------
+LUEUR_SITE_URL=https://lueur.78-232-60-241.sslip.io
+# Caddy remplace X-Forwarded-For par l'adresse du client (aucun proxy de
+# confiance déclaré) : un seul saut, que le client ne peut pas choisir.
+LUEUR_TRUST_PROXY=true
+LUEUR_TRUSTED_PROXY_HOPS=1
+# Générés sur le serveur par deploy.sh (openssl) au premier déploiement.
+LUEUR_SERVER_SECRET=GENERE_PAR_DEPLOY
+LUEUR_NOTIFICATION_DISPATCH_SECRET=GENERE_PAR_DEPLOY
+
+# --- Emails (Scaleway TEM) : à remplir quand le domaine est vérifié ---------
+# Ports 25, 465 et 587 sortants bloqués sur l'instance : TEM accepte aussi
+# 2465 (TLS implicite) et 2587 (STARTTLS).
+LUEUR_SMTP_HOST=smtp.tem.scaleway.com
+LUEUR_SMTP_PORT=2465
+LUEUR_SMTP_TLS=implicit
+LUEUR_SMTP_USER=REMPLACER_ID_PROJET_SCALEWAY
+LUEUR_SMTP_PASSWORD=REMPLACER
+LUEUR_MAIL_FROM=noreply@REMPLACER_DOMAINE
+
+# --- Web push (facultatif, les trois ensemble) ---------------------------
+# LUEUR_VAPID_PUBLIC_KEY=
+# LUEUR_VAPID_PRIVATE_KEY=
+# LUEUR_VAPID_SUBJECT=mailto:...

@@ -3,7 +3,10 @@
 Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffrées de bout en bout :
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
-> Projet en cours de construction. Étape 8b terminée en PR : 8b-2, récupération (la preuve par
+> Projet en cours de construction. **Alpha** (un ami proche, avant la bêta) : image du site et installation sur
+> l'instance Scaleway existante ([docs/deploiement/alpha.md](docs/deploiement/alpha.md),
+> [ADR 0025](docs/adr/0025-hebergement-alpha.md)) ; les points propres à la bêta (8c, 8d,
+> juridique) viennent après. Étape 8b terminée (PR #25, #26) : 8b-2, récupération (la preuve par
 > email, lien magique ou code de moins de 10 minutes, permet de reprendre une inscription même
 > pendant l'heure de mise en place des clés, et la connexion par lien n'est plus bloquée par la
 > limite des nouveaux appareils ; [ADR 0024](docs/adr/0024-recuperation-preuve-email.md)) ;
@@ -343,6 +346,8 @@ identifiants UUID v7 générés par le client (`ids/uuid-v7.ts`, avec l'aléa de
 - [SECURITY.md](SECURITY.md) : modèle de menace, limites assumées, signalement des vulnérabilités
 - [docs/DATA_MODEL.md](docs/DATA_MODEL.md) : dictionnaire de données et conventions de la base
 - [docs/adr/](docs/adr/README.md) : décisions d'architecture
+- [docs/deploiement/alpha.md](docs/deploiement/alpha.md) : mise en ligne de l'alpha (instance
+  Scaleway existante, Supabase Cloud, `infra/alpha`, image `apps/web/Dockerfile`)
 - [CLAUDE.md](CLAUDE.md) et [.claude/README.md](.claude/README.md) : règles et outillage du
   développement avec Claude Code
 

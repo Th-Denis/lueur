@@ -1,0 +1,22 @@
+# Contexte de construction de l'image du site (apps/web/Dockerfile).
+# Pourquoi si strict : rien de local ne doit entrer dans l'image, surtout pas
+# un fichier de secrets ni un cache de build.
+**/node_modules
+**/.next
+**/.turbo
+**/coverage
+**/test-results
+**/playwright-report
+**/*.tsbuildinfo
+.git
+.claude
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+supabase/.temp
+supabase/.branches
+infra
+docs
+apps/mobile/*
+!apps/mobile/package.json
