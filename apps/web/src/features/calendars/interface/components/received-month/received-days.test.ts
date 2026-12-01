@@ -141,7 +141,7 @@ describe('calendarNames et describeDay', () => {
 
     // Assert
     expect(names.get(TOM)).toBe('Tom');
-    expect(names.get(LEA)).toBe('Léa (⁨Avent⁩)');
+    expect(names.get(LEA)).toBe('Léa (\u2068Avent\u2069)');
     expect(names.get(NEW)).toBe('Léa');
   });
 

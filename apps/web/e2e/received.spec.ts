@@ -639,7 +639,7 @@ test.describe('deux calendriers le même jour', () => {
     const button = dayButton(beaPage, day);
     // Deux calendriers du même expéditeur : le titre départage (isolé).
     await expect(button).toHaveAccessibleName(
-      `${day.shown} : 1 photo ouverte de ${alice} (⁨${SECOND_TITLE}⁩), 1 photo ouverte de ${alice} (⁨${TITLE}⁩)`,
+      `${day.shown} : 1 photo ouverte de ${alice} (\u2068${SECOND_TITLE}\u2069), 1 photo ouverte de ${alice} (\u2068${TITLE}\u2069)`,
     );
     await expect(button.locator('.day-dot')).toHaveCount(2);
     await button.click();
@@ -667,7 +667,7 @@ test.describe('deux calendriers le même jour', () => {
     await filters.getByRole('button', { name: `${TITLE} · ${alice}` }).click();
     await expect(beaPage).toHaveURL(new RegExp(`/recus\\?calendrier=${firstId}$`));
     await expect(button).toHaveAccessibleName(
-      `${day.shown} : 1 photo ouverte de ${alice} (⁨${TITLE}⁩)`,
+      `${day.shown} : 1 photo ouverte de ${alice} (\u2068${TITLE}\u2069)`,
     );
     await button.click();
     await expect(dividerTitle).toHaveText(`${TITLE} · ${alice}`);

@@ -169,7 +169,7 @@ export function calendarNames(calendars: readonly NameableCalendar[]): ReadonlyM
     const shared = (perOwner.get(owner) ?? 0) > 1;
     names.set(
       calendar.id,
-      shared && calendar.title !== null ? `${owner} (⁨${calendar.title}⁩)` : owner,
+      shared && calendar.title !== null ? `${owner} (\u2068${calendar.title}\u2069)` : owner,
     );
   }
   return names;
