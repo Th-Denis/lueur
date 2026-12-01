@@ -157,6 +157,62 @@ export async function setUpKeys(page: Page): Promise<string[]> {
 }
 
 /**
+ * Ressaisit les mots demandés (« Mot n° … ») à partir de la phrase notée,
+ * puis valide.
+ *
+ * @param page - Page Playwright (formulaire de ressaisie affiché).
+ * @param phrase - Les 12 mots.
+ */
+export async function typeCheckedWords(page: Page, phrase: readonly string[]): Promise<void> {
+  for (const field of await page.getByLabel(/^Mot n° \d+$/).all()) {
+    const position = Number(((await field.getAttribute('name')) ?? '').replace('word-', ''));
+    await field.fill(phrase[position] ?? '');
+  }
+  await page.getByRole('button', { name: 'Valider' }).click();
+}
+
+/**
+ * Indique si le coffre local de la page garde une phrase « à noter plus
+ * tard » pour un compte (ADR 0027) : lecture de la SEULE clé de
+ * l'enregistrement dans IndexedDB (base `lueur`, magasin `key-vault`), sans
+ * rien déchiffrer.
+ *
+ * À n'appeler qu'une fois le coffre créé (après la mise en place des clés) :
+ * ouvrir une base absente la créerait sans son magasin.
+ *
+ * @param page - Page Playwright, sur l'origine de l'application.
+ * @param userId - Compte.
+ * @returns `true` si l'emplacement existe.
+ */
+export async function hasPendingPhraseSlot(page: Page, userId: string): Promise<boolean> {
+  return page.evaluate(
+    (key) =>
+      new Promise<boolean>((resolve, reject) => {
+        const request = indexedDB.open('lueur');
+        request.onerror = () => {
+          reject(new Error('IndexedDB indisponible.'));
+        };
+        request.onsuccess = () => {
+          const database = request.result;
+          const lookup = database
+            .transaction('key-vault', 'readonly')
+            .objectStore('key-vault')
+            .getKey(key);
+          lookup.onsuccess = () => {
+            database.close();
+            resolve(lookup.result !== undefined);
+          };
+          lookup.onerror = () => {
+            database.close();
+            reject(new Error('Lecture IndexedDB impossible.'));
+          };
+        };
+      }),
+    `${userId}#recovery-phrase`,
+  );
+}
+
+/**
  * Choisit un pseudo, crée les clés et attend l'arrivée dans l'espace.
  *
  * @param page - Page Playwright (sur /bienvenue).

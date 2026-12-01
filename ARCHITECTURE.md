@@ -4,7 +4,11 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **vue reçue unifiée** en PR (page `/recus` en grille du mois avec filtres et
+> État : **phrase de récupération notable « plus tard »** en PR (emplacement « phrase à noter »
+> du coffre local, bandeau de rappel, page `/espace/phrase` ; voir
+> [ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md) et
+> [Phrase notée « plus tard »](#phrase-notée--plus-tard--adr-0027)), après la **vue reçue
+> unifiée** (page `/recus` en grille du mois avec filtres et
 > visionneuse du jour, grille du propriétaire, 5 photos par jour au plus, plafond imposé par la
 > base ; voir [ADR 0026](docs/adr/0026-vue-recue-unifiee.md),
 > [Vue unifiée](#vue-unifiée-des-calendriers-reçus-adr-0026-d1-à-d3) et
@@ -186,7 +190,7 @@ Points d'entrée du paquet, chacun réservé à son environnement :
 | --------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@lueur/crypto`             | Partout                | API `LueurCrypto` (dont `pickRecoveryPhraseCheck` et `signDeviceChallenge`, 3c-1 ; `randomBytes`, 5c-1 ; `extendItemGrant`, 5c-2), types, `CryptoError`                                                                                                                                   |
 | `@lueur/crypto/server`      | Serveur Node seulement | Pseudonymisation, cookie d'appareil, HIBP, codes de secours, anti-rejeu TOTP, tirage et vérification des défis d'appareil (3c-1), secret d'appel interne comparé à temps constant (`matchesBearerSecret`, 7b-1), jeton VAPID du web push (`createVapidSigner`, `generateVapidKeys`, 7b-2) |
-| `@lueur/crypto/web`         | Navigateur seulement   | Coffre local des clés privées (`openBrowserKeyVault` : IndexedDB, AES-GCM de WebCrypto à clé non extractable, ADR 0011), 3c-1                                                                                                                                                             |
+| `@lueur/crypto/web`         | Navigateur seulement   | Coffre local des clés privées (`openBrowserKeyVault` : IndexedDB, AES-GCM de WebCrypto à clé non extractable, ADR 0011), 3c-1 ; phrase à noter « plus tard » (ADR 0027)                                                                                                                   |
 | `@lueur/crypto/csp-nonce`   | Proxy Next.js          | Nonce CSP (ADR 0004)                                                                                                                                                                                                                                                                      |
 | `@lueur/crypto/conformance` | Tests                  | Suite de conformité                                                                                                                                                                                                                                                                       |
 
@@ -455,8 +459,16 @@ passer la session en `aal2`. Un code de secours suit le même comptage, est cons
    - un **Web Worker** (`features/keys/interface/key-generation.worker.ts`) génère avec
      `@lueur/crypto` les paires de clés, la phrase de 12 mots, la sauvegarde chiffrée (Argon2id)
      et les 3 positions à ressaisir, puis transfère le résultat à la page ;
-   - la page affiche la phrase, fait ressaisir 3 mots, enregistre les clés privées dans
-     l'emplacement **en attente** du coffre local (`@lueur/crypto/web`, IndexedDB) ;
+   - la page affiche l'explication de la phrase puis ses 12 mots (`RecoveryPhraseWords`,
+     `recovery-phrase-view.tsx`), fait ressaisir 3 mots (`checkedWordsMatch`,
+     `application/recovery-phrase-check.ts`) **ou** accepte « Plus tard »
+     ([ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md)), puis enregistre les clés
+     privées dans l'emplacement **en attente** du coffre local (`@lueur/crypto/web`, IndexedDB) ;
+   - « Plus tard » : la phrase est écrite, avant la publication, dans l'emplacement
+     **« phrase à noter »** du coffre, liée à la clé publique de signature du jeu ; si la
+     publication est refusée, l'emplacement revient à son état antérieur, et si elle réussit il
+     est réécrit depuis la mémoire (cas d'un second onglet). Avec la ressaisie immédiate, cet
+     emplacement est seulement vidé d'une éventuelle phrase périmée ;
    - action `publishKeysAction` : clés publiques et sauvegarde chiffrée écrites sous RLS
      d'amorçage ; en cas de succès, les clés en attente deviennent actives ;
    - action `requestChallengeAction` : défi de 32 octets lié au compte et à la session
@@ -475,7 +487,11 @@ sequenceDiagram
   participant D as Postgres (RLS)
   P->>W: userId
   W-->>P: clés, phrase, sauvegarde chiffrée (tampons transférés)
-  P->>P: ressaisie de 3 mots
+  alt ressaisie immédiate
+    P->>P: ressaisie de 3 mots
+  else « Plus tard » (ADR 0027)
+    P->>V: phrase (emplacement « phrase à noter »)
+  end
   P->>V: clés privées (emplacement en attente)
   P->>S: clés publiques + sauvegarde chiffrée
   S->>D: user_keys, user_key_backups (amorçage)
@@ -497,6 +513,41 @@ la remise de la sauvegarde ; `magic_link` (IP, puis email) pour le lien de repri
 Si un **autre** jeu de clés est déjà publié (`key_set_exists`, premier jeu peut-être usurpé), rien
 n'est écrit : la page alerte le titulaire, qui reçoit aussi l'email « tentative de création de
 clés », et l'événement technique `key_set_conflict` est émis (3c-2).
+
+### Phrase notée « plus tard » (ADR 0027)
+
+Décisions : [ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md). Tout se passe dans le
+navigateur ; aucune action serveur ni table n'est ajoutée, la phrase n'est jamais envoyée.
+
+- **Coffre local** : troisième emplacement par compte, `recovery-phrase` (clé de stockage
+  `<userId>#recovery-phrase`, données associées `…|<userId>|recovery-phrase`), à côté de `active`
+  et `pending`. Format v1 de 57 octets : version, clé publique de signature du jeu sauvegardé,
+  puis 12 index de mots sur 2 octets (`recoveryWordIndex` / `wordAtIndex`, `src/recovery.ts`).
+  API : `savePendingRecoveryPhrase`, `loadPendingRecoveryPhrase` (rend `null` si le jeu actif de
+  l'appareil n'est pas celui de la phrase), `hasPendingRecoveryPhrase` (existence seule, sans
+  déchiffrement), `clearPendingRecoveryPhrase` ; `remove` (« appareil partagé ») l'efface aussi.
+- **Bandeau** `RecoveryPhraseReminder` (`features/keys/interface/components/`), affiché sur
+  `/espace`, `/calendriers`, `/calendriers/[calendarId]`, `/recus` et `/contacts` tant que
+  l'emplacement existe ; il mène à `/espace/phrase`. Coffre indisponible : pas de bandeau.
+- **Page `/espace/phrase`** (`app/espace/phrase/page.tsx`, mêmes gardes que l'espace : session et
+  étape MFA, pseudo, jeu publié, appareil vérifié) : le composant client `RecoveryPhraseNotes`
+  relit la phrase, l'affiche avec la même explication (`RecoveryPhraseWords`), fait ressaisir
+  3 mots tirés par libsodium (`pickRecoveryPhraseCheck`, `checkedWordsMatch`), puis efface
+  l'emplacement. Phrase périmée (autre jeu) ou illisible : l'emplacement est vidé et la page
+  indique qu'il n'y a rien à noter.
+
+```mermaid
+sequenceDiagram
+  participant B as Bandeau (pages de l'espace)
+  participant P as Page /espace/phrase
+  participant V as Coffre local (IndexedDB)
+  B->>V: hasPendingRecoveryPhrase (existence seule)
+  V-->>B: oui : lien vers /espace/phrase
+  P->>V: loadPendingRecoveryPhrase (comparée au jeu actif)
+  V-->>P: 12 mots, ou null (emplacement vidé)
+  P->>P: ressaisie de 3 mots
+  P->>V: clearPendingRecoveryPhrase
+```
 
 ### Nouvel appareil par la phrase de récupération (étape 3c-2)
 

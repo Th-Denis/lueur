@@ -9,6 +9,12 @@
  * la phrase. Sur un ordinateur partagé, cocher l'option efface le coffre avant
  * la déconnexion : quelqu'un qui connaîtrait ensuite le mot de passe n'y
  * trouverait plus de clés, et devrait fournir la phrase de récupération.
+ * Depuis l'ADR 0027, l'effacement emporte aussi une phrase « à noter plus
+ * tard » gardée dans ce coffre (elle ouvrirait la sauvegarde des clés).
+ * Relecture de sécurité ADR 0027, N1 : si une telle phrase existe, elle
+ * n'est peut-être notée nulle part ; avant d'effacer, le formulaire le dit
+ * et propose de la noter d'abord (« /espace/phrase »), sans bloquer : un
+ * second clic confirme l'effacement.
  *
  * Étape 5c-1 (relecture de sécurité, N5) : l'option efface aussi les traces
  * locales du compte (clés épinglées des contacts, révisions des titres et,
@@ -18,6 +24,7 @@
  * 0017, relecture 5c-2, N3).
  */
 import { openBrowserKeyVault } from '@lueur/crypto/web';
+import Link from 'next/link';
 import { useId, useState, type ReactNode } from 'react';
 
 import {
@@ -57,15 +64,38 @@ export interface SignOutFormProps {
 export function SignOutForm({ userId, signOut }: SignOutFormProps): ReactNode {
   const checkboxId = useId();
   const [error, setError] = useState<string | null>(null);
+  // Phrase « à noter plus tard » détectée : effacement suspendu jusqu'à la
+  // confirmation explicite (N1).
+  const [phraseWarning, setPhraseWarning] = useState(false);
+
+  /**
+   * Indique si le coffre garde une phrase à noter pour ce compte.
+   *
+   * @returns `true` si l'emplacement existe ; `false` aussi si le coffre est
+   *   illisible (l'effacement qui suit signalera alors lui-même l'échec).
+   */
+  async function hasUnnotedPhrase(): Promise<boolean> {
+    try {
+      return await (await openBrowserKeyVault()).hasPendingRecoveryPhrase(userId);
+    } catch {
+      return false;
+    }
+  }
 
   /**
    * Efface le coffre et les traces locales du compte (épingles, révisions)
    * si l'appareil est partagé, puis déconnecte.
    *
-   * @param formData - Case « appareil partagé ».
+   * @param shared - Case « appareil partagé » cochée.
+   * @param phraseLossConfirmed - L'utilisateur a confirmé perdre la phrase
+   *   non notée gardée dans ce navigateur.
    */
-  async function submit(formData: FormData): Promise<void> {
-    if (formData.get('shared') === 'on') {
+  async function leave(shared: boolean, phraseLossConfirmed: boolean): Promise<void> {
+    if (shared) {
+      if (!phraseLossConfirmed && (await hasUnnotedPhrase())) {
+        setPhraseWarning(true);
+        return;
+      }
       try {
         await (await openBrowserKeyVault()).remove(userId);
       } catch {
@@ -112,16 +142,42 @@ export function SignOutForm({ userId, signOut }: SignOutFormProps): ReactNode {
     <form
       className="auth-form"
       action={(formData) => {
-        void submit(formData);
+        void leave(formData.get('shared') === 'on', false);
       }}
     >
       <div className="auth-form__checkbox">
-        <input id={checkboxId} name="shared" type="checkbox" />
+        <input
+          id={checkboxId}
+          name="shared"
+          type="checkbox"
+          onChange={() => {
+            setPhraseWarning(false);
+          }}
+        />
         <label htmlFor={checkboxId}>
-          Appareil partagé : effacer mes clés de ce navigateur (la phrase de récupération sera
-          demandée à la prochaine connexion)
+          Appareil partagé : effacer mes clés de ce navigateur (pour vous reconnecter ici, il faudra
+          votre phrase de récupération notée, ou un autre appareil déjà vérifié)
         </label>
       </div>
+      {phraseWarning ? (
+        <div className="recovery-reminder" role="alert">
+          <p className="recovery-reminder__title">
+            Votre phrase de récupération n’est pas notée : elle sera perdue avec ce navigateur.
+          </p>
+          <p>Sans elle ni autre appareil vérifié, vos photos ne pourront plus être ouvertes.</p>
+          <p>
+            <Link href="/espace/phrase">La noter d’abord</Link>
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              void leave(true, true);
+            }}
+          >
+            Effacer quand même et me déconnecter
+          </button>
+        </div>
+      ) : null}
       <button type="submit">Se déconnecter</button>
       {error === null ? null : (
         <p className="auth-form__message auth-form__message--error" role="alert">

@@ -191,7 +191,9 @@ const WORD_INDEX_MASK = (1 << BITS_PER_WORD) - 1;
 /**
  * Renvoie le mot de la liste à un index donné.
  *
- * Exportée pour les tests uniquement.
+ * Exportée pour les tests et pour le coffre local web, qui relit la phrase
+ * « à noter plus tard » à partir de ses index (ADR 0027) ; non exposée par
+ * l'API publique du paquet.
  *
  * @param index - Index entre 0 et 2 047.
  * @returns Le mot, avec ses accents.
@@ -204,6 +206,36 @@ export function wordAtIndex(index: number): string {
     throw new CryptoError('INVALID_INPUT', 'Index de mot hors de la liste.');
   }
   return word;
+}
+
+/**
+ * Renvoie l'index d'un mot dans la liste (ADR 0027, coffre local).
+ *
+ * Rôle : le coffre local garde une phrase « à noter plus tard » sous la forme
+ * de 12 index de 11 bits, et non de texte. Pourquoi : la relecture n'a alors
+ * aucun texte à décoder (pas de `TextDecoder`, absent des types mobiles), et
+ * un index relu désigne forcément un mot de la liste.
+ *
+ * Tolère, comme la saisie, les accents manquants et les majuscules ; la
+ * comparaison porte sur la forme normalisée, dont les 2 048 mots restent
+ * distincts (vérifié par test).
+ *
+ * @param word - Mot (avec ou sans accents).
+ * @returns L'index entre 0 et 2 047.
+ * @throws {CryptoError} `INVALID_RECOVERY_PHRASE` si le mot n'appartient pas
+ *   à la liste ou n'est pas une chaîne. Le message ne cite jamais le mot.
+ * @example
+ * ```ts
+ * recoveryWordIndex('Abaisser'); // 0
+ * ```
+ */
+export function recoveryWordIndex(word: string): number {
+  // Valeur venue d'un appelant non typé : jamais de TypeError brut.
+  const index = typeof word === 'string' ? NORMALIZED_WORDLIST.indexOf(normalizeWord(word)) : -1;
+  if (index < 0) {
+    throw new CryptoError('INVALID_RECOVERY_PHRASE', 'Mot hors de la liste.');
+  }
+  return index;
 }
 
 /**

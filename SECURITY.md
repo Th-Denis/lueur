@@ -20,8 +20,11 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > étape 7b-1 ; notifications web push sans contenu en place, étape 7b-2 ; hygiène des données et
 > maintenance planifiée en place, étape 8a ; plafond commun des alertes de sécurité et email
 > d'invitation différé en place, étape 8b-1 ; reprise pendant l'heure d'amorçage et connexion
-> prouvée par email hors limite des nouveaux appareils en place, étape 8b-2).
-> Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
+> prouvée par email hors limite des nouveaux appareils en place, étape 8b-2 ; phrase de
+> récupération notable « plus tard », ADR 0027).
+> Une alpha tourne depuis le 2026-12-01 sur lueur.photo avec deux personnes (ADR 0025) : des
+> données réelles y sont traitées, sans supervision ni procédure d'incident (8c), ni scan ZAP et
+> tests de charge (8d), à mettre en place avant la bêta. Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
 
@@ -347,8 +350,20 @@ reprise d'une inscription abandonnée, alerte du premier jeu usurpé). Décision
   Argon2id et la signature du défi ; jamais la phrase ni une clé privée ;
 - **vérifié en e2e** (`apps/web/e2e/keys.spec.ts`) : aucune requête émise pendant le parcours
   (adresse et corps) ne contient un des 12 mots de la phrase ;
-- la phrase est confirmée par la ressaisie de **3 mots** tirés par libsodium, sans biais
-  (`pickRecoveryPhraseCheck`) ; rien n'est publié tant qu'ils ne correspondent pas ;
+- la phrase est précédée de son explication (à quoi elle sert, et que Lueur ne peut pas la
+  retrouver) puis confirmée par la ressaisie de **3 mots** tirés par libsodium, sans biais
+  (`pickRecoveryPhraseCheck`) ; tant qu'ils ne correspondent pas, rien n'est publié, sauf si
+  l'utilisateur choisit « Plus tard » (voir ci-dessous) ;
+- **phrase notée « plus tard »** ([ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md)) :
+  le bouton « Plus tard » termine l'inscription sans ressaisie. La sauvegarde chiffrée publiée est
+  la même (même phrase) ; la phrase est gardée, chiffrée, dans l'emplacement « phrase à noter » du
+  coffre local de cet appareil (voir plus bas), **jamais envoyée au serveur**. Un bandeau
+  « Notez votre phrase de récupération » s'affiche dans l'espace, les calendriers, les reçus et
+  les contacts tant que cet emplacement existe ; il mène à `/espace/phrase` (mêmes gardes que
+  l'espace : session à jour avec l'étape MFA, appareil vérifié), qui affiche la phrase, demande la
+  ressaisie de 3 mots, puis **efface** l'emplacement. Vérifié en e2e
+  (`apps/web/e2e/keys-later.spec.ts`) : aucun mot ne part vers le serveur ni n'est copié dans
+  `localStorage` ou `sessionStorage` ;
 - les clés privées en mémoire de la page sont effacées (`wipe`) une fois la vérification de
   l'appareil terminée (voir la limite « Effacement de la mémoire »).
 
@@ -365,6 +380,16 @@ reprise d'une inscription abandonnée, alerte du premier jeu usurpé). Décision
   réussie. Une publication refusée (second onglet, premier jeu usurpé) n'écrase jamais les clés
   actives de l'appareil ; des clés en attente ne vérifient l'appareil que si elles correspondent
   au jeu publié ;
+- **emplacement « phrase à noter »** (`…|<userId>|recovery-phrase`, ADR 0027, D2) : la phrase
+  notée « plus tard » y est chiffrée exactement comme les clés (clé AES-GCM non extractable neuve,
+  nonce libsodium, données associées propres à l'emplacement). Elle est rangée sous forme de
+  12 index de mots, et **liée à la clé publique de signature** du jeu dont elle chiffre la
+  sauvegarde : le coffre ne la rend que si ce jeu est le jeu actif de l'appareil, si bien qu'une
+  phrase restée d'une tentative abandonnée n'est jamais montrée (la page la vide). Pourquoi c'est
+  acceptable : quiconque peut ouvrir ce coffre a déjà les clés privées, la phrase ne lui donne
+  rien de plus. Le bandeau ne teste que l'existence de l'emplacement, sans rien déchiffrer.
+  L'option « appareil partagé » de la déconnexion l'efface avec les clés : sur un appareil
+  partagé, elle ouvrirait la sauvegarde publiée ;
 - un enregistrement altéré ou illisible donne une erreur typée sans détail, jamais l'erreur brute
   du navigateur (règle 5) ;
 - **exception étroite à la règle 2** : AES-GCM vient de WebCrypto, et non de libsodium, parce que
@@ -1588,6 +1613,13 @@ Supabase Cloud** (étape 9).
   la MFA est active) obtient, dans ce navigateur, un appareil vérifié sans la phrase de
   récupération. C'est le prix de la commodité sur un appareil personnel ; l'option efface le
   coffre avant la déconnexion.
+- **Phrase notée « plus tard » et navigateur perdu**
+  ([ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md)) : tant que la phrase n'a pas été
+  notée, elle n'existe que dans le coffre de ce navigateur. Perdre ce navigateur (appareil perdu,
+  données du site effacées, option « appareil partagé » cochée) avant de l'avoir notée fait perdre
+  l'accès aux photos, sauf si un autre appareil est déjà vérifié. Risque assumé pour l'alpha ; le
+  bandeau le rappelle à chaque visite. Décision : une **sauvegarde par passkey** (WebAuthn PRF),
+  qui supprimerait les mots, est prévue **après l'alpha, avant la bêta**, dans un ADR à part.
 - **Nouvelle session dans le même navigateur sans email** : sa vérification automatique par le
   coffre n'est que journalisée (`device_verified`) ; l'email « nouvel appareil » ne part qu'à la
   restauration par la phrase (3c-2).
