@@ -2,6 +2,7 @@
   "name": "@lueur/crypto",
   "version": "0.0.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "description": "Toute la cryptographie du projet (seul paquet autorisé à en faire).",
   "type": "module",
   "sideEffects": false,
