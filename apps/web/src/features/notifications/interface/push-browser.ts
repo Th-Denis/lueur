@@ -81,8 +81,10 @@ export async function currentPushEndpoint(): Promise<string | null> {
  * ou masquent une demande de permission sans geste de l'utilisateur, et
  * Lueur ne demande rien sans lui (ADR 0021, D4).
  *
- * Ordre voulu : permission d'abord, service worker ensuite. Un refus ne
- * laisse ainsi aucun service worker enregistré.
+ * Ordre voulu : permission d'abord, abonnement ensuite. Le service worker
+ * est déjà enregistré sur toutes les pages (ADR 0029) ; l'appel à
+ * `register` ci-dessous le retrouve simplement. Un refus ne crée aucun
+ * abonnement.
  *
  * @param vapidPublicKey - Clé publique VAPID du serveur (base64url).
  * @returns L'adresse de l'abonnement, ou un refus.

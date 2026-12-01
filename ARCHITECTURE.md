@@ -4,7 +4,10 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **interface « application mobile »** en PR (navigation persistante, en-têtes compacts et
+> État : **installation en un geste et page hors ligne** en PR (service worker enregistré sur
+> toutes les pages, écouteur `fetch` limité aux navigations et sans cache, ligne « Installer
+> l'application » ; voir [ADR 0029](docs/adr/0029-service-worker-installation-hors-ligne.md)),
+> après l'**interface « application mobile »** (navigation persistante, en-têtes compacts et
 > boutons-icônes, logo, manifeste d'application web ; voir
 > [ADR 0028](docs/adr/0028-interface-app-mobile.md) et
 > [Interface « application mobile »](#interface--application-mobile--adr-0028)), après la
@@ -282,9 +285,18 @@ changent pas.
   `button-danger`, `icon-button`) par des classes de `globals.css`.
 - **Installation sur l'écran d'accueil** : manifeste d'application web (`app/manifest.ts`, servi à
   `/manifest.webmanifest`, `display: standalone`, ouverture sur `/recus`) et métadonnées
-  `appleWebApp` de `app/layout.tsx`. **Aucun service worker supplémentaire** : pas de cache hors
-  ligne de pages ni de données ; `/sw.js` (notifications push, 7b-2) reste le seul. La CSP
-  autorisait déjà `manifest-src 'self'`.
+  `appleWebApp` de `app/layout.tsx`. La CSP autorisait déjà `manifest-src 'self'`.
+- **Service worker et installation** ([ADR 0029](docs/adr/0029-service-worker-installation-hors-ligne.md)) :
+  `AppStartup` (`src/ui/install/app-startup.tsx`, monté par `app/layout.tsx`) enregistre `/sw.js`
+  (portée `/`) sur toutes les pages, sans demander de permission, et capte `beforeinstallprompt`
+  dès le chargement (`install-prompt.ts`). `/sw.js` reste le seul service worker : son écouteur
+  `fetch` ne traite que les navigations, transmises au réseau (préchargement de navigation), et
+  répond par une page « Pas de connexion » embarquée (503, CSP propre, `no-store`) si le réseau
+  est injoignable ; **aucun cache** (ni `caches`, ni IndexedDB). La ligne « Installer
+  l'application » de `/espace` (`install-app-row.tsx`) ouvre la fenêtre du système quand
+  l'événement est disponible, affiche sinon les consignes de Safari (iPhone, iPad) ou du menu du
+  navigateur, et se masque en mode `standalone`. Les e2e bloquent les service workers par défaut
+  (`serviceWorkers: 'block'`) ; `push.spec.ts` et `offline-install.spec.ts` les autorisent.
 
 ## Couches
 
@@ -1316,9 +1328,12 @@ sequenceDiagram
    (`vapidSigner` de `interface/composition.ts`) ; des clés invalides ou non appariées désactivent
    le push seul.
 6. **Service worker** (`apps/web/public/sw.js`) : fichier statique de notre origine, sans
-   dépendance, sans cache ni écouteur `fetch`. Il ne lit jamais `event.data`, affiche « Une case
+   dépendance ni cache. Il ne lit jamais `event.data`, affiche « Une case
    de l'un de vos calendriers s'est ouverte aujourd'hui. » (étiquette commune : une notification
    remplace la précédente) et, au clic, ouvre `/calendriers` en réutilisant une fenêtre du site.
+   Depuis l'ADR 0029, il est déjà enregistré au chargement de chaque page (l'appel de
+   `push-browser.ts` le retrouve) et son écouteur `fetch`, limité aux navigations, sert la page
+   hors ligne (voir [Interface « application mobile »](#interface--application-mobile--adr-0028)).
 
 Configuration : `LUEUR_VAPID_PUBLIC_KEY`, `LUEUR_VAPID_PRIVATE_KEY`, `LUEUR_VAPID_SUBJECT`
 (ensemble ou aucune ; absentes, le push est désactivé et la page n'affiche pas le bloc), et

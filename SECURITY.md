@@ -1181,7 +1181,8 @@ l'email, sur le canal `push` (voir la section précédente).
 
 **Aucun contenu** (D2, règle 10) : le serveur envoie un push **vide** (`Content-Length: 0`) ; il
 n'y a donc rien à chiffrer et rien qui puisse fuiter vers le service de push. Le service worker
-(`/sw.js`, script de notre origine, sans dépendance, sans cache ni écouteur `fetch`) ne lit jamais
+(`/sw.js`, script de notre origine, sans dépendance ni cache ; écouteur `fetch` limité aux
+navigations depuis l'ADR 0029, voir ci-dessous) ne lit jamais
 `event.data` et affiche un texte fixe : « Une case de l'un de vos calendriers s'est ouverte
 aujourd'hui. », sans titre, expéditeur, nombre ni date ; un contenu reçu malgré tout ne serait pas
 affiché (vérifié en e2e avec un contenu piège). Un clic ouvre `/calendriers`, adresse construite
@@ -1190,9 +1191,29 @@ pas le navigateur.
 
 **Application installée** ([ADR 0028](docs/adr/0028-interface-app-mobile.md), D6) : le manifeste
 (`/manifest.webmanifest`, public, sans aucune donnée de compte) ne sert qu'à l'installation sur
-l'écran d'accueil. Aucun service worker n'est ajouté pour elle : `/sw.js` reste le seul, sans
-cache ni écouteur `fetch`, donc aucune page ni donnée déchiffrée n'est gardée hors ligne par
-l'installation. La CSP autorisait déjà `manifest-src 'self'` ; elle n'est pas modifiée.
+l'écran d'accueil. La CSP autorisait déjà `manifest-src 'self'` ; elle n'est pas modifiée.
+
+**Service worker de navigation et page hors ligne**
+([ADR 0029](docs/adr/0029-service-worker-installation-hors-ligne.md)) : `/sw.js` reste le seul
+service worker, mais il est enregistré sur toutes les pages dès le chargement (sans aucune
+permission : les notifications restent soumises au clic « Activer ») et a un écouteur `fetch`,
+exigé par Chrome pour proposer l'installation en un geste.
+
+- **Navigations seulement** : les requêtes `mode === 'navigate'` sont transmises telles quelles au
+  réseau (préchargement de navigation) ; la réponse est rendue sans être lue, modifiée ni gardée.
+  Toutes les autres requêtes (actions serveur, photos chiffrées, URL signées, scripts, API
+  Supabase) ne passent pas par lui.
+- **Aucun cache** : ni `caches`, ni IndexedDB, ni journal ; aucune page ni donnée déchiffrée n'est
+  gardée sur l'appareil. Vérifié en e2e (`caches.keys()` vide) et par un test qui interdit
+  `caches`, `importScripts` et toute adresse externe dans `sw.js`.
+- **Page hors ligne** : en cas d'échec réseau (pas de réponse), page fixe écrite dans `sw.js`, sans
+  donnée du compte ni script, en 503 avec ses propres en-têtes (CSP `default-src 'none'` sans
+  `script-src`, `Cache-Control: no-store`, `nosniff`, `Referrer-Policy: no-referrer`). Une erreur
+  du serveur (404, 500…) reste rendue telle quelle.
+- **Limite assumée** : un service worker reste actif sur chaque appareil qui a visité le site ;
+  toute modification de `sw.js` passe par la relecture de sécurité. Les e2e bloquent les service
+  workers par défaut pour que l'interception de Playwright voie toutes les requêtes ; les tests
+  des notifications et du hors ligne les autorisent explicitement.
 
 **SSRF et liste fermée** (D3) : l'adresse d'un abonnement est une URL fournie par le navigateur, à
 laquelle le serveur envoie une requête. Elle doit être en `https`, sans port ni identifiants, sur

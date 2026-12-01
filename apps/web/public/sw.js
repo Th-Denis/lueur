@@ -7,10 +7,17 @@
  * navigateur, et ce script ne lit jamais `event.data`. Un clic ouvre
  * « Mes calendriers » (une fenêtre déjà ouverte du site est réutilisée).
  *
- * Aucune mise en cache, aucune requête réseau, aucun écouteur `fetch`, aucune
- * ressource tierce : ce service worker ne sert qu'aux notifications et ne
- * voit passer aucune requête du site. Script de notre origine
- * (`worker-src 'self'` de la CSP), sans dépendance ni import.
+ * Depuis l'ADR 0029, il sert aussi à l'installation et au hors ligne : il est
+ * enregistré sur toutes les pages, et un écouteur `fetch` transmet tels
+ * quels les SEULS chargements de page (navigations) au réseau. Si le réseau
+ * est injoignable, il répond par une page « Pas de connexion » écrite
+ * ci-dessous, en mémoire. Chrome exige un tel écouteur, non vide, pour
+ * proposer l'installation en un geste.
+ *
+ * Aucune mise en cache (ni `caches`, ni IndexedDB), aucune autre requête
+ * interceptée (actions serveur, photos chiffrées, URL signées passent sans
+ * lui), aucune ressource tierce. Script de notre origine (`worker-src 'self'`
+ * de la CSP), sans dépendance ni import.
  *
  * Fichier statique de `public/`, en JavaScript simple : un service worker
  * doit répondre à une adresse fixe de l'origine (`/sw.js`, portée `/`). Il
@@ -34,6 +41,63 @@ const TARGET_PATH = '/calendriers';
  */
 const NOTIFICATION_TAG = 'lueur-case-ouverte';
 
+/**
+ * Page hors ligne (ADR 0029, D3) : HTML fixe, sans donnée du compte ni
+ * script ; le lien « Réessayer » recharge l'adresse demandée. Polices du
+ * système : celles du site ne sont pas disponibles sans réseau.
+ */
+const OFFLINE_HTML = `<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F6EFE3">
+<title>Pas de connexion · Lueur</title>
+<style>
+  html { color-scheme: light; }
+  body { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+    background: #F6EFE3; color: #3B2A1E; font-family: system-ui, sans-serif; line-height: 1.6; }
+  main { max-width: 22rem; padding: 2rem 1.5rem; text-align: center; }
+  h1 { margin: 1.25rem 0 0.5rem; color: #9E2A2B; font-family: Georgia, serif; font-size: 1.8rem; }
+  p { margin: 0 0 1.5rem; }
+  a { display: inline-block; padding: 0.8rem 1.6rem; border-radius: 0.5rem; background: #9E2A2B;
+    color: #FBF7F0; font-weight: 700; text-decoration: none; }
+  a:focus-visible { outline: 3px solid #2F5D50; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+<svg width="88" height="88" viewBox="0 0 96 96" aria-hidden="true"><rect width="96" height="96" rx="22" fill="#9E2A2B"/><rect x="28" y="20" width="40" height="56" rx="4" fill="#F6EFE3"/><path d="M28 20 L50 26 L50 82 L28 76 Z" fill="#7E2021" stroke="#C9A27E" stroke-width="2" stroke-linejoin="round"/><circle cx="45" cy="52" r="2.2" fill="#C9A27E"/></svg>
+<h1>Pas de connexion</h1>
+<p>Lueur a besoin d’internet pour ouvrir vos photos : elles restent chiffrées jusqu’à leur ouverture. Vérifiez votre connexion, puis réessayez.</p>
+<a href="">Réessayer</a>
+</main>
+</body>
+</html>`;
+
+/**
+ * En-têtes de la page hors ligne : elle ne passe pas par le serveur, elle
+ * porte donc sa propre CSP (aucun script, styles de la page seulement) et
+ * n'est jamais gardée par le navigateur.
+ */
+const OFFLINE_HEADERS = {
+  'Content-Type': 'text/html; charset=utf-8',
+  'Content-Security-Policy':
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+};
+
+/**
+ * Réponse « Pas de connexion », construite à chaque fois (rien en cache).
+ *
+ * @returns {Response} Page hors ligne, statut 503.
+ */
+function offlineResponse() {
+  return new Response(OFFLINE_HTML, { status: 503, headers: OFFLINE_HEADERS });
+}
+
 self.addEventListener('install', () => {
   // Pas de mise en cache : la nouvelle version s'active tout de suite.
   void self.skipWaiting();
@@ -42,8 +106,39 @@ self.addEventListener('install', () => {
 self.addEventListener('activate', (event) => {
   // Prend le contrôle des pages déjà ouvertes, sans rechargement : un clic
   // sur une notification peut alors les réutiliser (`client.navigate` n'agit
-  // que sur une page contrôlée par ce service worker).
-  event.waitUntil(self.clients.claim());
+  // que sur une page contrôlée par ce service worker). Le préchargement des
+  // navigations évite d'attendre le démarrage du service worker avant
+  // d'interroger le réseau (ADR 0029, D2).
+  event.waitUntil(
+    (async () => {
+      if (self.registration.navigationPreload) {
+        await self.registration.navigationPreload.enable();
+      }
+      await self.clients.claim();
+    })(),
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  // Navigations seulement (ADR 0029, D2) : toute autre requête n'est pas
+  // interceptée et part du navigateur comme sans service worker.
+  if (event.request.mode !== 'navigate') {
+    return;
+  }
+  event.respondWith(
+    (async () => {
+      try {
+        // Transmise telle quelle (méthode, corps, cookies de notre origine,
+        // redirections) ; la réponse est rendue sans être lue ni gardée.
+        const preloaded = await event.preloadResponse;
+        return preloaded ?? (await fetch(event.request));
+      } catch {
+        // Échec réseau (pas de réponse du tout) : page hors ligne. Une
+        // erreur du serveur (500, 502…) est une réponse, rendue telle quelle.
+        return offlineResponse();
+      }
+    })(),
+  );
 });
 
 self.addEventListener('push', (event) => {

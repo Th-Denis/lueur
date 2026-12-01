@@ -1592,6 +1592,28 @@
     color: var(--color-text-muted);
   }
 
+  /* Rangée qui est un bouton (installer l'application) : même allure qu'un
+     lien de rangée. */
+  .row-button {
+    width: 100%;
+    font: inherit;
+    font-weight: 400;
+    text-align: left;
+    background: transparent;
+    border-radius: 0;
+  }
+
+  .row-button:hover {
+    color: var(--color-accent);
+    background: transparent;
+  }
+
+  .install-steps {
+    margin: 0;
+    padding: 0 1rem 1rem 3rem;
+    color: var(--color-text-muted);
+  }
+
   /* Titre de section avec son bouton « + » à droite. */
   .section-header {
     display: flex;

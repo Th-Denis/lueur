@@ -2,7 +2,10 @@
 
 - Statut : accepté. L'exception à la règle 2 (VAPID par `node:crypto`) a été validée par Thibaut le
   2026-11-30 ; les autres décisions ont été prises en autonomie par Claude le même jour, selon sa
-  consigne du 2026-11-29 (options recommandées, consignées ici).
+  consigne du 2026-11-29 (options recommandées, consignées ici). Complété par l'ADR 0029 :
+  `/sw.js` est désormais enregistré sur toutes les pages dès le chargement (la permission et
+  l'abonnement restent soumis au clic « Activer », D4) et reçoit un écouteur `fetch` limité aux
+  navigations, sans cache, pour la page hors ligne et l'installation.
 - Date : 2026-11-30
 
 ## Contexte

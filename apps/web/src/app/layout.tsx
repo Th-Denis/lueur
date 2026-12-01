@@ -19,6 +19,8 @@ import '@fontsource-variable/fraunces';
 import '@fontsource-variable/nunito';
 import './globals.css';
 
+import { AppStartup } from '../ui/install/app-startup';
+
 /** Métadonnées communes à toutes les pages (titre par défaut, indexation). */
 export const metadata: Metadata = {
   title: 'Lueur',
@@ -56,7 +58,11 @@ export default async function RootLayout({
 
   return (
     <html lang="fr">
-      <body>{children}</body>
+      <body>
+        {/* Service worker (page hors ligne) et capture de l'installation, ADR 0029. */}
+        <AppStartup />
+        {children}
+      </body>
     </html>
   );
 }

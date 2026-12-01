@@ -29,6 +29,7 @@ import { SignOutForm } from '../../../features/keys/interface/components/sign-ou
 import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
 import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
 import { BellIcon, ChevronRightIcon, DeviceIcon, KeyIcon } from '../../../ui/icons';
+import { InstallAppRow } from '../../../ui/install/install-app-row';
 import { PageHeader } from '../../../ui/page-header';
 
 /** Titre de l'onglet. */
@@ -76,6 +77,7 @@ export default async function SpacePage(): Promise<ReactNode> {
             <ChevronRightIcon />
           </Link>
         </li>
+        <InstallAppRow />
       </ul>
       <SignOutForm userId={session.userId} signOut={signOutAction} />
     </main>

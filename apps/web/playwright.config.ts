@@ -65,6 +65,10 @@ export default defineConfig({
   use: {
     baseURL: BASE_URL,
     trace: 'retain-on-failure',
+    // Le site enregistre /sw.js sur toutes les pages (ADR 0029) ; ses
+    // navigations passeraient par lui, hors de portée de `page.route`. Les
+    // tests du service worker (push, hors ligne) l'autorisent explicitement.
+    serviceWorkers: 'block',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
