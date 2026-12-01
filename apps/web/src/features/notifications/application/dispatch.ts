@@ -143,7 +143,11 @@ async function runBatches(
 }
 
 /**
- * Réserve puis envoie les emails dus.
+ * Réserve puis envoie les emails du jour de révélation dus. Depuis l'ADR 0030,
+ * la base ne réserve sur ce canal que les comptes sans abonnement web push
+ * (email de secours) ; rien à filtrer ici. Appelée AVANT le push à chaque
+ * passage : un compte dont le dernier abonnement vient d'être oublié (404 ou
+ * 410) reçoit donc l'email au passage suivant.
  *
  * @param dependencies - Réservation et envoi.
  * @returns Le nombre d'emails partis et échoués, ou `unavailable`.

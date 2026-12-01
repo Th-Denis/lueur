@@ -5,7 +5,10 @@
   consigne du 2026-11-29 (options recommandées, consignées ici). Complété par l'ADR 0029 :
   `/sw.js` est désormais enregistré sur toutes les pages dès le chargement (la permission et
   l'abonnement restent soumis au clic « Activer », D4) et reçoit un écouteur `fetch` limité aux
-  navigations, sans cache, pour la page hors ligne et l'installation.
+  navigations, sans cache, pour la page hors ligne et l'installation. Complété par l'ADR 0030 :
+  chaque push pose aussi une pastille sans chiffre sur l'icône de l'application installée, et un
+  clic sur la notification ouvre les calendriers reçus (`/recus`) au lieu de « Mes calendriers »
+  (D2) ; le push devient le canal principal, l'email un secours.
 - Date : 2026-11-30
 
 ## Contexte

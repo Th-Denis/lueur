@@ -4,6 +4,11 @@
  * Formulaire des préférences de notification (étape 7b-1, ADR 0020, D4) :
  * une case « Recevoir un email le jour où une case s'ouvre ».
  *
+ * Depuis l'ADR 0030 (D2), cet email n'est qu'un secours : la base ne
+ * l'envoie qu'aux comptes sans aucun abonnement web push. La page le place
+ * donc après le bloc « Sur cet appareil », et l'aide le dit ; l'option garde
+ * son sens (couper aussi le secours).
+ *
  * L'entrée est revalidée par Zod avant l'envoi (règle 13), puis par le
  * serveur. Les messages ne disent rien de plus que le motif fermé.
  */
@@ -109,7 +114,8 @@ export function NotificationSettingsForm({
         </label>
         <p id={hintId} className="auth-form__hint">
           Un seul email par jour au plus, sans titre, sans expéditeur et sans lien : il dit
-          seulement qu’une case s’est ouverte.
+          seulement qu’une case s’est ouverte. Il n’est envoyé que si aucun de vos appareils n’a
+          activé les notifications ci-dessus : elles le remplacent.
         </p>
       </div>
       {message === null ? null : (

@@ -4,10 +4,13 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **installation en un geste et page hors ligne** en PR (service worker enregistré sur
-> toutes les pages, écouteur `fetch` limité aux navigations et sans cache, ligne « Installer
-> l'application » ; voir [ADR 0029](docs/adr/0029-service-worker-installation-hors-ligne.md)),
-> après l'**interface « application mobile »** (navigation persistante, en-têtes compacts et
+> État : **pastille et notifications de l'app en priorité** en cours (pastille sans chiffre posée
+> par `/sw.js` à chaque push, clic menant à `/recus`, email du jour de révélation réservé aux
+> comptes sans abonnement web push ; voir
+> [ADR 0030](docs/adr/0030-pastille-et-push-en-priorite.md)), après l'**installation en un geste
+> et page hors ligne** (service worker enregistré sur toutes les pages, écouteur `fetch` limité
+> aux navigations et sans cache, ligne « Installer l'application » ; voir
+> [ADR 0029](docs/adr/0029-service-worker-installation-hors-ligne.md)), après l'**interface « application mobile »** (navigation persistante, en-têtes compacts et
 > boutons-icônes, logo, manifeste d'application web ; voir
 > [ADR 0028](docs/adr/0028-interface-app-mobile.md) et
 > [Interface « application mobile »](#interface--application-mobile--adr-0028)), après la
@@ -297,6 +300,11 @@ changent pas.
   l'événement est disponible, affiche sinon les consignes de Safari (iPhone, iPad) ou du menu du
   navigateur, et se masque en mode `standalone`. Les e2e bloquent les service workers par défaut
   (`serviceWorkers: 'block'`) ; `push.spec.ts` et `offline-install.spec.ts` les autorisent.
+- **Pastille de l'icône** ([ADR 0030](docs/adr/0030-pastille-et-push-en-priorite.md)) : à chaque
+  push, `/sw.js` pose une pastille **sans chiffre** (`navigator.setAppBadge()` sans argument) là
+  où l'API existe ; il la retire au clic sur la notification, et `ClearAppBadge`
+  (`src/ui/install/clear-app-badge.tsx`, monté par `app/(app)/recus/page.tsx`) la retire à
+  l'ouverture de `/recus`. Sans l'API, rien ne se passe ; un échec est ignoré.
 
 ## Couches
 
@@ -1203,7 +1211,11 @@ Le jour où une case s'ouvre pour lui, un destinataire reçoit au plus **un** em
 à texte fixe et sans lien, quel que soit le nombre de cases ou de calendriers. Le web push
 (7b-2) réutilise la même réservation sur le canal `push` (voir
 [Notifications web push](#notifications-web-push-étape-7b-2)). Décisions :
-[ADR 0020](docs/adr/0020-notifications-email.md).
+[ADR 0020](docs/adr/0020-notifications-email.md). Depuis
+l'[ADR 0030](docs/adr/0030-pastille-et-push-en-priorite.md) (D2), cet email est un **secours** :
+`claim_due_notifications('email', …)` ne réserve plus un compte qui a au moins un abonnement web
+push. Comme l'email est traité avant le push à chaque passage, un compte dont le dernier
+abonnement vient d'être oublié (404 ou 410) reçoit l'email au passage suivant, le jour même.
 
 ```mermaid
 sequenceDiagram
@@ -1216,7 +1228,7 @@ sequenceDiagram
   Note over R: sinon : 404 vide identique, code internal_route_refused
   R->>DB: claim_due_notifications('email', 25), par lots (8 au plus)
   DB->>DB: verrou consultatif par canal, purge des réservations de plus de 7 jours
-  DB->>DB: case déjà ouverte aujourd'hui (can_access_item, fuseau effectif), option active, adresse confirmée, pas encore notifié
+  DB->>DB: case déjà ouverte aujourd'hui (can_access_item, fuseau effectif), option active, adresse confirmée, aucun abonnement push (ADR 0030), pas encore notifié
   DB->>DB: insertion dans private.notification_claims (même transaction)
   DB-->>R: (recipient_id, email) réservés
   loop un email après l'autre
@@ -1258,7 +1270,9 @@ sequenceDiagram
    appareil vérifié) lit `profiles.notify_by_email` sous RLS ; l'action serveur
    `updateNotificationSettingsAction` revalide l'entrée par Zod, consomme le compteur
    `notification_settings` par IP, puis appelle `public.set_notification_preferences`
-   (`service_role`), qui exige une session liée à un appareil vérifié. Vrai par défaut.
+   (`service_role`), qui exige une session liée à un appareil vérifié. Vrai par défaut. Depuis
+   l'ADR 0030, la page présente d'abord le bloc push « Sur cet appareil », puis cette option,
+   décrite comme un secours.
 
 Délai : au plus 10 minutes après l'ouverture. Une case qui s'ouvre dans les 10 dernières minutes
 d'un jour local peut ne pas être notifiée (limite assumée, voir [SECURITY.md](SECURITY.md)).
@@ -1266,8 +1280,11 @@ d'un jour local peut ne pas être notifiée (limite assumée, voir [SECURITY.md]
 ### Notifications web push (étape 7b-2)
 
 Chaque appareil qui l'a demandé reçoit, le jour où une case s'ouvre, une notification **vide**
-(aucun corps) ; le service worker du site affiche un texte fixe. Décisions :
-[ADR 0021](docs/adr/0021-notifications-web-push.md) ; sécurité :
+(aucun corps) ; le service worker du site affiche un texte fixe et, depuis l'ADR 0030, pose une
+pastille sans chiffre sur l'icône. Depuis l'ADR 0030, le push est le canal principal : un compte
+abonné ne reçoit plus l'email du jour. Décisions :
+[ADR 0021](docs/adr/0021-notifications-web-push.md) et
+[ADR 0030](docs/adr/0030-pastille-et-push-en-priorite.md) ; sécurité :
 [SECURITY.md](SECURITY.md#notifications-web-push-étape-7b-2).
 
 ```mermaid
@@ -1292,7 +1309,9 @@ sequenceDiagram
   R->>P: POST endpoint, Content-Length 0, TTL, Urgency, Authorization vapid
   P-->>R: 201, ou 404 / 410 (forget_push_endpoint)
   P->>SW: push (sans données)
-  SW->>SW: showNotification(texte fixe)
+  SW->>SW: showNotification(texte fixe), setAppBadge() sans chiffre (ADR 0030)
+  Note over SW: clic sur la notification
+  SW->>SW: clearAppBadge(), ouverture de /recus
 ```
 
 1. **Abonnement** (D4, `features/notifications`) : rien n'est demandé au navigateur sans un clic
@@ -1330,7 +1349,9 @@ sequenceDiagram
 6. **Service worker** (`apps/web/public/sw.js`) : fichier statique de notre origine, sans
    dépendance ni cache. Il ne lit jamais `event.data`, affiche « Une case
    de l'un de vos calendriers s'est ouverte aujourd'hui. » (étiquette commune : une notification
-   remplace la précédente) et, au clic, ouvre `/calendriers` en réutilisant une fenêtre du site.
+   remplace la précédente), pose une pastille sans chiffre sur l'icône (ADR 0030) et, au clic,
+   retire la pastille et ouvre les calendriers reçus (`/recus`, ADR 0030 ; `/calendriers`
+   auparavant) en réutilisant une fenêtre du site.
    Depuis l'ADR 0029, il est déjà enregistré au chargement de chaque page (l'appel de
    `push-browser.ts` le retrouve) et son écouteur `fetch`, limité aux navigations, sert la page
    hors ligne (voir [Interface « application mobile »](#interface--application-mobile--adr-0028)).

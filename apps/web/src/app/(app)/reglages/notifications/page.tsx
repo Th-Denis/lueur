@@ -4,6 +4,10 @@
  * activer les notifications web push sur cet appareil (bloc « Sur cet
  * appareil », affiché seulement si le serveur a des clés VAPID valides, D5).
  *
+ * Ordre (ADR 0030, D2) : le bloc « Sur cet appareil » vient en premier, car
+ * le push est le canal principal ; l'option email suit, présentée comme un
+ * secours (la base ne l'envoie qu'aux comptes sans abonnement web push).
+ *
  * Gardes : session (et étape MFA), pseudo choisi (sinon « /bienvenue »), puis
  * jeu de clés publié et appareil vérifié (la fonction d'écriture refuse un
  * appareil non vérifié). La préférence est lue sous RLS (son profil
@@ -65,17 +69,18 @@ export default async function NotificationSettingsPage(): Promise<ReactNode> {
       <PageHeader title="Notifications" back={{ href: '/espace', label: 'Retour aux réglages' }} />
       <p>
         Le jour où une case d’un calendrier que l’on vous a offert s’ouvre, Lueur peut vous prévenir
-        par email.
+        sur cet appareil, ou par email si aucun appareil n’est prévenu.
       </p>
-      <NotificationSettingsForm notifyByEmail={result.settings.notifyByEmail} />
       {/* Web push (7b-2) : seulement si le serveur a des clés VAPID. La clé
-          publique et l'origine de test ne sont pas des secrets. */}
+          publique et l'origine de test ne sont pas des secrets. En premier :
+          c'est le moyen principal, l'email n'est qu'un secours (ADR 0030). */}
       {vapid === null ? null : (
         <PushDeviceForm
           vapidPublicKey={vapid.publicKey}
           testOrigin={environment.LUEUR_PUSH_TEST_ORIGIN ?? null}
         />
       )}
+      <NotificationSettingsForm notifyByEmail={result.settings.notifyByEmail} />
     </main>
   );
 }

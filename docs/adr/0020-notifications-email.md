@@ -1,7 +1,9 @@
 # 0020. Notifications du jour de révélation, par email (étape 7b-1)
 
 - Statut : accepté (décisions prises en autonomie par Claude le 2026-11-30, selon la consigne de
-  Thibaut du 2026-11-29 : options recommandées, consignées ici)
+  Thibaut du 2026-11-29 : options recommandées, consignées ici). Complété par l'ADR 0030 :
+  l'email du jour de révélation n'est plus envoyé qu'aux comptes sans abonnement web push (il
+  devient un secours) ; les emails transactionnels ne changent pas.
 - Date : 2026-11-30
 
 ## Contexte

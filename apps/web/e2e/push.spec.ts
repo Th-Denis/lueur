@@ -652,6 +652,11 @@ test.describe('service worker', () => {
     // interceptées (ADR 0029, D2).
     expect(source).not.toMatch(/importScripts|caches\.|indexedDB|https?:\/\//);
     expect(source).toContain("event.request.mode !== 'navigate'");
+    // Pastille sans chiffre (ADR 0030, règle 10) : jamais de nombre passé.
+    expect(source).toContain('setAppBadge()');
+    expect(source).not.toMatch(/setAppBadge\([^)]/);
+    // Un clic mène aux calendriers reçus (adresse fixe de notre origine).
+    expect(source).toContain("const TARGET_PATH = '/recus';");
   });
 
   test('un push délivré affiche le texte fixe, sans le contenu reçu', async ({
