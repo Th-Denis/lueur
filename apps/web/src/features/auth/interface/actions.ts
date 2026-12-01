@@ -14,6 +14,7 @@
  * - l'identité vient de la session vérifiée, jamais du formulaire (N3) ;
  * - aucune donnée saisie n'est journalisée ni renvoyée (règle 5).
  */
+import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 import { requestEmailLink } from '../application/email-links';
@@ -33,6 +34,8 @@ import {
   readRequestContext,
   writeDeviceCookie,
 } from './composition';
+import { SESSION_COOKIE_NAME } from '../../../server/supabase/clients';
+import { COPIED_SESSION_NOTICE } from './copied-session';
 import { AUTH_MESSAGES, errorState, successState, type FormState } from './form-state';
 
 /**
@@ -240,4 +243,31 @@ export async function choosePseudoAction(
 export async function signOutAction(): Promise<void> {
   await signOutCurrentSession(await createAuthDependencies(), await readRequestContext());
   redirect('/connexion');
+}
+
+/**
+ * Quitte, dans CE navigateur seulement, une session copiée d'un autre
+ * contexte (ADR 0031) : l'application installée sur iPhone reçoit une copie
+ * des cookies de Safari, donc la même session, mais pas les clés du coffre
+ * local.
+ *
+ * Pourquoi n'effacer que les cookies, sans appel à Supabase : révoquer la
+ * session déconnecterait aussi Safari, qui la partage. Les cookies de session
+ * de la requête sont expirés dans la réponse ; la session reste valable pour
+ * Safari. Rien n'est lu ni journalisé ; l'action n'agit que sur les cookies
+ * de son appelant. La personne se reconnecte ensuite dans l'application, qui
+ * devient un appareil distinct et retrouve ses clés comme tout nouvel
+ * appareil.
+ *
+ * @returns Ne revient pas : redirection vers « /connexion » avec un avis.
+ */
+export async function leaveCopiedSessionAction(): Promise<void> {
+  const store = await cookies();
+  for (const { name } of store.getAll()) {
+    if (name.startsWith(SESSION_COOKIE_NAME)) {
+      // Mêmes attributs que la pose (préfixe __Host- : Secure, chemin /).
+      store.set(name, '', { maxAge: 0, path: '/', secure: true, httpOnly: true, sameSite: 'lax' });
+    }
+  }
+  redirect(`/connexion?app=${COPIED_SESSION_NOTICE}`);
 }

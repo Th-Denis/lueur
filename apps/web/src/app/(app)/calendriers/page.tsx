@@ -25,6 +25,7 @@ import {
   createReceivedDependencies,
 } from '../../../features/calendars/interface/composition';
 import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
+import { CopiedSessionCheck } from '../../../features/keys/interface/components/copied-session-check';
 import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
 import { PageHeader } from '../../../ui/page-header';
 
@@ -69,6 +70,8 @@ export default async function CalendarsPage(): Promise<ReactNode> {
     <main className="auth-page">
       <PageHeader title="Mes calendriers" />
       <RecoveryPhraseReminder userId={session.userId} />
+      {/* App installée sur iPhone sans les clés de Safari (ADR 0031). */}
+      <CopiedSessionCheck userId={session.userId} />
       <p>
         Créez un calendrier, puis choisissez parmi vos contacts ceux qui le recevront. Chaque photo
         restera cachée jusqu’à sa date d’ouverture.
