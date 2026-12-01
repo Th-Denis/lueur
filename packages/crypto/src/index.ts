@@ -44,6 +44,15 @@ export { DEVICE_CHALLENGE_BYTES, type DeviceChallenge } from './device-challenge
 export type { ContactVerificationStatement } from './contact-verification';
 export { CryptoError, type CryptoErrorCode } from './errors';
 export { RECOVERY_PHRASE_CHECK_COUNT } from './recovery';
+// Sauvegarde par passkey (ADR 0032) : entrée PRF fixe et tailles publiques ;
+// le chiffrement passe par `LueurCrypto`.
+export {
+  PASSKEY_BACKUP_ENVELOPE_BYTES,
+  PASSKEY_PRF_OUTPUT_BYTES,
+  passkeyPrfInput,
+  type CreatePasskeyKeyBackupInput,
+  type RestorePasskeyKeyBackupInput,
+} from './passkey-backup';
 export type { KeyFingerprint, UserIdentity } from './fingerprint';
 export type {
   ItemRecipient,

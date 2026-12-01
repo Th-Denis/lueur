@@ -47,6 +47,7 @@ import { computeKeyFingerprint, computeSafetyNumber } from './fingerprint';
 import { openItemMedia, sealItem } from './item';
 import { extendItemGrant } from './item-grant';
 import { generateUserKeyPairs, getPublicKeys } from './keys';
+import { createPasskeyKeyBackup, restorePasskeyKeyBackup } from './passkey-backup';
 import {
   createKeyBackup,
   generateRecoveryPhrase,
@@ -103,6 +104,10 @@ export interface LueurCrypto {
   readonly createKeyBackup: Bound<typeof createKeyBackup>;
   /** Restaure les clés privées depuis la sauvegarde. */
   readonly restoreKeyBackup: Bound<typeof restoreKeyBackup>;
+  /** Chiffre les clés privées avec la sortie PRF d'une passkey (ADR 0032). */
+  readonly createPasskeyKeyBackup: Bound<typeof createPasskeyKeyBackup>;
+  /** Restaure les clés privées avec la sortie PRF d'une passkey (ADR 0032). */
+  readonly restorePasskeyKeyBackup: Bound<typeof restorePasskeyKeyBackup>;
   /** Signe le défi de vérification de l'appareil (étape 3c-1). */
   readonly signDeviceChallenge: Bound<typeof signDeviceChallenge>;
   /** Signe la vérification des clés d'un contact (étape 4c). */
@@ -163,6 +168,8 @@ export function createLueurCrypto(sodium: SodiumBackend): LueurCrypto {
     pickRecoveryPhraseCheck: () => pickRecoveryPhraseCheck(sodium),
     createKeyBackup: (...args) => createKeyBackup(sodium, ...args),
     restoreKeyBackup: (...args) => restoreKeyBackup(sodium, ...args),
+    createPasskeyKeyBackup: (...args) => createPasskeyKeyBackup(sodium, ...args),
+    restorePasskeyKeyBackup: (...args) => restorePasskeyKeyBackup(sodium, ...args),
     signDeviceChallenge: (...args) => signDeviceChallenge(sodium, ...args),
     signContactVerification: (...args) => signContactVerification(sodium, ...args),
     verifyContactVerification: (...args) => verifyContactVerification(sodium, ...args),

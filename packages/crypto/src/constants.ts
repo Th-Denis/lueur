@@ -84,6 +84,11 @@ export const DOMAIN = {
   // propriétaire pour chaque membre. Étiquette distincte : cette signature ne
   // peut servir ni de signature d'item ni de vérification de contact.
   calendarTitle: 'lueur/calendar-title/v1',
+  // ADR 0032 : sauvegarde des clés par passkey. Entrée PRF fixe, et données
+  // associées de l'enveloppe : étiquettes distinctes de `keyBackup`, une
+  // enveloppe par passkey ne peut pas passer pour une sauvegarde par phrase.
+  passkeyPrf: 'lueur/passkey-prf/v1',
+  passkeyBackup: 'lueur/passkey-backup/v1',
 } as const;
 
 /**

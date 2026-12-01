@@ -185,7 +185,8 @@ export interface SodiumBackend {
    *
    * @param length - Taille de l'empreinte, en octets (16 à 64).
    * @param message - Octets à hacher.
-   * @param key - Clé facultative (mode MAC), absente dans Lueur à ce jour.
+   * @param key - Clé facultative (mode à clé, 16 à 64 octets) : utilisée pour
+   *   dériver la clé de la sauvegarde par passkey de la sortie PRF (ADR 0032).
    * @returns L'empreinte de `length` octets.
    */
   genericHash(length: number, message: Uint8Array, key?: Uint8Array): Uint8Array;

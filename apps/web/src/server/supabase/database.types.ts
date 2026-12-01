@@ -443,6 +443,48 @@ export type Database = {
           },
         ];
       };
+      user_key_passkey_backups: {
+        Row: {
+          created_at: string;
+          credential_id: string;
+          envelope: string;
+          id: string;
+          last_used_at: string | null;
+          updated_at: string;
+          user_id: string;
+          user_key_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          credential_id: string;
+          envelope: string;
+          id?: string;
+          last_used_at?: string | null;
+          updated_at?: string;
+          user_id: string;
+          user_key_id: string;
+        };
+        Update: {
+          created_at?: string;
+          credential_id?: string;
+          envelope?: string;
+          id?: string;
+          last_used_at?: string | null;
+          updated_at?: string;
+          user_id?: string;
+          user_key_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'user_key_passkey_backups_user_id_user_key_id_fkey';
+            columns: ['user_id', 'user_key_id'];
+            isOneToOne: false;
+            referencedRelation: 'user_keys';
+            referencedColumns: ['user_id', 'id'];
+          },
+        ];
+      };
       user_keys: {
         Row: {
           created_at: string;
@@ -630,6 +672,13 @@ export type Database = {
           user_key_id: string;
         }[];
       };
+      deliver_passkey_backup: {
+        Args: { p_credential_id: string; p_session_id: string; p_user_id: string };
+        Returns: {
+          envelope: string;
+          user_key_id: string;
+        }[];
+      };
       forget_push_endpoint: { Args: { p_endpoint: string }; Returns: undefined };
       issue_device_challenge: {
         Args: { p_challenge: string; p_session_id: string; p_user_id: string };
@@ -639,6 +688,15 @@ export type Database = {
         Args: { p_limit: number };
         Returns: {
           name: string;
+        }[];
+      };
+      list_passkey_backups: {
+        Args: { p_session_id: string; p_user_id: string };
+        Returns: {
+          created_at: string;
+          credential_id: string;
+          for_active_key_set: boolean;
+          last_used_at: string;
         }[];
       };
       mark_device_verified: {
@@ -672,6 +730,16 @@ export type Database = {
         Args: { p_code_hashes: string[]; p_factor_id: string; p_user_id: string };
         Returns: undefined;
       };
+      register_passkey_backup: {
+        Args: {
+          p_credential_id: string;
+          p_envelope: string;
+          p_session_id: string;
+          p_user_id: string;
+          p_user_key_id: string;
+        };
+        Returns: undefined;
+      };
       register_push_subscription: {
         Args: { p_endpoint: string; p_session_id: string; p_user_id: string };
         Returns: undefined;
@@ -689,6 +757,10 @@ export type Database = {
       remove_contact: {
         Args: { p_contact_id: string; p_session_id: string; p_user_id: string };
         Returns: boolean;
+      };
+      remove_passkey_backup: {
+        Args: { p_credential_id: string; p_session_id: string; p_user_id: string };
+        Returns: undefined;
       };
       remove_push_subscription: {
         Args: { p_endpoint: string; p_session_id: string; p_user_id: string };

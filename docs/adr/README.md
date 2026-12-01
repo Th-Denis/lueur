@@ -36,6 +36,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0029](0029-service-worker-installation-hors-ligne.md)      | Service worker : installation en un geste et page hors ligne                   | Accepté                                   |
 | [0030](0030-pastille-et-push-en-priorite.md)                | Pastille sur l'icône et notifications de l'app en priorité                     | Accepté                                   |
 | [0031](0031-app-installee-session-copiee.md)                | Application installée sur iPhone : quitter la session copiée de Safari         | Accepté                                   |
+| [0032](0032-sauvegarde-des-cles-par-passkey.md)             | Sauvegarde des clés par passkey (WebAuthn PRF)                                 | Accepté                                   |
 
 ## Modèle
 

@@ -1659,7 +1659,15 @@ Supabase Cloud** (étape 9).
   données du site effacées, option « appareil partagé » cochée) avant de l'avoir notée fait perdre
   l'accès aux photos, sauf si un autre appareil est déjà vérifié. Risque assumé pour l'alpha ; le
   bandeau le rappelle à chaque visite. Décision : une **sauvegarde par passkey** (WebAuthn PRF),
-  qui supprimerait les mots, est prévue **après l'alpha, avant la bêta**, dans un ADR à part.
+  qui supprimerait les mots, fait l'objet de l'[ADR 0032](docs/adr/0032-sauvegarde-des-cles-par-passkey.md).
+- **Sauvegarde par passkey (ADR 0032) : la sécurité du fournisseur de synchronisation compte** :
+  la passkey est synchronisée par le trousseau iCloud ou le gestionnaire de mots de passe Google.
+  Quiconque prend le contrôle de ce compte iCloud ou Google (ou d'un appareil déverrouillé qui y
+  est connecté) ET obtient l'accès au compte Lueur (mot de passe, lien email) peut retrouver les
+  clés privées, là où la phrase exigeait un secret de 132 bits gardé hors ligne. Risque assumé :
+  ces fournisseurs chiffrent les passkeys de bout en bout et protègent leurs comptes par une
+  double authentification ; la passkey reste facultative et la phrase demeure. Les ajouts (et les
+  retraits, PR 2) de passkey déclenchent un email d'alerte sans contenu.
 - **Nouvelle session dans le même navigateur sans email** : sa vérification automatique par le
   coffre n'est que journalisée (`device_verified`) ; l'email « nouvel appareil » ne part qu'à la
   restauration par la phrase (3c-2).

@@ -117,6 +117,26 @@ describe('createKeyVault', () => {
     expect(await vault.load(USER_ID)).toBeNull();
   });
 
+  it('indique la présence des clés actives sans les déchiffrer (hasActiveKeys)', async () => {
+    // Arrange : espion sur le déchiffrement AES-GCM.
+    const { keys, vault } = await setUp();
+    const decrypt = vi.spyOn(globalThis.crypto.subtle, 'decrypt');
+    expect(await vault.hasActiveKeys(USER_ID)).toBe(false);
+
+    // Act
+    await vault.save(USER_ID, keys);
+
+    // Assert : présentes, sans aucun déchiffrement ; absentes après oubli.
+    expect(await vault.hasActiveKeys(USER_ID)).toBe(true);
+    expect(decrypt).not.toHaveBeenCalled();
+    await vault.remove(USER_ID);
+    expect(await vault.hasActiveKeys(USER_ID)).toBe(false);
+    await expect(vault.hasActiveKeys('pas-un-uuid')).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+    });
+    decrypt.mockRestore();
+  });
+
   it('refuse un enregistrement recopié sous un autre compte (données associées)', async () => {
     const { keys, records, vault } = await setUp();
     await vault.save(USER_ID, keys);
@@ -220,6 +240,7 @@ describe('createKeyVault', () => {
     for (const operation of [
       () => vault.save(USER_ID, keys),
       () => vault.load(USER_ID),
+      () => vault.hasActiveKeys(USER_ID),
       () => vault.remove(USER_ID),
     ]) {
       expect(await rejectionCode(operation)).toBe('OPERATION_FAILED');
