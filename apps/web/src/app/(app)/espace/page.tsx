@@ -17,15 +17,21 @@
  * le coffre de ce navigateur en garde une « à noter plus tard » ; il mène à
  * « /espace/phrase ». Même bandeau sur les calendriers, les reçus et les
  * contacts.
+ *
+ * ADR 0032 : une carte suggère d'ajouter une passkey tant que le compte n'en
+ * a aucune. La liste est lue côté serveur par `PasskeySuggestionLoader`, dans
+ * un `<Suspense>` : la page ne l'attend pas et n'appelle aucune action
+ * serveur au chargement. La carte est écartable sur cet appareil.
  */
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 
 import { signOutAction } from '../../../features/auth/interface/actions';
 import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
 import { SignOutForm } from '../../../features/keys/interface/components/sign-out-form';
+import { PasskeySuggestionLoader } from '../../../features/keys/interface/components/passkey-suggestion-loader';
 import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
 import { CopiedSessionCheck } from '../../../features/keys/interface/components/copied-session-check';
 import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
@@ -57,6 +63,10 @@ export default async function SpacePage(): Promise<ReactNode> {
       <RecoveryPhraseReminder userId={session.userId} />
       {/* App installée sur iPhone sans les clés de Safari (ADR 0031). */}
       <CopiedSessionCheck userId={session.userId} />
+      {/* Proposition d'ajouter une passkey (ADR 0032, D4), en flux. */}
+      <Suspense fallback={null}>
+        <PasskeySuggestionLoader />
+      </Suspense>
       <h2 className="sr-only">Réglages</h2>
       <ul className="row-list">
         <li>

@@ -1,7 +1,9 @@
 # 0032. Sauvegarde des clés par passkey (WebAuthn PRF)
 
 - Statut : accepté (plan validé par Thibaut le 2026-12-01 ; détails décidés par Claude). Complète
-  les ADR 0007 (sauvegarde par phrase), 0011 (clés web) et 0027 (phrase « plus tard »).
+  les ADR 0007 (sauvegarde par phrase), 0011 (clés web) et 0027 (phrase « plus tard »). Mis en
+  œuvre par les PR 1 à 3 (D6 : ce qu'a fait la PR 3) ; deux points restent en suivi (voir
+  Conséquences).
 - Date : 2026-12-01
 
 ## Contexte
@@ -68,6 +70,30 @@ client malveillant ne pourrait enregistrer qu'une enveloppe inutilisable pour so
   préalable), `rp.id` fixé explicitement pour `create` et `get`, et contrôle de `userHandle` avant
   la remise.
 
+### D6. Restauration sur un nouvel appareil (PR 3)
+
+- **Remise** (`deliverPasskeyBackupToDevice`) : mêmes contrôles et même compteur que la phrase
+  (`key_backup_delivery` par IP, compteur par compte commun tenu en base), email
+  `key_backup_delivered` sans contenu avant de rendre l'enveloppe. Passkey inconnue ou d'un autre
+  compte : même réponse `no_backup` (aucune énumération). L'action renvoie aussi les clés
+  publiques du jeu actif ; le navigateur les compare aux clés déchiffrées avant de les ranger
+  dans le coffre (N4 de la relecture PR 1).
+- **`userHandle` contrôlé strictement** : absent ou différent du compte de la session, la
+  restauration s'arrête dans le navigateur, avant toute remise comptée.
+- **RP ID explicite** = `window.location.hostname`, pour `create` et `get` (D5).
+- **Retrait atomique** : `remove_passkey_backup` renvoie un booléen (migration
+  `20261211090000`), vrai si et seulement si CET appel a supprimé la ligne (verrou `FOR UPDATE`) ;
+  l'email de retrait n'est envoyé que dans ce cas, donc un seul email même pour deux retraits.
+- **Écran de restauration** : bouton « Retrouver mes clés avec ma passkey » si l'appareil gère
+  probablement les passkeys ; la phrase reste toujours proposée.
+- **Suggestion sur `/espace`** : « Ajoutez une passkey » si le compte n'en a aucune, lue côté
+  serveur dans un `<Suspense>` (`PasskeySuggestionLoader`, aucune action serveur au chargement),
+  écartable localement (préférence `localStorage`, sans donnée).
+- **Relecture de sécurité PR 3 : non bloquante.** Corrigés : N1 (clés effacées dans `finish`
+  même en cas d'exception), N2 (copie de la sortie PRF faite en dernier, plus rien ne peut lever
+  après elle), N5 (sonde PRF dans l'e2e de restauration : la sortie PRF n'apparaît dans aucune
+  requête).
+
 ## Alternatives écartées
 
 - **Passkey comme moyen de connexion** : utile, mais chantier distinct (vérification
@@ -82,3 +108,8 @@ client malveillant ne pourrait enregistrer qu'une enveloppe inutilisable pour so
   (3) restauration sur un nouvel appareil.
 - `KeyVault.hasActiveKeys` teste la présence des clés sans les déchiffrer (relecture 0031, N2).
 - Tests e2e avec l'authentificateur virtuel de Chromium (PRF simulée).
+- Suivi (relecture PR 3) :
+  - **N3** : RP ID tiré du nom d'hôte. Si le site devient joignable sous un autre nom que
+    `lueur.photo`, le fixer par configuration ; **question ouverte à Thibaut**.
+  - **N4** : `restorePasskeyKeyBackup` rend les clés publiques lues dans l'enveloppe ; les
+    recalculer depuis les clés privées, dans une PR `packages/crypto` signalée (règle 6).

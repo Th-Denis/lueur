@@ -1,5 +1,5 @@
 /**
- * Tests du magasin des sauvegardes par passkey (ADR 0032, PR 2), avec un faux
+ * Tests du magasin des sauvegardes par passkey (ADR 0032, PR 2 et 3), avec un faux
  * client Supabase service_role (aucune base).
  *
  * Règles protégées :
@@ -11,9 +11,12 @@
  *   23514 AVEC le HINT `lueur_passkey_backup_limit` (comparaison stricte) =
  *   limite des 5 passkeys, 23514 sans ce HINT = limite de débit ; tout autre
  *   code = panne signalée par l'événement fermé `key_store_unavailable` ;
- * - retrait : présence lue d'abord par la liste ; `removed` seulement si la
- *   passkey y figurait, sinon `absent` ; refus de la liste sans appel du
- *   retrait ;
+ * - retrait (migration 20261211090000, relecture 0032, N1) : un seul appel
+ *   RPC, sans lecture préalable de la liste ; `removed` si et seulement si
+ *   la base renvoie le booléen VRAI (comparaison stricte), sinon `absent` ;
+ * - remise (PR 3) : P0002 = `not_found`, 23514 = `limit_reached` (compteur
+ *   commun avec la phrase), tout autre code = panne ; enveloppe revalidée
+ *   (une seule ligne, bytea `\x…`, exactement 169 octets), sinon panne ;
  * - liste : forme revalidée ligne à ligne (ligne douteuse écartée), jamais
  *   d'enveloppe dans la sortie, même si la base en renvoyait une ;
  * - aucun message de la base, aucune enveloppe ni aucun identifiant de
@@ -304,76 +307,175 @@ describe('remove', () => {
     return { result, rpc };
   }
 
-  it('lit la liste PUIS retire ; « removed » si la passkey y figurait', async () => {
+  it('« removed » seulement si la base dit que CET appel a supprimé, sans lecture préalable (N1)', async () => {
+    // Arrange : la fonction renvoie VRAI (une ligne supprimée par cet appel).
+    results.rpc['remove_passkey_backup'] = { data: true, error: null };
+
     // Act
     const { result, rpc } = await remove();
 
-    // Assert
+    // Assert : un seul appel, celui du retrait, avec le compte et la session
+    // fournis par le cas d'usage ; aucune liste lue avant.
     expect(result).toBe('removed');
     expect(rpc.mock.calls).toEqual([
-      ['list_passkey_backups', { p_user_id: USER_ID, p_session_id: SESSION_ID }],
       [
         'remove_passkey_backup',
         { p_user_id: USER_ID, p_session_id: SESSION_ID, p_credential_id: CREDENTIAL_ID },
       ],
     ]);
+    expect(errorOutput).not.toHaveBeenCalled();
   });
 
-  it('« absent » si la passkey n’était pas dans la liste du compte (aucun email en aval)', async () => {
-    // Arrange : le compte n'a qu'une AUTRE passkey.
-    results.rpc['list_passkey_backups'] = {
-      data: [{ ...ROW, credential_id: OTHER_CREDENTIAL_ID }],
-      error: null,
-    };
+  it.each([
+    ['false (passkey inconnue, déjà retirée ou d’un autre compte)', false],
+    ['null (ancienne fonction void)', null],
+    // Comparaison stricte : seule la valeur booléenne VRAI déclenche l'email.
+    ['le texte "true"', 'true'],
+    ['le nombre 1', 1],
+    ['le tableau [true]', [true]],
+  ])('« absent » quand la base renvoie %s (aucun email en aval)', async (_label, data) => {
+    // Arrange
+    results.rpc['remove_passkey_backup'] = { data, error: null };
 
     // Act
     const { result } = await remove();
 
     // Assert
     expect(result).toBe('absent');
+    expect(errorOutput).not.toHaveBeenCalled();
+  });
+
+  it('« absent » même si la liste du compte contient la passkey : la liste n’est plus juge', async () => {
+    // Arrange : la liste dirait « présente » ; le retrait, lui, n'a rien supprimé.
+    results.rpc['list_passkey_backups'] = { data: [ROW], error: null };
+    results.rpc['remove_passkey_backup'] = { data: false, error: null };
+
+    // Act
+    const { result, rpc } = await remove();
+
+    // Assert
+    expect(result).toBe('absent');
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual(['remove_passkey_backup']);
   });
 
   it.each([
-    ['42501', 'forbidden', false],
-    ['22023', 'failed', true],
+    ['42501', null, 'forbidden', false],
+    ['23514', null, 'throttled', false],
+    // Le retrait ne connaît ni jeu périmé ni limite de 5 : panne signalée.
+    ['40001', null, 'failed', true],
+    ['23514', PASSKEY_LIMIT_DATABASE_HINT, 'failed', true],
+    ['22023', null, 'failed', true],
+    ['XX000', null, 'failed', true],
   ] as const)(
-    'liste en erreur %s : %s, sans appeler le retrait',
-    async (code, expected, reported) => {
-      // Arrange
-      results.rpc['list_passkey_backups'] = { error: dbError(code) };
+    'retrait en erreur %s (HINT %j) : %s, journal sans donnée',
+    async (code, hint, expected, reported) => {
+      // Arrange : erreur, même si la base renvoyait (à tort) VRAI.
+      results.rpc['remove_passkey_backup'] = { data: true, error: dbError(code, hint) };
 
       // Act
-      const { result, rpc } = await remove();
+      const { result } = await remove();
 
       // Assert
       expect(result).toBe(expected);
-      expect(rpc.mock.calls.map(([name]) => name)).toEqual(['list_passkey_backups']);
       if (reported) {
         expectReportedWithoutDetail();
       } else {
         expect(errorOutput).not.toHaveBeenCalled();
       }
+      expectJournalWithoutData();
+    },
+  );
+});
+
+describe('deliver', () => {
+  /** Ligne renvoyée par deliver_passkey_backup (PostgREST : tableau). */
+  const DELIVERED_ROW = { user_key_id: KEY_ID, envelope: `\\x${'ab'.repeat(169)}` };
+
+  /**
+   * Demande l'enveloppe de la passkey de test.
+   *
+   * @returns Le résultat et l'espion de `rpc`.
+   */
+  async function deliver() {
+    const { store, rpc } = fakeServiceClient(results);
+    const result = await store.deliver(USER_ID, SESSION_ID, CREDENTIAL_ID);
+    return { result, rpc };
+  }
+
+  beforeEach(() => {
+    results.rpc['deliver_passkey_backup'] = { data: [DELIVERED_ROW], error: null };
+  });
+
+  it('appelle deliver_passkey_backup pour le compte, la session et la passkey, et relit l’enveloppe', async () => {
+    // Act
+    const { result, rpc } = await deliver();
+
+    // Assert
+    expect(result).toEqual({ status: 'delivered', envelope: ENVELOPE });
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('deliver_passkey_backup', {
+      p_user_id: USER_ID,
+      p_session_id: SESSION_ID,
+      p_credential_id: CREDENTIAL_ID,
+    });
+    expect(errorOutput).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['P0002', 'not_found'],
+    ['23514', 'limit_reached'],
+  ] as const)('traduit %s en %s, sans rien journaliser', async (code, status) => {
+    // Arrange
+    results.rpc['deliver_passkey_backup'] = { error: dbError(code) };
+
+    // Act
+    const { result } = await deliver();
+
+    // Assert
+    expect(result).toEqual({ status });
+    expect(errorOutput).not.toHaveBeenCalled();
+  });
+
+  it.each(['42501', '22023', '40001', 'XX000', ''])(
+    'traite le code %j comme une panne, signalée sans détail',
+    async (code) => {
+      // Arrange
+      results.rpc['deliver_passkey_backup'] = { error: dbError(code) };
+
+      // Act
+      const { result } = await deliver();
+
+      // Assert
+      expect(result).toEqual({ status: 'failed' });
+      expectReportedWithoutDetail();
     },
   );
 
   it.each([
-    ['42501', null, 'forbidden'],
-    ['23514', null, 'throttled'],
-    // Le retrait ne connaît ni jeu périmé ni limite de 5 : panne.
-    ['40001', null, 'failed'],
-    ['23514', PASSKEY_LIMIT_DATABASE_HINT, 'failed'],
-    ['22023', null, 'failed'],
-  ] as const)('retrait en erreur %s (HINT %j) : %s', async (code, hint, expected) => {
-    // Arrange
-    results.rpc['remove_passkey_backup'] = { error: dbError(code, hint) };
+    ['168 octets', [{ ...DELIVERED_ROW, envelope: `\\x${'ab'.repeat(168)}` }]],
+    ['170 octets', [{ ...DELIVERED_ROW, envelope: `\\x${'ab'.repeat(170)}` }]],
+    ['sans préfixe \\x', [{ ...DELIVERED_ROW, envelope: 'ab'.repeat(169) }]],
+    ['hexadécimal invalide', [{ ...DELIVERED_ROW, envelope: `\\x${'zz'.repeat(169)}` }]],
+    ['enveloppe non textuelle', [{ ...DELIVERED_ROW, envelope: 42 }]],
+    ['sans enveloppe', [{ user_key_id: KEY_ID }]],
+    ['ligne nulle', [null]],
+    ['aucune ligne', []],
+    ['deux lignes', [DELIVERED_ROW, DELIVERED_ROW]],
+    ['objet au lieu d’un tableau', DELIVERED_ROW],
+    ['null', null],
+  ])(
+    'refuse une réponse de forme inattendue (%s) : panne signalée, aucune enveloppe rendue',
+    async (_label, data) => {
+      // Arrange
+      results.rpc['deliver_passkey_backup'] = { data, error: null };
 
-    // Act
-    const { result } = await remove();
+      // Act
+      const { result } = await deliver();
 
-    // Assert
-    expect(result).toBe(expected);
-    expectJournalWithoutData();
-  });
+      // Assert
+      expect(result).toEqual({ status: 'failed' });
+      expectReportedWithoutDetail();
+    },
+  );
 });
 
 describe('list', () => {

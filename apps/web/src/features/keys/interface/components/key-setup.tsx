@@ -27,6 +27,12 @@
  * coffre, puis défi signé. Une phrase fausse échoue dans le Worker, sans
  * aucun échange avec le serveur.
  *
+ * Nouvel appareil, par passkey (ADR 0032, PR 3) : si l'appareil gère
+ * probablement les passkeys, « Retrouver mes clés avec ma passkey » est
+ * proposé au-dessus de la phrase, qui reste toujours disponible. La sortie
+ * PRF ne quitte pas le navigateur ; seul l'identifiant de la passkey part au
+ * serveur, et seulement si elle appartient à CE compte (`userHandle`).
+ *
  * Délai de mise en place dépassé (3c-2) : proposition d'un lien de reprise,
  * envoyé à l'adresse du compte, qui mène à « /bienvenue/reprise ».
  *
@@ -36,7 +42,7 @@
  * effacées (`wipe`) dès la vérification terminée (N3).
  */
 import { base64UrlToBytes, bytesToBase64Url, bytesToHex, hexToBytes } from '@lueur/core';
-import { loadLueurCrypto, type UserKeyPairs } from '@lueur/crypto';
+import { loadLueurCrypto, passkeyPrfInput, type UserKeyPairs } from '@lueur/crypto';
 import { openBrowserKeyVault } from '@lueur/crypto/web';
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useState, type ReactNode } from 'react';
@@ -52,6 +58,8 @@ import {
   type KeyActionResult,
 } from '../actions';
 import { checkedWordsMatch } from '../../application/recovery-phrase-check';
+import { deliverPasskeyBackupAction } from '../passkey-actions';
+import { passkeyLikelySupported, readPasskeyPrf } from '../passkey-webauthn';
 import type { WorkerResponse } from '../key-generation.worker';
 import { RecoveryPhraseWords, RecoveryWordFields } from './recovery-phrase-view';
 
@@ -239,6 +247,12 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
   // comptée (5 par 24 h et par compte) et annoncée par email au titulaire.
   const [deliveredBackup, setDeliveredBackup] = useState<DeliveredBackup | null>(null);
   const idPrefix = useId();
+  // Retrouver ses clés avec une passkey (ADR 0032, PR 3) : proposé si
+  // l'appareil sait probablement le faire ; la phrase reste toujours là.
+  const [passkeyOffered, setPasskeyOffered] = useState(false);
+  useEffect(() => {
+    void passkeyLikelySupported().then(setPasskeyOffered);
+  }, []);
 
   /**
    * Vérifie l'appareil avec les clés du coffre, puis ouvre l'espace.
@@ -247,11 +261,18 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
    */
   async function finish(keys: UserKeyPairs): Promise<void> {
     setStep({ name: 'working' });
-    const result = await verifyThisDevice(keys);
-    // Les clés sont dans le coffre : la copie en mémoire n'est plus utile.
-    const crypto = await loadLueurCrypto();
-    crypto.wipe(keys.signing.privateKey);
-    crypto.wipe(keys.encryption.privateKey);
+    let result: Awaited<ReturnType<typeof verifyThisDevice>>;
+    try {
+      result = await verifyThisDevice(keys);
+    } catch {
+      // Réseau coupé ou action serveur rejetée : échec affiché, jamais une
+      // promesse rejetée sans suite (relecture PR 3, N1).
+      result = { ok: false, message: REASON_MESSAGES.unavailable };
+    } finally {
+      // Les clés sont dans le coffre : la copie en mémoire n'est plus utile,
+      // même si la vérification a échoué.
+      await wipeKeys(keys);
+    }
     if (result.ok) {
       // `replace` : la page des clés ne reste pas dans l'historique ;
       // `refresh` : la garde serveur de l'espace relit l'appareil vérifié.
@@ -521,6 +542,125 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
   }
 
   /**
+   * Retrouve les clés avec une passkey (ADR 0032, PR 3), puis vérifie
+   * l'appareil, comme la restauration par phrase.
+   *
+   * Ordre : sortie PRF de la passkey choisie par l'utilisateur (fenêtre
+   * système) ; contrôle que la passkey est bien celle de CE compte
+   * (`userHandle`) avant toute remise comptée ; remise de l'enveloppe ;
+   * déchiffrement local ; contrôle que les clés obtenues sont celles du jeu
+   * actif (relecture 0032, N4) ; coffre ; défi signé. La sortie PRF et les
+   * clés en mémoire sont effacées dans tous les cas.
+   */
+  async function restoreWithPasskey(): Promise<void> {
+    setRestoreError(null);
+    const crypto = await loadLueurCrypto();
+    const read = await readPasskeyPrf({
+      challenge: crypto.randomBytes(32),
+      prfInput: passkeyPrfInput(),
+    });
+    if ('error' in read) {
+      setRestoreError(
+        read.error === 'cancelled'
+          ? null
+          : read.error === 'unsupported'
+            ? 'Cette passkey ne permet pas de retrouver vos clés sur cet appareil. Utilisez votre phrase de récupération.'
+            : 'La passkey n’a pas pu être lue. Réessayez, ou utilisez votre phrase de récupération.',
+      );
+      return;
+    }
+    try {
+      const expectedHandle = hexToBytes(userId.replaceAll('-', ''));
+      // Passkey découvrable : `userHandle` est obligatoire ; absent ou d'un
+      // autre compte, rien n'est demandé au serveur.
+      if (
+        read.userHandle === undefined ||
+        expectedHandle === null ||
+        bytesToHex(read.userHandle) !== bytesToHex(expectedHandle)
+      ) {
+        setRestoreError(
+          'Cette passkey appartient à un autre compte Lueur. Choisissez celle de ce compte.',
+        );
+        return;
+      }
+      setStep({ name: 'restoring' });
+      let delivered: Awaited<ReturnType<typeof deliverPasskeyBackupAction>>;
+      try {
+        delivered = await deliverPasskeyBackupAction({ credentialId: read.credentialId });
+      } catch {
+        // Réseau ou serveur injoignable : message neutre, rien de bloqué.
+        setStep({ name: 'failed', message: REASON_MESSAGES.unavailable });
+        return;
+      }
+      if (delivered.status === 'error') {
+        if (delivered.reason === 'already_verified') {
+          router.replace('/espace');
+          router.refresh();
+          return;
+        }
+        if (delivered.reason === 'no_backup' || delivered.reason === 'invalid') {
+          setRestoreError(
+            'Cette passkey n’est pas (ou plus) enregistrée pour retrouver vos clés. Utilisez votre phrase de récupération.',
+          );
+          setStep({ name: 'restore_needed' });
+          return;
+        }
+        setStep({ name: 'failed', message: REASON_MESSAGES[delivered.reason] });
+        return;
+      }
+      const envelope = base64UrlToBytes(delivered.envelope);
+      const signingPublicKey = base64UrlToBytes(delivered.signingPublicKey);
+      const encryptionPublicKey = base64UrlToBytes(delivered.encryptionPublicKey);
+      if (envelope === null || signingPublicKey === null || encryptionPublicKey === null) {
+        setStep({ name: 'failed', message: REASON_MESSAGES.unavailable });
+        return;
+      }
+      let keys: UserKeyPairs;
+      try {
+        keys = crypto.restorePasskeyKeyBackup({
+          envelope,
+          prfOutput: read.prfOutput,
+          userId,
+          credentialId: read.credentialId,
+        });
+      } catch {
+        setRestoreError(
+          'Cette passkey ne correspond pas à la sauvegarde de vos clés. Utilisez votre phrase de récupération.',
+        );
+        setStep({ name: 'restore_needed' });
+        return;
+      }
+      // Les clés obtenues doivent être celles du jeu actif du compte : une
+      // ancienne enveloppe resservie ne passe pas (relecture 0032, N4).
+      // Limite (relecture PR 3, N4, en suivi) : les clés publiques comparées
+      // sont celles stockées dans l'enveloppe, pas recalculées depuis les
+      // clés privées ; à corriger dans `restorePasskeyKeyBackup`
+      // (packages/crypto).
+      if (
+        bytesToHex(keys.signing.publicKey) !== bytesToHex(signingPublicKey) ||
+        bytesToHex(keys.encryption.publicKey) !== bytesToHex(encryptionPublicKey)
+      ) {
+        await wipeKeys(keys);
+        setRestoreError(
+          'Cette sauvegarde ne correspond plus aux clés de votre compte. Utilisez votre phrase de récupération.',
+        );
+        setStep({ name: 'restore_needed' });
+        return;
+      }
+      try {
+        await (await openBrowserKeyVault()).save(userId, keys);
+      } catch {
+        await wipeKeys(keys);
+        setStep({ name: 'failed', message: REASON_MESSAGES.unavailable });
+        return;
+      }
+      await finish(keys);
+    } finally {
+      crypto.wipe(read.prfOutput);
+    }
+  }
+
+  /**
    * « Je n'ai jamais créé de phrase » : alerte le titulaire (clés publiées
    * par quelqu'un d'autre ?), puis propose le lien de reprise.
    */
@@ -644,10 +784,21 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
           }}
         >
           <p>
-            Votre compte a déjà des clés, mais ce navigateur ne les a pas encore. Saisissez votre
-            phrase de récupération de 12 mots pour les y retrouver. Elle reste sur cet appareil :
-            elle n’est jamais envoyée à Lueur.
+            Votre compte a déjà des clés, mais ce navigateur ne les a pas encore. Retrouvez-les avec
+            votre passkey, ou saisissez votre phrase de récupération de 12 mots. Rien de cela n’est
+            envoyé à Lueur.
           </p>
+          {passkeyOffered ? (
+            <button
+              type="button"
+              className="button-block"
+              onClick={() => {
+                void restoreWithPasskey();
+              }}
+            >
+              Retrouver mes clés avec ma passkey
+            </button>
+          ) : null}
           <div className="auth-form__field">
             <label htmlFor={`${idPrefix}-phrase-input`}>Phrase de récupération</label>
             <textarea
@@ -660,7 +811,9 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
               required
             />
           </div>
-          <button type="submit">Retrouver mes clés</button>
+          <button type="submit" className={passkeyOffered ? 'button-secondary' : undefined}>
+            Retrouver mes clés avec ma phrase
+          </button>
           <button
             className="button-ghost"
             type="button"

@@ -2115,7 +2115,8 @@ encore purgé ne sont pas désignés (l'item existe encore) ; ils le sont après
 
 ### Sauvegardes par passkey (ADR 0032)
 
-Migration `20261210090000`, [ADR 0032](adr/0032-sauvegarde-des-cles-par-passkey.md), D3. Quatre
+Migrations `20261210090000` et `20261211090000` (résultat du retrait),
+[ADR 0032](adr/0032-sauvegarde-des-cles-par-passkey.md), D3. Quatre
 fonctions `SECURITY DEFINER` de `public`, `EXECUTE` pour `service_role` seulement, appelées en
 RPC par les actions serveur avec `p_user_id` et `p_session_id` tirés du JWT vérifié (N3), comme
 `deliver_key_backup`. La base ne vérifie aucune assertion WebAuthn (D2) : la passkey n'est qu'une
@@ -2129,9 +2130,15 @@ source de secret sur l'appareil ; une enveloppe forgée ne vaut que pour son pro
   retrait suivi d'un ajout, permis aux mêmes conditions. Verrou du profil (`FOR NO KEY UPDATE`)
   avant le comptage (plafond de 5 sous concurrence), jeu actif `FOR SHARE` (une rotation
   concurrente attend). L'action serveur envoie ensuite l'email d'alerte sans contenu (D3).
-- `remove_passkey_backup(p_user_id, p_session_id, p_credential_id)` `returns void` : idempotente ;
-  une passkey inconnue de ce compte ne fait rien (ni compteur, ni journal) ; ne touche jamais un
-  autre compte.
+- `remove_passkey_backup(p_user_id, p_session_id, p_credential_id)` `returns boolean` (depuis la
+  migration `20261211090000`, `void` auparavant) : **vrai si et seulement si une sauvegarde a été
+  supprimée par cet appel** (`GET DIAGNOSTICS ROW_COUNT` du `DELETE`, même transaction), faux
+  sinon. Idempotente : une passkey inconnue de ce compte (jamais enregistrée, déjà retirée, mal
+  formée) ne fait rien (ni compteur, ni journal) et renvoie faux ; ne touche jamais un autre
+  compte. L'action serveur envoie l'email d'alerte **si et seulement si** le résultat est vrai,
+  sans lire la liste avant (relecture de sécurité N1, ADR 0032, D5) : la ligne est verrouillée
+  `FOR UPDATE` avant le compteur et le `DELETE`, donc de deux retraits concurrents un seul renvoie
+  vrai (un seul email, jamais de retrait sans email).
 - `list_passkey_backups(p_user_id, p_session_id)` `returns table (credential_id text, created_at
 timestamptz, last_used_at timestamptz, for_active_key_set boolean)`, `STABLE`, par `created_at`
   puis `credential_id` ; **jamais l'enveloppe**. `last_used_at` peut être NULL (le type généré ne
@@ -2227,6 +2234,7 @@ RLS : un utilisateur anonyme pourrait vider une table. La migration de base rév
 | `20261208090000` | `items_per_day`                   | `private.max_items_per_day()` (5, interne) ; `create_item` refuse une 6e photo le même jour (`reveal_local::date`) du même calendrier, en attente compris, sous le verrou du calendrier (`23514` « trop de photos ce jour-là », plage indexée), signature inchangée ; commentaire de `items_calendar_id_reveal_local_idx` ; retour arrière aux définitions d'avant (ADR 0026, D4)                                                                                                                                                                                                                                                                         |
 | `20261209090000` | `email_fallback_push`             | `claim_due_notifications` remplacée : l'email du jour de révélation n'est envoyé qu'aux comptes sans abonnement web push (secours), signature, droits et réservation par jour et par canal inchangés ; commentaire de `push_subscriptions_user_id_idx` ; retour arrière aux définitions d'avant (ADR 0030)                                                                                                                                                                                                                                                                                                                                                |
 | `20261210090000` | `passkey_backups`                 | Table `public.user_key_passkey_backups` (sauvegardes par passkey, au plus 5 par compte, clé étrangère composite vers `user_keys`, RLS sans politique ni droit), domaines `passkey_credential_id` et `passkey_backup_envelope`, fonctions `register_passkey_backup`, `remove_passkey_backup`, `list_passkey_backups` et `deliver_passkey_backup` (service_role), valeurs `passkey_backup_registered`, `passkey_backup_removed`, `passkey_backup_delivered` et `passkey_backup_change` (10 par 24 h par compte en base, 30 par IP) ; retour arrière avec reconstruction des enums, refusé s'il reste un événement, un compteur ou une sauvegarde (ADR 0032) |
+| `20261211090000` | `passkey_remove_returns_found`    | `public.remove_passkey_backup` renvoie `boolean` (vrai si une sauvegarde a été supprimée par l'appel) au lieu de `void`, gardes, droits, comptage et journal inchangés (`DROP` puis `CREATE`) ; l'email d'alerte suit ce résultat (relecture de sécurité N1, ADR 0032, D5) ; retour arrière : version `void` à l'identique                                                                                                                                                                                                                                                                                                                                |
 
 ## Contraintes du format cryptographique
 

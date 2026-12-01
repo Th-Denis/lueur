@@ -17,7 +17,6 @@
  * (`leaveCopiedSessionAction`), puis la personne s'y reconnecte comme sur un
  * nouvel appareil.
  */
-import { loadLueurCrypto } from '@lueur/crypto';
 import { openBrowserKeyVault } from '@lueur/crypto/web';
 import { useEffect } from 'react';
 
@@ -66,16 +65,9 @@ export function CopiedSessionCheck({ userId }: CopiedSessionCheckProps): null {
     void (async () => {
       let missing: boolean;
       try {
-        // Outils d'effacement chargés AVANT les clés : elles sont toujours
-        // effacées, même si la suite échoue (relecture 0031, N1).
-        const crypto = await loadLueurCrypto();
-        const vault = await openBrowserKeyVault();
-        const keys = await vault.load(userId);
-        missing = keys === null;
-        if (keys !== null) {
-          crypto.wipe(keys.signing.privateKey);
-          crypto.wipe(keys.encryption.privateKey);
-        }
+        // Présence seule, sans rien déchiffrer : aucune clé privée en
+        // mémoire pour ce contrôle (relecture 0031, N2 ; ADR 0032).
+        missing = !(await (await openBrowserKeyVault()).hasActiveKeys(userId));
       } catch {
         // Coffre illisible : comportement d'avant (messages des pages).
         return;

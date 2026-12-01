@@ -178,7 +178,7 @@ function devicesCreatedInLastDay(email: string): number {
  */
 async function submitRecoveryPhrase(page: Page, words: readonly string[]): Promise<void> {
   await page.getByLabel(RESTORE_PHRASE_LABEL, { exact: true }).fill(words.join(' '));
-  await page.getByRole('button', { name: 'Retrouver mes clés' }).click();
+  await page.getByRole('button', { name: 'Retrouver mes clés avec ma phrase' }).click();
 }
 
 test.describe('restauration des clés sur un nouvel appareil', () => {
@@ -220,7 +220,7 @@ test.describe('restauration des clés sur un nouvel appareil', () => {
     await other.page
       .getByLabel(RESTORE_PHRASE_LABEL, { exact: true })
       .fill(`  ${phrase.join('   ').toUpperCase()} `);
-    await other.page.getByRole('button', { name: 'Retrouver mes clés' }).click();
+    await other.page.getByRole('button', { name: 'Retrouver mes clés avec ma phrase' }).click();
 
     // Assert : appareil vérifié, espace ouvert.
     await expect(other.page).toHaveURL(/\/espace$/, { timeout: 30_000 });

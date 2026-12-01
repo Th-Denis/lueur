@@ -1,5 +1,5 @@
 /**
- * Tests des cas d'usage des sauvegardes de clés par passkey (ADR 0032, PR 2),
+ * Tests des cas d'usage des sauvegardes de clés par passkey (ADR 0032, PR 2 et 3),
  * avec des doublures des ports (aucun réseau, aucune base, aucune crypto).
  *
  * Règles protégées :
@@ -18,6 +18,13 @@
  *   effective seulement, jamais sur un refus ni sur un retrait sans effet
  *   (`absent`), jamais bloquant ;
  * - liste : session et MFA, sans compteur (lecture seule), aucun email ;
+ * - remise à un nouvel appareil (PR 3) : session, MFA, compteur
+ *   `key_backup_delivery` par IP (le MÊME que la phrase ; jamais
+ *   `passkey_backup_change`), état des clés (aucune clé : `no_keys` ;
+ *   appareil déjà vérifié : `already_verified`), puis remise pour le compte
+ *   et la session de la SESSION ; email `key_backup_delivered` APRÈS une
+ *   remise effective seulement, jamais plafonné ; les clés publiques rendues
+ *   sont celles du jeu ACTIF lu côté serveur (contrôle N4 du navigateur) ;
  * - erreur inattendue d'un port : propagée, jamais avalée.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +38,7 @@ import {
 } from '../../auth/application/test-doubles';
 import type { Mocked } from '../../auth/application/test-doubles';
 import {
+  deliverPasskeyBackupToDevice,
   listPasskeyBackups,
   registerPasskeyBackup,
   removePasskeyBackup,
@@ -40,7 +48,15 @@ import {
   type PasskeyDependencies,
   type PasskeyWriteResult,
 } from './passkey-backups';
-import { createKeyDoubles, OTHER_KEY, SIGNING_KEY, type KeyDoubles } from './test-doubles';
+import {
+  createKeyDoubles,
+  ENCRYPTION_KEY,
+  NO_KEYS,
+  OTHER_KEY,
+  publishedStatus,
+  SIGNING_KEY,
+  type KeyDoubles,
+} from './test-doubles';
 
 /** Identifiant du jeu de clés actif, tel que lu en base. */
 const ACTIVE_KEY_ID = '0190f0f0-0000-7000-8000-0000000000c1';
@@ -62,6 +78,16 @@ const LISTED: PasskeyBackupSummary = {
   forActiveKeySet: true,
 };
 
+/** Enveloppe remise par la fausse base (169 octets). */
+const DELIVERED_ENVELOPE = new Uint8Array(169).fill(8);
+
+/** Contrôles attendus avant la remise par passkey (IP seulement). */
+const DELIVERY_AUTHORIZE_CALLS = [
+  'auth.getVerifiedSession',
+  'auth.listTotpFactors',
+  `limiter.consume key_backup_delivery/ip/ip:${TEST_CONTEXT.clientIp}`,
+] as const;
+
 /** Contrôles attendus avant toute écriture (IP seulement). */
 const CHANGE_AUTHORIZE_CALLS = [
   'auth.getVerifiedSession',
@@ -75,6 +101,7 @@ interface PasskeySettings {
   registerResult: PasskeyWriteResult;
   removeResult: Awaited<ReturnType<PasskeyBackupStore['remove']>>;
   listResult: Awaited<ReturnType<PasskeyBackupStore['list']>>;
+  deliverResult: Awaited<ReturnType<PasskeyBackupStore['deliver']>>;
 }
 
 let doubles: KeyDoubles;
@@ -89,6 +116,7 @@ beforeEach(() => {
     registerResult: 'ok',
     removeResult: 'removed',
     listResult: [LISTED],
+    deliverResult: { status: 'delivered', envelope: DELIVERED_ENVELOPE },
   };
   const { calls } = doubles;
   passkeys = {
@@ -103,6 +131,10 @@ beforeEach(() => {
     remove: vi.fn(() => {
       calls.push('passkeys.remove');
       return Promise.resolve(settings.removeResult);
+    }),
+    deliver: vi.fn(() => {
+      calls.push('passkeys.deliver');
+      return Promise.resolve(settings.deliverResult);
     }),
     list: vi.fn(() => {
       calls.push('passkeys.list');
@@ -537,5 +569,274 @@ describe('listPasskeyBackups', () => {
 
     // Assert
     expect(result).toEqual({ outcome: expected });
+  });
+});
+
+describe('deliverPasskeyBackupToDevice', () => {
+  /**
+   * Demande l'enveloppe de la passkey de test.
+   *
+   * @returns L'issue.
+   */
+  function deliver() {
+    return deliverPasskeyBackupToDevice(dependencies, TEST_CONTEXT, CREDENTIAL_ID);
+  }
+
+  beforeEach(() => {
+    // Nouvel appareil : jeu publié, appareil de la session non vérifié.
+    doubles.settings.status = publishedStatus();
+  });
+
+  it('contrôle, lit l’état, remet l’enveloppe PUIS prévient le titulaire, dans cet ordre', async () => {
+    // Act
+    const result = await deliver();
+
+    // Assert
+    expect(result).toEqual({
+      outcome: 'delivered',
+      backup: {
+        envelope: DELIVERED_ENVELOPE,
+        signingPublicKey: SIGNING_KEY,
+        encryptionPublicKey: ENCRYPTION_KEY,
+      },
+    });
+    expect(doubles.calls).toEqual([
+      ...DELIVERY_AUTHORIZE_CALLS,
+      'keys.getStatus',
+      'passkeys.deliver',
+      'admin.getEmail',
+      'mail key_backup_delivered',
+    ]);
+    expect(doubles.auth.sentMails).toEqual([{ to: TEST_EMAIL, notice: 'key_backup_delivered' }]);
+  });
+
+  it('remet l’enveloppe au compte et à la session de la SESSION, pour la passkey demandée', async () => {
+    // Act
+    await deliver();
+
+    // Assert
+    expect(doubles.keys.getStatus).toHaveBeenCalledExactlyOnceWith(TEST_SESSION);
+    expect(passkeys.deliver).toHaveBeenCalledExactlyOnceWith(
+      TEST_SESSION.userId,
+      TEST_SESSION.sessionId,
+      CREDENTIAL_ID,
+    );
+  });
+
+  it('rend les clés publiques du jeu ACTIF lu côté serveur (contrôle N4 du navigateur)', async () => {
+    // Arrange : le jeu actif a d'autres clés que les constantes du test.
+    const activeSigning = new Uint8Array(32).fill(0x31);
+    const activeEncryption = new Uint8Array(32).fill(0x32);
+    doubles.settings.status = publishedStatus({
+      activeSigningPublicKey: activeSigning,
+      activeEncryptionPublicKey: activeEncryption,
+    });
+
+    // Act
+    const result = await deliver();
+
+    // Assert
+    expect(result).toEqual({
+      outcome: 'delivered',
+      backup: {
+        envelope: DELIVERED_ENVELOPE,
+        signingPublicKey: activeSigning,
+        encryptionPublicKey: activeEncryption,
+      },
+    });
+  });
+
+  it('ne compte que key_backup_delivery par IP : même compteur que la phrase, jamais passkey_backup_change', async () => {
+    // Act
+    await deliver();
+
+    // Assert
+    expect(doubles.calls.filter((call) => call.startsWith('limiter.'))).toEqual([
+      `limiter.consume key_backup_delivery/ip/ip:${TEST_CONTEXT.clientIp}`,
+    ]);
+  });
+
+  it('l’alerte de remise n’est jamais plafonnée : email même compteur security_email verrouillé', async () => {
+    // Arrange
+    doubles.auth.settings.locked.add(
+      lockKey(
+        'security_email',
+        'identifier',
+        `account:${TEST_SESSION.userId}:key_backup_delivered`,
+      ),
+    );
+
+    // Act
+    const result = await deliver();
+
+    // Assert
+    expect(result.outcome).toBe('delivered');
+    expect(doubles.auth.sentMails).toHaveLength(1);
+  });
+
+  it('remet l’enveloppe même si l’email n’a pas pu partir (jamais bloquant)', async () => {
+    // Arrange
+    vi.spyOn(doubles.dependencies.auth.mailer, 'send').mockResolvedValueOnce(false);
+
+    // Act
+    const result = await deliver();
+
+    // Assert
+    expect(result.outcome).toBe('delivered');
+  });
+
+  it.each([
+    [{ status: 'not_found' } as const, 'no_backup'],
+    [{ status: 'limit_reached' } as const, 'throttled'],
+    [{ status: 'failed' } as const, 'unavailable'],
+  ])('remise %j : %s, sans lire l’adresse ni envoyer d’email', async (delivery, expected) => {
+    // Arrange
+    settings.deliverResult = delivery;
+
+    // Act
+    const result = await deliver();
+
+    // Assert
+    expect(result).toEqual({ outcome: expected });
+    expect(contactedHolder()).toBe(false);
+    expect(doubles.calls.at(-1)).toBe('passkeys.deliver');
+  });
+
+  it.each([
+    ['aucune clé publiée', NO_KEYS],
+    ['clé de chiffrement absente', publishedStatus({ activeEncryptionPublicKey: null })],
+    ['clé de signature absente', publishedStatus({ activeSigningPublicKey: null })],
+  ])('refuse (no_keys) : %s, sans remise ni email', async (_label, status) => {
+    // Arrange
+    doubles.settings.status = status;
+
+    // Act
+    const result = await deliver();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'no_keys' });
+    expect(passkeys.deliver).not.toHaveBeenCalled();
+    expect(contactedHolder()).toBe(false);
+  });
+
+  it('refuse un appareil déjà vérifié (already_verified), sans remise ni email', async () => {
+    // Arrange
+    doubles.settings.status = publishedStatus({ deviceVerified: true });
+
+    // Act
+    const result = await deliver();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'already_verified' });
+    expect(passkeys.deliver).not.toHaveBeenCalled();
+    expect(contactedHolder()).toBe(false);
+  });
+
+  it('refuse (indisponible) si l’état des clés est illisible, sans remise ni email', async () => {
+    // Arrange
+    doubles.settings.status = null;
+
+    // Act
+    const result = await deliver();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'unavailable' });
+    expect(passkeys.deliver).not.toHaveBeenCalled();
+    expect(contactedHolder()).toBe(false);
+  });
+
+  it('refuse sans session, sans rien compter, lire ni envoyer', async () => {
+    // Arrange
+    doubles.auth.settings.currentSession = null;
+
+    // Act
+    const result = await deliver();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'not_signed_in' });
+    expect(doubles.calls).toEqual(['auth.getVerifiedSession']);
+  });
+
+  it('exige l’étape MFA d’une session aal1 dont le compte a un facteur connu, avant tout comptage', async () => {
+    // Arrange
+    doubles.auth.settings.totpFactors = [{ id: KNOWN_FACTOR_ID, verified: true }];
+
+    // Act
+    const result = await deliver();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'mfa_required' });
+    expect(doubles.calls.some((call) => call.startsWith('limiter.'))).toBe(false);
+    expect(doubles.keys.getStatus).not.toHaveBeenCalled();
+    expect(touchedPasskeys()).toBe(false);
+  });
+
+  it('laisse passer une session aal2 avec un facteur connu', async () => {
+    // Arrange
+    doubles.auth.settings.totpFactors = [{ id: KNOWN_FACTOR_ID, verified: true }];
+    doubles.auth.settings.currentSession = { ...TEST_SESSION, assuranceLevel: 'aal2' };
+
+    // Act + Assert
+    await expect(deliver()).resolves.toMatchObject({ outcome: 'delivered' });
+  });
+
+  it('refuse (indisponible) si l’état MFA est illisible, sans comptage', async () => {
+    // Arrange
+    doubles.auth.settings.totpFactors = null;
+
+    // Act
+    const result = await deliver();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'unavailable' });
+    expect(doubles.calls.some((call) => call.startsWith('limiter.'))).toBe(false);
+    expect(touchedPasskeys()).toBe(false);
+  });
+
+  it('refuse une IP verrouillée (compteur commun avec la phrase), sans lire les clés ni prévenir', async () => {
+    // Arrange
+    doubles.auth.settings.locked.add(
+      lockKey('key_backup_delivery', 'ip', `ip:${TEST_CONTEXT.clientIp}`),
+    );
+
+    // Act
+    const result = await deliver();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'throttled' });
+    expect(doubles.calls).toEqual(DELIVERY_AUTHORIZE_CALLS);
+  });
+
+  it('n’est pas freinée par le compteur passkey_backup_change de l’IP (compteurs distincts)', async () => {
+    // Arrange
+    doubles.auth.settings.locked.add(
+      lockKey('passkey_backup_change', 'ip', `ip:${TEST_CONTEXT.clientIp}`),
+    );
+
+    // Act + Assert
+    await expect(deliver()).resolves.toMatchObject({ outcome: 'delivered' });
+  });
+
+  it('refuse (fermé) si le compteur est indisponible, sans lire les clés ni prévenir', async () => {
+    // Arrange
+    doubles.auth.settings.limiterFailsOn = 'consume';
+
+    // Act
+    const result = await deliver();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'unavailable' });
+    expect(doubles.keys.getStatus).not.toHaveBeenCalled();
+    expect(touchedPasskeys()).toBe(false);
+    expect(contactedHolder()).toBe(false);
+  });
+
+  it('propage une erreur inattendue de la remise, sans prévenir', async () => {
+    // Arrange
+    passkeys.deliver.mockRejectedValueOnce(new Error('inattendue'));
+
+    // Act + Assert
+    await expect(deliver()).rejects.toThrow('inattendue');
+    expect(contactedHolder()).toBe(false);
   });
 });
