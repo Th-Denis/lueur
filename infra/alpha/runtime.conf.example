@@ -11,7 +11,7 @@ SUPABASE_ANON_KEY=REMPLACER
 SUPABASE_SERVICE_ROLE_KEY=REMPLACER
 
 # --- Site --------------------------------------------------------------------
-LUEUR_SITE_URL=https://lueur.78-232-60-241.sslip.io
+LUEUR_SITE_URL=https://lueur.photo
 # Caddy remplace X-Forwarded-For par l'adresse du client (aucun proxy de
 # confiance déclaré) : un seul saut, que le client ne peut pas choisir.
 LUEUR_TRUST_PROXY=true
@@ -26,9 +26,9 @@ LUEUR_NOTIFICATION_DISPATCH_SECRET=GENERE_PAR_DEPLOY
 LUEUR_SMTP_HOST=smtp.tem.scaleway.com
 LUEUR_SMTP_PORT=2465
 LUEUR_SMTP_TLS=implicit
-LUEUR_SMTP_USER=REMPLACER_ID_PROJET_SCALEWAY
+LUEUR_SMTP_USER=52119518-d274-4082-99da-a27dc2a21697
 LUEUR_SMTP_PASSWORD=REMPLACER
-LUEUR_MAIL_FROM=noreply@REMPLACER_DOMAINE
+LUEUR_MAIL_FROM=noreply@lueur.photo
 
 # --- Web push (facultatif, les trois ensemble) ---------------------------
 # LUEUR_VAPID_PUBLIC_KEY=

@@ -81,3 +81,13 @@ celui de la bêta ; l'alpha s'en écarte volontairement pour ne rien payer de pl
   la bêta reviendra à Terraform.
 - Sans supervision (8c), sans ZAP ni test de charge (8d), sans textes juridiques : à lever avant
   la bêta.
+
+## Mise à jour du 2026-12-01 : domaine lueur.photo
+
+- Domaine `lueur.photo` acheté chez Scaleway (Domains, un an), zone DNS chez Scaleway : `A` vers
+  l'instance, `CAA` limité à Let's Encrypt, enregistrements SPF, DKIM, MX et DMARC posés par
+  Scaleway TEM (offre Essential, 300 emails par mois inclus, sans engagement).
+- Le site est servi sur `https://lueur.photo` ; l'adresse sslip.io renvoie vers lui.
+- Emails : application IAM dédiée `lueur-alpha-smtp`, avec la seule permission
+  `TransactionalEmailEmailSmtpCreate` sur le projet ; sa clé n'est écrite que dans
+  `/opt/lueur/runtime.conf`, transmise par l'entrée standard de SSH, jamais affichée.
