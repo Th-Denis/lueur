@@ -8,6 +8,17 @@ d'environ 60 ms à moins de 5 ms, soit environ 250 ms de moins par page.
 > projet** ([Regions](https://supabase.com/docs/guides/platform/regions),
 > [Migrating within Supabase](https://supabase.com/docs/guides/platform/migrating-within-supabase)).
 
+**Faite le 2026-12-01** vers le projet « Lueur - Alpha » (`wdlxposdpptjzuewjnjf`, Paris), avec
+`infra/alpha/bascule-paris.sh` :
+
+- comptages identiques sur les 28 tables communes ;
+- aucune référence orpheline ;
+- 16 fichiers copiés et identiques ;
+- site rebranché, en 200, minuteries actives.
+
+Piège rencontré : `supabase db push` demande une confirmation dont la réponse par défaut est
+« No ». Le contrôle « nouveau projet prêt » du script l'a vu avant toute coupure.
+
 **Répétée en local le 2026-12-01**, avec une seconde pile Supabase jouant le projet de Paris.
 Sur 388 comptes, 107 photos et 214 fichiers :
 
