@@ -24,8 +24,8 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0017](0017-envoi-des-photos-web.md)                        | Envoi des photos chiffrées depuis le web                                       | Accepté                                   |
 | [0018](0018-revelation-et-urls-signees.md)                  | Révélation des photos : Edge Function, URL signées et gel définitif            | Accepté                                   |
 | [0019](0019-vue-destinataire-web.md)                        | Vue destinataire, ouverture des photos et aperçu de l'expéditeur               | Accepté                                   |
-| [0020](0020-notifications-email.md)                         | Notifications du jour de révélation par email (étape 7b-1)                     | Accepté                                   |
-| [0021](0021-notifications-web-push.md)                      | Notifications web push sans contenu (étape 7b-2)                               | Accepté (complété par 0029)               |
+| [0020](0020-notifications-email.md)                         | Notifications du jour de révélation par email (étape 7b-1)                     | Accepté (complété par 0030)               |
+| [0021](0021-notifications-web-push.md)                      | Notifications web push sans contenu (étape 7b-2)                               | Accepté (complété par 0029 et 0030)       |
 | [0022](0022-hygiene-des-donnees.md)                         | Hygiène des données : purges planifiées et nettoyage du stockage (étape 8a)    | Accepté                                   |
 | [0023](0023-emails-plafond-et-invitations-differees.md)     | Emails : plafond commun des alertes et email d'invitation différé (étape 8b-1) | Accepté                                   |
 | [0024](0024-recuperation-preuve-email.md)                   | Récupération : la preuve par email passe les limites d'un tiers (étape 8b-2)   | Accepté                                   |
@@ -34,6 +34,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0027](0027-phrase-de-recuperation-plus-tard.md)            | Phrase de récupération : expliquée, et notable « plus tard »                   | Accepté                                   |
 | [0028](0028-interface-app-mobile.md)                        | Interface « application mobile » : navigation, boutons-icônes, logo            | Accepté (D6 modifiée par 0029)            |
 | [0029](0029-service-worker-installation-hors-ligne.md)      | Service worker : installation en un geste et page hors ligne                   | Accepté                                   |
+| [0030](0030-pastille-et-push-en-priorite.md)                | Pastille sur l'icône et notifications de l'app en priorité                     | Accepté                                   |
 
 ## Modèle
 

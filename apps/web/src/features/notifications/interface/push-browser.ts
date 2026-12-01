@@ -7,7 +7,9 @@
  * de push du navigateur, avec la clé publique VAPID du serveur. Seule
  * l'adresse de l'abonnement (`endpoint`) est remise au serveur ; les clés
  * `p256dh` et `auth` restent dans le navigateur (aucun contenu n'est jamais
- * envoyé, D2).
+ * envoyé, D2). Depuis l'ADR 0029, le service worker est déjà enregistré au
+ * chargement de chaque page, sans permission : l'appel d'enregistrement fait
+ * ici le retrouve ; la permission et l'abonnement restent soumis au clic.
  *
  * Aucune fonction ici ne lève : chaque échec du navigateur devient une issue
  * fermée, que le formulaire traduit en message.
@@ -16,7 +18,8 @@ import { base64UrlToBytes } from '@lueur/core';
 
 /**
  * Chemin du service worker. Portée `/` (toute l'origine) : la page des
- * réglages et « Mes calendriers », que le clic ouvre, en font partie.
+ * réglages et les calendriers reçus (`/recus`), que le clic sur la
+ * notification ouvre depuis l'ADR 0030, en font partie.
  */
 const SERVICE_WORKER_PATH = '/sw.js';
 

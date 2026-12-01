@@ -5,7 +5,13 @@
  * Le serveur envoie un push VIDE (règle 10) : le texte affiché est fixe et
  * embarqué ici. Aucun contenu ne transite par le service de push du
  * navigateur, et ce script ne lit jamais `event.data`. Un clic ouvre
- * « Mes calendriers » (une fenêtre déjà ouverte du site est réutilisée).
+ * les calendriers reçus (une fenêtre déjà ouverte du site est réutilisée).
+ *
+ * Pastille (ADR 0030) : chaque push pose aussi une pastille SANS chiffre sur
+ * l'icône de l'application installée (`setAppBadge()` sans argument), là où
+ * le système la permet ; elle est retirée au clic sur la notification et à
+ * l'ouverture des calendriers reçus. Sans chiffre : le nombre de cases
+ * ouvertes serait déjà une information (règle 10).
  *
  * Depuis l'ADR 0029, il sert aussi à l'installation et au hors ligne : il est
  * enregistré sur toutes les pages, et un écouteur `fetch` transmet tels
@@ -34,7 +40,7 @@ const NOTIFICATION_TITLE = 'Lueur';
  */
 const NOTIFICATION_BODY = 'Une case de l’un de vos calendriers s’est ouverte aujourd’hui.';
 /** Page ouverte au clic. */
-const TARGET_PATH = '/calendriers';
+const TARGET_PATH = '/recus';
 /**
  * Étiquette commune : une nouvelle notification remplace la précédente au
  * lieu de s'empiler (au plus une par jour de toute façon).
@@ -98,6 +104,38 @@ function offlineResponse() {
   return new Response(OFFLINE_HTML, { status: 503, headers: OFFLINE_HEADERS });
 }
 
+/**
+ * Pose la pastille sans chiffre sur l'icône de l'application installée.
+ * Sans effet là où l'API n'existe pas (Android affiche déjà un point tant
+ * que la notification n'est pas lue) ; un échec est ignoré.
+ *
+ * @returns {Promise<void>}
+ */
+async function setBadge() {
+  try {
+    if ('setAppBadge' in self.navigator) {
+      await self.navigator.setAppBadge();
+    }
+  } catch {
+    // Pastille facultative.
+  }
+}
+
+/**
+ * Retire la pastille de l'icône (même prudence que `setBadge`).
+ *
+ * @returns {Promise<void>}
+ */
+async function clearBadge() {
+  try {
+    if ('clearAppBadge' in self.navigator) {
+      await self.navigator.clearAppBadge();
+    }
+  } catch {
+    // Pastille facultative.
+  }
+}
+
 self.addEventListener('install', () => {
   // Pas de mise en cache : la nouvelle version s'active tout de suite.
   void self.skipWaiting();
@@ -147,11 +185,14 @@ self.addEventListener('push', (event) => {
   // chaque push : les navigateurs l'exigent (`userVisibleOnly`) et
   // pénalisent un push silencieux.
   event.waitUntil(
-    self.registration.showNotification(NOTIFICATION_TITLE, {
-      body: NOTIFICATION_BODY,
-      tag: NOTIFICATION_TAG,
-      lang: 'fr',
-    }),
+    Promise.all([
+      self.registration.showNotification(NOTIFICATION_TITLE, {
+        body: NOTIFICATION_BODY,
+        tag: NOTIFICATION_TAG,
+        lang: 'fr',
+      }),
+      setBadge(),
+    ]),
   );
 });
 
@@ -159,8 +200,11 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   event.waitUntil(
     (async () => {
+      // Dans waitUntil : le navigateur garde le service worker actif le
+      // temps de retirer la pastille.
+      await clearBadge();
       // Adresse construite sur notre origine, jamais lue dans la
-      // notification : un clic ne peut mener qu'à « Mes calendriers ».
+      // notification : un clic ne peut mener qu'aux calendriers reçus.
       const target = new URL(TARGET_PATH, self.location.origin).href;
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const client of windows) {

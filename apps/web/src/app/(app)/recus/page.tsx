@@ -17,6 +17,11 @@
  *
  * Le filtre `?calendrier={id}` n'est retenu que s'il désigne un calendrier de
  * la liste ; toute autre valeur donne « Tous », sans distinction.
+ *
+ * Depuis l'ADR 0030, c'est aussi la page ouverte par un clic sur la
+ * notification du jour de révélation (`/sw.js`) : elle retire la pastille de
+ * l'icône de l'application installée (`ClearAppBadge`), les cases du jour
+ * étant alors à l'écran.
  */
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
@@ -29,6 +34,7 @@ import { ReceivedMonthView } from '../../../features/calendars/interface/compone
 import { createReceivedDependencies } from '../../../features/calendars/interface/composition';
 import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
 import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
+import { ClearAppBadge } from '../../../ui/install/clear-app-badge';
 import { PageHeader } from '../../../ui/page-header';
 
 /** Titre de l'onglet : générique, les titres réels ne sont connus que du navigateur. */
@@ -81,6 +87,8 @@ export default async function ReceivedPage({
   return (
     <main className="auth-page month-page">
       <PageHeader title="Calendriers reçus" />
+      {/* Pastille de l'icône retirée : les cases du jour sont à l'écran (ADR 0030). */}
+      <ClearAppBadge />
       <RecoveryPhraseReminder userId={session.userId} />
       <p>Chaque photo s’ouvre à sa date, à l’heure de chez vous. Touchez un jour pour la voir.</p>
       {/* Champs recopiés un à un : le composant client ne reçoit que ce dont

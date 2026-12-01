@@ -26,8 +26,10 @@
 --   8. push_endpoints_for : paramètres (22023), adresses des seuls comptes
 --      demandés, last_used_at posé sur elles seules ;
 --   9. réservation push : avec abonnement → réservé, sans abonnement → rien,
---      une fois par jour, indépendante de l'email (option email coupée sans
---      effet ; destinataire sans abonnement notifié par email) ;
+--      une fois par jour, indépendante de l'option email (coupée sans
+--      effet) ; destinataire sans abonnement notifié par email, destinataire
+--      abonné non (email de secours depuis 20261209090000, ADR 0030, voir
+--      043) ;
 --  10. cascade : la suppression du compte efface ses abonnements.
 --
 -- Heure : now() est figée au début de la transaction ; les cases du jour sont
@@ -534,8 +536,9 @@ select is((select count(*) from push_first where email is not null), 0::bigint, 
 select is((select count(*) from push_again), 0::bigint, 'push : une seule réservation par jour local');
 select set_eq(
   $$ select recipient_id from email_first $$,
-  $$ select pg_temp.u(n) from unnest(array['psub', 'pnone']) as n $$,
-  'email : indépendant du push (pnone sans abonnement notifié, poff email coupé exclu)');
+  $$ select pg_temp.u(n) from unnest(array['pnone']) as n $$,
+  'email de secours (ADR 0030, migration 20261209090000) : pnone sans abonnement notifié, psub abonné exclu, '
+  'poff email coupé exclu');
 select is(
   (select count(*) from private.notification_claims where channel = 'push'),
   2::bigint,

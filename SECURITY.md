@@ -21,7 +21,8 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > maintenance planifiée en place, étape 8a ; plafond commun des alertes de sécurité et email
 > d'invitation différé en place, étape 8b-1 ; reprise pendant l'heure d'amorçage et connexion
 > prouvée par email hors limite des nouveaux appareils en place, étape 8b-2 ; phrase de
-> récupération notable « plus tard », ADR 0027).
+> récupération notable « plus tard », ADR 0027 ; service worker de navigation et page hors ligne,
+> ADR 0029 ; pastille sans chiffre et email du jour de révélation en secours du push, ADR 0030).
 > Une alpha tourne depuis le 2026-12-01 sur lueur.photo avec deux personnes (ADR 0025) : des
 > données réelles y sont traitées, sans supervision ni procédure d'incident (8c), ni scan ZAP et
 > tests de charge (8d), à mettre en place avant la bêta. Ce modèle de menace décrit la cible ; chaque
@@ -104,8 +105,10 @@ Détail : [Révélation et livraison des fichiers](#révélation-et-livraison-de
 
 **Notifications sans contenu** (email en place, étape 7b-1 ; web push en place, étape 7b-2) —
 texte fixe, sans titre, expéditeur ni nombre ; l'email n'a ni lien ni image, le push n'a aucun
-corps. Seule exception à « libsodium uniquement » ajoutée pour cela : la signature VAPID du push
-par `node:crypto`, validée par Thibaut, qui ne protège aucune donnée d'utilisateur. Détail :
+corps ; la pastille de l'icône (ADR 0030) n'a pas de chiffre. Depuis l'ADR 0030, l'email du jour
+n'est envoyé qu'aux comptes sans abonnement web push. Seule exception à « libsodium uniquement »
+ajoutée pour cela : la signature VAPID du push par `node:crypto`, validée par Thibaut, qui ne
+protège aucune donnée d'utilisateur. Détail :
 [Notifications du jour de révélation](#notifications-du-jour-de-révélation-étape-7b-1) et
 [Notifications web push](#notifications-web-push-étape-7b-2).
 
@@ -1123,7 +1126,10 @@ parcours :
   `private.can_access_item` (heure du serveur, fuseau effectif du destinataire) : une case doit
   être **déjà ouverte** pour lui. Le planificateur ne peut donc rien annoncer avant la date, et un
   appel en avance n'enverrait rien. Compte supprimé ou banni, adresse non confirmée, option
-  coupée : jamais notifié. L'expéditeur n'est jamais notifié de ses propres cases.
+  coupée : jamais notifié. L'expéditeur n'est jamais notifié de ses propres cases. Depuis
+  l'[ADR 0030](docs/adr/0030-pastille-et-push-en-priorite.md) (D2), un compte qui a au moins un
+  abonnement web push n'est pas réservé sur le canal email : l'email est un secours (voir les
+  limites assumées).
 - **Au plus une fois** : l'envoi est réservé dans la même transaction, avant l'email. Une panne
   SMTP fait perdre une notification, jamais en envoyer deux (un envoi répété serait du
   harcèlement). Deux appels simultanés ne notifient pas deux fois (clé primaire et verrou
@@ -1185,9 +1191,16 @@ n'y a donc rien à chiffrer et rien qui puisse fuiter vers le service de push. L
 navigations depuis l'ADR 0029, voir ci-dessous) ne lit jamais
 `event.data` et affiche un texte fixe : « Une case de l'un de vos calendriers s'est ouverte
 aujourd'hui. », sans titre, expéditeur, nombre ni date ; un contenu reçu malgré tout ne serait pas
-affiché (vérifié en e2e avec un contenu piège). Un clic ouvre `/calendriers`, adresse construite
-sur notre origine. Les clés `p256dh` et `auth` de l'abonnement, inutiles sans contenu, ne quittent
-pas le navigateur.
+affiché (vérifié en e2e avec un contenu piège). Un clic ouvre les calendriers reçus (`/recus`
+depuis l'ADR 0030, `/calendriers` auparavant), adresse construite sur notre origine, jamais lue
+dans la notification. Les clés `p256dh` et `auth` de l'abonnement, inutiles sans contenu, ne
+quittent pas le navigateur.
+
+**Pastille de l'icône** ([ADR 0030](docs/adr/0030-pastille-et-push-en-priorite.md), D1) : à
+chaque push, le service worker pose une pastille **sans chiffre** sur l'icône de l'application
+installée (`setAppBadge()` sans argument) : le nombre de cases ouvertes serait une information sur
+le contenu des calendriers (règle 10). Elle est retirée au clic sur la notification et à
+l'ouverture de `/recus`. Elle ne dit rien de plus que la notification elle-même.
 
 **Application installée** ([ADR 0028](docs/adr/0028-interface-app-mobile.md), D6) : le manifeste
 (`/manifest.webmanifest`, public, sans aucune donnée de compte) ne sert qu'à l'installation sur
@@ -1748,6 +1761,15 @@ Supabase Cloud** (étape 9).
   tombant le lendemain, où elle est « ouverte hier ». Une période de grâce rendrait possibles deux
   emails autour de minuit : la règle « au plus un par jour » prime. De même, une panne SMTP ou un
   passage manqué (rotation du secret) fait perdre la notification du jour, sans réessai.
+- **Email du jour en secours seulement** (ADR 0030, D2) : un compte qui a au moins un abonnement
+  web push n'est prévenu que par push. La base ne sait pas si l'appareil reçoit vraiment : un
+  abonnement mort n'est oublié qu'au premier 404 ou 410 du service de push, et l'email part alors
+  au passage suivant, le jour même. Une panne passagère du service de push (autre réponse) garde
+  l'abonnement : ni push ni email ce jour-là. Si les clés VAPID du serveur sont absentes ou
+  invalides, le canal push est sauté et les comptes abonnés ne sont prévenus par **aucun** canal :
+  les clés VAPID sont donc une configuration obligatoire dès qu'un abonnement existe. Un compte
+  qui s'abonne après avoir reçu l'email du jour reçoit aussi le push (réservations distinctes par
+  canal), sans conséquence de sécurité.
 - **Désinscription sans appareil vérifié** (7b-1, ADR 0020, D4, relecture question 2) : couper
   les emails exige un appareil vérifié. Une personne qui a perdu tous ses appareils et sa phrase
   de récupération ne peut plus les couper qu'en supprimant son compte. L'en-tête
@@ -1773,9 +1795,11 @@ Supabase Cloud** (étape 9).
   donc de recevoir les notifications du compte jusqu'à ce que son service de push réponde 404 ou
   410 (abonnement expiré, données du navigateur effacées) ; la désactivation ne se fait que depuis
   l'appareil lui-même. Limite assumée : la notification est vide, à texte fixe, et ne donne accès à
-  rien (ouvrir `/calendriers` exige toujours une session sur un appareil vérifié). Elle révèle
+  rien (ouvrir `/recus` exige toujours une session sur un appareil vérifié). Elle révèle
   seulement à qui tient l'appareil qu'une case s'est ouverte ce jour-là. À reprendre si une liste
-  des abonnements apparaît dans les réglages.
+  des abonnements apparaît dans les réglages. Depuis l'ADR 0030, un tel abonnement empêche aussi
+  l'email du jour : si c'est le seul abonnement du compte, le titulaire n'est prévenu que sur
+  l'appareil révoqué ou perdu, jusqu'au premier 404 ou 410.
 - **Navigateur partagé entre deux comptes** (7b-2, ADR 0021, choix de data-architect) : un
   navigateur n'a qu'une adresse d'abonnement. Si un second compte l'active sur le même navigateur,
   l'abonnement est **transféré** au nouveau compte : le premier ne reçoit plus de notification sur

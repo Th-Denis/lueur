@@ -70,9 +70,9 @@ Pages principales du site en local : `/inscription`, `/connexion`, `/connexion/v
 phrase sur un nouvel appareil), `/bienvenue/reprise` (reprise d'une inscription abandonnée, par
 le lien reçu par email), `/espace`, `/espace/phrase` (phrase de récupération notée « plus
 tard », ADR 0027), `/reglages/securite` (validation en deux étapes, codes de
-secours, mot de passe, déconnexion de tous les appareils), `/reglages/notifications` (recevoir ou
-non l'email du jour où une case s'ouvre, et depuis 7b-2 les notifications web push de cet
-appareil, depuis un appareil vérifié) et `/reglages/appareils` (appareils
+secours, mot de passe, déconnexion de tous les appareils), `/reglages/notifications` (activer
+les notifications web push de cet appareil, en premier depuis l'ADR 0030, puis recevoir ou non
+l'email de secours du jour où une case s'ouvre, depuis un appareil vérifié) et `/reglages/appareils` (appareils
 connectés au compte, déconnexion d'un autre appareil, suivie d'un email « appareil déconnecté »
 dans Mailpit ; le mot de passe, plus le code TOTP si la validation en deux étapes est active, est
 redemandé si la dernière authentification par mot de passe ou lien email a plus de 10 minutes,
@@ -100,7 +100,11 @@ haut à gauche et ses actions en icônes. Le site s'installe sur l'écran d'accu
 `/espace` : bouton direct sur Chrome et Edge, consignes sur iPhone (Partager → « Sur l'écran
 d'accueil ») et ailleurs ([ADR 0029](docs/adr/0029-service-worker-installation-hors-ligne.md)).
 Le service worker `/sw.js`, enregistré sur toutes les pages, affiche une page « Pas de
-connexion » quand le réseau manque ; il ne met rien en cache.
+connexion » quand le réseau manque ; il ne met rien en cache. Depuis
+l'[ADR 0030](docs/adr/0030-pastille-et-push-en-priorite.md), chaque notification du jour de
+révélation pose aussi une pastille **sans chiffre** sur l'icône de l'application installée (iOS et
+iPadOS, macOS, Windows ; Android affiche déjà son propre point), retirée au clic sur la
+notification et à l'ouverture de `/recus`.
 
 ### Calendriers reçus (étape 7a, vue unifiée de l'ADR 0026)
 
@@ -138,9 +142,13 @@ second pour destinataire et une photo à une date passée ; le second la voit ou
 
 Le jour où une case s'ouvre, le destinataire reçoit un seul email « Lueur : une case s'est
 ouverte », sans titre, sans expéditeur, sans nombre et sans lien ; il le coupe sur
-`/reglages/notifications` (lien « Notifications » de `/espace`). Les emails partent quand la route
-interne `POST /api/internal/notifications/dispatch` est appelée : en bêta, par un déclencheur cron
-de l'hébergeur toutes les 10 minutes (étape 9) ; en local, à la main. La route n'existe que si
+`/reglages/notifications` (lien « Notifications » de `/espace`). Depuis
+l'[ADR 0030](docs/adr/0030-pastille-et-push-en-priorite.md), cet email est un **secours** : il
+n'est envoyé qu'aux comptes sans aucun abonnement web push (voir la section suivante) ; les
+emails transactionnels (inscription, connexion, sécurité, invitations) ne changent pas. Les
+emails partent quand la route interne `POST /api/internal/notifications/dispatch` est appelée :
+en bêta, par un déclencheur cron de l'hébergeur toutes les 10 minutes (étape 9) ; en local, à la
+main. La route n'existe que si
 `LUEUR_NOTIFICATION_DISPATCH_SECRET` est définie (sinon, et pour tout appel refusé, elle répond un
 404 vide) ; `pnpm dev` ne la définit pas.
 
@@ -182,8 +190,12 @@ navigateur sans Push API (sur iPhone et iPad, seul un site ajouté à l'écran d
 
 Le jour où une case s'ouvre, le passage du planificateur (même route interne que l'email) envoie
 à chaque appareil abonné un push **vide** ; le service worker affiche le texte fixe « Une case de
-l'un de vos calendriers s'est ouverte aujourd'hui. », et un clic ouvre `/calendriers`. Au plus
-une notification par jour local et par appareil, indépendamment de l'option email.
+l'un de vos calendriers s'est ouverte aujourd'hui. », pose une pastille sans chiffre sur l'icône
+de l'application installée, et un clic ouvre les calendriers reçus (`/recus`, ADR 0030). Au plus
+une notification par jour local et par appareil, indépendamment de l'option email. Un compte qui
+a au moins un appareil abonné ne reçoit plus l'email du jour (ADR 0030) ; si son dernier
+abonnement est refusé par le service de push (404 ou 410), il est oublié et l'email part au
+passage suivant, le jour même.
 
 Variables du serveur, **facultatives ensemble** : les trois, ou aucune (sinon la configuration est
 refusée au démarrage). Absentes, le push est désactivé et la page n'en parle pas ; `pnpm dev` ne
@@ -350,7 +362,8 @@ Dans `apps/web/src` : pages dans `app/` (dont `globals.css`, styles de base et c
 historiques restylées avec les jetons ; pages connectées dans le groupe de routes `app/(app)/`,
 dont le layout pose la navigation, et manifeste `app/manifest.ts`, ADR 0028), composants
 d'interface partagés dans `ui/` (navigation, icônes SVG faites maison, logo, en-tête de page ;
-démarrage du service worker et installation dans `ui/install/`, ADR 0029),
+démarrage du service worker et installation dans `ui/install/`, ADR 0029, et retrait de la
+pastille de l'icône, ADR 0030),
 authentification en couches dans
 `features/auth/{application,infrastructure,interface}`, clés et vérification de l'appareil dans
 `features/keys/{application,infrastructure,interface}` (dont le Web Worker de génération),
@@ -371,7 +384,7 @@ grille du propriétaire dans
 `app/api/internal/notifications/dispatch/` (7b-1 ; emails d'invitation différés en plus depuis
 8b-1), puis les abonnements web push et leur envoi
 (7b-2 : `server/notifications/push-sender.ts`, service worker `apps/web/public/sw.js`, qui sert
-aussi la page hors ligne depuis l'ADR 0029), point
+aussi la page hors ligne depuis l'ADR 0029 et pose la pastille de l'icône depuis l'ADR 0030), point
 d'envoi unique et plafonné des alertes de sécurité dans
 `features/auth/application/security-alerts.ts` (8b-1), maintenance
 planifiée dans `features/maintenance/{application,infrastructure,interface}` avec sa route

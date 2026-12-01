@@ -25,7 +25,8 @@
 --      troisième appels sans doublon ; canal push indépendant (réservé à part,
 --      email NULL, option email sans effet ; depuis 7b-2, migration
 --      20261203090000, il exige un abonnement : baker n'en a pas, voir aussi
---      038) ;
+--      038 ; les abonnements sont posés après les appels email, car depuis
+--      20261209090000 un compte abonné ne reçoit plus l'email, voir 043) ;
 --   7. verrou consultatif de transaction pris par l'appel ; purge des
 --      réservations de plus de 7 jours (celles de 6 jours restent) ;
 --   8. set_notification_preferences : paramètres (22023), session non
@@ -282,13 +283,11 @@ select pg_temp.add_item('c-tzq', 'i-tzq', pg_temp.local_day('Etc/GMT+12'), array
 update public.calendars set deleted_at = now() where id = pg_temp.v7('c-del');
 delete from public.calendar_recipients where calendar_id = pg_temp.v7('c-rem') and recipient_id = pg_temp.u('rem');
 
--- Abonnements web push (7b-2, migration 20261203090000 : le canal push exige
--- au moins un abonnement) : tous les comptes qui pourraient être dus, sauf
--- baker (dû par email, jamais par push faute d'abonnement).
-insert into private.push_subscriptions (user_id, endpoint)
-select pg_temp.u(n), 'https://fcm.googleapis.com/fcm/send/' || n
-from unnest(array['today', 'later', 'yest', 'del', 'rem', 'nokey', 'pend', 'off', 'unconf', 'kiri', 'tzp', 'tzq',
-                  'ban', 'gone', 'unban']) as n;
+-- Abonnements web push : posés plus bas, juste avant le canal push (6 bis),
+-- APRÈS les appels du canal email. Depuis la migration 20261209090000
+-- (ADR 0030), un compte abonné ne reçoit plus l'email : les contrôles email
+-- de 4 à 6 portent donc sur des comptes sans abonnement (l'email de secours
+-- avec abonnement est couvert par 043).
 
 -- Réservations anciennes de zed (purge) : 8 jours (effacée), 6 jours (gardée).
 insert into private.notification_claims (recipient_id, local_date, channel, created_at) values
@@ -530,6 +529,15 @@ select is(
 -- -----------------------------------------------------------------------------
 -- 6 bis. Canal push indépendant
 -- -----------------------------------------------------------------------------
+
+-- Abonnements web push (7b-2, migration 20261203090000 : le canal push exige
+-- au moins un abonnement) : tous les comptes qui pourraient être dus, sauf
+-- baker (dû par email, jamais par push faute d'abonnement). Posés après les
+-- appels email (voir l'en-tête de l'arrangement, ADR 0030).
+insert into private.push_subscriptions (user_id, endpoint)
+select pg_temp.u(n), 'https://fcm.googleapis.com/fcm/send/' || n
+from unnest(array['today', 'later', 'yest', 'del', 'rem', 'nokey', 'pend', 'off', 'unconf', 'kiri', 'tzp', 'tzq',
+                  'ban', 'gone', 'unban']) as n;
 
 set local role service_role;
 create temporary table push_first as select * from public.claim_due_notifications('push', 500);
