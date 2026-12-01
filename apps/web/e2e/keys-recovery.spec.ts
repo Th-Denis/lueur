@@ -14,21 +14,38 @@
  *   email « tentative de création de clés » reçu une seule fois, puis
  *   « Recevoir le lien » : lien magique reçu, qui mène à /bienvenue/reprise ;
  * - page de reprise d'une inscription : sans session → connexion ; appareil
- *   vérifié → espace ; session ouverte par lien magique alors que la fenêtre
- *   d'amorçage est encore ouverte → refus générique, aucun email
- *   « création recommencée » ;
+ *   vérifié → espace ;
+ * - inscription usurpée pendant l'heure d'amorçage (étape 8b-2, ADR 0024,
+ *   D1) : un tiers qui connaît le mot de passe publie son jeu de clés (sans
+ *   vérifier son appareil) dans l'heure ; le titulaire alerté demande le lien
+ *   de reprise, l'ouvre, et « Recommencer » réussit tout de suite (avant
+ *   l'ADR 0024 : refus générique jusqu'à la fin de l'heure) ; jeu du tiers
+ *   effacé, session du tiers fermée, email « création recommencée » reçu une
+ *   fois, puis le titulaire crée ses propres clés ;
+ * - limite des appareils (ADR 0024, D2) : la confirmation de l'email et 9
+ *   connexions par mot de passe (chacune un nouvel appareil, comme la boucle
+ *   d'un tiers) épuisent la limite de 10 nouveaux appareils par 24 h ; la
+ *   connexion suivante par mot de passe est refusée (`appareils`), celle du
+ *   titulaire par lien magique réussit quand même, et le mot de passe reste
+ *   refusé ensuite (la levée ne vaut que pour la session prouvée par email) ;
  * - rejeu d'un défi signé d'une session dans une autre (relecture 3c-1, N7) :
  *   la réponse au défi de la session A, rejouée telle quelle avec les cookies
  *   de la session B du même compte, est refusée (`expired`) et l'appareil de
  *   B reste non vérifié ; la même requête rejouée dans A aboutit (témoin :
  *   le refus vient bien de la liaison à la session).
  *
- * Non couvert ici : le parcours complet d'une inscription abandonnée
- * (fenêtre d'une heure échue → « Recevoir le lien » → « Recommencer »). Il
- * faut vieillir `profiles.key_bootstrap_opened_at`, ancré sur la confirmation
- * de l'email, et les tests e2e n'ont aucun accès SQL à la base locale (la clé
- * service_role n'a aucun droit d'écriture sur `profiles`). Ce parcours est
- * couvert en pgTAP (021, 026) et par les tests unitaires des cas d'usage.
+ * Non couvert ici : la reprise d'une inscription abandonnée après la fin de
+ * l'heure (il faudrait vieillir `profiles.key_bootstrap_opened_at`) ; depuis
+ * l'ADR 0024, la reprise suit les mêmes règles pendant et après l'heure, et
+ * le cas « fenêtre échue » est couvert en pgTAP (021, 026, 041). Le plafond
+ * de 25 appareils actifs des sessions prouvées est couvert en pgTAP (041) :
+ * l'atteindre en e2e demanderait 25 contextes de navigateur.
+ *
+ * Lecture de contrôle : le nombre d'appareils créés en 24 h est lu par `psql`
+ * en superutilisateur de la pile LOCALE (`runSql`, comme
+ * e2e/maintenance.spec.ts), en LECTURE seule : une session non vérifiée ne
+ * voit que son propre appareil par l'API. Rien n'est écrit ni antidaté en
+ * base : les appareils sont tous créés par de vraies connexions.
  */
 import { expect, test, type Page, type Request } from '@playwright/test';
 
@@ -54,6 +71,7 @@ import {
   waitForEmailLink,
   waitForEmailWithSubject,
 } from './support/local-stack';
+import { runSql } from './support/photo-flows';
 
 /** Clé publique de la pile locale (développement). */
 const ANON_KEY =
@@ -65,6 +83,8 @@ const NEW_DEVICE_SUBJECT = 'Lueur : nouvel appareil';
 const SIGNUP_RESET_SUBJECT = 'Lueur : création de vos clés recommencée';
 /** Sujet de l'email envoyé quand des clés ne sont pas reconnues (N2). */
 const KEY_SET_CONFLICT_SUBJECT = 'Lueur : tentative de création de clés';
+/** Début du message de la limite des appareils (formulaire de connexion). */
+const DEVICE_LIMIT_MESSAGE = 'Ce compte a atteint le nombre maximal d’appareils';
 
 test.beforeEach(async ({ context }) => {
   await assignUniqueIp(context);
@@ -98,6 +118,56 @@ async function reachKeySetup(page: Page, label: string): Promise<string> {
   await submitPseudo(page, newTestPseudo(label));
   await expect(page).toHaveURL(/\/bienvenue\/cles$/);
   return email;
+}
+
+/**
+ * Connexion par mot de passe d'un compte SANS clés : la connexion mène à la
+ * page des clés (« Vos clés »), que `attemptSignIn` n'attend pas.
+ *
+ * @param page - Page Playwright.
+ * @param email - Adresse du compte.
+ */
+async function signInWithoutKeys(page: Page, email: string): Promise<void> {
+  await page.goto('/connexion');
+  await page.getByLabel('Adresse email').fill(email);
+  await page.getByLabel('Mot de passe').fill(TEST_PASSWORD);
+  await page.getByRole('button', { name: 'Se connecter' }).click();
+  await expect(page).toHaveURL(/\/bienvenue\/cles$/, { timeout: 15_000 });
+}
+
+/**
+ * Connexion par lien magique depuis /connexion/lien, lien ouvert dans le
+ * même navigateur (PKCE).
+ *
+ * @param page - Page Playwright.
+ * @param email - Adresse du compte.
+ */
+async function signInWithMagicLink(page: Page, email: string): Promise<void> {
+  const requestedAt = new Date(Date.now() - 1000);
+  await page.goto('/connexion/lien');
+  await page.getByLabel('Adresse email').fill(email);
+  await page.getByRole('button', { name: 'Envoyer le lien' }).click();
+  await expect(page.getByRole('main').getByRole('status')).toBeVisible();
+  await page.goto(await waitForEmailLink(email, { after: requestedAt }));
+}
+
+/**
+ * Nombre d'appareils du compte créés dans les 24 dernières heures (lecture
+ * de contrôle en superutilisateur de la pile locale).
+ *
+ * @param email - Adresse du compte (générée par `newTestEmail`).
+ * @returns Le nombre d'appareils.
+ */
+function devicesCreatedInLastDay(email: string): number {
+  // L'adresse vient de newTestEmail ; on la contrôle quand même avant de
+  // l'insérer dans la requête (aucune apostrophe possible).
+  expect(email).toMatch(/^[a-z0-9.+-]+@example\.test$/);
+  return Number(
+    runSql(
+      `select count(*) from public.devices as d join auth.users as u on u.id = d.user_id
+       where u.email = '${email}' and d.created_at > now() - interval '24 hours'`,
+    ),
+  );
 }
 
 /**
@@ -256,41 +326,134 @@ test.describe('page de reprise d’une inscription', () => {
     const token = await readAccessToken(context);
     expect(await readRows(token, 'user_keys?select=id')).toHaveLength(1);
   });
+});
 
-  test('lien magique alors que la fenêtre d’amorçage est encore ouverte : refus générique, aucun effacement', async ({
+test.describe('inscription usurpée pendant l’heure d’amorçage (étape 8b-2, ADR 0024, D1)', () => {
+  test('le titulaire alerté reprend tout de suite : jeu du tiers effacé, session du tiers fermée', async ({
+    page,
+    context,
+    browser,
+    baseURL,
+  }) => {
+    // Arrange : le titulaire confirme son adresse (fenêtre d'une heure
+    // ouverte) puis s'arrête avant de créer ses clés.
+    const email = await reachKeySetup(page, 'usurpe');
+
+    // Arrange : un tiers qui connaît le mot de passe se connecte et publie son
+    // propre jeu de clés ; la réponse au défi est bloquée, son appareil reste
+    // donc non vérifié (sinon la reprise serait fermée pour de bon).
+    const intruder = await openOtherDevice(browser, baseURL);
+    await signInWithoutKeys(intruder.page, email);
+    let blocked = false;
+    await intruder.page.route(
+      (url) => url.pathname === '/bienvenue/cles',
+      async (route) => {
+        const request = route.request();
+        if (request.method() === 'POST' && (request.postData() ?? '').includes('"signature"')) {
+          blocked = true;
+          await route.abort();
+          return;
+        }
+        await route.continue();
+      },
+    );
+    await submitNewKeys(intruder.page);
+    await expect.poll(() => blocked, { timeout: 30_000 }).toBe(true);
+
+    // Arrange : le titulaire revient ; son coffre est vide, on lui demande une
+    // phrase qu'il n'a jamais créée. Il le signale et demande le lien.
+    await page.goto('/bienvenue/cles');
+    await expect(page.getByLabel(RESTORE_PHRASE_LABEL, { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+    await page.getByRole('button', { name: 'Je n’ai jamais créé de phrase' }).click();
+    await expect(page.getByRole('main')).toContainText(
+      'Des clés ont été créées pour votre compte sans votre phrase',
+    );
+    const requestedAt = new Date(Date.now() - 1000);
+    await page.getByRole('button', { name: 'Recevoir le lien' }).click();
+    await expect(page.getByRole('main').getByRole('status')).toContainText(
+      'Un lien vient d’être envoyé',
+    );
+    await page.goto(await waitForEmailLink(email, { after: requestedAt }));
+    await expect(page).toHaveURL(/\/bienvenue\/reprise$/, { timeout: 15_000 });
+    const restartedAt = new Date(Date.now() - 1000);
+
+    // Act : « Recommencer », toujours dans l'heure d'amorçage.
+    await page.getByRole('button', { name: 'Recommencer la création de mes clés' }).click();
+
+    // Assert : la reprise réussit sans attendre la fin de l'heure (avant
+    // l'ADR 0024 : alerte « n'est plus valable » et rien d'effacé).
+    await expect(page.getByRole('button', { name: 'Créer mes clés' })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page).toHaveURL(/\/bienvenue\/cles$/);
+    expect(await readRows(await readAccessToken(context), 'user_keys?select=id')).toHaveLength(0);
+
+    // Assert : titulaire prévenu une fois, sans lien (règle 10).
+    const notice = await waitForEmailWithSubject(email, SIGNUP_RESET_SUBJECT, {
+      after: restartedAt,
+    });
+    expect(`${notice.subject}\n${notice.text}`).not.toMatch(/https?:/i);
+    expect(await countEmailsWithSubject(email, SIGNUP_RESET_SUBJECT)).toBe(1);
+
+    // Assert : la session du tiers est fermée (son appareil a été révoqué).
+    await intruder.page.unrouteAll({ behavior: 'ignoreErrors' });
+    await intruder.page.goto('/bienvenue/cles');
+    await expect(intruder.page).toHaveURL(/\/connexion$/);
+
+    // Assert : le titulaire crée ses propres clés dans la fenêtre rouverte.
+    await setUpKeys(page);
+    await intruder.context.close();
+  });
+});
+
+test.describe('limite des appareils et connexion par lien (étape 8b-2, ADR 0024, D2)', () => {
+  test('la limite des 24 h épuisée par mot de passe ne bloque pas la connexion du titulaire par lien', async ({
     page,
     browser,
     baseURL,
   }) => {
-    // Arrange : compte confirmé à l'instant (fenêtre d'une heure ouverte), sans clés.
-    const email = await reachKeySetup(page, 'reprise-tot');
+    // Le parcours ouvre une douzaine de contextes de navigateur.
+    test.setTimeout(180_000);
 
-    // Arrange : session ouverte par lien magique (preuve par email récente).
-    const other = await openOtherDevice(browser, baseURL);
-    const requestedAt = new Date(Date.now() - 1000);
-    await other.page.goto('/connexion/lien');
-    await other.page.getByLabel('Adresse email').fill(email);
-    await other.page.getByRole('button', { name: 'Envoyer le lien' }).click();
-    await expect(other.page.getByRole('main').getByRole('status')).toBeVisible();
-    await other.page.goto(await waitForEmailLink(email, { after: requestedAt }));
-    await expect(other.page).toHaveURL(/\/bienvenue\/cles$/, { timeout: 15_000 });
+    // Arrange : compte vérifié ; l'appareil de la confirmation compte dans la
+    // limite des 24 h.
+    const email = await reachKeySetup(page, 'limite');
+    await setUpKeys(page);
 
-    // Act
-    await other.page.goto('/bienvenue/reprise');
-    await other.page.getByRole('button', { name: 'Recommencer la création de mes clés' }).click();
+    // Arrange : connexions par mot de passe, chacune depuis un nouveau
+    // navigateur (nouvel appareil, nouvelle IP), jusqu'au refus. Au plus 12
+    // essais : au-delà, la limite ne fonctionnerait pas.
+    let refusal: string | null = null;
+    for (let attempt = 0; attempt < 12 && refusal === null; attempt += 1) {
+      const other = await openOtherDevice(browser, baseURL);
+      refusal = await attemptSignIn(other.page, email, TEST_PASSWORD);
+      await other.context.close();
+    }
 
-    // Assert : refus de la base, sans distinguer la raison ; on reste sur la page.
-    await expect(other.page.getByRole('main').getByRole('alert')).toContainText(
-      'n’est plus valable',
-    );
-    await expect(other.page).toHaveURL(/\/bienvenue\/reprise$/);
-    expect(await countEmailsWithSubject(email, SIGNUP_RESET_SUBJECT)).toBe(0);
+    // Assert (témoin) : c'est bien la limite des appareils qui refuse, au
+    // 11e appareil (10 créés en 24 h, confirmation comprise).
+    expect(refusal).toContain(DEVICE_LIMIT_MESSAGE);
+    expect(devicesCreatedInLastDay(email)).toBe(10);
 
-    // Assert : la première session (appareil A) n'a pas été fermée.
-    await page.goto('/bienvenue/cles');
-    await expect(page).toHaveURL(/\/bienvenue\/cles$/);
-    await expect(page.getByRole('button', { name: 'Créer mes clés' })).toBeVisible();
-    await other.context.close();
+    // Act : le titulaire se connecte par lien magique depuis un autre navigateur.
+    const holder = await openOtherDevice(browser, baseURL);
+    await signInWithMagicLink(holder.page, email);
+
+    // Assert : connexion réussie (écran de restauration, coffre vide), et non
+    // retour à la connexion avec `?erreur=appareils`.
+    await expect(holder.page).toHaveURL(/\/bienvenue\/cles$/, { timeout: 15_000 });
+    await expect(holder.page.getByLabel(RESTORE_PHRASE_LABEL, { exact: true })).toBeVisible();
+    expect(devicesCreatedInLastDay(email)).toBe(11);
+
+    // Assert : la levée ne vaut que pour la session prouvée par email ; le
+    // mot de passe reste refusé.
+    const later = await openOtherDevice(browser, baseURL);
+    expect(await attemptSignIn(later.page, email, TEST_PASSWORD)).toContain(DEVICE_LIMIT_MESSAGE);
+    expect(devicesCreatedInLastDay(email)).toBe(11);
+    await later.context.close();
+    await holder.context.close();
   });
 });
 

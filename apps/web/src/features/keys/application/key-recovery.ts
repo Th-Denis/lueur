@@ -19,15 +19,18 @@
  * 1 bis. Clés publiées que le titulaire ne reconnaît pas (« Je n'ai jamais
  *    créé de phrase », N2) : `reportUnrecognizedKeys` l'alerte, puis
  *    l'interface propose le lien de reprise.
- * 2. Inscription abandonnée (fenêtre d'amorçage d'une heure échue, aucun
- *    appareil jamais vérifié) : `requestSignupResumeLink` envoie un lien
- *    magique à l'adresse du compte ; la session ouverte par ce lien
- *    appelle `restartAbandonedSignup`, qui efface les clés jamais prouvées et
- *    rouvre la fenêtre pour CETTE session (`public.reset_abandoned_signup`,
- *    conditions vérifiées en base), puis prévient le titulaire.
+ * 2. Inscription abandonnée ou usurpée (aucun appareil jamais vérifié) :
+ *    `requestSignupResumeLink` envoie un lien magique à l'adresse du compte ;
+ *    la session ouverte par ce lien appelle `restartAbandonedSignup`, qui
+ *    efface les clés jamais prouvées et rouvre la fenêtre pour CETTE session
+ *    (`public.reset_abandoned_signup`, conditions vérifiées en base), puis
+ *    prévient le titulaire. Depuis l'étape 8b-2 (ADR 0024, D1), la reprise est
+ *    permise aussi pendant l'heure d'amorçage : le titulaire alerté efface
+ *    aussitôt un jeu publié par un tiers, avant que celui-ci vérifie son
+ *    appareil.
  *
  * Résultats en liste fermée, sans détail de la base ni donnée sensible
- * (règle 5). Décisions : ADR 0011.
+ * (règle 5). Décisions : ADR 0011 et ADR 0024.
  */
 import { reportTechnicalEvent } from '../../../server/observability/technical-events';
 import { AttemptLimiterError } from '../../../server/security/attempt-limiter';
@@ -265,8 +268,8 @@ export type RestartSignupOutcome =
   | { readonly outcome: 'restarted' }
   /**
    * Refus de la base, sans distinction : lien de plus de 10 minutes, session
-   * ouverte autrement que par le lien, fenêtre encore ouverte ou appareil
-   * déjà vérifié.
+   * ouverte autrement que par le lien, ou appareil déjà vérifié. Une fenêtre
+   * d'amorçage encore ouverte n'est plus un refus (étape 8b-2, ADR 0024, D1).
    */
   | { readonly outcome: 'not_allowed' }
   | CommonRefusal;
@@ -275,8 +278,10 @@ export type RestartSignupOutcome =
  * Reprend une inscription abandonnée depuis la session ouverte par le lien.
  *
  * Toutes les conditions sont vérifiées par `public.reset_abandoned_signup`
- * (preuve par email de moins de 10 minutes sur CETTE session, fenêtre
- * échue, aucun appareil jamais vérifié) : l'action serveur ne décide rien
+ * (preuve par email de moins de 10 minutes sur CETTE session, aucun
+ * appareil jamais vérifié ; depuis l'étape 8b-2, ADR 0024, D1, la reprise
+ * est permise même pendant l'heure d'amorçage, pour que le titulaire efface
+ * aussitôt un jeu publié par un tiers) : l'action serveur ne décide rien
  * sur la foi du client. Compteur `device_verification` (IP puis compte).
  *
  * @param dependencies - Ports d'infrastructure.

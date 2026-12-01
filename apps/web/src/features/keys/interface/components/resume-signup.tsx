@@ -76,9 +76,9 @@ export function ResumeSignup({ userId }: ResumeSignupProps): ReactNode {
   return (
     <section>
       <p>
-        Vos clés n’ont pas été mises en place à temps. En recommençant, les clés créées auparavant,
-        jamais utilisées, sont effacées, et vous en créez de nouvelles avec une nouvelle phrase de
-        récupération.
+        Vos clés n’ont pas été mises en place, ou vous ne reconnaissez pas celles qui l’ont été. En
+        recommençant, les clés créées auparavant, jamais utilisées, sont effacées, et vous en créez
+        de nouvelles avec une nouvelle phrase de récupération.
       </p>
       <button
         type="button"

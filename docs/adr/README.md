@@ -15,7 +15,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0008](0008-schema-comptes-cles-appareils.md)               | Schéma des comptes, des clés et des appareils                                  | Accepté                                   |
 | [0009](0009-authentification-web-serveur.md)                | Authentification web côté serveur et cryptographie du serveur                  | Accepté                                   |
 | [0010](0010-mfa-codes-de-secours-et-alertes.md)             | MFA TOTP, codes de secours, réglages de sécurité et alertes                    | Accepté                                   |
-| [0011](0011-cles-web-coffre-local-et-defi-signe.md)         | Clés sur le web : coffre local, phrase de récupération et défi signé           | Accepté                                   |
+| [0011](0011-cles-web-coffre-local-et-defi-signe.md)         | Clés sur le web : coffre local, phrase de récupération et défi signé           | Accepté (complété par 0024)               |
 | [0012](0012-gestion-des-appareils-et-reauthentification.md) | Gestion des appareils et réauthentification sans nouvelle session              | Accepté                                   |
 | [0013](0013-contacts-et-invitations.md)                     | Contacts et invitations                                                        | Accepté (remplacé en partie par 0023, D2) |
 | [0014](0014-design-system-piste-a.md)                       | Design system : piste A, jetons partagés et Tailwind 4                         | Accepté                                   |
@@ -28,6 +28,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0021](0021-notifications-web-push.md)                      | Notifications web push sans contenu (étape 7b-2)                               | Accepté                                   |
 | [0022](0022-hygiene-des-donnees.md)                         | Hygiène des données : purges planifiées et nettoyage du stockage (étape 8a)    | Accepté                                   |
 | [0023](0023-emails-plafond-et-invitations-differees.md)     | Emails : plafond commun des alertes et email d'invitation différé (étape 8b-1) | Accepté                                   |
+| [0024](0024-recuperation-preuve-email.md)                   | Récupération : la preuve par email passe les limites d'un tiers (étape 8b-2)   | Accepté                                   |
 
 ## Modèle
 

@@ -19,8 +19,8 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > de l'expéditeur en place, étape 7a ; notifications du jour de révélation par email en place,
 > étape 7b-1 ; notifications web push sans contenu en place, étape 7b-2 ; hygiène des données et
 > maintenance planifiée en place, étape 8a ; plafond commun des alertes de sécurité et email
-> d'invitation différé en cours, étape 8b-1 ; points de récupération de l'ADR 0011 prévus,
-> étape 8b-2).
+> d'invitation différé en place, étape 8b-1 ; reprise pendant l'heure d'amorçage et connexion
+> prouvée par email hors limite des nouveaux appareils en place, étape 8b-2).
 > Aucune donnée réelle n'est encore traitée. Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
@@ -438,20 +438,54 @@ effacées) :
 - choix A (Thibaut) : aucun premier facteur récent n'est exigé en plus pour la remise ; la phrase
   (132 bits, Argon2id) reste la vraie preuve, et la remise est bornée et journalisée.
 
-**Inscription abandonnée** (3c-2 ; fenêtre d'une heure échue, aucun appareil jamais vérifié) :
+**Inscription abandonnée ou usurpée** (3c-2, assouplie en 8b-2 ; aucun appareil jamais vérifié) :
 
-- la publication refusée (`bootstrap_closed`) propose « Recevoir le lien » : un lien magique part
-  à l'adresse **du compte**, lue dans Supabase Auth (jamais dans la requête), compté comme toute
-  demande de lien (`magic_link`, par IP puis par email) ;
+- la publication refusée (`bootstrap_closed`), ou le bouton « Je n'ai jamais créé de phrase »,
+  propose « Recevoir le lien » : un lien magique part à l'adresse **du compte**, lue dans
+  Supabase Auth (jamais dans la requête), compté comme toute demande de lien (`magic_link`, par
+  IP puis par email) ;
 - le lien mène à `/bienvenue/reprise` (ajoutée à la liste fermée des destinations). L'ouverture de
   la page n'efface rien : un bouton déclenche une action serveur (POST, protection CSRF native),
   après l'étape MFA ;
 - `public.reset_abandoned_signup` vérifie tout en base : preuve `magiclink` ou `otp` de moins de
-  10 minutes sur **cette** session, fenêtre échue, aucun appareil jamais vérifié. Elle efface les
-  clés jamais prouvées, révoque les autres appareils (pas celui de la session de preuve, sans
-  quoi la personne serait déconnectée), et rouvre la fenêtre pour cette session seule ;
+  10 minutes sur **cette** session (`private.session_has_recent_email_proof`) et aucun appareil
+  jamais vérifié. Elle efface les clés jamais prouvées, révoque les autres appareils (pas celui
+  de la session de preuve, sans quoi la personne serait déconnectée), et rouvre la fenêtre pour
+  cette session seule ;
+- **depuis 8b-2** ([ADR 0024](docs/adr/0024-recuperation-preuve-email.md), D1), la reprise est
+  permise **aussi pendant l'heure d'amorçage** : le titulaire alerté efface tout de suite un jeu
+  publié par un tiers, avant que celui-ci vérifie son appareil, et recommence une reprise dont
+  la session de preuve a été fermée. La condition retirée n'était qu'une commodité : quiconque a
+  la preuve par email contrôle déjà le compte (il peut changer le mot de passe), et un appareil
+  vérifié ferme toujours la reprise ;
 - le titulaire reçoit l'email « création de vos clés recommencée » ; le coffre local de ce
   navigateur est vidé, puis `/bienvenue/cles` crée de nouvelles clés.
+
+**Connexion prouvée par email et limite des appareils** (8b-2,
+[ADR 0024](docs/adr/0024-recuperation-preuve-email.md), D2) : toute connexion enregistre un
+appareil, et la base refuse au-delà de 10 nouveaux appareils par 24 h et de 20 appareils actifs.
+Un tiers qui n'a que le mot de passe pouvait épuiser ces limites en se connectant en boucle et
+bloquer la connexion du titulaire par lien. Désormais :
+
+- une session ouverte par lien magique ou code email (méthode `otp` ou `magiclink` de moins de
+  10 minutes dans `auth.mfa_amr_claims`, même règle `private.session_has_recent_email_proof` que
+  la reprise) **n'est pas soumise à la limite des 10 nouveaux appareils par 24 h**, et son
+  plafond d'appareils actifs passe de 20 à **25** : un plafond reste garanti en base, avec une
+  marge de 5 au-dessus de ce qu'un tiers peut remplir ;
+- les sessions ouvertes par mot de passe gardent les limites inchangées ; les appareils créés par
+  une session prouvée y comptent ensuite ;
+- seules `otp` et `magiclink` valent preuve, en liste fermée figée par un test : un code TOTP
+  récent n'en est pas une, et `recovery` (lien de réinitialisation) comme `email/signup`
+  (confirmation d'inscription) sont volontairement exclues, bien qu'elles prouvent aussi l'accès
+  à la boîte (relecture 8b-2, N2) ;
+- pourquoi c'est borné : seule la personne qui a la boîte ouvre ces sessions. Sur le chemin du
+  site, la demande consomme `magic_link` (3 par heure et par email, 10 par heure et par IP) ; dans
+  tous les cas valent les limites de GoTrue (un email par minute et par compte, 30 vérifications
+  par 5 minutes et par IP), car `/auth/v1/otp` et `/auth/v1/verify` restent joignables par qui
+  connaîtrait la clé anon (relecture 8b-2, N1 ; filtrage prévu, voir la limite « Déconnexions
+  globales par GoTrue ») ;
+- une fois connecté par lien, le titulaire change son mot de passe, ce qui ferme les autres
+  sessions (`secure_password_change`) et libère leurs places.
 
 **Emails « nouvel appareil »** : ils ne partent qu'à la remise de la sauvegarde par la phrase, qui
 est le vrai ajout d'un appareil. La vérification d'une nouvelle session par le coffre du même
@@ -1263,7 +1297,8 @@ reste inutilisable sans la phrase de récupération (132 bits).
 **Limites de débit** (en place en base, appelées par les actions serveur depuis 3b-1) :
 verrouillage progressif par identifiant haché et par IP hachée, comptés que le compte existe ou
 non (aucune énumération) ; au plus 20 appareils actifs et 10 nouveaux appareils par 24 h et par
-compte ; une demande de changement de fuseau par heure ; 5 changements de pseudo par 24 h, avec
+compte (depuis 8b-2, une session prouvée par email échappe à la limite des 24 h et peut aller
+jusqu'à 25 actifs, ADR 0024, D2) ; une demande de changement de fuseau par heure ; 5 changements de pseudo par 24 h, avec
 gel de 30 jours de l'ancien pseudo (y compris pour un compte supprimé) ; publication des clés,
 défis de vérification des appareils et reprise d'une inscription abandonnée comptés par
 `device_verification` (3c-1, 3c-2) ; remises de la sauvegarde comptées par `key_backup_delivery`
@@ -1425,9 +1460,12 @@ Supabase Cloud** (étape 9).
 - **Dénis de service ciblés par un tiers** (prix de l'absence d'énumération) : un tiers qui
   connaît l'email d'un compte peut en retarder la connexion, la réinitialisation du mot de passe
   et la connexion par lien magique, chacune d'au plus 1 h.
-- **Limite de 10 nouveaux appareils par 24 h** : un utilisateur qui se reconnecte plus de 10 fois
-  en 24 h, ou un tiers qui connaît son mot de passe et épuise cette limite, le prive d'accès aux
-  données sensibles jusqu'à 24 h.
+- **Limite de 10 nouveaux appareils par 24 h** : un utilisateur qui se reconnecte par mot de
+  passe plus de 10 fois en 24 h, ou un tiers qui connaît son mot de passe et épuise cette limite,
+  le prive des connexions par mot de passe jusqu'à 24 h. Depuis 8b-2 (ADR 0024, D2), la
+  connexion par lien magique ou code email reste possible : elle échappe à cette limite (plafond
+  de 25 appareils actifs). Voir aussi « Le titulaire peut se bloquer lui-même » et « Plafond de
+  25 » plus bas.
 - **Déconnexions globales par GoTrue** : une session volée peut, en appelant directement Supabase
   Auth, supprimer les autres sessions du compte (déconnexion globale, changement de mot de passe)
   et pousser la victime à se reconnecter jusqu'à épuiser la limite précédente ; la base ne voit
@@ -1435,7 +1473,12 @@ Supabase Cloud** (étape 9).
   depuis 3b-1 (voir l'exception ci-dessous). Sur Supabase Cloud, l'adresse de Supabase Auth est
   publique et ne peut pas être filtrée : le filtrage viendra avec le proxy de l'auto-hébergement
   (**avant l'application mobile, étape 10, et toute bêta publique**), qui bloquera depuis l'extérieur `/token`, `/factors*`, `/logout` avec une portée
-  autre que `local` et `PUT /user` ; seul le serveur web les appellera.
+  autre que `local` et `PUT /user` ; seul le serveur web les appellera. L'ADR 0024 (relecture
+  8b-2, N1) ajoute à cette liste `/auth/v1/otp` (envoi d'un lien ou d'un code) et
+  `/auth/v1/verify` (vérification du lien ou du code), avec le même calendrier : jusque-là,
+  qui connaît la clé anon peut demander et vérifier des liens sans passer par le compteur
+  `magic_link` du site ; seules s'appliquent les limites de GoTrue (un email par minute et par
+  compte, 30 vérifications par 5 minutes et par IP).
 - **Essais de codes directement auprès de Supabase Auth** (risque accepté pour la bêta,
   [ADR 0010](docs/adr/0010-mfa-codes-de-secours-et-alertes.md)) : nos compteurs (`sign_in`,
   `mfa_verify`) ne voient que les essais faits par le site. Qui connaît le mot de passe **et** la
@@ -1506,7 +1549,9 @@ Supabase Cloud** (étape 9).
   confirmation de l'email) publie **et** vérifie son propre jeu, la reprise par lien est refusée
   (un appareil a été vérifié). Le titulaire, alerté, doit passer par le support jusqu'à la
   suppression de compte (étape ultérieure). La fenêtre d'une heure et l'email d'alerte bornent ce
-  risque.
+  risque ; depuis 8b-2 (ADR 0024, D1), le titulaire alerté n'attend plus la fin de l'heure pour
+  effacer le jeu usurpé, ce qui réduit le temps laissé au tiers pour vérifier son appareil
+  (limite inchangée sinon).
 - **Coffre local et XSS actif** : le coffre protège les clés privées des copies du disque et de
   la base IndexedDB, pas d'un script qui s'exécuterait dans la page. Ce script pourrait demander
   au navigateur de déchiffrer le coffre (la clé AES-GCM est non extractable, mais utilisable par
@@ -1532,12 +1577,29 @@ Supabase Cloud** (étape 9).
   appareil qui ne sera jamais ajouté (phrase inconnue du demandeur). Une panne SMTP, ou une
   adresse illisible, n'empêche pas la remise : le titulaire n'est alors pas prévenu, seul un code
   technique anonyme (`security_mail_unavailable`) le signale.
-- **Reprise refusée pendant la fenêtre d'une heure, déni de service de la récupération** : limites
-  détaillées dans l'ADR 0011 (Conséquences), à traiter à l'étape 8b-2 (pas encore en place). La
-  sauvegarde reste inutilisable sans la phrase. La troisième limite de l'ADR 0011, les emails
-  sans plafond commun, est levée par 8b-1 (voir
+- **Limites de récupération de l'ADR 0011, levées en 8b-2** : la reprise refusée pendant la
+  fenêtre d'une heure et le déni de service de la récupération par la limite des appareils
+  (ADR 0011, Conséquences ; relecture 3c-2, N3) sont levés par la preuve par email
+  ([ADR 0024](docs/adr/0024-recuperation-preuve-email.md), D1 et D2 ; voir
+  [Clés et appareils sur le web](#clés-et-appareils-sur-le-web)). La troisième limite de
+  l'ADR 0011, les emails sans plafond commun, est levée par 8b-1 (voir
   [MFA, codes de secours et alertes](#mfa-codes-de-secours-et-alertes), « plafond commun », et
-  les deux limites ci-dessous).
+  les limites « Alerte perdue sous rafale » et « Alerte en double » ci-dessous). Restent les
+  limites assumées de l'ADR 0024 : « Premier jeu usurpé et vérifié » (ci-dessus), et les deux
+  suivantes.
+- **Le titulaire peut se bloquer lui-même** (8b-2, ADR 0024 ; relecture 8b-2, N4) : les appareils
+  créés par ses connexions par lien comptent dans la limite des 10 nouveaux appareils par 24 h
+  des connexions par mot de passe. Plus de 10 connexions par lien en 24 h bloquent donc ses
+  connexions par mot de passe jusqu'au lendemain ; la connexion par lien reste possible.
+- **Plafond de 25 appareils pour une session prouvée** (8b-2, ADR 0024) : un titulaire dont un
+  tiers a rempli les 20 places et qui ouvre plus de 5 sessions par lien sans changer son mot de
+  passe est de nouveau bloqué. Le changement de mot de passe ferme les autres sessions et libère
+  les places.
+- **Preuve par email limitée à `otp` et `magiclink`** (8b-2, ADR 0024 ; relecture 8b-2, N2) : une
+  session ouverte par un lien de réinitialisation du mot de passe (`recovery`) ou par la
+  confirmation de l'inscription (`email/signup`) prouve aussi l'accès à la boîte, mais ne permet
+  ni la reprise ni l'exemption de la limite des appareils ; le titulaire doit demander un lien de
+  connexion. Liste fermée la plus courte, figée par un test.
 - **Alerte perdue sous rafale** (8b-1, ADR 0023, D1) : un tiers qui a le mot de passe et
   déclenche 5 alertes d'un même type en 24 h fait taire les suivantes de ce type jusqu'à la fin du
   verrou (24 h) ; les 5 premières ont prévenu le titulaire, les autres types d'alerte et
