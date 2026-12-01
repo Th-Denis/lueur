@@ -1,7 +1,7 @@
 # 0028. Interface « application mobile » : navigation, boutons-icônes, logo
 
 - Statut : accepté (demande de Thibaut du 2026-12-01 ; maquettes validées le même jour, détails
-  décidés par Claude)
+  décidés par Claude). D6 modifiée par l'ADR 0029 (service worker).
 - Date : 2026-12-01
 
 ## Contexte
@@ -87,6 +87,9 @@ seulement avec `LUEUR_UX_AUDIT_DIR`) relève :
   couleurs de la palette. Aucun service worker : pas de cache hors ligne de pages ni de données (le
   service worker des notifications push reste le seul, inchangé). La CSP autorise déjà
   `manifest-src 'self'`.
+- _Modifié par l'ADR 0029 (2026-12-01)_ : `/sw.js` est désormais enregistré sur toutes les pages
+  et reçoit un écouteur `fetch` limité aux navigations, toujours sans aucun cache, pour proposer
+  l'installation (`beforeinstallprompt`) et servir une page « Pas de connexion » embarquée.
 
 ## Alternatives écartées
 
@@ -99,6 +102,8 @@ seulement avec `LUEUR_UX_AUDIT_DIR`) relève :
   sans bénéfice visible ; l'application installée s'ouvre déjà sur `/recus`.
 - **Service worker pour un fonctionnement hors ligne** : aurait mis en cache des pages d'un compte
   sur l'appareil ; inutile pour l'alpha et contraire à la prudence sur les données locales.
+  _Modifié par l'ADR 0029_ : le cache reste écarté, mais un écouteur `fetch` limité aux
+  navigations, sans cache, sert désormais une page hors ligne embarquée.
 - **Visionneuse sur fond crème** : la photo y ressort moins et l'écran éblouit le soir ; fond brun
   sombre retenu par Thibaut.
 

@@ -41,6 +41,12 @@ const nextConfig: NextConfig = {
         source: '/:path*',
         headers: [...SECURITY_HEADERS],
       },
+      // Service worker (ADR 0029) : toujours revalidé, pour qu'une correction
+      // de /sw.js atteigne vite chaque appareil.
+      {
+        source: '/sw.js',
+        headers: [{ key: 'Cache-Control', value: 'no-cache' }],
+      },
     ]),
 };
 

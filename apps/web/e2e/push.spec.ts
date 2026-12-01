@@ -16,7 +16,9 @@
  *
  * Couvre :
  * - D4 : la page « Notifications » propose « Activer sur cet appareil » ;
- *   aucun service worker avant le clic ; après le clic, message « activées »,
+ *   ni permission demandée ni abonnement avant le clic (le service worker,
+ *   lui, est enregistré sur toutes les pages, ADR 0029) ; après le clic,
+ *   message « activées »,
  *   service worker `/sw.js` de notre origine actif, abonnement demandé avec
  *   `userVisibleOnly` et la clé publique VAPID du serveur, adresse en base ;
  *   état conservé au rechargement ; « Désactiver » désabonne le navigateur et
@@ -114,7 +116,8 @@ const FAKE_OPTIONS_KEY = 'lueur-e2e-push-options';
 // `playwright install chromium`, CI comprise, installe les deux. Pourquoi
 // pour tout le fichier : Playwright refuse de changer de canal dans un
 // groupe, et la permission est ainsi celle d'un vrai navigateur partout.
-test.use({ channel: 'chromium' });
+// Service workers autorisés ici (bloqués par défaut, playwright.config.ts).
+test.use({ channel: 'chromium', serviceWorkers: 'allow' });
 
 test.beforeEach(async ({ context }) => {
   await assignUniqueIp(context);
@@ -184,6 +187,14 @@ function installFakePushManager(arg: {
     );
     localStorage.setItem(arg.subscriptionKey, arg.endpoint);
     return Promise.resolve(subscriptionOf(arg.endpoint));
+  };
+  // Espion des demandes de permission (ADR 0021, D4) : la permission est
+  // accordée d'office par le contexte, il faut donc compter les appels.
+  const requestPermission = Notification.requestPermission.bind(Notification);
+  Notification.requestPermission = function countedRequestPermission() {
+    const calls = Number(localStorage.getItem('lueur-e2e-permission-requests') ?? '0');
+    localStorage.setItem('lueur-e2e-permission-requests', String(calls + 1));
+    return requestPermission();
   };
   PushManager.prototype.getSubscription = function getSubscription() {
     const endpoint = localStorage.getItem(arg.subscriptionKey);
@@ -417,14 +428,26 @@ test.describe('activation sur cet appareil', () => {
     const activate = page.getByRole('button', { name: ACTIVATE });
     await expect(activate).toBeVisible();
 
-    // Assert : rien n'est demandé au navigateur sans clic (D4).
+    // Assert : rien n'est demandé au navigateur sans clic (D4) : aucune
+    // demande de permission, aucun abonnement push. Le service worker, lui,
+    // est enregistré sur toutes les pages depuis l'ADR 0029 (navigation et
+    // hors ligne), sans permission.
     expect(
-      await page.evaluate(async () => (await navigator.serviceWorker.getRegistration('/')) ?? null),
+      await page.evaluate(() => localStorage.getItem('lueur-e2e-permission-requests')),
+    ).toBeNull();
+    expect(
+      await page.evaluate(async () => {
+        const registration = await navigator.serviceWorker.getRegistration('/');
+        return (await registration?.pushManager.getSubscription()) ?? null;
+      }),
     ).toBeNull();
     expect(subscriptionsOf(account.id)).toEqual([]);
 
     // Act : activation.
     await activate.click();
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem('lueur-e2e-permission-requests')))
+      .toBe('1');
 
     // Assert : message, adresse en base pour ce compte seulement.
     await expect(page.getByRole('status').filter({ hasText: ACTIVATED })).toBeVisible();
@@ -625,8 +648,10 @@ test.describe('service worker', () => {
     expect(response.headers()['content-type']).toMatch(/^(application|text)\/javascript/);
     const source = await response.text();
     expect(source).toContain(NOTIFICATION_BODY);
-    // Aucune ressource tierce ni requête réseau dans le service worker.
-    expect(source).not.toMatch(/importScripts|fetch\(/);
+    // Aucune ressource tierce ni mise en cache ; seules les navigations sont
+    // interceptées (ADR 0029, D2).
+    expect(source).not.toMatch(/importScripts|caches\.|indexedDB|https?:\/\//);
+    expect(source).toContain("event.request.mode !== 'navigate'");
   });
 
   test('un push délivré affiche le texte fixe, sans le contenu reçu', async ({

@@ -96,7 +96,11 @@ d'onglets en bas de l'écran sur téléphone (en haut à partir de 768 px) mène
 (`/recus`), **Mes calendriers** (`/calendriers`), **Contacts** (`/contacts`) et **Réglages**
 (`/espace` : compte, notifications, sécurité, appareils, déconnexion). Chaque page a son retour en
 haut à gauche et ses actions en icônes. Le site s'installe sur l'écran d'accueil (manifeste
-`/manifest.webmanifest`, ouverture sur `/recus`), sans cache hors ligne.
+`/manifest.webmanifest`, ouverture sur `/recus`) depuis la ligne « Installer l'application » de
+`/espace` : bouton direct sur Chrome et Edge, consignes sur iPhone (Partager → « Sur l'écran
+d'accueil ») et ailleurs ([ADR 0029](docs/adr/0029-service-worker-installation-hors-ligne.md)).
+Le service worker `/sw.js`, enregistré sur toutes les pages, affiche une page « Pas de
+connexion » quand le réseau manque ; il ne met rien en cache.
 
 ### Calendriers reçus (étape 7a, vue unifiée de l'ADR 0026)
 
@@ -170,7 +174,7 @@ tenant dans le dépôt (gitleaks). Ne réutilisez jamais un secret de test aille
 Sur `/reglages/notifications`, le bloc **« Sur cet appareil »** propose « Activer sur cet
 appareil » : rien n'est demandé au navigateur avant ce clic. Le clic demande la permission des
 notifications, enregistre le service worker `/sw.js` (fichier `apps/web/public/sw.js`, de notre
-origine), abonne le navigateur auprès de son service de push avec la clé publique VAPID du
+origine ; déjà enregistré au chargement de chaque page depuis l'ADR 0029, sans permission), abonne le navigateur auprès de son service de push avec la clé publique VAPID du
 serveur, puis enregistre la seule adresse de l'abonnement. « Désactiver sur cet appareil » la
 supprime côté serveur, puis désabonne le navigateur. Le bloc n'apparaît que si le serveur a des
 clés VAPID valides ; il affiche « Ce navigateur ne permet pas les notifications de Lueur » sur un
@@ -345,7 +349,8 @@ retirée, et les polices (Fraunces, Nunito) sont auto-hébergées.
 Dans `apps/web/src` : pages dans `app/` (dont `globals.css`, styles de base et classes
 historiques restylées avec les jetons ; pages connectées dans le groupe de routes `app/(app)/`,
 dont le layout pose la navigation, et manifeste `app/manifest.ts`, ADR 0028), composants
-d'interface partagés dans `ui/` (navigation, icônes SVG faites maison, logo, en-tête de page),
+d'interface partagés dans `ui/` (navigation, icônes SVG faites maison, logo, en-tête de page ;
+démarrage du service worker et installation dans `ui/install/`, ADR 0029),
 authentification en couches dans
 `features/auth/{application,infrastructure,interface}`, clés et vérification de l'appareil dans
 `features/keys/{application,infrastructure,interface}` (dont le Web Worker de génération),
@@ -365,7 +370,8 @@ grille du propriétaire dans
 `app/(app)/reglages/notifications/` et la route interne du planificateur
 `app/api/internal/notifications/dispatch/` (7b-1 ; emails d'invitation différés en plus depuis
 8b-1), puis les abonnements web push et leur envoi
-(7b-2 : `server/notifications/push-sender.ts`, service worker `apps/web/public/sw.js`), point
+(7b-2 : `server/notifications/push-sender.ts`, service worker `apps/web/public/sw.js`, qui sert
+aussi la page hors ligne depuis l'ADR 0029), point
 d'envoi unique et plafonné des alertes de sécurité dans
 `features/auth/application/security-alerts.ts` (8b-1), maintenance
 planifiée dans `features/maintenance/{application,infrastructure,interface}` avec sa route
