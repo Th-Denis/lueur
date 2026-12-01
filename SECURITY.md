@@ -784,6 +784,21 @@ gel définitif en place à l'étape 6 ; vue destinataire et ouverture des photos
   orientation appliquée ; redessin dans un canevas (2 048 px au plus, miniature de 480 px) puis
   ré-encodage en JPEG. Le canevas ne contient que des pixels : localisation, appareil et date de
   l'original ne partent jamais. Aucune donnée n'est envoyée avant le chiffrement.
+- **Retouches avant chiffrement** ([ADR 0033](docs/adr/0033-photo-plein-ecran-et-editeur.md)) :
+  recadrage, rotation et filtre se font sur l'appareil ; le serveur n'en voit que le résultat
+  chiffré. Les retouches sont revalidées par `photoEditsSchema` dans `preparePhoto` (règle 13 :
+  refus typé si hors bornes). Le ré-encodage JPEG sans métadonnées a lieu **toujours**, retouches
+  ou non. L'aperçu de l'éditeur et les vignettes « Avant l'envoi » passent par les mêmes contrôles
+  de taille et de format réel que l'envoi, avant tout décodage. Rien ne part avant « Envoyer »
+  (vérifié en e2e : aucune requête autre que GET). Un échec de dessin est capté
+  (`drawEditedInto`) et ne montre aucun détail technique (règle 5).
+- **Plein écran du destinataire** (ADR 0033, D1) : il réutilise l'URL `blob:` déjà déchiffrée par
+  la visionneuse, sans nouvelle requête ni nouvelle URL signée. La transformation du zoom est posée
+  en CSSOM (`element.style`), et non par un attribut `style` du HTML : la CSP de production, qui
+  interdit les styles en ligne, n'a pas été assouplie.
+- **Limite connue, préexistante** : sur `/calendriers`, la sonde JIT de Zod 4 (`Function("")`
+  dans un `try`) déclenche un rapport CSP `script-src` eval, sans effet (bloquée, avec repli).
+  Piste : `z.config({ jitless: true })` (suivi de l'ADR 0033).
 - **Scellement dans le navigateur** (`sealItem`, `features/calendars/interface/item-sealing.ts`) :
   clé de contenu enveloppée pour le propriétaire et **tous** les destinataires actuels (la base
   exige l'ensemble exact), signature de chaque accès ; refusé si un destinataire est à l'état

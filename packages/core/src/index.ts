@@ -23,6 +23,9 @@
  * - `items/schemas` : entrées des actions des photos (création, remplacement,
  *   confirmation, retrait, accès d'un destinataire ajouté) et date
  *   d'ouverture (5c-2) ;
+ * - `media/photo-edits` : retouches avant chiffrement (rotation, recadrage,
+ *   filtre), fonctions pures partagées avec le mobile, et schéma Zod des
+ *   retouches (ADR 0033) ;
  * - `media/image-format` : format réel d'une image (signature binaire) et
  *   dimensions cibles (5c-2).
  */
@@ -137,6 +140,33 @@ export {
   type ImageFormat,
   type ImageSize,
 } from './media/image-format';
+export {
+  applyColorMatrix,
+  clampCrop,
+  CROP_ASPECTS,
+  cropToPixels,
+  dragCrop,
+  filterMatrix,
+  fitCropToAspect,
+  FULL_CROP,
+  isIdentityEdit,
+  MIN_CROP_FRACTION,
+  NO_EDITS,
+  PHOTO_FILTER_LABELS,
+  PHOTO_FILTERS,
+  photoEditsSchema,
+  rotatedSize,
+  rotateEdits,
+  sourceCrop,
+  type ColorMatrix,
+  type CropHandle,
+  type CropRect,
+  type PhotoEdits,
+  type PhotoFilter,
+  type PixelRect,
+  type PixelSize,
+  type QuarterTurns,
+} from './media/photo-edits';
 export { generateUuidV7, isUuidV7, UUID_V7_PATTERN, type RandomFill } from './ids/uuid-v7';
 export { base64UrlToBytes, bytesToBase64Url, bytesToHex, hexToBytes } from './encoding/bytes';
 export {

@@ -216,3 +216,32 @@ export function MoreIcon(props: IconProps): ReactNode {
     </IconFrame>
   );
 }
+
+/** Loupe « plus » : agrandir la photo. */
+export function ZoomInIcon(props: IconProps): ReactNode {
+  return (
+    <IconFrame {...props}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-4-4M11 8v6M8 11h6" />
+    </IconFrame>
+  );
+}
+
+/** Loupe « moins » : réduire la photo. */
+export function ZoomOutIcon(props: IconProps): ReactNode {
+  return (
+    <IconFrame {...props}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-4-4M8 11h6" />
+    </IconFrame>
+  );
+}
+
+/** Coins vers l'extérieur : voir en plein écran. */
+export function ExpandIcon(props: IconProps): ReactNode {
+  return (
+    <IconFrame {...props}>
+      <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+    </IconFrame>
+  );
+}

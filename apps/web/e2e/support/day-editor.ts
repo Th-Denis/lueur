@@ -6,7 +6,9 @@
  * - `openDay` : va au mois du jour par le champ « Aller au mois », touche la
  *   case et attend la fenêtre d'édition ;
  * - `addPhotosToDay` : heure d'ouverture (une pour toute la sélection), puis
- *   sélection d'un ou plusieurs fichiers (l'envoi part aussitôt) ;
+ *   sélection d'un ou plusieurs fichiers, envoyés sans retouche ;
+ * - `confirmPendingPhotos` : valide la liste « Avant l'envoi » (ADR 0033) :
+ *   depuis l'éditeur de photo, rien ne part avant ce bouton ;
  * - `sendPhotoForDay` : une photo, et attente de son état « prête ».
  */
 import { expect, type Locator, type Page } from '@playwright/test';
@@ -134,8 +136,8 @@ export function dayPhotoRow(page: Page, fragment: string): Locator {
 }
 
 /**
- * Ouvre le jour, choisit l'heure puis sélectionne les fichiers (l'envoi part
- * aussitôt).
+ * Ouvre le jour, choisit l'heure, sélectionne les fichiers puis valide la
+ * liste « Avant l'envoi » sans retouche (`confirmPendingPhotos`).
  *
  * @param page - Page du calendrier.
  * @param when - Date et heure `AAAA-MM-JJTHH:MM`.
@@ -150,7 +152,20 @@ export async function addPhotosToDay(
   const dialog = await openDay(page, when.slice(0, 10));
   await dialog.getByLabel('Heure d’ouverture').fill(when.slice(11, 16));
   await dialog.getByLabel('Ajouter des photos').setInputFiles([...files]);
+  await confirmPendingPhotos(dialog);
   return dialog;
+}
+
+/**
+ * Valide la liste « Avant l'envoi » (photos choisies, retouches possibles) :
+ * « Envoyer la photo », « Envoyer les N photos » ou « Remplacer la photo ».
+ *
+ * @param scope - Fenêtre du jour (ou la page).
+ */
+export async function confirmPendingPhotos(scope: Locator | Page): Promise<void> {
+  await scope
+    .getByRole('button', { name: /^(Envoyer la photo|Envoyer les \d+ photos|Remplacer la photo)$/ })
+    .click();
 }
 
 /**

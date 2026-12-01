@@ -343,7 +343,11 @@ déconnexion de `features/keys` importe les préfixes des traces locales à effa
 photos s'ajoutent à `features/calendars` : schémas Zod dans `packages/core/src/items/schemas.ts`
 (entrées des actions, date d'ouverture, adresse d'un dépôt) et reconnaissance du format réel
 d'une image dans `packages/core/src/media/image-format.ts` (fonctions pures, réutilisables par le
-mobile ; le décodage et le redimensionnement restent propres à chaque plateforme). Le contrôle
+mobile ; le décodage et le redimensionnement restent propres à chaque plateforme). Depuis
+l'[ADR 0033](docs/adr/0033-photo-plein-ecran-et-editeur.md), les retouches avant chiffrement
+(rotation, recadrage, filtre, et leur schéma Zod) sont décrites dans
+`packages/core/src/media/photo-edits.ts`, selon le même partage : `@lueur/core` dit quoi dessiner,
+le canevas reste dans l'interface. Le contrôle
 d'origine des routes serveur est dans `server/http/same-origin.ts`. En 6, la livraison des
 fichiers chiffrés s'ajoute à `features/calendars` (`application/item-reveal.ts`,
 `application/download-limit.ts`, `infrastructure/edge-revealer.ts`) ; la décision d'accès reste
@@ -435,9 +439,12 @@ comparaison à temps constant, 404 vide identique) est sorti de la route des not
   `received-days.ts` et `viewer-sequence.ts` ; `received-month-view.tsx`, `day-viewer.tsx`,
   `calendar-filter-chips.tsx`, `day-dots.tsx`, `calendar-label.tsx`), grille du propriétaire
   `owner-month/` (logique pure `owner-days.ts` ; envoi d'une photo `photo-sending.ts`, miniatures
-  `use-owner-thumbnails.ts`, case `owner-day-cell.tsx`, édition d'un jour `day-editor.tsx`),
-  porte d'une case reçue `slot-door.tsx` (extraite de l'ancien `ReceivedCalendar`, supprimé) et
-  affichage d'une date flottante `reveal-local-format.ts`. `CalendarItems` ne montre plus une
+  `use-owner-thumbnails.ts`, case `owner-day-cell.tsx`, édition d'un jour `day-editor.tsx` ;
+  depuis l'ADR 0033, éditeur de photo `photo-editor.tsx` et vignette d'une photo pas encore
+  envoyée `pending-photo-thumb.tsx`), photo en plein écran avec zoom `photo-zoom/` (calculs purs
+  `zoom-math.ts` ; `photo-zoom.tsx`, ADR 0033), porte d'une case reçue `slot-door.tsx` (extraite
+  de l'ancien `ReceivedCalendar`, supprimé) et affichage d'une date flottante
+  `reveal-local-format.ts`. `CalendarItems` ne montre plus une
   liste mais la grille du propriétaire. Issue fermée `day_full` dans
   `features/calendars/application/item-ports.ts` (voir
   [Grille du propriétaire](#grille-du-propriétaire-et-édition-dun-jour-adr-0026-d4-et-d5)).
@@ -892,7 +899,7 @@ sequenceDiagram
   participant R as Route PUT /api/item-media
   participant DB as Postgres (service_role)
   participant S as Bucket item-media
-  N->>N: preparePhoto : format réel, 2 048 px, JPEG sans EXIF, miniature
+  N->>N: preparePhoto : format réel, retouches, 2 048 px, JPEG sans EXIF, miniature
   N->>N: sealPhoto (sealItem) : chiffrement, accès de chaque membre, signatures
   N->>A: createItemAction / replaceItemAction (empreintes, tailles, accès)
   A->>DB: create_item / replace_item_media → item pending
@@ -905,9 +912,10 @@ sequenceDiagram
 ```
 
 1. **Préparation** (`components/image-processing.ts`) : 25 Mio au plus, format réel reconnu aux
-   premiers octets (`detectImageFormat`), décodage par le navigateur, redessin dans un canevas
-   (2 048 px, miniature de 480 px), ré-encodage en JPEG : aucune métadonnée de l'original ne
-   subsiste.
+   premiers octets (`detectImageFormat`), décodage par le navigateur, retouches de l'éditeur
+   revalidées par `photoEditsSchema` puis appliquées (`renderEdited`, depuis l'ADR 0033), redessin
+   dans un canevas (2 048 px, miniature de 480 px tirée de la photo retouchée), ré-encodage en
+   JPEG, retouches ou non : aucune métadonnée de l'original ne subsiste.
 2. **Scellement** (`item-sealing.ts`, `sealPhoto`) : clés du coffre le temps de l'opération
    (`withOwnerKeys`), identifiant UUID v7 tiré avec `randomBytes` à la création, accès du
    propriétaire et de **tous** les destinataires actuels (`sealRecipients` : refus si l'un est à
@@ -983,6 +991,13 @@ mois (`month-grid/month-grid.tsx`, `MonthGrid`), partagée avec la vue reçue. D
   inchangé) : la route de dépôt n'accorde que 2 places par compte. La première erreur arrête
   l'envoi et le bilan (`describeInterruption`) dit lesquelles sont passées ; la fenêtre ne se
   ferme pas pendant un envoi.
+- **Avant l'envoi et éditeur de photo** ([ADR 0033](docs/adr/0033-photo-plein-ecran-et-editeur.md),
+  D2) : une sélection (ajout ou remplacement) est d'abord listée avec ses vignettes
+  (`pending-photo-thumb.tsx`), et rien ne part avant « Envoyer ». « Retoucher » ouvre
+  `PhotoEditor` (`photo-editor.tsx`), une seconde `<dialog>` imbriquée : recadrage (libre, carré,
+  3:4, 4:3), quarts de tour, six filtres. L'éditeur rend une description `PhotoEdits`
+  (`@lueur/core`) ; le fichier d'origine n'est jamais modifié, et `preparePhoto` applique les
+  retouches au moment de l'envoi, par le même code que l'aperçu.
 - **Gel** : `frozen` vient de `public.calendar_item_slots` (`is_open`, déjà lisible par le
   propriétaire depuis 5b ; jamais `first_delivered_at`). C'est un confort d'affichage : la base
   refuse seule un remplacement ou un retrait d'une photo figée (55000), même depuis une vue
@@ -1195,6 +1210,12 @@ aucune case ni aucun item.
   photo passe par `SlotDoor`, avec l'item attendu (calendrier de la case, propriétaire comme
   expéditeur) et la clé retenue de ce propriétaire : le parcours de 7a est inchangé. Une photo
   fermée affiche « s'ouvre le … » et n'est jamais demandée au serveur.
+- **Plein écran avec zoom** (`photo-zoom/photo-zoom.tsx`, `PhotoZoom`,
+  [ADR 0033](docs/adr/0033-photo-plein-ecran-et-editeur.md), D1) : toucher la photo l'affiche
+  seule, dans la `<dialog>` de la visionneuse ; pincer, double-toucher, molette, boutons et
+  clavier. Les calculs sont purs (`zoom-math.ts`) et la transformation est posée en CSSOM (la CSP
+  refuse les styles en ligne). L'image est l'URL `blob:` déjà déchiffrée : rien n'est retéléchargé.
+  Échap quitte d'abord le plein écran, puis la visionneuse.
 - **Clé changée** : un avertissement par propriétaire bloqué, avec un renvoi vers `/contacts` ;
   son intercalaire le rappelle et rien de ses calendriers ne s'ouvre.
 - **Jour de l'appareil** (`use-device-today.ts`) : lu seulement après l'hydratation, pour le mois
