@@ -12,10 +12,10 @@
 import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
 
-import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
-import { readReceivedCalendar } from '../../../features/calendars/application/received-calendars';
-import { createReceivedDependencies } from '../../../features/calendars/interface/composition';
-import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
+import { requireSignedInPage } from '../../../../features/auth/interface/page-guards';
+import { readReceivedCalendar } from '../../../../features/calendars/application/received-calendars';
+import { createReceivedDependencies } from '../../../../features/calendars/interface/composition';
+import { requireVerifiedDevicePage } from '../../../../features/keys/interface/page-guards';
 
 /** Titre de l'onglet : générique, le titre réel n'est connu que du navigateur. */
 export const metadata: Metadata = { title: 'Calendrier reçu · Lueur' };

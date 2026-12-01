@@ -99,6 +99,7 @@ export function OwnerPreview({
     <>
       <button
         type="button"
+        className="button-secondary"
         disabled={preview.state === 'loading'}
         onClick={() => {
           setPreview({ state: 'loading' });

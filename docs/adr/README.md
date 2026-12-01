@@ -32,6 +32,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0025](0025-hebergement-alpha.md)                           | Hébergement de l'alpha : l'instance existante et Supabase Cloud                | Accepté                                   |
 | [0026](0026-vue-recue-unifiee.md)                           | Vue unifiée des calendriers reçus et gestion en grille du mois                 | Accepté                                   |
 | [0027](0027-phrase-de-recuperation-plus-tard.md)            | Phrase de récupération : expliquée, et notable « plus tard »                   | Accepté                                   |
+| [0028](0028-interface-app-mobile.md)                        | Interface « application mobile » : navigation, boutons-icônes, logo            | Accepté                                   |
 
 ## Modèle
 

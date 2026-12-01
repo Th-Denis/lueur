@@ -80,7 +80,9 @@ export default async function MfaVerificationPage({
         ]}
       />
       <form action={signOutAction}>
-        <button type="submit">Annuler et se déconnecter</button>
+        <button type="submit" className="button-ghost">
+          Annuler et se déconnecter
+        </button>
       </form>
     </main>
   );

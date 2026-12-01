@@ -39,6 +39,7 @@ import {
 } from './month-calendar';
 import { useDeviceToday } from './use-device-today';
 import { useHorizontalSwipe } from './use-horizontal-swipe';
+import { ChevronLeftIcon, ChevronRightIcon, TodayIcon } from '../../../../../ui/icons';
 
 /** Contenu d'une case qui a quelque chose à montrer. */
 export interface DayCell {
@@ -159,7 +160,7 @@ export function MonthGrid({
             go(-1);
           }}
         >
-          <span aria-hidden="true">‹</span>
+          <ChevronLeftIcon />
         </button>
         <h2 className="month-grid__title" aria-live="polite">
           {monthTitle}
@@ -172,21 +173,23 @@ export function MonthGrid({
             go(1);
           }}
         >
-          <span aria-hidden="true">›</span>
+          <ChevronRightIcon />
+        </button>
+        <button
+          type="button"
+          className="icon-button month-grid__today"
+          aria-label="Aujourd’hui"
+          title="Aujourd’hui"
+          disabled={isCurrentMonth}
+          onClick={() => {
+            // Le mois d'aujourd'hui explicitement : le mois de départ peut
+            // être un autre (prochaine photo du propriétaire).
+            setChosen(todayMonth);
+          }}
+        >
+          <TodayIcon />
         </button>
       </div>
-      <button
-        type="button"
-        className="month-grid__today"
-        disabled={isCurrentMonth}
-        onClick={() => {
-          // Le mois d'aujourd'hui explicitement : le mois de départ peut
-          // être un autre (prochaine photo du propriétaire).
-          setChosen(todayMonth);
-        }}
-      >
-        Aujourd’hui
-      </button>
       {monthPicker ? (
         <div className="month-grid__picker">
           <label htmlFor={pickerId}>Aller au mois</label>

@@ -379,9 +379,10 @@ test.describe('vue destinataire', () => {
     await closedButton.click();
     const viewer = beaPage.getByRole('dialog', { name: closedDay.shown });
     await expect(viewer).toBeVisible();
-    await expect(viewer.getByRole('heading', { name: `${TITLE} · ${alice}` })).toBeVisible();
-    await expect(viewer).toContainText('1 photo');
-    await viewer.getByRole('button', { name: 'Ouvrir', exact: true }).click();
+    // Un seul calendrier ce jour-là : pas d'intercalaire, la case directement
+    // (ADR 0028, D5), avec le titre et le pseudo rappelés.
+    await expect(viewer).toContainText(`${TITLE} · ${alice} — photo 1 sur 1`);
+    await expect(viewer.getByRole('button', { name: 'Ouvrir', exact: true })).toHaveCount(0);
     const closedCell = viewer.getByLabel(
       new RegExp(`^Case du ${closedDay.shown} à 08:00, fermée$`),
     );
@@ -402,9 +403,6 @@ test.describe('vue destinataire', () => {
     await dayButton(beaPage, day1).focus();
     await beaPage.keyboard.press('Enter');
     const dayViewer = beaPage.getByRole('dialog', { name: day1.shown });
-    const dividerOpen = dayViewer.getByRole('button', { name: 'Ouvrir', exact: true });
-    await dividerOpen.focus();
-    await beaPage.keyboard.press('Enter');
     const openButton = dayViewer.getByRole('button', {
       name: new RegExp(`^Ouvrir la case du ${day1.shown} à 00:00$`),
     });
@@ -444,7 +442,6 @@ test.describe('vue destinataire', () => {
     await beaPage.waitForLoadState('networkidle');
     expect(requested).toEqual([]);
     await dayButton(beaPage, day1).click();
-    await dayViewer.getByRole('button', { name: 'Ouvrir', exact: true }).click();
 
     // Assert (d) : sa miniature, et elle seule (une requête).
     const thumbnail = await decodedImage(dayViewer.locator('img.advent-door__thumbnail'));
@@ -476,7 +473,6 @@ test.describe('vue destinataire', () => {
     await openMonth(beaPage, -1);
     await dayButton(beaPage, day2).click();
     const replayViewer = beaPage.getByRole('dialog', { name: day2.shown });
-    await replayViewer.getByRole('button', { name: 'Ouvrir', exact: true }).click();
     await replayViewer
       .getByRole('button', { name: new RegExp(`^Ouvrir la case du ${day2.shown}`) })
       .click();
@@ -577,8 +573,8 @@ test.describe('vue destinataire', () => {
       filters.getByRole('button', { name: `Calendrier reçu (clé à revérifier) · ${alice}` }),
     ).toBeVisible();
     await dayButton(beaPage, day1).click();
+    // Alerte portée par la photo elle-même (pas d'intercalaire ce jour-là).
     await expect(dayViewer).toContainText('La clé de l’expéditeur a changé');
-    await dayViewer.getByRole('button', { name: 'Ouvrir', exact: true }).click();
     await expect(
       dayViewer.getByRole('button', {
         name: new RegExp(`^(Voir la photo|Ouvrir la case) du ${day1.shown}`),
@@ -649,10 +645,10 @@ test.describe('deux calendriers le même jour', () => {
     const viewer = beaPage.getByRole('dialog', { name: day.shown });
     const dividerTitle = viewer.locator('.viewer-divider__title');
     await expect(dividerTitle).toHaveText(`${SECOND_TITLE} · ${alice}`);
-    await expect(viewer.getByText('1 / 4')).toBeVisible();
+    await expect(viewer.getByText('Étape 1 sur 4')).toBeAttached();
     await viewer.getByRole('button', { name: 'Passer' }).click();
     await expect(dividerTitle).toHaveText(`${TITLE} · ${alice}`);
-    await expect(viewer.getByText('3 / 4')).toBeVisible();
+    await expect(viewer.getByText('Étape 3 sur 4')).toBeAttached();
     await viewer.getByRole('button', { name: 'Précédent' }).click();
     await expect(viewer.getByText(`${SECOND_TITLE} · ${alice} — photo 1 sur 1`)).toBeVisible();
     await viewer.getByRole('button', { name: 'Suivant' }).click();
@@ -670,9 +666,9 @@ test.describe('deux calendriers le même jour', () => {
       `${day.shown} : 1 photo ouverte de ${alice} (\u2068${TITLE}\u2069)`,
     );
     await button.click();
-    await expect(dividerTitle).toHaveText(`${TITLE} · ${alice}`);
-    await expect(viewer.getByText('1 / 2')).toBeVisible();
-    await viewer.getByRole('button', { name: 'Ouvrir', exact: true }).click();
+    // Filtre sur un seul calendrier : pas d'intercalaire (ADR 0028, D5).
+    await expect(viewer).toContainText(`${TITLE} · ${alice} — photo 1 sur 1`);
+    await expect(dividerTitle).toHaveCount(0);
     const openButton = viewer.getByRole('button', {
       name: new RegExp(`^Ouvrir la case du ${day.shown}`),
     });
@@ -696,7 +692,6 @@ test.describe('deux calendriers le même jour', () => {
     // porte suit la miniature.
     await openMonth(beaPage, -1, `/recus?calendrier=${firstId}`);
     await dayButton(beaPage, day).click();
-    await viewer.getByRole('button', { name: 'Ouvrir', exact: true }).click();
     await expect(viewer.locator('img.advent-door__thumbnail')).toBeVisible({ timeout: 30_000 });
     await expect(viewer.locator('.advent-door').getByRole('button')).toHaveAccessibleName(
       new RegExp(`^Voir la photo du ${day.shown}`),

@@ -200,6 +200,8 @@ test.describe('purge d’un calendrier supprimé depuis plus de 24 h', () => {
     // Arrange : suppression par l'interface (suppression logique), édition
     // du jour fermée.
     await closeDay(page);
+    // Suppression derrière le menu « ⋮ » (ADR 0028, D4).
+    await page.getByRole('button', { name: 'Plus d’actions' }).click();
     await page.getByRole('button', { name: 'Supprimer ce calendrier' }).click();
     await page.getByRole('button', { name: 'Supprimer définitivement' }).click();
     await expect(page).toHaveURL(/\/calendriers$/);

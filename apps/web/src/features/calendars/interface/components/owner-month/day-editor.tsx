@@ -2,17 +2,20 @@
 
 /**
  * Édition d'un jour par le propriétaire (ADR 0026, Conséquences et D4) :
- * fenêtre modale (`<dialog>`), en feuille du bas sur téléphone et en
- * panneau centré sur un écran plus large.
+ * fenêtre modale (`<dialog>`), en feuille du bas avec poignée sur téléphone,
+ * en panneau centré sur tablette, et en panneau latéral à droite sur PC
+ * (≥ 1024 px, ADR 0028, D4) ; la disposition est choisie par la CSS seule.
  *
- * - En-tête : la date ; « Fermer » et Échap reviennent à la grille (le focus
+ * - En-tête : la date ; la croix « Fermer » et Échap reviennent à la grille (le focus
  *   est rendu à la case par l'appelant). Pendant un envoi, la fenêtre reste
  *   ouverte : la progression ne doit pas disparaître en silence.
  * - Photos du jour : miniature (déchiffrée dans le navigateur, chargée à
  *   l'ouverture de la fenêtre, c'est-à-dire au tap), heure, état (« prête »,
  *   « envoi inachevé », « figée ») ; pour une photo non figée,
- *   « Remplacer » (photo prête) et « Retirer » (en deux temps), comme avant ;
- *   pour une photo prête, « Aperçu ».
+ *   « Remplacer » (photo prête) et la corbeille « Retirer » (en deux temps :
+ *   la corbeille, puis « Retirer définitivement ») ; pour une photo prête,
+ *   « Aperçu ». Une photo figée porte un cadenas, expliqué une seule fois
+ *   au-dessus de la liste (ADR 0028, D5).
  * - « Ajouter des photos » : sélection multiple limitée à la place restante
  *   (5 − photos déjà là) ; au-delà, refus de toute la sélection avec un
  *   message clair, sans rien envoyer. Une heure d'ouverture choisie une fois
@@ -54,6 +57,7 @@ import {
   type PhotoSendingContext,
 } from './photo-sending';
 import type { OwnerThumbnails } from './use-owner-thumbnails';
+import { CloseIcon, LockIcon, TrashIcon } from '../../../../../ui/icons';
 
 /** Types proposés par le sélecteur de fichier (le contrôle réel est binaire). */
 export const ACCEPTED_TYPES = 'image/jpeg,image/png,image/heic,image/heif,.heic,.heif';
@@ -310,13 +314,15 @@ export function DayEditor({
         </h2>
         <button
           type="button"
-          className="day-editor__close button-secondary"
+          className="icon-button day-editor__close"
+          aria-label="Fermer"
+          title="Fermer"
           disabled={progress !== null}
           onClick={() => {
             dialog.current?.close();
           }}
         >
-          Fermer
+          <CloseIcon />
         </button>
       </div>
       <div className="day-editor__body">
@@ -341,6 +347,12 @@ export function DayEditor({
           </ol>
         )}
 
+        {items.some((item) => item.frozen) ? (
+          <p className="auth-form__hint">
+            <LockIcon /> Les photos au cadenas sont déjà ouvertes chez un destinataire : elles ne
+            peuvent plus être remplacées ni retirées.
+          </p>
+        ) : null}
         {items.length === 0 ? (
           <p>Aucune photo ce jour-là.</p>
         ) : (
@@ -398,9 +410,8 @@ export function DayEditor({
               }}
             />
             <p id={timeHintId} className="auth-form__hint">
-              La même heure pour toute la sélection (minuit par défaut). Chaque case s’ouvrira à
-              cette heure-là chez chaque destinataire, dans son propre fuseau horaire. Les photos
-              sont chiffrées sur cet appareil avant l’envoi.
+              Même heure pour toute la sélection (minuit par défaut), à l’heure de chez chaque
+              destinataire. Les photos sont chiffrées sur cet appareil avant l’envoi.
             </p>
           </div>
           <input
@@ -495,11 +506,6 @@ function DayPhotoRow({
       <span className="day-photo__text">
         <strong>{formatRevealLocal(item.revealLocal)}</strong>{' '}
         <span className="contact-list__status">({status})</span>
-        {item.frozen ? (
-          <span className="day-photo__note">
-            Déjà ouverte chez un destinataire : elle ne peut plus être remplacée ni retirée.
-          </span>
-        ) : null}
       </span>
       <div className="item-list__actions">
         {item.status === 'ready' && item.ownerGrant !== null ? (
@@ -544,6 +550,7 @@ function DayPhotoRow({
           <>
             <button
               type="button"
+              className="button-danger"
               disabled={disabled}
               onClick={() => {
                 setConfirming(false);
@@ -554,7 +561,7 @@ function DayPhotoRow({
             </button>{' '}
             <button
               type="button"
-              className="button-secondary"
+              className="button-ghost"
               disabled={disabled}
               onClick={() => {
                 setConfirming(false);
@@ -566,13 +573,15 @@ function DayPhotoRow({
         ) : (
           <button
             type="button"
-            className="button-secondary"
+            className="icon-button icon-button--danger"
+            aria-label={`Retirer la ${photoName}`}
+            title="Retirer"
             disabled={disabled}
             onClick={() => {
               setConfirming(true);
             }}
           >
-            Retirer<span className="sr-only"> la {photoName}</span>
+            <TrashIcon />
           </button>
         )}
       </div>

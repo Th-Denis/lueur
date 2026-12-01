@@ -1188,6 +1188,12 @@ affiché (vérifié en e2e avec un contenu piège). Un clic ouvre `/calendriers`
 sur notre origine. Les clés `p256dh` et `auth` de l'abonnement, inutiles sans contenu, ne quittent
 pas le navigateur.
 
+**Application installée** ([ADR 0028](docs/adr/0028-interface-app-mobile.md), D6) : le manifeste
+(`/manifest.webmanifest`, public, sans aucune donnée de compte) ne sert qu'à l'installation sur
+l'écran d'accueil. Aucun service worker n'est ajouté pour elle : `/sw.js` reste le seul, sans
+cache ni écouteur `fetch`, donc aucune page ni donnée déchiffrée n'est gardée hors ligne par
+l'installation. La CSP autorisait déjà `manifest-src 'self'` ; elle n'est pas modifiée.
+
 **SSRF et liste fermée** (D3) : l'adresse d'un abonnement est une URL fournie par le navigateur, à
 laquelle le serveur envoie une requête. Elle doit être en `https`, sans port ni identifiants, sur
 un service de push connu : `fcm.googleapis.com`, `updates.push.services.mozilla.com`,

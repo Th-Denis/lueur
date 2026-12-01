@@ -54,13 +54,14 @@
     color: var(--color-accent);
   }
 
+  /* Titres compacts (ADR 0028, D2) : une ligne sur un téléphone. */
   h1 {
-    font-size: 2rem;
+    font-size: 1.5rem;
     margin: 0 0 1rem;
   }
 
   h2 {
-    font-size: 1.4rem;
+    font-size: 1.2rem;
     margin: 2rem 0 0.75rem;
     color: var(--color-link);
   }
@@ -1268,5 +1269,695 @@
 
   .recovery-reminder__title {
     font-weight: 700;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Interface « application mobile » (ADR 0028).
+   Navigation persistante, en-têtes compacts, hiérarchie des boutons,
+   visionneuse sombre et chaude, feuilles du bas (panneau latéral sur PC).
+   --------------------------------------------------------------------------- */
+@layer components {
+  /* Icônes maison (src/ui/icons.tsx) : alignées sur le texte qui les suit. */
+  /* Le reset de Tailwind met les SVG en bloc : les icônes restent dans le
+     fil du texte (« 🔒 Les photos au cadenas… »). */
+  .icon {
+    display: inline-block;
+    flex: none;
+    vertical-align: -0.2em;
+  }
+
+  /* --- Coquille et navigation (D1) ---------------------------------------- */
+
+  /* Hauteur de la barre d'onglets du bas, encoche comprise : réservée en bas
+     du contenu pour que rien ne passe dessous. */
+  .app-shell {
+    --tab-bar-height: calc(3.9rem + env(safe-area-inset-bottom));
+    min-height: 100dvh;
+  }
+
+  .app-shell__content {
+    padding-bottom: var(--tab-bar-height);
+  }
+
+  .app-nav {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 20;
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--color-surface);
+    border-top: 1px solid var(--color-border);
+  }
+
+  /* Sur téléphone, le logo est déjà sur l'écran d'accueil : pas de place
+     perdue dans la barre du bas. */
+  .app-nav__brand {
+    display: none;
+  }
+
+  .app-nav__tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .app-nav__tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.15rem;
+    min-height: 3.6rem;
+    color: var(--color-text-muted);
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-decoration: none;
+  }
+
+  .app-nav__tab .icon {
+    width: 1.45rem;
+    height: 1.45rem;
+  }
+
+  .app-nav__tab[aria-current='page'] {
+    color: var(--color-accent);
+  }
+
+  .app-nav__tab:hover {
+    color: var(--color-accent-hover);
+  }
+
+  /* Nom court sur téléphone (« Calendriers »), complet sur PC. */
+  .app-nav__label--long {
+    display: none;
+  }
+
+  .app-nav__label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Grand écran (choix de Thibaut) : barre fixe en haut. */
+  @media (min-width: 48rem) {
+    .app-shell__content {
+      padding-bottom: 2rem;
+    }
+
+    .app-nav {
+      position: sticky;
+      inset: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 1.5rem;
+      padding: 0.5rem max(1.25rem, calc((100% - 64rem) / 2));
+      border-top: 0;
+      border-bottom: 1px solid var(--color-border);
+    }
+
+    .app-nav__brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      color: var(--color-accent);
+      font-family: var(--font-display);
+      font-size: 1.35rem;
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    .app-nav__tabs {
+      display: flex;
+      flex: 1;
+      gap: 0.25rem;
+    }
+
+    .app-nav__tab {
+      flex-direction: row;
+      gap: 0.45rem;
+      min-height: 2.75rem;
+      padding: 0 0.85rem;
+      border-radius: var(--radius-md);
+      font-size: 0.95rem;
+    }
+
+    .app-nav__tab[aria-current='page'] {
+      background: var(--color-background);
+    }
+
+    /* Réglages : engrenage seul, à droite ; le nom reste lisible par les
+       lecteurs d'écran et au survol (title). */
+    .app-nav__item--settings {
+      margin-left: auto;
+    }
+
+    .app-nav__label--short {
+      display: none;
+    }
+
+    .app-nav__label--long {
+      display: inline;
+    }
+
+    .app-nav__item--settings .app-nav__label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+
+  /* Les pages connectées ne sont plus des cartes bordées collées aux bords :
+     sur téléphone, le contenu occupe l'écran ; sur PC, il reste centré. */
+  .app-shell .auth-page {
+    max-width: 40rem;
+    margin: 0 auto;
+    padding: 1rem 1rem 2rem;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+  }
+
+  @media (min-width: 48rem) {
+    .app-shell .auth-page {
+      margin-top: 1.5rem;
+      padding: 1.5rem 2rem 2rem;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+    }
+
+    .app-shell .auth-page.page--wide {
+      max-width: 64rem;
+    }
+  }
+
+  /* --- En-tête de page (D2) ----------------------------------------------- */
+
+  .page-header {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 2.75rem;
+    margin: 0 0 1rem;
+  }
+
+  .page-header h1 {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-size: 1.35rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .page-header__back {
+    margin-left: -0.6rem;
+  }
+
+  .page-header__actions {
+    display: flex;
+    gap: 0.25rem;
+    margin-left: auto;
+  }
+
+  /* --- Hiérarchie des boutons (D3) ---------------------------------------- */
+
+  .button-secondary {
+    background: transparent;
+  }
+
+  .button-secondary:hover {
+    background: var(--color-accent-hover);
+  }
+
+  .button-ghost,
+  .button-danger {
+    color: var(--color-link);
+    background: transparent;
+    border: 0;
+  }
+
+  .button-ghost:hover {
+    color: var(--color-link-hover);
+    background: var(--color-surface-muted);
+  }
+
+  /* Destructif : rouge, mais discret (contour), et toujours confirmé. */
+  .button-danger {
+    color: var(--color-danger);
+    border: 2px solid currentColor;
+  }
+
+  .button-danger:hover {
+    color: var(--color-on-accent);
+    background: var(--color-danger);
+  }
+
+  .button-block {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+  }
+
+  /* Bouton-icône rond, cible de 44 px au moins (WCAG 2.5.5). */
+  .icon-button {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    color: var(--color-text);
+    background: transparent;
+    border-radius: 999px;
+    text-decoration: none;
+  }
+
+  .icon-button:hover {
+    color: var(--color-accent);
+    background: var(--color-surface-muted);
+  }
+
+  .icon-button .icon {
+    width: 1.35rem;
+    height: 1.35rem;
+  }
+
+  .icon-button--danger {
+    color: var(--color-danger);
+  }
+
+  /* --- Listes en rangées (réglages, compte) ------------------------------- */
+
+  .row-list {
+    margin: 1rem 0;
+    padding: 0;
+    list-style: none;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+  }
+
+  .row-list > li + li {
+    border-top: 1px solid var(--color-surface-muted);
+  }
+
+  .row-link {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 3.25rem;
+    padding: 0 1rem;
+    color: var(--color-text);
+    text-decoration: none;
+  }
+
+  .row-link:hover {
+    color: var(--color-accent);
+  }
+
+  .row-link > span {
+    flex: 1;
+  }
+
+  .row-link > .icon:last-child {
+    color: var(--color-text-muted);
+  }
+
+  /* Titre de section avec son bouton « + » à droite. */
+  .section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .section-header h2 {
+    margin: 1.5rem 0 0.5rem;
+  }
+
+  /* Formulaire replié derrière un « + » (details/summary, sans JavaScript). */
+  .disclosure {
+    margin: 0.5rem 0 1rem;
+  }
+
+  .disclosure > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 2.75rem;
+    padding: 0.4rem 1rem;
+    color: var(--color-accent);
+    border: 2px solid var(--color-accent);
+    border-radius: 999px;
+    font-weight: 700;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .disclosure[open] > summary {
+    margin-bottom: 0.75rem;
+  }
+
+  /* Pastille de personne (destinataire, contact). */
+  .person-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    max-width: 100%;
+  }
+
+  .person-chip__avatar {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    color: var(--color-link-hover);
+    background: var(--color-surface-muted);
+    border-radius: 999px;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+
+  .person-chip__name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .verified-badge {
+    color: var(--color-success);
+  }
+
+  /* --- Page d'un calendrier (D4) ------------------------------------------ */
+
+  /* Téléphone : la grille d'abord, les destinataires ensuite ; PC : deux
+     colonnes, la grille à gauche, les destinataires à droite. */
+  .calendar-layout {
+    display: flex;
+    flex-direction: column;
+  }
+
+  @media (min-width: 64rem) {
+    .calendar-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 18rem;
+      gap: 2rem;
+      align-items: start;
+    }
+
+    .calendar-layout__side {
+      grid-column: 2;
+      grid-row: 1;
+      padding-left: 1.5rem;
+      border-left: 1px solid var(--color-surface-muted);
+    }
+
+    .calendar-layout__main {
+      grid-column: 1;
+      grid-row: 1;
+    }
+  }
+
+  .recipient {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+    padding: 0.5rem 0;
+  }
+
+  .recipient .contact-list__status {
+    flex-basis: 100%;
+    order: 3;
+    padding-left: 2.4rem;
+    font-size: 0.85rem;
+  }
+
+  .recipient__confirm {
+    flex-basis: 100%;
+    order: 4;
+    margin: 0.25rem 0 0;
+  }
+
+  .recipient__actions {
+    display: flex;
+    align-items: center;
+    margin-left: auto;
+  }
+
+  .recipient__actions .button-ghost {
+    padding: 0.4rem 0.6rem;
+    font-size: 0.85rem;
+  }
+
+  /* --- Grilles du mois ----------------------------------------------------- */
+
+  /* Flèches en icônes, « Aujourd'hui » en bouton-icône. */
+  .month-grid__arrow {
+    color: var(--color-text);
+    background: transparent;
+    border-radius: 999px;
+  }
+
+  .month-grid__arrow:hover {
+    color: var(--color-accent);
+    background: var(--color-surface-muted);
+  }
+
+  .month-grid__title {
+    flex: 1;
+    font-size: 1.15rem;
+    white-space: nowrap;
+  }
+
+  /* Cases vides allégées (audit UX) : à peine teintées, sans bordure ; les
+     cases qui ont des photos ressortent, claires et bordées. */
+  .month-grid__day:not(.month-grid__day--filled) {
+    background: rgb(232 220 198 / 45%);
+    border-color: transparent;
+  }
+
+  .month-grid__day--today:not(.month-grid__day--filled) {
+    border-color: var(--color-accent);
+  }
+
+  .month-grid__today {
+    display: inline-flex;
+    min-height: 0;
+    margin: 0;
+  }
+
+  .month-grid__today:disabled {
+    visibility: hidden;
+  }
+
+  /* --- Visionneuse sombre et chaude (D5, choix de Thibaut) ----------------- */
+
+  .day-viewer {
+    color: var(--color-background);
+    background: #1e1611;
+  }
+
+  .day-viewer::backdrop {
+    background: #1e1611;
+  }
+
+  .day-viewer__bar,
+  .day-viewer__nav {
+    color: var(--color-background);
+    background: transparent;
+    border: 0;
+  }
+
+  .day-viewer__title {
+    color: var(--color-background);
+    font-size: 1.05rem;
+  }
+
+  .day-viewer__subtitle {
+    margin: 0;
+    color: var(--color-border);
+    font-size: 0.85rem;
+  }
+
+  .day-viewer .icon-button {
+    color: var(--color-background);
+  }
+
+  .day-viewer .icon-button:hover {
+    color: var(--color-background);
+    background: rgb(246 239 227 / 12%);
+  }
+
+  .day-viewer .icon-button:disabled {
+    visibility: hidden;
+  }
+
+  .day-viewer__progress {
+    color: var(--color-border);
+  }
+
+  .viewer-dots {
+    display: flex;
+    gap: 0.4rem;
+    justify-content: center;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .viewer-dots > li {
+    width: 0.45rem;
+    height: 0.45rem;
+    background: rgb(246 239 227 / 35%);
+    border-radius: 999px;
+  }
+
+  .viewer-dots > li[aria-current='step'] {
+    background: var(--color-background);
+  }
+
+  .day-viewer .viewer-photo__context,
+  .day-viewer .viewer-photo__hint {
+    color: var(--color-border);
+  }
+
+  .day-viewer .viewer-divider,
+  .day-viewer .polaroid {
+    color: var(--color-text);
+  }
+
+  @media (min-width: 48rem) {
+    .day-viewer .viewer-photo,
+    .day-viewer .viewer-divider {
+      max-width: 36rem;
+    }
+  }
+
+  /* --- Feuilles du bas, panneau latéral sur PC (D4, D5) -------------------- */
+
+  .day-editor__bar {
+    position: relative;
+    padding-top: 1.1rem;
+  }
+
+  /* Poignée : repère visuel de la feuille (la fermeture passe par la croix,
+     Échap ou un toucher hors de la feuille). */
+  .day-editor__bar::before {
+    position: absolute;
+    top: 0.4rem;
+    left: 50%;
+    width: 2.5rem;
+    height: 0.3rem;
+    content: '';
+    background: var(--color-border);
+    border-radius: 999px;
+    transform: translateX(-50%);
+  }
+
+  @media (min-width: 64rem) {
+    .day-editor {
+      width: 28rem;
+      max-width: 28rem;
+      height: 100dvh;
+      max-height: 100dvh;
+      margin: 0 0 0 auto;
+      border-left: 1px solid var(--color-border);
+      border-radius: 0;
+    }
+
+    .day-editor__bar::before {
+      display: none;
+    }
+  }
+
+  /* --- Page d'accueil publique et pages d'accès --------------------------- */
+
+  .home {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    max-width: 24rem;
+    min-height: 80dvh;
+    margin: 0 auto;
+    padding: 3rem 1.25rem;
+    text-align: center;
+  }
+
+  .home h1 {
+    margin: 0.5rem 0 0;
+    font-size: 2.4rem;
+  }
+
+  .home__actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    width: 100%;
+    margin-top: 1.5rem;
+  }
+
+  .home__actions > li {
+    width: 100%;
+  }
+
+  .home__actions a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 3rem;
+    border-radius: var(--radius-md);
+    font-weight: 700;
+    text-decoration: none;
+  }
+
+  .home__primary {
+    color: var(--color-on-accent);
+    background: var(--color-accent);
+  }
+
+  .home__primary:hover {
+    color: var(--color-on-accent);
+    background: var(--color-accent-hover);
+  }
+
+  /* Liens secondaires des formulaires d'accès : un pied centré, pas une
+     liste indentée. */
+  .auth-page__links {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    align-items: center;
+    margin: 1.5rem 0 0;
+    padding: 0;
+    list-style: none;
+    text-align: center;
+  }
+
+  /* Sur téléphone, les pages d'accès occupent l'écran sans carte bordée. */
+  @media (max-width: 30rem) {
+    .auth-page {
+      margin: 0;
+      background: transparent;
+      border: 0;
+      border-radius: 0;
+    }
   }
 }

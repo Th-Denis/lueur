@@ -216,6 +216,7 @@ export function RecoveryPhraseNotes({ userId }: RecoveryPhraseNotesProps): React
           <RecoveryWordFields idPrefix={idPrefix} positions={step.phrase.checkPositions} />
           <button type="submit">Valider</button>
           <button
+            className="button-ghost"
             type="button"
             onClick={() => {
               setConfirmError(null);

@@ -10,20 +10,20 @@
  * seulement).
  */
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 
-import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
-import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
-import { readNotificationSettings } from '../../../features/notifications/application/settings';
-import { NotificationSettingsForm } from '../../../features/notifications/interface/components/notification-settings-form';
-import { PushDeviceForm } from '../../../features/notifications/interface/components/push-device-form';
+import { requireSignedInPage } from '../../../../features/auth/interface/page-guards';
+import { requireVerifiedDevicePage } from '../../../../features/keys/interface/page-guards';
+import { readNotificationSettings } from '../../../../features/notifications/application/settings';
+import { NotificationSettingsForm } from '../../../../features/notifications/interface/components/notification-settings-form';
+import { PushDeviceForm } from '../../../../features/notifications/interface/components/push-device-form';
 import {
   createSettingsDependencies,
   vapidSigner,
-} from '../../../features/notifications/interface/composition';
-import { getServerEnvironment } from '../../../server/config/environment';
+} from '../../../../features/notifications/interface/composition';
+import { getServerEnvironment } from '../../../../server/config/environment';
+import { PageHeader } from '../../../../ui/page-header';
 
 /** Titre de l'onglet. */
 export const metadata: Metadata = { title: 'Notifications · Lueur' };
@@ -62,7 +62,7 @@ export default async function NotificationSettingsPage(): Promise<ReactNode> {
   }
   return (
     <main className="auth-page">
-      <h1>Notifications</h1>
+      <PageHeader title="Notifications" back={{ href: '/espace', label: 'Retour aux réglages' }} />
       <p>
         Le jour où une case d’un calendrier que l’on vous a offert s’ouvre, Lueur peut vous prévenir
         par email.
@@ -76,9 +76,6 @@ export default async function NotificationSettingsPage(): Promise<ReactNode> {
           testOrigin={environment.LUEUR_PUSH_TEST_ORIGIN ?? null}
         />
       )}
-      <p>
-        <Link href="/espace">Retour à mon espace</Link>
-      </p>
     </main>
   );
 }

@@ -605,6 +605,7 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
           <RecoveryWordFields idPrefix={idPrefix} positions={step.generated.checkPositions} />
           <button type="submit">Valider</button>
           <button
+            className="button-ghost"
             type="button"
             onClick={() => {
               setStep({ name: 'phrase', generated: step.generated });
@@ -661,6 +662,7 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
           </div>
           <button type="submit">Retrouver mes clés</button>
           <button
+            className="button-ghost"
             type="button"
             onClick={() => {
               void reportUnrecognized();

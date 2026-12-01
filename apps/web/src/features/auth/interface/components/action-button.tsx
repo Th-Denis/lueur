@@ -15,18 +15,36 @@ export interface ActionButtonProps {
   readonly action: () => Promise<FormState>;
   /** Libellé du bouton. */
   readonly label: string;
+  /** Style : principal (par défaut) ou destructif discret (ADR 0028, D3). */
+  readonly variant?: 'primary' | 'danger';
 }
 
 /**
+ * Bouton qui déclenche une action serveur et affiche son message (état
+ * `status` en cas de succès, `alert` en cas d'erreur). Désactivé pendant
+ * l'appel pour éviter les doubles envois.
+ *
  * @param props - Voir `ActionButtonProps`.
  * @returns Le formulaire réduit à un bouton.
+ * @example
+ * ```tsx
+ * <ActionButton
+ *   action={signOutEverywhereAction}
+ *   label="Déconnecter tous mes appareils"
+ *   variant="danger"
+ * />
+ * ```
  */
-export function ActionButton({ action, label }: ActionButtonProps): ReactNode {
+export function ActionButton({ action, label, variant = 'primary' }: ActionButtonProps): ReactNode {
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
   const isError = state.status === 'error';
   return (
     <form action={formAction} className="auth-form">
-      <button type="submit" disabled={pending}>
+      <button
+        type="submit"
+        className={variant === 'danger' ? 'button-danger' : undefined}
+        disabled={pending}
+      >
         {pending ? 'Patientez…' : label}
       </button>
       {state.message === undefined ? null : (

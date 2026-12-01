@@ -13,18 +13,19 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
-import { ActionButton } from '../../../features/auth/interface/components/action-button';
-import { AuthForm } from '../../../features/auth/interface/components/auth-form';
-import { MfaEnrollment } from '../../../features/auth/interface/components/mfa-enrollment';
-import { createAuthDependencies } from '../../../features/auth/interface/composition';
-import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
+import { ActionButton } from '../../../../features/auth/interface/components/action-button';
+import { AuthForm } from '../../../../features/auth/interface/components/auth-form';
+import { MfaEnrollment } from '../../../../features/auth/interface/components/mfa-enrollment';
+import { createAuthDependencies } from '../../../../features/auth/interface/composition';
+import { requireSignedInPage } from '../../../../features/auth/interface/page-guards';
 import {
   changePasswordAction,
   confirmMfaEnrollmentAction,
   disableMfaAction,
   signOutEverywhereAction,
   startMfaEnrollmentAction,
-} from '../../../features/auth/interface/security-actions';
+} from '../../../../features/auth/interface/security-actions';
+import { PageHeader } from '../../../../ui/page-header';
 
 /** Titre de l'onglet. */
 export const metadata: Metadata = { title: 'Sécurité du compte · Lueur' };
@@ -53,7 +54,10 @@ export default async function SecuritySettingsPage({
       : await (await createAuthDependencies()).mfa.remainingRecoveryCodes(session.userId);
   return (
     <main className="auth-page">
-      <h1>Sécurité du compte</h1>
+      <PageHeader
+        title="Sécurité du compte"
+        back={{ href: '/espace', label: 'Retour aux réglages' }}
+      />
       {secours === 'utilise' ? (
         <p className="auth-form__message" role="status">
           Vous vous êtes connecté avec un code de secours : la validation en deux étapes a été
@@ -108,7 +112,11 @@ export default async function SecuritySettingsPage({
             : `Codes de secours restants : ${String(remainingCodes)} sur 10.`}
         </p>
         <p>Pour la retirer, il faut vous être connecté il y a moins de 10 minutes.</p>
-        <ActionButton action={disableMfaAction} label="Retirer la validation en deux étapes" />
+        <ActionButton
+          action={disableMfaAction}
+          label="Retirer la validation en deux étapes"
+          variant="danger"
+        />
       </MfaEnrollment>
 
       <h2>Appareils</h2>
@@ -119,11 +127,11 @@ export default async function SecuritySettingsPage({
         Déconnecte tous les appareils connectés à votre compte, y compris celui-ci. Un email vous le
         confirmera.
       </p>
-      <ActionButton action={signOutEverywhereAction} label="Déconnecter tous mes appareils" />
-
-      <p>
-        <Link href="/espace">Retour à mon espace</Link>
-      </p>
+      <ActionButton
+        action={signOutEverywhereAction}
+        label="Déconnecter tous mes appareils"
+        variant="danger"
+      />
     </main>
   );
 }

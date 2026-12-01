@@ -22,6 +22,12 @@
  *   l'ADR 0026, la section présente les photos en grille du mois, avec
  *   l'édition d'un jour.
  *
+ * Mise en page (ADR 0028, D4) : en-tête compact (retour, titre, crayon qui
+ * ouvre le renommage, menu « ⋮ » qui ouvre la suppression), puis la grille
+ * et, à côté sur PC (≥ 1024 px) ou dessous sur téléphone, le panneau des
+ * destinataires en pastilles. L'ajout d'un destinataire est replié derrière
+ * un bouton, ouvert d'office tant qu'il n'y en a aucun.
+ *
  * L'état de vérification de chaque contact est recalculé ici, avec la clé du
  * coffre local, puis confronté aux clés épinglées sur cet appareil
  * (`useContactVerification`, étapes 4c et 5c-1) : le serveur ne dit jamais
@@ -56,6 +62,14 @@ import {
   type OwnerTitleCopy,
   type TitleRecipient,
 } from '../title-copies';
+import {
+  ChevronLeftIcon,
+  MoreIcon,
+  PencilIcon,
+  ShieldCheckIcon,
+  TrashIcon,
+  UserPlusIcon,
+} from '../../../../ui/icons';
 import { CalendarItems } from './calendar-items';
 import { CalendarTitleText } from './calendar-title-text';
 import {
@@ -419,12 +433,62 @@ export function CalendarEditor({
     );
 
   const keysMissing = titleView.state === 'unavailable' || verification.state === 'unavailable';
+  // Panneau ouvert sous l'en-tête : renommage (crayon) ou suppression (« ⋮ »).
+  const [panel, setPanel] = useState<'rename' | 'more' | null>(null);
+  // Retrait d'un destinataire en deux temps (ADR 0028, D3) : la corbeille
+  // est petite et facile à toucher par erreur sur un téléphone.
+  const [confirmingRemoval, setConfirmingRemoval] = useState<string | null>(null);
 
   return (
     <>
-      <h1>
-        {titleView.state === 'ready' ? <CalendarTitleText title={titleView.title} /> : 'Calendrier'}
-      </h1>
+      {/* Même balisage que `PageHeader` (ui/page-header), écrit ici parce que
+          le titre s'ouvre dans le navigateur et que les actions pilotent
+          l'état local `panel`. */}
+      <header className="page-header">
+        <Link
+          href="/calendriers"
+          className="icon-button page-header__back"
+          aria-label="Retour à mes calendriers"
+          title="Retour à mes calendriers"
+        >
+          <ChevronLeftIcon />
+        </Link>
+        <h1>
+          {titleView.state === 'ready' ? (
+            <CalendarTitleText title={titleView.title} />
+          ) : (
+            'Calendrier'
+          )}
+        </h1>
+        <div className="page-header__actions">
+          {titleView.state === 'ready' && titleView.title !== null ? (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Modifier le titre"
+              title="Modifier le titre"
+              aria-expanded={panel === 'rename'}
+              onClick={() => {
+                setPanel(panel === 'rename' ? null : 'rename');
+              }}
+            >
+              <PencilIcon />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Plus d’actions"
+            title="Plus d’actions"
+            aria-expanded={panel === 'more'}
+            onClick={() => {
+              setPanel(panel === 'more' ? null : 'more');
+            }}
+          >
+            <MoreIcon />
+          </button>
+        </div>
+      </header>
       {keysMissing ? (
         <p className="auth-form__message auth-form__message--error" role="alert">
           {KEYS_UNAVAILABLE}
@@ -436,94 +500,154 @@ export function CalendarEditor({
         </p>
       )}
 
-      {titleView.state === 'ready' && titleView.title !== null ? (
+      {panel === 'rename' && titleView.state === 'ready' && titleView.title !== null ? (
         <RenameForm
           currentTitle={titleView.title}
           disabled={pending}
-          onRename={rename}
+          onRename={async (title) => {
+            await rename(title);
+            setPanel(null);
+          }}
           onInvalid={setError}
         />
       ) : null}
+      {panel === 'more' ? <DeleteSection disabled={pending} onDelete={deleteCalendar} /> : null}
 
-      <h2>Destinataires</h2>
-      {recipients.length === 0 ? (
-        <p>Aucun destinataire pour l’instant.</p>
-      ) : (
-        <ul className="contact-list" aria-label="Destinataires">
-          {recipients.map((recipient) => (
-            <li key={recipient.userId} className="contact-list__item">
-              <strong>{recipient.pseudo}</strong>{' '}
-              <ContactStatusNote status={statusOf(recipient.userId)} />{' '}
-              <button
-                type="button"
-                disabled={pending}
-                onClick={() => {
-                  void removeRecipient(recipient);
-                }}
-              >
-                Retirer {recipient.pseudo}
-              </button>
-              {readyItemCount > 0 ? (
-                <>
-                  {' '}
-                  <button
-                    type="button"
-                    disabled={pending || !canSealFor(statusOf(recipient.userId) ?? 'unavailable')}
-                    onClick={() => {
-                      void reshareItems(recipient);
-                    }}
-                  >
-                    Partager les photos avec {recipient.pseudo}
-                  </button>
-                </>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      )}
+      <div className="calendar-layout">
+        <div className="calendar-layout__main">
+          <CalendarItems
+            ownerId={ownerId}
+            calendarId={calendar.id}
+            items={items}
+            sealRecipients={sealRecipients}
+            disabled={pending || keysMissing}
+          />
+        </div>
+        <section className="calendar-layout__side" aria-labelledby="calendar-recipients-heading">
+          <h2 id="calendar-recipients-heading">Destinataires</h2>
+          {recipients.length === 0 ? (
+            <p>Aucun destinataire pour l’instant.</p>
+          ) : (
+            <ul className="contact-list recipient-list" aria-label="Destinataires">
+              {recipients.map((recipient) => {
+                const status = statusOf(recipient.userId);
+                return (
+                  <li key={recipient.userId} className="contact-list__item recipient">
+                    <span className="person-chip">
+                      <span className="person-chip__avatar" aria-hidden="true">
+                        {recipient.pseudo.slice(0, 1)}
+                      </span>
+                      <strong className="person-chip__name">{recipient.pseudo}</strong>
+                      {status === 'verified' ? (
+                        <span className="verified-badge">
+                          <ShieldCheckIcon />
+                        </span>
+                      ) : null}
+                    </span>
+                    <ContactStatusNote status={status} />
+                    <span className="recipient__actions">
+                      {readyItemCount > 0 ? (
+                        <button
+                          type="button"
+                          className="button-ghost"
+                          disabled={pending || !canSealFor(status ?? 'unavailable')}
+                          onClick={() => {
+                            void reshareItems(recipient);
+                          }}
+                        >
+                          Partager les photos avec {recipient.pseudo}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="icon-button icon-button--danger"
+                        aria-label={`Retirer ${recipient.pseudo}`}
+                        title={`Retirer ${recipient.pseudo}`}
+                        aria-expanded={confirmingRemoval === recipient.userId}
+                        disabled={pending}
+                        onClick={() => {
+                          setConfirmingRemoval(
+                            confirmingRemoval === recipient.userId ? null : recipient.userId,
+                          );
+                        }}
+                      >
+                        <TrashIcon />
+                      </button>
+                    </span>
+                    {confirmingRemoval === recipient.userId ? (
+                      <p className="recipient__confirm" role="alert">
+                        Retirer {recipient.pseudo} de ce calendrier ? Il ne verra plus ses photos.{' '}
+                        <button
+                          type="button"
+                          className="button-danger"
+                          disabled={pending}
+                          onClick={() => {
+                            setConfirmingRemoval(null);
+                            void removeRecipient(recipient);
+                          }}
+                        >
+                          Confirmer le retrait
+                        </button>{' '}
+                        <button
+                          type="button"
+                          className="button-ghost"
+                          disabled={pending}
+                          onClick={() => {
+                            setConfirmingRemoval(null);
+                          }}
+                        >
+                          Annuler
+                        </button>
+                      </p>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
 
-      <h2>Ajouter un destinataire</h2>
-      {candidates.length === 0 ? (
-        <p>
-          Tous vos contacts sont déjà destinataires. Invitez d’autres proches depuis{' '}
-          <Link href="/contacts">Mes contacts</Link>.
-        </p>
-      ) : (
-        <ul className="contact-list" aria-label="Contacts à ajouter">
-          {candidates.map((contact) => {
-            const status = statusOf(contact.userId);
-            const allowed = status !== undefined && canSealFor(status);
-            return (
-              <li key={contact.userId} className="contact-list__item">
-                <strong>{contact.pseudo}</strong> <ContactStatusNote status={status} />{' '}
-                <button
-                  type="button"
-                  disabled={pending || !allowed || titleView.state !== 'ready'}
-                  onClick={() => {
-                    void addRecipient(contact);
-                  }}
-                >
-                  Ajouter {contact.pseudo}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <p className="auth-form__hint">
-        Un contact non vérifié peut recevoir le calendrier ; comparez votre numéro de sécurité avec
-        lui depuis <Link href="/contacts">Mes contacts</Link> pour être sûr de ses clés.
-      </p>
-
-      <CalendarItems
-        ownerId={ownerId}
-        calendarId={calendar.id}
-        items={items}
-        sealRecipients={sealRecipients}
-        disabled={pending || keysMissing}
-      />
-
-      <DeleteSection disabled={pending} onDelete={deleteCalendar} />
+          {/* Ajout replié derrière un « + », ouvert d'office tant qu'il n'y a
+              aucun destinataire : c'est alors la première chose à faire. */}
+          <details className="disclosure" open={recipients.length === 0}>
+            <summary>
+              <UserPlusIcon />
+              Ajouter un destinataire
+            </summary>
+            {candidates.length === 0 ? (
+              <p>
+                Tous vos contacts sont déjà destinataires. Invitez d’autres proches depuis{' '}
+                <Link href="/contacts">Mes contacts</Link>.
+              </p>
+            ) : (
+              <ul className="contact-list" aria-label="Contacts à ajouter">
+                {candidates.map((contact) => {
+                  const status = statusOf(contact.userId);
+                  const allowed = status !== undefined && canSealFor(status);
+                  return (
+                    <li key={contact.userId} className="contact-list__item">
+                      <strong>{contact.pseudo}</strong> <ContactStatusNote status={status} />{' '}
+                      <button
+                        type="button"
+                        className="button-secondary"
+                        disabled={pending || !allowed || titleView.state !== 'ready'}
+                        onClick={() => {
+                          void addRecipient(contact);
+                        }}
+                      >
+                        Ajouter {contact.pseudo}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <p className="auth-form__hint">
+              Un contact non vérifié peut recevoir le calendrier ; comparez votre numéro de sécurité
+              avec lui depuis <Link href="/contacts">Mes contacts</Link> pour être sûr de ses clés.
+            </p>
+          </details>
+        </section>
+      </div>
     </>
   );
 }
@@ -629,6 +753,7 @@ function DeleteSection({ disabled, onDelete }: DeleteSectionProps): ReactNode {
           </p>
           <button
             type="button"
+            className="button-danger"
             disabled={disabled}
             onClick={() => {
               void onDelete();
@@ -638,6 +763,7 @@ function DeleteSection({ disabled, onDelete }: DeleteSectionProps): ReactNode {
           </button>{' '}
           <button
             type="button"
+            className="button-ghost"
             disabled={disabled}
             onClick={() => {
               setConfirming(false);
@@ -649,12 +775,13 @@ function DeleteSection({ disabled, onDelete }: DeleteSectionProps): ReactNode {
       ) : (
         <button
           type="button"
+          className="button-danger"
           disabled={disabled}
           onClick={() => {
             setConfirming(true);
           }}
         >
-          Supprimer ce calendrier
+          <TrashIcon /> Supprimer ce calendrier
         </button>
       )}
     </section>
