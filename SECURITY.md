@@ -1682,12 +1682,20 @@ Supabase Cloud** (étape 9).
   clés privées, là où la phrase exigeait un secret de 132 bits gardé hors ligne. Risque assumé :
   ces fournisseurs chiffrent les passkeys de bout en bout et protègent leurs comptes par une
   double authentification ; la passkey reste facultative et la phrase demeure. Les ajouts (et les
-  retraits, PR 2) de passkey déclenchent un email d'alerte sans contenu.
+  retraits, PR 2) de passkey déclenchent un email d'alerte sans contenu ; un retrait n'en envoie
+  qu'un, même rejoué (résultat booléen de `remove_passkey_backup`).
+- **Restauration par passkey (ADR 0032, PR 3)** : la remise de l'enveloppe suit les règles de la
+  phrase (même compteur par IP, même limite de 5 remises par 24 h et par compte, partagée, même
+  email « nouvel appareil ») ; la passkey n'ouvre donc pas de second budget. Le navigateur refuse
+  une passkey dont le `userHandle` n'est pas le compte de la session, avant toute remise. Limites
+  en suivi : le RP ID est le nom d'hôte de la page (à fixer par configuration si le site devient
+  joignable sous un autre nom), et les clés publiques comparées après déchiffrement sont celles
+  de l'enveloppe, pas recalculées depuis les clés privées (N4, PR `packages/crypto` à venir).
 - **Nouvelle session dans le même navigateur sans email** : sa vérification automatique par le
   coffre n'est que journalisée (`device_verified`) ; l'email « nouvel appareil » ne part qu'à la
-  restauration par la phrase (3c-2).
-- **Phrase perdue sur un nouveau navigateur** : sans la phrase, les clés sont irrécupérables
-  (chiffrement de bout en bout). Seul un appareil déjà vérifié pourra en ajouter un autre
+  restauration par la phrase (3c-2) ou par une passkey (ADR 0032).
+- **Phrase perdue sur un nouveau navigateur** : sans la phrase (ni passkey enregistrée, ADR 0032),
+  les clés sont irrécupérables (chiffrement de bout en bout). Seul un appareil déjà vérifié pourra en ajouter un autre
   (jumelage par QR code, étape 10, décision de Thibaut du 2026-11-28, rappelée dans l'ADR 0012).
   La reprise par lien magique n'est possible que si aucun appareil n'a jamais été vérifié : elle
   ne sert pas à retrouver des clés perdues.

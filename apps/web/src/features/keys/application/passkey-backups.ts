@@ -1,17 +1,24 @@
 /**
- * Cas d'usage des sauvegardes de clés par passkey (ADR 0032, PR 2) :
- * enregistrer, lister et retirer les passkeys d'un compte.
+ * Cas d'usage des sauvegardes de clés par passkey (ADR 0032) : enregistrer,
+ * lister et retirer les passkeys d'un compte (PR 2), et remettre l'enveloppe
+ * d'une passkey à un nouvel appareil (PR 3).
  *
  * Le navigateur crée la passkey, obtient sa sortie PRF et chiffre lui-même
  * les clés privées (`LueurCrypto.createPasskeyKeyBackup`) : le serveur ne
  * reçoit que l'identifiant de la passkey, l'enveloppe chiffrée et la clé
- * publique de signature du jeu de clés chiffré (règle 1).
+ * publique de signature du jeu de clés chiffré (règle 1). À la restauration,
+ * il ne reçoit que l'identifiant de la passkey utilisée.
  *
- * Contrôles, dans l'ordre : session (et MFA), compteur par IP
+ * Contrôles des écritures, dans l'ordre : session (et MFA), compteur par IP
  * (`passkey_backup_change`), appareil vérifié et jeu de clés actif décidés
  * par la base (`register_passkey_backup`, etc.), compteur par compte tenu
  * par la base. Un email d'alerte sans contenu suit chaque ajout ET chaque
- * retrait effectifs (relecture 0032, N3).
+ * retrait effectifs (relecture 0032, N3) ; pour le retrait, c'est la base
+ * qui dit si CET appel a supprimé une ligne (migration 20261211090000).
+ *
+ * La remise suit exactement la remise par phrase (`key_backup_delivery`
+ * par IP, compteur par compte commun tenu en base, email « nouvel
+ * appareil ») : une passkey n'ouvre pas un second budget de remises.
  */
 import { AttemptLimiterError } from '../../../server/security/attempt-limiter';
 import type { RequestContext } from '../../auth/application/ports';
@@ -76,6 +83,18 @@ export interface PasskeyBackupStore {
     sessionId: string,
     credentialId: string,
   ): Promise<'removed' | 'absent' | 'throttled' | 'forbidden' | 'failed'>;
+  /**
+   * Remet l'enveloppe d'une passkey à l'appareil de la session (mêmes règles
+   * que la remise par phrase ; P0002 et passkey inconnue : `not_found`).
+   */
+  deliver(
+    userId: string,
+    sessionId: string,
+    credentialId: string,
+  ): Promise<
+    | { readonly status: 'delivered'; readonly envelope: Uint8Array }
+    | { readonly status: 'not_found' | 'limit_reached' | 'failed' }
+  >;
   /** Liste les passkeys du compte (jamais les enveloppes). */
   list(
     userId: string,
@@ -266,4 +285,98 @@ export async function listPasskeyBackups(
     return { outcome: 'unavailable' };
   }
   return { outcome: 'listed', passkeys: result };
+}
+
+/** Enveloppe remise à un nouvel appareil, avec les clés publiques attendues. */
+export interface DeliveredPasskeyBackup {
+  /** Enveloppe chiffrée (169 octets). */
+  readonly envelope: Uint8Array;
+  /** Clé publique de signature du jeu actif (contrôle après déchiffrement). */
+  readonly signingPublicKey: Uint8Array;
+  /** Clé publique de chiffrement du jeu actif (même contrôle). */
+  readonly encryptionPublicKey: Uint8Array;
+}
+
+/** Issue de la remise par passkey. */
+export type DeliverPasskeyOutcome =
+  | { readonly outcome: 'delivered'; readonly backup: DeliveredPasskeyBackup }
+  /** Aucune clé publiée : rien à restaurer. */
+  | { readonly outcome: 'no_keys' }
+  /** Pas de sauvegarde pour cette passkey (absente, périmée, autre compte). */
+  | { readonly outcome: 'no_backup' }
+  /** Appareil déjà vérifié : il a déjà les clés. */
+  | { readonly outcome: 'already_verified' }
+  | CommonRefusal;
+
+/**
+ * Remet l'enveloppe de la passkey utilisée à l'appareil de la session
+ * (nouvel appareil), sur le modèle exact de la remise par phrase
+ * (`deliverKeyBackupToDevice`) : même compteur par IP, même compteur par
+ * compte (commun, tenu en base), même email au titulaire, avant de rendre
+ * l'enveloppe.
+ *
+ * Les clés publiques du jeu actif sont rendues avec l'enveloppe : le
+ * navigateur vérifie que les clés déchiffrées sont bien celles-là avant de
+ * les enregistrer (relecture 0032, N4).
+ *
+ * @param dependencies - Dépendances.
+ * @param context - IP de la requête.
+ * @param credentialId - Passkey réellement utilisée (déjà validée).
+ * @returns L'issue, fermée. `no_backup` est identique pour une passkey
+ *   inconnue et pour celle d'un autre compte (aucune énumération).
+ * @throws Toute erreur imprévue autre qu'une panne du compteur par IP
+ *   (`AttemptLimiterError`, traduite en `unavailable`) est propagée.
+ */
+export async function deliverPasskeyBackupToDevice(
+  dependencies: PasskeyDependencies,
+  context: RequestContext,
+  credentialId: string,
+): Promise<DeliverPasskeyOutcome> {
+  try {
+    const authorization = await authorizeKeyOperation(dependencies, context, 'key_backup_delivery');
+    if (!('session' in authorization)) {
+      return authorization;
+    }
+    const { session } = authorization;
+    const status = await dependencies.keys.getStatus(session);
+    if (status === null) {
+      return { outcome: 'unavailable' };
+    }
+    if (status.activeSigningPublicKey === null || status.activeEncryptionPublicKey === null) {
+      return { outcome: 'no_keys' };
+    }
+    if (status.deviceVerified) {
+      return { outcome: 'already_verified' };
+    }
+    const delivery = await dependencies.passkeys.deliver(
+      session.userId,
+      session.sessionId,
+      credentialId,
+    );
+    switch (delivery.status) {
+      case 'delivered':
+        // Même choix que la phrase (relecture 3c-2, N1) : email après la
+        // base, avant de rendre l'enveloppe.
+        await notifyAccountHolder(dependencies, session.userId, 'key_backup_delivered');
+        return {
+          outcome: 'delivered',
+          backup: {
+            envelope: delivery.envelope,
+            signingPublicKey: status.activeSigningPublicKey,
+            encryptionPublicKey: status.activeEncryptionPublicKey,
+          },
+        };
+      case 'not_found':
+        return { outcome: 'no_backup' };
+      case 'limit_reached':
+        return { outcome: 'throttled' };
+      case 'failed':
+        return { outcome: 'unavailable' };
+    }
+  } catch (error) {
+    if (error instanceof AttemptLimiterError) {
+      return { outcome: 'unavailable' };
+    }
+    throw error;
+  }
 }

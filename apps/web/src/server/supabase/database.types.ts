@@ -760,7 +760,7 @@ export type Database = {
       };
       remove_passkey_backup: {
         Args: { p_credential_id: string; p_session_id: string; p_user_id: string };
-        Returns: undefined;
+        Returns: boolean;
       };
       remove_push_subscription: {
         Args: { p_endpoint: string; p_session_id: string; p_user_id: string };

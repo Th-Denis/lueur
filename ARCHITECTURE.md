@@ -4,7 +4,11 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **pastille et notifications de l'app en priorité** en cours (pastille sans chiffre posée
+> État : **sauvegarde des clés par passkey** en cours (ajout et gestion dans Réglages → Sécurité,
+> restauration sur un nouvel appareil ; voir
+> [ADR 0032](docs/adr/0032-sauvegarde-des-cles-par-passkey.md) et
+> [Nouvel appareil par passkey](#nouvel-appareil-par-passkey-adr-0032)), après la
+> **pastille et notifications de l'app en priorité** (pastille sans chiffre posée
 > par `/sw.js` à chaque push, clic menant à `/recus`, email du jour de révélation réservé aux
 > comptes sans abonnement web push ; voir
 > [ADR 0030](docs/adr/0030-pastille-et-push-en-priorite.md)), après l'**installation en un geste
@@ -644,6 +648,41 @@ sequenceDiagram
   P->>V: clés actives
   P->>S: défi, puis signature Ed25519
   S->>D: consume_device_challenge, puis mark_device_verified
+```
+
+### Nouvel appareil par passkey (ADR 0032)
+
+Décisions : [ADR 0032](docs/adr/0032-sauvegarde-des-cles-par-passkey.md). Seconde sauvegarde des
+clés, chiffrée par la sortie PRF (WebAuthn) d'une passkey ; la phrase reste toujours proposée.
+
+- **Code** : chiffrement dans `packages/crypto` (`passkey-backup.ts`) ; WebAuthn dans
+  `features/keys/interface/passkey-webauthn.ts` (RP ID = nom d'hôte de la page, passkey
+  découvrable) ; cas d'usage dans `features/keys/application/passkey-backups.ts` ; RPC
+  `service_role` dans `features/keys/infrastructure/supabase-passkeys.ts` ; fonctions et table
+  décrites dans [DATA_MODEL.md](docs/DATA_MODEL.md#sauvegardes-par-passkey-adr-0032).
+- **Ajout et retrait** : Réglages → Sécurité (`PasskeyManager`), depuis un appareil vérifié ; email
+  d'alerte sans contenu à chaque ajout et à chaque retrait effectif. Sur `/espace`,
+  `PasskeySuggestionLoader` (serveur, dans un `<Suspense>`) affiche la carte « Ajoutez une
+  passkey » tant que le compte n'en a aucune.
+- **Restauration** (`/bienvenue/cles`, bouton « Retrouver mes clés avec ma passkey ») :
+
+```mermaid
+sequenceDiagram
+  participant A as Authentificateur (trousseau)
+  participant P as Page /bienvenue/cles
+  participant V as Coffre local (IndexedDB)
+  participant S as Actions serveur
+  participant D as Postgres
+  P->>A: navigator.credentials.get (PRF, rpId)
+  A-->>P: identifiant, userHandle, sortie PRF
+  P->>P: userHandle = compte de la session, sinon arrêt
+  P->>S: deliverPasskeyBackupAction (identifiant seul)
+  S->>D: deliver_passkey_backup (compteur key_backup_delivery commun)
+  S->>S: email « nouvel appareil »
+  S-->>P: enveloppe + clés publiques du jeu actif
+  P->>P: déchiffrement, comparaison des clés publiques, effacement PRF
+  P->>V: clés actives
+  P->>S: défi, puis signature Ed25519
 ```
 
 ### Reprise d'une inscription abandonnée (étapes 3c-2 et 8b-2)
