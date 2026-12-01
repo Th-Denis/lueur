@@ -126,6 +126,39 @@ export const deviceChallengeResponseSchema = z
   })
   .strict();
 
+/**
+ * Identifiant de passkey (ADR 0032) : base64url de `rawId`, 16 à 1023 octets,
+ * soit 22 à 1364 caractères ; même contrôle que le domaine SQL
+ * `public.passkey_credential_id` et que `@lueur/crypto`.
+ */
+export const passkeyCredentialIdSchema = z
+  .string({ error: 'Entrée invalide.' })
+  .regex(/^[A-Za-z0-9_-]{22,1364}$/, { error: 'Entrée invalide.' });
+
+/**
+ * Enregistrement d'une sauvegarde par passkey (ADR 0032) : identifiant de la
+ * passkey, enveloppe chiffrée par le navigateur (même taille que la
+ * sauvegarde par phrase) et clé publique de signature du jeu de clés chiffré.
+ * Le compte et la session viennent du JWT vérifié, jamais du client.
+ *
+ * @example
+ * ```ts
+ * passkeyBackupInputSchema.safeParse({ credentialId, envelope: bytesToBase64Url(envelope), signingPublicKey: bytesToBase64Url(keys.signing.publicKey) });
+ * ```
+ */
+export const passkeyBackupInputSchema = z
+  .object({
+    credentialId: passkeyCredentialIdSchema,
+    envelope: base64UrlBytes(KEY_BACKUP_BYTES),
+    signingPublicKey: base64UrlBytes(PUBLIC_KEY_BYTES),
+  })
+  .strict();
+
+/** Retrait d'une passkey : son identifiant seul. */
+export const passkeyRemovalInputSchema = z
+  .object({ credentialId: passkeyCredentialIdSchema })
+  .strict();
+
 /** Entrée validée d'une publication de clés. */
 export type KeyPublicationInput = z.infer<typeof keyPublicationInputSchema>;
 /** Entrée validée d'une réponse au défi. */

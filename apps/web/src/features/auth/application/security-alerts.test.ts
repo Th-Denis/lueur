@@ -38,7 +38,10 @@ import {
 const USER_ID = TEST_SESSION.userId;
 /** Autre compte (plafonds indépendants). */
 const OTHER_USER_ID = '0190f0f0-0000-7000-8000-0000000000b2';
-/** Les six alertes plafonnées (ADR 0023, D1 ; `key_backup_delivered` exclue, N1). */
+/**
+ * Les alertes plafonnées (ADR 0023, D1 ; `key_backup_delivered` exclue, N1),
+ * dont l'ajout et le retrait d'une passkey (ADR 0032).
+ */
 const CAPPED_ALERTS: readonly SecurityAlert[] = [
   'mfa_recovery_code_used',
   'unknown_mfa_factor_removed',
@@ -357,4 +360,21 @@ describe('sendSecurityAlert : adresse introuvable (relecture 8b-1, N2)', () => {
     expect(doubles.sentMails).toEqual([]);
     expect(technicalEvents()).toEqual(['security_mail_unavailable']);
   });
+});
+
+describe('sendSecurityAlert : alertes passkey jamais plafonnées (relecture 0032, B1)', () => {
+  it.each(['passkey_added', 'passkey_removed'] as const)(
+    '%s part sans compteur, même sujet verrouillé',
+    async (alert) => {
+      // Arrange
+      capAlert(doubles, alert);
+
+      // Act
+      await sendSecurityAlert(doubles.dependencies, USER_ID, alert);
+
+      // Assert
+      expect(doubles.calls).toEqual(['admin.getEmail', `mail ${alert}`]);
+      expect(doubles.sentMails).toEqual([{ to: TEST_EMAIL, notice: alert }]);
+    },
+  );
 });

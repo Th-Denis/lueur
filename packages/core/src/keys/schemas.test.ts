@@ -10,7 +10,12 @@ import { base64UrlToBytes, bytesToBase64Url, bytesToHex, hexToBytes } from '../e
 import {
   deviceChallengeResponseSchema,
   kdfParamsSchema,
+  KEY_BACKUP_BYTES,
   keyPublicationInputSchema,
+  passkeyBackupInputSchema,
+  passkeyCredentialIdSchema,
+  passkeyRemovalInputSchema,
+  PUBLIC_KEY_BYTES,
 } from './schemas';
 
 /**
@@ -131,5 +136,90 @@ describe('deviceChallengeResponseSchema', () => {
     ]) {
       expect(deviceChallengeResponseSchema.safeParse(invalid).success).toBe(false);
     }
+  });
+});
+
+describe('schémas des passkeys (ADR 0032)', () => {
+  const credentialId = 'AAECAwQFBgcICQoLDA0ODw';
+  const envelope = bytesToBase64Url(new Uint8Array(KEY_BACKUP_BYTES).fill(1));
+  const signingPublicKey = bytesToBase64Url(new Uint8Array(PUBLIC_KEY_BYTES).fill(2));
+
+  it('accepte une entrée complète et décode les octets', () => {
+    const parsed = passkeyBackupInputSchema.safeParse({ credentialId, envelope, signingPublicKey });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.envelope).toHaveLength(KEY_BACKUP_BYTES);
+  });
+
+  it('refuse un identifiant hors format, une enveloppe de mauvaise taille, un champ en trop', () => {
+    for (const input of [
+      { credentialId: 'court', envelope, signingPublicKey },
+      { credentialId: 'avec+des/caractères=xxxxxxxx', envelope, signingPublicKey },
+      { credentialId: 'A'.repeat(1365), envelope, signingPublicKey },
+      { credentialId, envelope: bytesToBase64Url(new Uint8Array(168)), signingPublicKey },
+      { credentialId, envelope, signingPublicKey, userId: 'x' },
+    ]) {
+      expect(passkeyBackupInputSchema.safeParse(input).success).toBe(false);
+    }
+    expect(passkeyRemovalInputSchema.safeParse({ credentialId }).success).toBe(true);
+    expect(passkeyRemovalInputSchema.safeParse({ credentialId: '' }).success).toBe(false);
+  });
+});
+
+describe('passkeyCredentialIdSchema (bornes du domaine SQL passkey_credential_id)', () => {
+  it('accepte 22 et 1364 caractères base64url (16 et 1023 octets)', () => {
+    expect(passkeyCredentialIdSchema.safeParse('A'.repeat(22)).success).toBe(true);
+    expect(passkeyCredentialIdSchema.safeParse('_-'.repeat(682)).success).toBe(true);
+    expect(passkeyCredentialIdSchema.safeParse(encoded(16)).success).toBe(true);
+    expect(passkeyCredentialIdSchema.safeParse(encoded(1023)).success).toBe(true);
+  });
+
+  it.each([
+    ['21 caractères', 'A'.repeat(21)],
+    ['1365 caractères', 'A'.repeat(1365)],
+    ['remplissage =', `${'A'.repeat(22)}==`],
+    ['alphabet base64 standard', `${'A'.repeat(21)}+`],
+    ['espace', `${'A'.repeat(21)} `],
+    [
+      'saut de ligne final',
+      `${'A'.repeat(22)}
+`,
+    ],
+    ['nombre', 42],
+    ['absent', undefined],
+  ])('refuse un identifiant hors format (%s)', (_label, value) => {
+    expect(passkeyCredentialIdSchema.safeParse(value).success).toBe(false);
+  });
+});
+
+describe('passkeyBackupInputSchema : tailles exactes et champs fermés', () => {
+  const credentialId = encoded(16, 1);
+
+  it('refuse une clé publique de 31 ou 33 octets et une enveloppe de 170 octets', () => {
+    for (const input of [
+      { credentialId, envelope: encoded(KEY_BACKUP_BYTES), signingPublicKey: encoded(31) },
+      { credentialId, envelope: encoded(KEY_BACKUP_BYTES), signingPublicKey: encoded(33) },
+      { credentialId, envelope: encoded(170), signingPublicKey: encoded(PUBLIC_KEY_BYTES) },
+    ]) {
+      expect(passkeyBackupInputSchema.safeParse(input).success).toBe(false);
+    }
+  });
+
+  it('refuse une sortie PRF ou une clé privée glissée dans l’entrée (schéma strict)', () => {
+    const base = {
+      credentialId,
+      envelope: encoded(KEY_BACKUP_BYTES),
+      signingPublicKey: encoded(PUBLIC_KEY_BYTES),
+    };
+    expect(passkeyBackupInputSchema.safeParse(base).success).toBe(true);
+    expect(passkeyBackupInputSchema.safeParse({ ...base, prfOutput: encoded(32) }).success).toBe(
+      false,
+    );
+    expect(
+      passkeyBackupInputSchema.safeParse({ ...base, signingPrivateKey: encoded(64) }).success,
+    ).toBe(false);
+  });
+
+  it('refuse un champ en trop dans le retrait (compte imposé par le client)', () => {
+    expect(passkeyRemovalInputSchema.safeParse({ credentialId, userId: 'x' }).success).toBe(false);
   });
 });
