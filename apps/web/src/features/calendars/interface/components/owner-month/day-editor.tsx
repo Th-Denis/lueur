@@ -1,0 +1,581 @@
+'use client';
+
+/**
+ * Édition d'un jour par le propriétaire (ADR 0026, Conséquences et D4) :
+ * fenêtre modale (`<dialog>`), en feuille du bas sur téléphone et en
+ * panneau centré sur un écran plus large.
+ *
+ * - En-tête : la date ; « Fermer » et Échap reviennent à la grille (le focus
+ *   est rendu à la case par l'appelant). Pendant un envoi, la fenêtre reste
+ *   ouverte : la progression ne doit pas disparaître en silence.
+ * - Photos du jour : miniature (déchiffrée dans le navigateur, chargée à
+ *   l'ouverture de la fenêtre, c'est-à-dire au tap), heure, état (« prête »,
+ *   « envoi inachevé », « figée ») ; pour une photo non figée,
+ *   « Remplacer » (photo prête) et « Retirer » (en deux temps), comme avant ;
+ *   pour une photo prête, « Aperçu ».
+ * - « Ajouter des photos » : sélection multiple limitée à la place restante
+ *   (5 − photos déjà là) ; au-delà, refus de toute la sélection avec un
+ *   message clair, sans rien envoyer. Une heure d'ouverture choisie une fois
+ *   pour toute la sélection (minuit par défaut). Les photos sont préparées,
+ *   scellées et envoyées l'une après l'autre (`sendInOrder`), avec la
+ *   progression ; la première erreur arrête l'envoi et le bilan dit
+ *   lesquelles sont passées. Jour plein : bouton désactivé, « 5 photos au
+ *   plus par jour ».
+ *
+ * Gel : une photo figée (ouverte pour au moins un destinataire, lu par la
+ * base) ne propose plus ni remplacement ni retrait. C'est un confort
+ * d'affichage : la base refuse de toute façon (55000) et le message
+ * correspondant reste affiché si la vue est périmée.
+ */
+import { useEffect, useId, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
+
+import type { OwnedItem } from '../../../application/item-ports';
+import { deleteItemAction, type ItemActionResult } from '../../item-actions';
+import { formatRevealLocal } from '../reveal-local-format';
+import { GENERIC_ERROR, PHOTO_REJECTION_MESSAGES } from '../messages';
+import { formatDay, type DayKey } from '../month-grid/month-calendar';
+import { OwnerPreview } from '../owner-preview';
+import { sharedItemRevisionMemory } from '../owner-keys';
+import {
+  checkSelection,
+  DEFAULT_REVEAL_TIME,
+  describeInterruption,
+  formatProgress,
+  MAX_PHOTOS_PER_DAY,
+  revealLocalOf,
+  sendInOrder,
+  type SequenceReport,
+} from './owner-days';
+import {
+  photoErrorMessage,
+  photoOutcomeMessage,
+  sendPhoto,
+  type PhotoOutcome,
+  type PhotoSendingContext,
+} from './photo-sending';
+import type { OwnerThumbnails } from './use-owner-thumbnails';
+
+/** Types proposés par le sélecteur de fichier (le contrôle réel est binaire). */
+export const ACCEPTED_TYPES = 'image/jpeg,image/png,image/heic,image/heif,.heic,.heif';
+
+/**
+ * Plancher de révision posé sur un item retiré : la plus grande révision
+ * possible en base (`integer` Postgres, 2^31 − 1). `extendItemGrant` refuse
+ * alors toute révision servie (`STALE_REVISION`, relecture 5c-2, N3).
+ */
+const RETIRED_ITEM_REVISION = 2_147_483_647;
+
+/** Message d'une date d'ouverture refusée (même texte que `revealLocalSchema`). */
+const INVALID_REVEAL = 'Choisissez une date et une heure d’ouverture valides.';
+
+/** Message d'un jour plein (bouton désactivé). */
+export const DAY_FULL_HINT = `${String(MAX_PHOTOS_PER_DAY)} photos au plus par jour`;
+
+/** Propriétés de l'édition d'un jour. */
+export interface DayEditorProps {
+  /** Jour édité. */
+  readonly day: DayKey;
+  /** Photos de ce jour, par heure d'ouverture. */
+  readonly items: readonly OwnedItem[];
+  /** Compte, calendrier et destinataires à qui sceller. */
+  readonly sending: Omit<PhotoSendingContext, 'onStep'>;
+  /** Une autre opération de la page est en cours, ou les clés manquent. */
+  readonly disabled: boolean;
+  /** Miniatures de la page. */
+  readonly thumbnails: OwnerThumbnails;
+  /** Une photo a été ajoutée, remplacée ou retirée : relire la page. */
+  readonly onChanged: () => void;
+  /** Fermeture (bouton ou Échap). */
+  readonly onClose: () => void;
+}
+
+/** État d'un fichier de la sélection en cours d'envoi. */
+type QueueState = 'waiting' | 'sending' | 'sent' | 'failed' | 'skipped';
+
+/** Libellé de l'état d'un fichier de la sélection. */
+const QUEUE_LABELS: Record<QueueState, string> = {
+  waiting: 'en attente',
+  sending: 'en cours d’envoi',
+  sent: 'envoyée',
+  failed: 'échec',
+  skipped: 'non tentée',
+};
+
+/** Fichier de la sélection, avec son état. */
+interface QueueEntry {
+  readonly name: string;
+  readonly state: QueueState;
+}
+
+/**
+ * Nom d'une photo dans les noms accessibles : sa date et son heure, et sa
+ * place quand le jour en a plusieurs (deux photos peuvent avoir la même
+ * heure : minuit par défaut).
+ *
+ * @param item - Photo.
+ * @param position - Place dans le jour (à partir de 1).
+ * @param total - Photos du jour.
+ * @returns « photo du 24 décembre 2026 à 08:00 » ou « photo 2 sur 3 du … ».
+ */
+function photoNameOf(item: OwnedItem, position: number, total: number): string {
+  const when = formatRevealLocal(item.revealLocal);
+  return total > 1
+    ? `photo ${String(position)} sur ${String(total)} du ${when}`
+    : `photo du ${when}`;
+}
+
+/**
+ * Fenêtre d'édition d'un jour.
+ *
+ * @param props - Voir `DayEditorProps`.
+ * @returns La fenêtre modale.
+ * @example
+ * ```tsx
+ * <DayEditor day="2026-12-24" items={items} sending={context} disabled={false}
+ *   thumbnails={thumbnails} onChanged={refresh} onClose={close} />
+ * ```
+ */
+export function DayEditor({
+  day,
+  items,
+  sending,
+  disabled,
+  thumbnails,
+  onChanged,
+  onClose,
+}: DayEditorProps): ReactNode {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const timeId = useId();
+  const timeHintId = useId();
+  const addId = useId();
+  const addHintId = useId();
+  const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [queue, setQueue] = useState<readonly QueueEntry[]>([]);
+  // Heure choisie une fois pour toute la sélection ; gardée d'une sélection
+  // à l'autre tant que la fenêtre est ouverte (comme l'ancien formulaire).
+  const [time, setTime] = useState(DEFAULT_REVEAL_TIME);
+  const busy = disabled || progress !== null;
+  const allowed = Math.max(0, MAX_PHOTOS_PER_DAY - items.length);
+  const full = allowed === 0;
+  const dayLabel = formatDay(day);
+
+  // Ouverture en modale (focus piégé, fond inerte, Échap natif) au montage ;
+  // fermeture au démontage.
+  useEffect(() => {
+    const element = dialog.current;
+    if (element !== null && !element.open) {
+      element.showModal();
+    }
+    return () => {
+      if (element?.open === true) {
+        element.close();
+      }
+    };
+  }, []);
+
+  /**
+   * Échap pendant un envoi : la fenêtre reste ouverte (la progression et le
+   * bilan ne doivent pas disparaître).
+   *
+   * @param event - Événement `cancel` du dialogue.
+   */
+  const onCancel = (event: SyntheticEvent<HTMLDialogElement>): void => {
+    if (progress !== null) {
+      event.preventDefault();
+    }
+  };
+
+  /**
+   * Exécute une opération sur une photo (remplacement, retrait) et traduit
+   * son issue en message.
+   *
+   * @param operation - Opération.
+   */
+  const runOne = async (operation: () => Promise<PhotoOutcome>): Promise<void> => {
+    setError(null);
+    setQueue([]);
+    setProgress('…');
+    try {
+      const outcome = await operation();
+      if (outcome !== 'blocked' && outcome !== 'upload_failed' && outcome.status === 'ok') {
+        onChanged();
+      } else {
+        setError(photoOutcomeMessage(outcome));
+      }
+    } catch (caught) {
+      setError(photoErrorMessage(caught));
+    }
+    setProgress(null);
+  };
+
+  /**
+   * Envoie une sélection de photos pour ce jour, l'une après l'autre.
+   *
+   * @param files - Fichiers choisis.
+   */
+  const addPhotos = async (files: readonly File[]): Promise<void> => {
+    setError(null);
+    setQueue([]);
+    const check = checkSelection(items.length, files.length);
+    if (check.status === 'empty') {
+      setError(PHOTO_REJECTION_MESSAGES.unsupported);
+      return;
+    }
+    if (check.status === 'too_many') {
+      setError(
+        check.allowed === 0
+          ? `Ce jour a déjà ${String(MAX_PHOTOS_PER_DAY)} photos : retirez-en une pour en ajouter une autre.`
+          : `Vous avez choisi ${String(files.length)} photos, mais ce jour ne peut plus en recevoir que ${String(check.allowed)} (${DAY_FULL_HINT}). Choisissez-en moins.`,
+      );
+      return;
+    }
+    const revealLocal = revealLocalOf(day, time);
+    if (revealLocal === null) {
+      setError(INVALID_REVEAL);
+      return;
+    }
+    const total = files.length;
+    const setEntry = (index: number, state: QueueState): void => {
+      setQueue((previous) =>
+        previous.map((entry, position) => (position === index ? { ...entry, state } : entry)),
+      );
+    };
+    setQueue(files.map((file) => ({ name: file.name, state: 'waiting' })));
+    setProgress(`Envoi de la photo 1 sur ${String(total)}…`);
+    const report: SequenceReport<File, PhotoOutcome> = await sendInOrder(
+      files,
+      (file, index) => {
+        setEntry(index, 'sending');
+        // « 2 sur 4 envoyées ; envoi de la photo 3… » : ce qui est fait, puis
+        // ce qui est en cours.
+        setProgress(
+          index === 0
+            ? `Envoi de la photo 1 sur ${String(total)}…`
+            : `${formatProgress(index, total)} ; envoi de la photo ${String(index + 1)}…`,
+        );
+        return sendPhoto(sending, file, { kind: 'create', revealLocal });
+      },
+      (outcome) => outcome !== 'blocked' && outcome !== 'upload_failed' && outcome.status === 'ok',
+      (count) => {
+        setEntry(count - 1, 'sent');
+        setProgress(`${formatProgress(count, total)}.`);
+        // Chaque photo confirmée apparaît aussitôt dans la grille et la liste.
+        onChanged();
+      },
+    );
+    if (report.failure === null) {
+      setProgress(null);
+      setQueue([]);
+      return;
+    }
+    const failedIndex = report.sent.length;
+    setQueue((previous) =>
+      previous.map((entry, position) =>
+        position === failedIndex
+          ? { ...entry, state: 'failed' }
+          : position > failedIndex
+            ? { ...entry, state: 'skipped' }
+            : entry,
+      ),
+    );
+    const { cause } = report.failure;
+    const reason =
+      cause.kind === 'thrown'
+        ? photoErrorMessage(cause.error)
+        : cause.result === 'blocked' ||
+            cause.result === 'upload_failed' ||
+            cause.result.status !== 'ok'
+          ? photoOutcomeMessage(cause.result)
+          : GENERIC_ERROR;
+    setError(describeInterruption(report, reason));
+    setProgress(null);
+    if (report.sent.length > 0) {
+      onChanged();
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialog}
+      className="day-editor"
+      aria-labelledby={titleId}
+      onClose={onClose}
+      onCancel={onCancel}
+    >
+      <div className="day-editor__bar">
+        <h2 id={titleId} className="day-editor__title">
+          {dayLabel}
+        </h2>
+        <button
+          type="button"
+          className="day-editor__close button-secondary"
+          disabled={progress !== null}
+          onClick={() => {
+            dialog.current?.close();
+          }}
+        >
+          Fermer
+        </button>
+      </div>
+      <div className="day-editor__body">
+        {error === null ? null : (
+          <p className="auth-form__message auth-form__message--error" role="alert">
+            {error}
+          </p>
+        )}
+        {progress === null ? null : (
+          <p className="auth-form__hint" role="status">
+            {progress}
+          </p>
+        )}
+        {queue.length === 0 ? null : (
+          <ol className="day-editor__queue" aria-label="Photos sélectionnées">
+            {queue.map((entry, index) => (
+              <li key={`${String(index)}-${entry.name}`}>
+                <span className="day-editor__file">{entry.name}</span>{' '}
+                <span className="contact-list__status">({QUEUE_LABELS[entry.state]})</span>
+              </li>
+            ))}
+          </ol>
+        )}
+
+        {items.length === 0 ? (
+          <p>Aucune photo ce jour-là.</p>
+        ) : (
+          <ul className="item-list day-editor__list" aria-label={`Photos du ${dayLabel}`}>
+            {items.map((item, index) => (
+              <DayPhotoRow
+                key={item.id}
+                item={item}
+                photoName={photoNameOf(item, index + 1, items.length)}
+                ownerId={sending.ownerId}
+                calendarId={sending.calendarId}
+                thumbnails={thumbnails}
+                disabled={busy}
+                onReplace={(file) =>
+                  runOne(() => sendPhoto(sending, file, { kind: 'replace', item }))
+                }
+                onDelete={() =>
+                  runOne(async (): Promise<ItemActionResult> => {
+                    const result = await deleteItemAction({ itemId: item.id });
+                    if (result.status === 'ok') {
+                      // Plancher au maximum : un serveur qui resservirait cet
+                      // item retiré ne pourrait plus le faire repartager depuis
+                      // cet appareil (relecture 5c-2, N3).
+                      sharedItemRevisionMemory().remember(
+                        sending.ownerId,
+                        item.id,
+                        RETIRED_ITEM_REVISION,
+                      );
+                    }
+                    return result;
+                  })
+                }
+              />
+            ))}
+          </ul>
+        )}
+
+        <section className="day-editor__add" aria-labelledby={`${addId}-heading`}>
+          <h3 id={`${addId}-heading`} className="day-editor__subtitle">
+            Nouvelles photos
+          </h3>
+          <div className="auth-form__field">
+            <label htmlFor={timeId}>Heure d’ouverture</label>
+            <input
+              id={timeId}
+              className="day-editor__time"
+              name="revealTime"
+              type="time"
+              step={60}
+              aria-describedby={timeHintId}
+              value={time}
+              disabled={busy || full}
+              onChange={(event) => {
+                setTime(event.target.value);
+              }}
+            />
+            <p id={timeHintId} className="auth-form__hint">
+              La même heure pour toute la sélection (minuit par défaut). Chaque case s’ouvrira à
+              cette heure-là chez chaque destinataire, dans son propre fuseau horaire. Les photos
+              sont chiffrées sur cet appareil avant l’envoi.
+            </p>
+          </div>
+          <input
+            id={addId}
+            className="sr-only"
+            name="photos"
+            type="file"
+            multiple
+            accept={ACCEPTED_TYPES}
+            aria-describedby={addHintId}
+            disabled={busy || full}
+            onChange={(event) => {
+              const files = [...(event.target.files ?? [])];
+              // Vidé aussitôt : la même sélection peut être refaite après
+              // une erreur.
+              event.target.value = '';
+              void addPhotos(files);
+            }}
+          />
+          {/* Après le champ : son focus clavier se voit sur le libellé (CSS). */}
+          <label
+            htmlFor={addId}
+            className={busy || full ? 'file-button file-button--disabled' : 'file-button'}
+          >
+            Ajouter des photos
+          </label>
+          <p id={addHintId} className="auth-form__hint">
+            {full
+              ? DAY_FULL_HINT
+              : `Jusqu’à ${String(allowed)} ${allowed > 1 ? 'photos' : 'photo'} de plus ce jour-là (${DAY_FULL_HINT}).`}
+          </p>
+        </section>
+      </div>
+    </dialog>
+  );
+}
+
+/** Propriétés d'une photo du jour. */
+interface DayPhotoRowProps {
+  /** Photo affichée. */
+  readonly item: OwnedItem;
+  /** Nom de la photo dans les noms accessibles. */
+  readonly photoName: string;
+  /** Compte de la session (expéditeur attendu de l'aperçu). */
+  readonly ownerId: string;
+  /** Calendrier de la photo. */
+  readonly calendarId: string;
+  /** Miniatures de la page. */
+  readonly thumbnails: OwnerThumbnails;
+  /** Une opération est en cours. */
+  readonly disabled: boolean;
+  /** Remplacement par un nouveau fichier (photo prête et non figée). */
+  readonly onReplace: (file: File) => Promise<void>;
+  /** Retrait, après confirmation (photo non figée). */
+  readonly onDelete: () => Promise<void>;
+}
+
+/**
+ * Une photo du jour : miniature, heure, état et actions permises.
+ *
+ * @param props - Voir `DayPhotoRowProps`.
+ * @returns La ligne.
+ */
+function DayPhotoRow({
+  item,
+  photoName,
+  ownerId,
+  calendarId,
+  thumbnails,
+  disabled,
+  onReplace,
+  onDelete,
+}: DayPhotoRowProps): ReactNode {
+  const replaceId = useId();
+  const [confirming, setConfirming] = useState(false);
+  const { request } = thumbnails;
+  // Ouverture de la fenêtre = tap : la miniature est chargée hors plafond.
+  useEffect(() => {
+    request(item, 'tap');
+  }, [item, request]);
+  const url = thumbnails.urlOf(item);
+  const status = item.frozen ? 'figée' : item.status === 'ready' ? 'prête' : 'envoi inachevé';
+  return (
+    <li className="item-list__item day-photo">
+      <span className="day-photo__thumb" aria-hidden="true">
+        {url === null ? null : (
+          // eslint-disable-next-line @next/next/no-img-element -- URL blob: d'une image déchiffrée
+          <img src={url} alt="" />
+        )}
+        {item.frozen ? <span className="photo-lock" /> : null}
+      </span>
+      <span className="day-photo__text">
+        <strong>{formatRevealLocal(item.revealLocal)}</strong>{' '}
+        <span className="contact-list__status">({status})</span>
+        {item.frozen ? (
+          <span className="day-photo__note">
+            Déjà ouverte chez un destinataire : elle ne peut plus être remplacée ni retirée.
+          </span>
+        ) : null}
+      </span>
+      <div className="item-list__actions">
+        {item.status === 'ready' && item.ownerGrant !== null ? (
+          <OwnerPreview
+            ownerId={ownerId}
+            calendarId={calendarId}
+            item={{ ...item, ownerGrant: item.ownerGrant }}
+            photoName={photoName}
+          />
+        ) : null}
+        {item.status === 'ready' && !item.frozen ? (
+          <>
+            <input
+              id={replaceId}
+              className="sr-only"
+              type="file"
+              accept={ACCEPTED_TYPES}
+              disabled={disabled}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file !== undefined) {
+                  void onReplace(file);
+                }
+              }}
+            />
+            {/* Texte court à l'écran ; le nom complet (date, place) pour les
+                lecteurs d'écran, qui distinguent ainsi les photos du jour. */}
+            <label
+              htmlFor={replaceId}
+              className={
+                disabled
+                  ? 'file-button button-secondary file-button--disabled'
+                  : 'file-button button-secondary'
+              }
+            >
+              Remplacer<span className="sr-only"> la {photoName}</span>
+            </label>
+          </>
+        ) : null}
+        {item.frozen ? null : confirming ? (
+          <>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => {
+                setConfirming(false);
+                void onDelete();
+              }}
+            >
+              Retirer définitivement
+            </button>{' '}
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={disabled}
+              onClick={() => {
+                setConfirming(false);
+              }}
+            >
+              Annuler
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={disabled}
+            onClick={() => {
+              setConfirming(true);
+            }}
+          >
+            Retirer<span className="sr-only"> la {photoName}</span>
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}

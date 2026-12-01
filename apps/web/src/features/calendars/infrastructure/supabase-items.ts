@@ -2,7 +2,9 @@
  * Adaptateurs Supabase des photos d'un calendrier (étape 5c-2, ADR 0017).
  *
  * - `createSupabaseItemDirectory` : lectures sous le JWT de l'utilisateur
- *   (RLS : l'expéditeur voit ses items, et sa propre clé d'un item prêt) ;
+ *   (RLS : l'expéditeur voit ses items, et sa propre clé d'un item prêt ;
+ *   `public.calendar_item_slots` lui dit quelles cases sont déjà ouvertes
+ *   pour un destinataire, c'est-à-dire figées, ADR 0026) ;
  * - `createSupabaseItemWriter` : appels RPC des fonctions `service_role` de
  *   l'étape 5b, avec l'identité et la session tirées du JWT vérifié ;
  * - `createSupabaseMediaStore` : dépôt et purge des fichiers chiffrés dans le
@@ -89,7 +91,7 @@ export function mediaObjectPath(address: MediaObjectAddress): string {
 export function createSupabaseItemDirectory(userClient: LueurSupabaseClient): ItemDirectory {
   return {
     async listOwned(session, calendarId) {
-      const [items, keys] = await Promise.all([
+      const [items, keys, slots] = await Promise.all([
         userClient
           .from('items')
           .select('id, revision, reveal_local, media_type, status, photo_hash, thumbnail_hash')
@@ -105,8 +107,15 @@ export function createSupabaseItemDirectory(userClient: LueurSupabaseClient): It
           .eq('recipient_id', session.userId)
           .eq('items.calendar_id', calendarId)
           .limit(MAX_ITEMS),
+        // Cases prêtes et leur état « ouverte pour au moins un destinataire »
+        // (gel) : la même fonction que la vue destinataire, qui ne donne au
+        // propriétaire qu'un booléen par item, jamais qui l'a ouvert ni
+        // quand (`first_delivered_at` reste fermé, étape 6). Pourquoi la
+        // lire : la grille du propriétaire montre les cases figées et ne leur
+        // propose plus « Remplacer » ni « Retirer » ; la base reste juge.
+        userClient.rpc('calendar_item_slots', { p_calendar_id: calendarId }),
       ]);
-      if (items.error !== null || keys.error !== null) {
+      if (items.error !== null || keys.error !== null || slots.error !== null) {
         reportTechnicalEvent('error', 'item_store_unavailable');
         return null;
       }
@@ -116,6 +125,14 @@ export function createSupabaseItemDirectory(userClient: LueurSupabaseClient): It
         const signature = byteaToBase64Url(row.signature, SIGNATURE_BYTES);
         if (wrappedKey !== null && signature !== null) {
           grants.set(row.item_id, { revision: row.item_revision, wrappedKey, signature });
+        }
+      }
+      const frozen = new Set<string>();
+      for (const slot of slots.data) {
+        // Indication d'affichage : quelle qu'elle soit, la base tranchera au
+        // remplacement ou au retrait (55000 pour une case figée).
+        if (slot.is_open) {
+          frozen.add(slot.item_id);
         }
       }
       const owned: OwnedItem[] = [];
@@ -145,6 +162,9 @@ export function createSupabaseItemDirectory(userClient: LueurSupabaseClient): It
             grant?.revision === row.revision
               ? { wrappedKey: grant.wrappedKey, signature: grant.signature }
               : null,
+          // Seul un item prêt peut être ouvert (la fonction ne renvoie que
+          // ceux-là) : un item en attente n'est jamais figé.
+          frozen: row.status === 'ready' && frozen.has(row.id),
         });
       }
       return owned;
@@ -180,10 +200,33 @@ export function createSupabaseItemDirectory(userClient: LueurSupabaseClient): It
   };
 }
 
-/** Erreur renvoyée par PostgREST (seul le code SQLSTATE est utilisé). */
+/**
+ * Erreur renvoyée par PostgREST : le code SQLSTATE, et le HINT pour le seul
+ * cas où un même code couvre des refus distincts (23514 de `create_item`,
+ * voir `DAY_FULL_DATABASE_HINT`). Le message n'est jamais lu pour décider,
+ * ni transmis, ni journalisé (règle 5).
+ */
 interface DatabaseError {
   readonly code?: string;
+  readonly message?: string;
+  /** Indication posée par la base (PostgREST `hint`), sans donnée. */
+  readonly hint?: string | null;
 }
+
+/**
+ * HINT EXACT posé par `public.create_item` au-delà de 5 photos le même
+ * jour (migration 20261208090000_items_per_day, ADR 0026, D4).
+ *
+ * Pourquoi un HINT : la base lève le même SQLSTATE 23514 pour trois plafonds
+ * (200 items par calendrier, 5 photos par jour, compteur `item_upload`). Le
+ * jour plein appelle une réponse différente (choisir un autre jour), les deux
+ * autres non. `create_item` pose donc le HINT stable `lueur_day_full` sur ce
+ * seul refus : la distinction ne dépend pas du texte du message, qui peut
+ * changer. Comparaison stricte : un HINT absent ou inattendu retombe sur
+ * `limit_reached`, jamais sur un refus plus permissif. Rien de la base ne
+ * part vers le client, qui ne reçoit que l'issue fermée `day_full`.
+ */
+export const DAY_FULL_DATABASE_HINT = 'lueur_day_full';
 
 /**
  * Traduit une erreur de la base en résultat fermé (codes de l'étape 5b).
@@ -191,11 +234,14 @@ interface DatabaseError {
  * @param error - Erreur PostgREST.
  * @param prerequisite - Sens de 55000 pour cette fonction : gel (`frozen`)
  *   ou envoi incomplet (`incomplete`).
+ * @param dayCheck - `day_limit` pour `create_item`, la seule fonction qui
+ *   applique le plafond de 5 photos par jour ; `none` pour les autres.
  * @returns Le résultat fermé.
  */
 function toWriteFailure(
   error: DatabaseError,
   prerequisite: 'frozen' | 'incomplete',
+  dayCheck: 'day_limit' | 'none' = 'none',
 ): Exclude<ItemWriteResult, 'done'> {
   switch (error.code) {
     case '42501':
@@ -207,7 +253,12 @@ function toWriteFailure(
     case '55000':
       return prerequisite;
     case '23514':
-      return 'limit_reached';
+      // Seul `create_item` connaît le plafond par jour (un remplacement ne
+      // change jamais le jour, ADR 0026, D4) ; ailleurs, 23514 reste
+      // `limit_reached` même si le message coïncidait.
+      return dayCheck === 'day_limit' && error.hint === DAY_FULL_DATABASE_HINT
+        ? 'day_full'
+        : 'limit_reached';
     case '22023':
       return 'invalid_input';
     default:
@@ -261,7 +312,7 @@ export function createSupabaseItemWriter(serviceClient: LueurSupabaseClient): It
         p_thumbnail_size: media.thumbnailSize,
         ...grantArrays(grants),
       });
-      return error === null ? 'done' : toWriteFailure(error, 'frozen');
+      return error === null ? 'done' : toWriteFailure(error, 'frozen', 'day_limit');
     },
 
     async replaceItem(session, itemId, revision, media, grants) {

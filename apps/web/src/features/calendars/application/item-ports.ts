@@ -63,6 +63,14 @@ export interface OwnedItem {
    * il sert à donner l'accès à un destinataire ajouté après coup.
    */
   readonly ownerGrant: EncodedItemGrant | null;
+  /**
+   * `true` si la case est déjà ouverte pour au moins un destinataire (gel,
+   * lu par `public.calendar_item_slots`, `is_open` côté propriétaire) : sa
+   * photo ne peut plus être remplacée ni retirée. Indication d'AFFICHAGE
+   * seulement (ADR 0026) : la base reste seule juge du gel (55000 au
+   * remplacement ou au retrait), et un item en attente vaut toujours `false`.
+   */
+  readonly frozen: boolean;
 }
 
 /** Item visé par un dépôt de fichier : ce que la route doit vérifier. */
@@ -146,6 +154,8 @@ export interface ItemKeyBytes {
  * - `incomplete` (55000 sur une confirmation) : fichier absent ou de taille
  *   différente ;
  * - `limit_reached` (23514) : 200 items, ou 300 envois par 24 h ;
+ * - `day_full` (23514 « trop de photos ce jour-là », création seulement) :
+ *   5 photos déjà prévues ce jour-là dans ce calendrier (ADR 0026, D4) ;
  * - `invalid_input` (22023) : forme refusée par la base, ou identifiant pris ;
  * - `failed` : toute autre erreur, signalée sans détail (règle 5).
  */
@@ -157,6 +167,7 @@ export type ItemWriteResult =
   | 'frozen'
   | 'incomplete'
   | 'limit_reached'
+  | 'day_full'
   | 'invalid_input'
   | 'failed';
 

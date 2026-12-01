@@ -30,6 +30,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0023](0023-emails-plafond-et-invitations-differees.md)     | Emails : plafond commun des alertes et email d'invitation différé (étape 8b-1) | Accepté                                   |
 | [0024](0024-recuperation-preuve-email.md)                   | Récupération : la preuve par email passe les limites d'un tiers (étape 8b-2)   | Accepté                                   |
 | [0025](0025-hebergement-alpha.md)                           | Hébergement de l'alpha : l'instance existante et Supabase Cloud                | Accepté                                   |
+| [0026](0026-vue-recue-unifiee.md)                           | Vue unifiée des calendriers reçus et gestion en grille du mois                 | Accepté                                   |
 
 ## Modèle
 

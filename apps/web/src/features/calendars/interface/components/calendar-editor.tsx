@@ -18,7 +18,9 @@
  *   les mêmes destinataires, avec la même règle de clé changée. Un
  *   destinataire ajouté reçoit aussitôt l'accès aux photos déjà prêtes
  *   (`extendGrants`) ; si ce partage échoue, le bouton « Partager les photos »
- *   permet de le reprendre (le dépôt est idempotent côté base).
+ *   permet de le reprendre (le dépôt est idempotent côté base). Depuis
+ *   l'ADR 0026, la section présente les photos en grille du mois, avec
+ *   l'édition d'un jour.
  *
  * L'état de vérification de chaque contact est recalculé ici, avec la clé du
  * coffre local, puis confronté aux clés épinglées sur cet appareil

@@ -96,6 +96,7 @@ const ITEM_REASONS: readonly ItemErrorReason[] = [
   'frozen',
   'incomplete',
   'limit_reached',
+  'day_full',
   'throttled',
   'not_signed_in',
   'mfa_required',
@@ -122,6 +123,11 @@ describe('itemErrorMessage (étape 5c-2)', () => {
 
   it('indique les plafonds réels de la base pour limit_reached', () => {
     expect(itemErrorMessage('limit_reached')).toMatch(/200 photos.*300 envois/);
+  });
+
+  it('indique le plafond de 5 photos par jour pour day_full (ADR 0026, D4)', () => {
+    expect(itemErrorMessage('day_full')).toMatch(/5 photos/);
+    expect(itemErrorMessage('day_full')).not.toBe(itemErrorMessage('limit_reached'));
   });
 
   it.each(['unavailable', 'inconnu', '', 'FROZEN'])(

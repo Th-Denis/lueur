@@ -1,49 +1,59 @@
 /**
- * Tests end-to-end de la vue destinataire (étape 7a, ADR 0019), contre la
- * pile Supabase locale (Edge Function `reveal-item` servie par
- * `edge-runtime`) et le build de production.
+ * Tests end-to-end de la vue destinataire (étape 7a, ADR 0019), devenue la
+ * vue unifiée « Reçus » (ADR 0026), contre la pile Supabase locale (Edge
+ * Function `reveal-item` servie par `edge-runtime`) et le build de
+ * production.
  *
  * Couvre :
  * - « Calendriers reçus » sur « Mes calendriers » : titre déchiffré dans le
- *   navigateur et « de <pseudo> » ;
- * - page `/recus/{id}` :
- *   - case fermée : « S'ouvre le … », et AUCUNE requête `/api/item-reveal`
- *     à l'arrivée (aucun préchargement, ni pour une case fermée ni pour une
- *     case ouverte pas encore découverte) ;
- *   - « Ouvrir » au clavier sur une case ouverte : une seule requête (la
- *     photo de cette case), photo en Polaroid, image JPEG valide
- *     (`naturalWidth > 0`, URL `blob:`), gel posé en base pour cet item
- *     seulement ; traces locales `item-seen` et `item-revision` posées ;
- *   - après rechargement : miniature de la case découverte (une seule
- *     requête `thumbnail`) ;
+ *   navigateur, « de <pseudo> », lien vers `/recus?calendrier={id}` ;
+ * - page `/recus` (grille du mois, filtre, visionneuse) :
+ *   - puce du calendrier filtré, titre déchiffré ;
+ *   - navigation de mois en mois ; nom accessible de chaque jour
+ *     (« … : 1 photo ouverte de <pseudo> ») ;
+ *   - AUCUNE requête `/api/item-reveal` à l'arrivée ni en parcourant la
+ *     grille (aucun préchargement) ; photo fermée dans la visionneuse :
+ *     « S'ouvre le … », toujours aucune requête ;
+ *   - visionneuse au clavier : intercalaire « Ouvrir », puis « Ouvrir la case
+ *     du … » ; une seule requête (la photo de cette case), photo en Polaroid,
+ *     image JPEG valide (`naturalWidth > 0`, URL `blob:`), gel posé en base
+ *     pour cet item seulement ; traces locales `item-seen` et
+ *     `item-revision` posées ; Échap ferme et rend le focus à la case ;
+ *   - après rechargement : miniature de la case découverte dans la
+ *     visionneuse (une seule requête `thumbnail`) ;
  *   - la HTML (flux RSC compris) ne contient ni empreinte, ni clé enveloppée,
  *     ni signature d'une case fermée ; témoin : celles d'une case ouverte y
  *     sont ;
  *   - anti-rejeu : un plancher local `lueur:item-revision:v1` supérieur à la
  *     révision → « photo illisible » ;
- *   - accessibilité de base : chaque case a un nom accessible, le bouton
- *     « Ouvrir » est atteignable et actionnable au clavier ;
+ * - `/recus/{id}` : redirige le destinataire vers `/recus?calendrier={id}` ;
  * - IDOR : un autre compte, la propriétaire elle-même (pas destinataire), un
- *   identifiant inexistant ou mal formé → la MÊME page 404 ;
- * - aperçu de l'expéditrice (D5) : bouton « Aperçu de la photo du … » →
- *   image affichée, AUCUN gel posé ;
+ *   identifiant inexistant ou mal formé → la MÊME page 404 sur `/recus/{id}` ;
+ *   sur `/recus?calendrier={id}`, l'autre compte ne voit rien, exactement
+ *   comme pour un identifiant inconnu ;
+ * - aperçu de l'expéditrice (D5 de 0019) : image affichée, AUCUN gel posé ;
  * - clé changée : le serveur remplace en silence la clé de l'expéditrice →
- *   « La clé de … a changé », aucun bouton actif, aucune requête de photo
- *   (pas même la miniature d'une case découverte), titre non affiché.
+ *   « La clé de … a changé », puce « clé à revérifier », bouton de la case
+ *   inactif, aucune requête de photo (pas même la miniature d'une case
+ *   découverte), titre non affiché ;
+ * - deux calendriers le même jour : intercalaires dans l'ordre des puces,
+ *   « Passer », « Précédent », filtre par puce porté par l'adresse ; nom
+ *   accessible d'une case déjà découverte (« Voir la photo du … »).
  *
- * Dates : photos datées de 2020 (ouvertes pour tout fuseau) ou de 2099
- * (fermées pour tout fuseau), comme dans reveal.spec.ts ; l'horloge de
- * l'appareil n'est jamais modifiée. Les bornes exactes et les fuseaux sont
- * couverts en base (pgTAP).
+ * Dates : relatives au mois courant de la machine de test (celle du
+ * navigateur) : photos du mois PRÉCÉDENT (au moins 26 jours passés : ouvertes
+ * pour tout fuseau) et du 24 du mois SUIVANT (au moins 23 jours à venir :
+ * fermée pour tout fuseau) ; l'horloge de l'appareil n'est jamais modifiée.
+ * Les bornes exactes et les fuseaux sont couverts en base (pgTAP).
  *
  * Captures d'écran pour relecture visuelle : désactivées par défaut ;
  * `LUEUR_E2E_SCREENSHOTS_DIR=<dossier>` les enregistre (bureau et 375 px),
  * jamais dans le dépôt.
  *
- * Non couvert ici : l'animation elle-même et `prefers-reduced-motion`
- * (purement CSS), l'épuisement du plafond de téléchargements (pgTAP 036 et
- * unitaire), le refus de chaque altération cryptographique (unitaire
- * `media-opening.test.ts`, vraie libsodium).
+ * Non couvert ici : l'animation elle-même, `prefers-reduced-motion` (CSS) et
+ * le balayage au doigt (logique pure testée en unitaire), l'épuisement du
+ * plafond de téléchargements (pgTAP 036 et unitaire), le refus de chaque
+ * altération cryptographique (unitaire `media-opening.test.ts`).
  */
 import { join } from 'node:path';
 
@@ -60,26 +70,59 @@ import {
   becomeContacts,
   createCalendar,
   createVerifiedAccount,
-  makeJpegWithExif,
   runSql,
   sqlRows,
   sqlUuid,
 } from './support/photo-flows';
+import { dayPhotoRow, openDay, sendPhotoForDay } from './support/day-editor';
 
 /** Titre du calendrier (accents compris). */
 const TITLE = 'Avent de Béa 2026';
-/** Message affiché après l'envoi. */
-const PHOTO_SENT = '(photo envoyée)';
+/** Titre du second calendrier. */
+const SECOND_TITLE = 'Vacances à Sète';
 /** Message d'une photo refusée par les vérifications. */
 const UNREADABLE = 'Cette photo est illisible';
 /** Calendrier jamais créé (UUID v7 bien formé). */
 const UNKNOWN_CALENDAR_ID = '0190f0f0-0000-7000-8000-00000000dead';
 /** Dossier des captures (option désactivée par défaut). */
 const SCREENSHOT_DIR = process.env['LUEUR_E2E_SCREENSHOTS_DIR'] ?? '';
+/** Nom accessible de la grille du mois. */
+const GRID = 'Calendrier des photos reçues';
 
 test.beforeEach(async ({ context }) => {
   await assignUniqueIp(context);
 });
+
+/** Date d'une photo : valeur du champ, et date affichée. */
+interface PhotoDate {
+  /** Valeur du champ (AAAA-MM-JJTHH:MM). */
+  readonly input: string;
+  /** Date affichée (« 3 décembre 2026 »). */
+  readonly shown: string;
+}
+
+/** Format des dates affichées par l'application (date flottante lue en UTC). */
+const SHOWN_FORMAT = new Intl.DateTimeFormat('fr-FR', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+
+/**
+ * Date relative au mois courant de la machine de test.
+ *
+ * @param monthOffset - Décalage en mois (-1 : mois précédent).
+ * @param day - Jour du mois.
+ * @param time - Heure (HH:MM).
+ * @returns La date.
+ */
+function relativeDate(monthOffset: number, day: number, time = '00:00'): PhotoDate {
+  const now = new Date();
+  const date = new Date(Date.UTC(now.getFullYear(), now.getMonth() + monthOffset, day));
+  const input = `${date.toISOString().slice(0, 10)}T${time}`;
+  return { input, shown: SHOWN_FORMAT.format(date) };
+}
 
 /**
  * Enregistre une capture en bureau puis en 375 px, si l'option est active.
@@ -101,39 +144,27 @@ async function capture(page: Page, name: string): Promise<void> {
 }
 
 /**
- * Ligne d'une photo de la page de l'expéditrice, par sa date affichée.
+ * Ligne d'une photo de l'édition du jour ouverte (page de l'expéditrice),
+ * par sa date affichée.
  *
  * @param page - Page du calendrier.
  * @param when - Fragment de la date affichée.
  * @returns Le localisateur.
  */
 function photoRow(page: Page, when: string): Locator {
-  return page
-    .getByRole('list', { name: 'Photos du calendrier' })
-    .locator('.item-list__item')
-    .filter({ hasText: when });
+  return dayPhotoRow(page, when);
 }
 
 /**
- * Envoie une photo et attend « photo envoyée ».
+ * Envoie une photo par l'édition de son jour (grille de l'expéditrice,
+ * ADR 0026) et attend « prête ».
  *
  * @param page - Page du calendrier.
  * @param hue - Teinte de l'image de test.
- * @param when - Valeur du champ (AAAA-MM-JJTHH:MM).
- * @param shown - Fragment de la date affichée.
+ * @param when - Date de la photo.
  */
-async function sendPhoto(page: Page, hue: number, when: string, shown: string): Promise<void> {
-  const form = page.getByRole('form', { name: 'Ajouter une photo' });
-  await form.getByLabel('Photo', { exact: true }).setInputFiles({
-    name: `photo-${String(hue)}.jpg`,
-    mimeType: 'image/jpeg',
-    buffer: await makeJpegWithExif(page, hue),
-  });
-  await form.getByLabel('Date et heure d’ouverture').fill(when);
-  await form.getByRole('button', { name: 'Ajouter la photo' }).click();
-  await expect(photoRow(page, shown).locator('.contact-list__status')).toHaveText(PHOTO_SENT, {
-    timeout: 30_000,
-  });
+async function sendPhoto(page: Page, hue: number, when: PhotoDate): Promise<void> {
+  await sendPhotoForDay(page, hue, when.input);
 }
 
 /**
@@ -228,8 +259,44 @@ async function decodedImage(image: Locator): Promise<{ width: number; scheme: st
   });
 }
 
+/**
+ * Grille du mois de la page `/recus`.
+ *
+ * @param page - Page Playwright.
+ * @returns Le localisateur.
+ */
+function monthGrid(page: Page): Locator {
+  return page.getByRole('region', { name: GRID });
+}
+
+/**
+ * Bouton d'un jour de la grille, par sa date affichée.
+ *
+ * @param page - Page `/recus`.
+ * @param when - Date de la photo.
+ * @returns Le localisateur.
+ */
+function dayButton(page: Page, when: PhotoDate): Locator {
+  return monthGrid(page).getByRole('button', { name: new RegExp(`^${when.shown} : `) });
+}
+
+/**
+ * Charge `/recus` (avec un filtre éventuel) et affiche le mois voulu.
+ *
+ * @param page - Page Playwright.
+ * @param monthOffset - Décalage par rapport au mois courant.
+ * @param path - Adresse à charger.
+ */
+async function openMonth(page: Page, monthOffset: number, path = '/recus'): Promise<void> {
+  await page.goto(path);
+  const name = monthOffset < 0 ? 'Mois précédent' : 'Mois suivant';
+  for (let step = 0; step < Math.abs(monthOffset); step += 1) {
+    await monthGrid(page).getByRole('button', { name }).click();
+  }
+}
+
 test.describe('vue destinataire', () => {
-  test('liste reçue, cases fermée et ouverte sans préchargement, ouverture au clavier, miniature, HTML sans secret, anti-rejeu, 404, aperçu sans gel, clé changée', async ({
+  test('liste reçue, grille sans préchargement, photo fermée, ouverture au clavier, miniature, HTML sans secret, anti-rejeu, redirection et 404, aperçu sans gel, clé changée', async ({
     page,
     context,
     browser,
@@ -250,11 +317,16 @@ test.describe('vue destinataire', () => {
     const calendarId = await createCalendar(page, TITLE);
     await addRecipient(page, bea);
 
-    // Arrange : 2020 → ouvertes pour tout fuseau ; 2099 → fermée.
-    await sendPhoto(page, 30, '2020-01-01T00:00', '1 janvier 2020');
-    await sendPhoto(page, 90, '2020-01-02T00:00', '2 janvier 2020');
-    await sendPhoto(page, 150, '2020-01-03T00:00', '3 janvier 2020');
-    await sendPhoto(page, 210, '2099-12-24T08:00', '24 décembre 2099');
+    // Arrange : mois précédent → ouvertes pour tout fuseau ; 24 du mois
+    // suivant → fermée.
+    const day1 = relativeDate(-1, 1);
+    const day2 = relativeDate(-1, 2);
+    const day3 = relativeDate(-1, 3);
+    const closedDay = relativeDate(1, 24, '08:00');
+    await sendPhoto(page, 30, day1);
+    await sendPhoto(page, 90, day2);
+    await sendPhoto(page, 150, day3);
+    await sendPhoto(page, 210, closedDay);
     const [openedId = '', replayId = '', previewId = '', closedId = ''] = itemIds(calendarId);
     const beaPage = second.page;
     const requested = recordRevealRequests(beaPage);
@@ -268,61 +340,88 @@ test.describe('vue destinataire', () => {
     });
     await expect(receivedItem.getByRole('link', { name: TITLE })).toHaveAttribute(
       'href',
-      `/recus/${calendarId}`,
+      `/recus?calendrier=${calendarId}`,
     );
     await capture(beaPage, 'recus-liste');
 
-    // Act (b) : la destinataire ouvre la page du calendrier reçu.
+    // Act (b) : la destinataire ouvre la vue unifiée filtrée sur ce calendrier.
     await receivedItem.getByRole('link', { name: TITLE }).click();
-    await expect(beaPage).toHaveURL(new RegExp(`/recus/${calendarId}$`));
-    await expect(beaPage.getByRole('heading', { level: 1, name: TITLE })).toBeVisible({
-      timeout: 30_000,
-    });
-    await expect(beaPage.getByText(`Offert par ${alice}.`)).toBeVisible();
-    const grid = beaPage.getByRole('list', { name: 'Cases du calendrier' });
-    await expect(grid.getByRole('listitem')).toHaveCount(4);
-    const openButton = grid.getByRole('button', { name: /^Ouvrir la case du 1 janvier 2020/ });
-    await expect(openButton).toBeEnabled({ timeout: 30_000 });
-    await beaPage.waitForLoadState('networkidle');
+    await expect(beaPage).toHaveURL(new RegExp(`/recus\\?calendrier=${calendarId}$`));
+    await expect(
+      beaPage.getByRole('heading', { level: 1, name: 'Calendriers reçus' }),
+    ).toBeVisible();
+    const filters = beaPage.getByRole('group', { name: 'Filtrer par calendrier' });
+    const chip = filters.getByRole('button', { name: `${TITLE} · ${alice}` });
+    await expect(chip).toBeVisible({ timeout: 30_000 });
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    await expect(filters.getByRole('button', { name: 'Tous' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
 
-    // Assert (b) : case fermée avec sa date ; rien n'est demandé au serveur,
-    // ni pour elle, ni pour les cases ouvertes pas encore découvertes.
-    const closedCell = grid.getByLabel(/^Case du 24 décembre 2099 à 08:00, fermée$/);
-    // Date complète dans le nom accessible, forme courte visible (case étroite).
-    await expect(closedCell).toContainText('dès le 24 déc. 2099');
-    await expect(closedCell.getByRole('button')).toHaveCount(0);
-    expect(requested).toEqual([]);
-
-    // Assert (b, accessibilité) : chaque case a un nom accessible.
-    for (const day of ['1 janvier 2020', '2 janvier 2020', '3 janvier 2020']) {
-      await expect(
-        grid.getByRole('button', { name: new RegExp(`^Ouvrir la case du ${day} à 00:00$`) }),
-      ).toBeVisible();
-    }
-    await expect(closedCell).toHaveAccessibleName('Case du 24 décembre 2099 à 08:00, fermée');
-    await capture(beaPage, 'recus-grille-fermee-et-ouverte');
-
-    // Act (c) : « Ouvrir » atteint et actionné au clavier seulement.
-    let focused = '';
-    for (let step = 0; step < 40 && !focused.startsWith('Ouvrir la case du 1 janvier'); step += 1) {
-      await beaPage.keyboard.press('Tab');
-      focused = await beaPage.evaluate(
-        () => document.activeElement?.getAttribute('aria-label') ?? '',
+    // Assert (b) : la grille du mois passé nomme chaque jour et son contenu.
+    await monthGrid(beaPage).getByRole('button', { name: 'Mois précédent' }).click();
+    for (const when of [day1, day2, day3]) {
+      await expect(dayButton(beaPage, when)).toHaveAccessibleName(
+        `${when.shown} : 1 photo ouverte de ${alice}`,
       );
     }
-    expect(focused).toMatch(/^Ouvrir la case du 1 janvier 2020/);
+    await capture(beaPage, 'recus-grille-mois-passe');
+
+    // Act + Assert (b) : la photo fermée, dans la visionneuse : sa date, et
+    // rien n'est demandé au serveur, ni pour elle ni pour les autres.
+    await monthGrid(beaPage).getByRole('button', { name: 'Mois suivant' }).click();
+    await monthGrid(beaPage).getByRole('button', { name: 'Mois suivant' }).click();
+    const closedButton = dayButton(beaPage, closedDay);
+    await expect(closedButton).toHaveAccessibleName(
+      `${closedDay.shown} : 1 photo à venir de ${alice}`,
+    );
+    await closedButton.click();
+    const viewer = beaPage.getByRole('dialog', { name: closedDay.shown });
+    await expect(viewer).toBeVisible();
+    await expect(viewer.getByRole('heading', { name: `${TITLE} · ${alice}` })).toBeVisible();
+    await expect(viewer).toContainText('1 photo');
+    await viewer.getByRole('button', { name: 'Ouvrir', exact: true }).click();
+    const closedCell = viewer.getByLabel(
+      new RegExp(`^Case du ${closedDay.shown} à 08:00, fermée$`),
+    );
+    await expect(closedCell).toBeVisible();
+    await expect(viewer).toContainText(`S’ouvre le ${closedDay.shown} à 08:00`);
+    await expect(closedCell.getByRole('button')).toHaveCount(0);
+    await capture(beaPage, 'recus-visionneuse-fermee');
+    // Échap ferme la visionneuse et rend le focus à la case.
+    await beaPage.keyboard.press('Escape');
+    await expect(viewer).toHaveCount(0);
+    await expect(closedButton).toBeFocused();
+    await beaPage.waitForLoadState('networkidle');
+    expect(requested).toEqual([]);
+
+    // Act (c) : « Aujourd'hui », mois précédent, puis tout au clavier.
+    await monthGrid(beaPage).getByRole('button', { name: 'Aujourd’hui' }).click();
+    await monthGrid(beaPage).getByRole('button', { name: 'Mois précédent' }).click();
+    await dayButton(beaPage, day1).focus();
+    await beaPage.keyboard.press('Enter');
+    const dayViewer = beaPage.getByRole('dialog', { name: day1.shown });
+    const dividerOpen = dayViewer.getByRole('button', { name: 'Ouvrir', exact: true });
+    await dividerOpen.focus();
+    await beaPage.keyboard.press('Enter');
+    const openButton = dayViewer.getByRole('button', {
+      name: new RegExp(`^Ouvrir la case du ${day1.shown} à 00:00$`),
+    });
+    await expect(openButton).toBeEnabled({ timeout: 30_000 });
+    // Toujours rien de demandé avant l'action.
+    expect(requested).toEqual([]);
+    await openButton.focus();
     await beaPage.keyboard.press('Enter');
 
     // Assert (c) : photo en Polaroid, JPEG déchiffré valide en URL blob:.
-    const polaroid = beaPage.locator('figure.polaroid');
-    const photo = polaroid.getByRole('img', { name: /^Photo du 1 janvier 2020/ });
+    const polaroid = dayViewer.locator('figure.polaroid');
+    const photo = polaroid.getByRole('img', { name: new RegExp(`^Photo du ${day1.shown}`) });
     const opened = await decodedImage(photo);
     expect(opened.width).toBeGreaterThan(0);
     expect(opened.scheme).toBe('blob:');
-    await expect(polaroid).toContainText('1 janvier 2020');
-    // Requêtes : la photo de CETTE case seulement ; la miniature n'est pas
-    // redemandée juste après l'ouverture (un seul téléchargement). Aucune
-    // requête pour une autre case.
+    await expect(polaroid).toContainText(day1.shown);
+    // Requêtes : la photo de CETTE case seulement (un seul téléchargement).
     await beaPage.waitForLoadState('networkidle');
     expect(requested).toEqual([`/api/item-reveal/${openedId}/photo`]);
     // Gel posé pour cet item seulement.
@@ -339,26 +438,25 @@ test.describe('vue destinataire', () => {
     expect(traces).toEqual({ seen: '1', revision: '1' });
     await capture(beaPage, 'recus-polaroid');
 
-    // Act (d) : rechargement.
+    // Act (d) : rechargement, retour sur la photo découverte.
     requested.length = 0;
-    await beaPage.reload();
+    await openMonth(beaPage, -1);
+    await beaPage.waitForLoadState('networkidle');
+    expect(requested).toEqual([]);
+    await dayButton(beaPage, day1).click();
+    await dayViewer.getByRole('button', { name: 'Ouvrir', exact: true }).click();
 
-    // Assert (d) : la case découverte (la première, cases triées par date)
-    // montre sa miniature, et elle seule (une requête). Le nom accessible de
-    // son bouton est vérifié à part (test « nom accessible d'une case déjà
-    // découverte »).
-    const seenCell = grid.getByRole('listitem').first();
-    const thumbnail = await decodedImage(seenCell.locator('img.advent-door__thumbnail'));
+    // Assert (d) : sa miniature, et elle seule (une requête).
+    const thumbnail = await decodedImage(dayViewer.locator('img.advent-door__thumbnail'));
     expect(thumbnail.width).toBeGreaterThan(0);
     expect(thumbnail.scheme).toBe('blob:');
-    await expect(grid.locator('img.advent-door__thumbnail')).toHaveCount(1);
     await beaPage.waitForLoadState('networkidle');
     expect(requested).toEqual([`/api/item-reveal/${openedId}/thumbnail`]);
-    await capture(beaPage, 'recus-grille-miniature');
+    await capture(beaPage, 'recus-visionneuse-miniature');
 
     // Assert (e) : la HTML de la page (flux RSC compris) ne transmet rien de
     // la case fermée ; témoin : les valeurs de la case ouverte y sont.
-    const html = await (await second.context.request.get(`/recus/${calendarId}`)).text();
+    const html = await (await second.context.request.get('/recus')).text();
     for (const value of recipientSecrets(closedId, beaId)) {
       for (const encoded of encodings(value)) {
         expect(html).not.toContain(encoded);
@@ -375,12 +473,21 @@ test.describe('vue destinataire', () => {
       },
       { account: beaId, item: replayId },
     );
-    await beaPage.reload();
-    await grid.getByRole('button', { name: /^Ouvrir la case du 2 janvier 2020/ }).click();
+    await openMonth(beaPage, -1);
+    await dayButton(beaPage, day2).click();
+    const replayViewer = beaPage.getByRole('dialog', { name: day2.shown });
+    await replayViewer.getByRole('button', { name: 'Ouvrir', exact: true }).click();
+    await replayViewer
+      .getByRole('button', { name: new RegExp(`^Ouvrir la case du ${day2.shown}`) })
+      .click();
 
     // Assert (f) : « photo illisible », aucune image.
-    await expect(grid.getByRole('alert')).toContainText(UNREADABLE, { timeout: 30_000 });
-    await expect(beaPage.locator('figure.polaroid')).toHaveCount(0);
+    await expect(replayViewer.getByRole('alert')).toContainText(UNREADABLE, { timeout: 30_000 });
+    await expect(replayViewer.locator('figure.polaroid')).toHaveCount(0);
+
+    // Act + Assert (g) : l'ancienne adresse redirige la destinataire.
+    await beaPage.goto(`/recus/${calendarId}`);
+    await expect(beaPage).toHaveURL(new RegExp(`/recus\\?calendrier=${calendarId}$`));
 
     // Act + Assert (g) : la MÊME 404 pour un autre compte, la propriétaire
     // (pas destinataire), un identifiant inexistant ou mal formé.
@@ -405,16 +512,38 @@ test.describe('vue destinataire', () => {
     }
     expect(notFound[0]?.text).not.toContain(TITLE);
 
+    // Act + Assert (g) : sur la vue unifiée, le filtre d'un calendrier d'un
+    // autre ne révèle rien : même page que pour un identifiant inconnu.
+    const filtered: { status: number | undefined; text: string }[] = [];
+    for (const path of [
+      `/recus?calendrier=${calendarId}`,
+      `/recus?calendrier=${UNKNOWN_CALENDAR_ID}`,
+      '/recus',
+    ]) {
+      const response = await third.page.goto(path);
+      filtered.push({
+        status: response?.status(),
+        text: await third.page.locator('main').innerText(),
+      });
+    }
+    expect(filtered[0]?.status).toBe(200);
+    for (const seen of filtered) {
+      expect(seen).toEqual(filtered[0]);
+    }
+    expect(filtered[0]?.text).toContain('Aucun calendrier ne vous a encore été offert.');
+    expect(filtered[0]?.text).not.toContain(alice);
+
     // Act (h) : aperçu de l'expéditrice, sur une photo ouverte jamais livrée.
     await page.goto(`/calendriers/${calendarId}`);
-    await photoRow(page, '3 janvier 2020')
-      .getByRole('button', { name: /^Aperçu de la photo du 3 janvier 2020/ })
+    await openDay(page, day3.input.slice(0, 10));
+    await photoRow(page, day3.shown)
+      .getByRole('button', { name: new RegExp(`^Aperçu de la photo du ${day3.shown}`) })
       .click();
 
     // Assert (h) : image affichée, AUCUN gel posé.
     const preview = await decodedImage(
-      photoRow(page, '3 janvier 2020').getByRole('img', {
-        name: /^Aperçu de la photo du 3 janvier/,
+      photoRow(page, day3.shown).getByRole('img', {
+        name: new RegExp(`^Aperçu de la photo du ${day3.shown}`),
       }),
     );
     expect(preview.width).toBeGreaterThan(0);
@@ -434,23 +563,30 @@ test.describe('vue destinataire', () => {
        commit;`,
     );
     requested.length = 0;
-    await beaPage.goto(`/recus/${calendarId}`);
+    await openMonth(beaPage, -1);
 
-    // Assert (i) : « clé changée », rien d'actif, aucune requête (pas même la
-    // miniature de la case déjà découverte), titre non affiché.
+    // Assert (i) : « clé changée », puce sans titre ; dans la visionneuse,
+    // l'avertissement et un bouton inactif ; aucune requête (pas même la
+    // miniature de la case déjà découverte) ; titre jamais affiché.
     await expect(
       beaPage.getByRole('alert').filter({ hasText: `La clé de ${alice} a changé` }),
     ).toBeVisible({
       timeout: 30_000,
     });
+    await expect(
+      filters.getByRole('button', { name: `Calendrier reçu (clé à revérifier) · ${alice}` }),
+    ).toBeVisible();
+    await dayButton(beaPage, day1).click();
+    await expect(dayViewer).toContainText('La clé de l’expéditeur a changé');
+    await dayViewer.getByRole('button', { name: 'Ouvrir', exact: true }).click();
+    await expect(
+      dayViewer.getByRole('button', {
+        name: new RegExp(`^(Voir la photo|Ouvrir la case) du ${day1.shown}`),
+      }),
+    ).toBeDisabled();
     await beaPage.waitForLoadState('networkidle');
-    const buttons = grid.getByRole('button');
-    await expect(buttons).toHaveCount(3);
-    for (const button of await buttons.all()) {
-      await expect(button).toBeDisabled();
-    }
     expect(requested).toEqual([]);
-    await expect(beaPage.getByRole('heading', { level: 1 })).toHaveText('Calendrier reçu');
+    await expect(beaPage.getByText(TITLE)).toHaveCount(0);
     await capture(beaPage, 'recus-cle-changee');
 
     // Assert (i) : la liste n'affiche plus le titre non plus.
@@ -468,39 +604,102 @@ test.describe('vue destinataire', () => {
   });
 });
 
-test.describe('nom accessible d’une case déjà découverte', () => {
-  test('après rechargement, le bouton d’une case découverte s’appelle « Voir la photo du … »', async ({
+test.describe('deux calendriers le même jour', () => {
+  test('intercalaires dans l’ordre des puces, « Passer », « Précédent », filtre dans l’adresse, case découverte nommée « Voir la photo du … »', async ({
     page,
     browser,
     baseURL,
   }) => {
-    // Régression (relecture test-writer 7a, bug 1) : l'état « découverte »
-    // est lu après l'hydratation ; le nom accessible doit suivre la miniature.
     test.slow();
 
-    // Arrange : A envoie une photo ouverte à B ; B l'ouvre une première fois.
+    // Arrange : A offre deux calendriers à B, chacun avec une photo ouverte
+    // le 1er du mois précédent.
     const alice = await createVerifiedAccount(page, 'rn-a');
     const second = await openOtherDevice(browser, baseURL);
     const bea = await createVerifiedAccount(second.page, 'rn-b');
     await becomeContacts(second.page, page, alice, bea);
-    const calendarId = await createCalendar(page, TITLE);
+    const day = relativeDate(-1, 1);
+    const firstId = await createCalendar(page, TITLE);
     await addRecipient(page, bea);
-    await sendPhoto(page, 60, '2020-01-01T00:00', '1 janvier 2020');
+    await sendPhoto(page, 60, day);
+    const secondId = await createCalendar(page, SECOND_TITLE);
+    await addRecipient(page, bea);
+    await sendPhoto(page, 120, day);
     const beaPage = second.page;
-    await beaPage.goto(`/recus/${calendarId}`);
-    const grid = beaPage.getByRole('list', { name: 'Cases du calendrier' });
-    const openButton = grid.getByRole('button', { name: /^Ouvrir la case du 1 janvier 2020/ });
+
+    // Act : vue « Tous ».
+    await openMonth(beaPage, -1);
+    const filters = beaPage.getByRole('group', { name: 'Filtrer par calendrier' });
+    // Puces : le plus récemment reçu d'abord ; titres isolés dans des <bdi>.
+    await expect(filters.getByRole('button')).toHaveText(
+      ['Tous', `${SECOND_TITLE} · ${alice}`, `${TITLE} · ${alice}`],
+      { timeout: 30_000 },
+    );
+    await expect(filters.locator('bdi.calendar-title')).toHaveText([SECOND_TITLE, TITLE]);
+    const button = dayButton(beaPage, day);
+    // Deux calendriers du même expéditeur : le titre départage (isolé).
+    await expect(button).toHaveAccessibleName(
+      `${day.shown} : 1 photo ouverte de ${alice} (⁨${SECOND_TITLE}⁩), 1 photo ouverte de ${alice} (⁨${TITLE}⁩)`,
+    );
+    await expect(button.locator('.day-dot')).toHaveCount(2);
+    await button.click();
+
+    // Assert : intercalaire du premier calendrier (ordre des puces), « Passer »
+    // mène au second, « Précédent » revient à la photo du premier.
+    const viewer = beaPage.getByRole('dialog', { name: day.shown });
+    const dividerTitle = viewer.locator('.viewer-divider__title');
+    await expect(dividerTitle).toHaveText(`${SECOND_TITLE} · ${alice}`);
+    await expect(viewer.getByText('1 / 4')).toBeVisible();
+    await viewer.getByRole('button', { name: 'Passer' }).click();
+    await expect(dividerTitle).toHaveText(`${TITLE} · ${alice}`);
+    await expect(viewer.getByText('3 / 4')).toBeVisible();
+    await viewer.getByRole('button', { name: 'Précédent' }).click();
+    await expect(viewer.getByText(`${SECOND_TITLE} · ${alice} — photo 1 sur 1`)).toBeVisible();
+    await viewer.getByRole('button', { name: 'Suivant' }).click();
+    await viewer.getByRole('button', { name: 'Ouvrir', exact: true }).click();
+    // « Passer » sur le dernier calendrier ferme la visionneuse.
+    await viewer.getByRole('button', { name: 'Précédent' }).click();
+    await viewer.getByRole('button', { name: 'Passer' }).click();
+    await expect(viewer).toHaveCount(0);
+    await capture(beaPage, 'recus-deux-calendriers');
+
+    // Act : filtre sur le premier calendrier reçu ; l'adresse le porte.
+    await filters.getByRole('button', { name: `${TITLE} · ${alice}` }).click();
+    await expect(beaPage).toHaveURL(new RegExp(`/recus\\?calendrier=${firstId}$`));
+    await expect(button).toHaveAccessibleName(
+      `${day.shown} : 1 photo ouverte de ${alice} (⁨${TITLE}⁩)`,
+    );
+    await button.click();
+    await expect(dividerTitle).toHaveText(`${TITLE} · ${alice}`);
+    await expect(viewer.getByText('1 / 2')).toBeVisible();
+    await viewer.getByRole('button', { name: 'Ouvrir', exact: true }).click();
+    const openButton = viewer.getByRole('button', {
+      name: new RegExp(`^Ouvrir la case du ${day.shown}`),
+    });
     await expect(openButton).toBeEnabled({ timeout: 30_000 });
     await openButton.click();
-    await expect(beaPage.locator('figure.polaroid img')).toBeVisible({ timeout: 30_000 });
+    await expect(viewer.locator('figure.polaroid img')).toBeVisible({ timeout: 30_000 });
 
-    // Act
-    await beaPage.reload();
-    await expect(grid.locator('img.advent-door__thumbnail')).toBeVisible({ timeout: 30_000 });
+    // Act : fermeture par le bouton, « Tous », puis rechargement de l'adresse
+    // filtrée du second.
+    await viewer.getByRole('button', { name: 'Fermer' }).click();
+    await expect(viewer).toHaveCount(0);
+    await filters.getByRole('button', { name: 'Tous' }).click();
+    await expect(beaPage).toHaveURL(/\/recus$/);
+    await openMonth(beaPage, -1, `/recus?calendrier=${secondId}`);
+    await expect(
+      filters.getByRole('button', { name: `${SECOND_TITLE} · ${alice}` }),
+    ).toHaveAttribute('aria-pressed', 'true', { timeout: 30_000 });
 
-    // Assert : le nom accessible suit l'état réel de la case.
-    await expect(grid.getByRole('button')).toHaveAccessibleName(
-      /^Voir la photo du 1 janvier 2020/,
+    // Assert : régression (relecture test-writer 7a, bug 1) : l'état
+    // « découverte » est lu après l'hydratation ; le nom accessible de la
+    // porte suit la miniature.
+    await openMonth(beaPage, -1, `/recus?calendrier=${firstId}`);
+    await dayButton(beaPage, day).click();
+    await viewer.getByRole('button', { name: 'Ouvrir', exact: true }).click();
+    await expect(viewer.locator('img.advent-door__thumbnail')).toBeVisible({ timeout: 30_000 });
+    await expect(viewer.locator('.advent-door').getByRole('button')).toHaveAccessibleName(
+      new RegExp(`^Voir la photo du ${day.shown}`),
       { timeout: 5_000 },
     );
 

@@ -950,7 +950,21 @@ parcours : [ARCHITECTURE.md](ARCHITECTURE.md#révélation-des-fichiers-chiffrés
 
 En place depuis l'étape 7a ; décisions : [ADR 0019](docs/adr/0019-vue-destinataire-web.md) ; parcours :
 [ARCHITECTURE.md](ARCHITECTURE.md#vue-destinataire-et-ouverture-des-photos-étape-7a). Pages
-`/calendriers` (section « Calendriers reçus ») et `/recus/[identifiant]`.
+`/calendriers` (section « Calendriers reçus ») et, depuis
+l'[ADR 0026](docs/adr/0026-vue-recue-unifiee.md), `/recus` (vue unifiée : grille du mois, filtres,
+visionneuse du jour) ; `/recus/[identifiant]` lit le calendrier puis redirige vers
+`/recus?calendrier={id}`, et garde la même page 404 sans distinction.
+
+- **Vue unifiée, rien de nouveau pour la sécurité** (ADR 0026, D3) : `/recus` fait, pour chaque
+  calendrier reçu (50 au plus), exactement les lectures sous RLS décrites ci-dessous ; aucune donnée
+  de plus ne part vers le navigateur. La panne d'une lecture rend toute la page indisponible
+  (refus fermé). Le filtre `?calendrier=` n'est retenu que s'il désigne un calendrier de la liste
+  (entrée non fiable, règle 13). Chaque photo est vérifiée avec la clé retenue du **propriétaire**
+  de son calendrier et l'item attendu de sa case, jamais l'expéditeur annoncé par le serveur ; une
+  clé changée bloque tous les calendriers de ce propriétaire. La grille ne télécharge rien ; la
+  visionneuse suit le parcours de 7a (`SlotDoor`), et le plafond de 25 miniatures d'office est
+  partagé par toute la page. La date de l'appareil ne sert qu'à l'affichage (mois initial, case
+  « aujourd'hui »).
 
 - **Aucune migration, lectures sous RLS** : la page serveur lit, sous le JWT de l'utilisateur et
   sans `service_role`, la ligne `calendar_recipients` du compte (sa copie scellée du titre), les
@@ -1012,8 +1026,20 @@ En place depuis l'étape 7a ; décisions : [ADR 0019](docs/adr/0019-vue-destinat
   page ; une image arrivée après le départ de la page est révoquée aussitôt (relecture 7a, N2).
 - **Aperçu de l'expéditeur** (`components/owner-preview.tsx`) : même route, même fonction
   d'ouverture, avec l'accès de l'expéditeur (`ownerGrant`) et sa propre clé de signature lue dans
-  son coffre. Rien n'est chargé sans clic. L'Edge Function ne pose aucun gel pour l'expéditeur
-  (ADR 0018, D1) : l'aperçu ne fige rien.
+  son coffre. La photo n'est chargée qu'au clic. L'Edge Function ne pose aucun gel pour
+  l'expéditeur (ADR 0018, D1) : l'aperçu ne fige rien.
+- **Grille du propriétaire** (ADR 0026, D5 ; `owner-month/use-owner-thumbnails.ts`) : depuis la
+  grille du mois, les **miniatures** de ses propres photos sont chargées d'office, au plus 25 par
+  affichage (les autres à l'ouverture du jour), par le même parcours que l'aperçu (sa propre
+  signature, `ownerGrant`, expéditeur attendu = compte de la session) ; elles ne figent rien. L'état
+  « figée » affiché vient de `calendar_item_slots` (`is_open`), jamais de `first_delivered_at` :
+  c'est un confort d'affichage, la base refuse seule un remplacement ou un retrait (55000).
+- **5 photos par jour et par calendrier, imposé en base** (ADR 0026, D4 ; migration
+  `20261208090000_items_per_day.sql`) : `create_item` compte les items du même jour de
+  `reveal_local`, envois en attente compris, sous le verrou du calendrier (deux envois simultanés ne
+  peuvent pas dépasser 5), et refuse la 6e par 23514 avec le HINT stable `lueur_day_full`. Le
+  serveur web n'en tire que l'issue fermée `day_full` ; ni le message ni le HINT ne partent vers le
+  navigateur ni dans les journaux (règle 5). Le contrôle du navigateur n'est qu'un confort.
 - **Animation sans dépendance** : CSS seulement (aucune bibliothèque ajoutée), mouvement réduit à
   un fondu avec `prefers-reduced-motion`.
 

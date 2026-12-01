@@ -6,7 +6,10 @@ ni le serveur ni l'équipe technique ne peuvent voir les photos.
 > Projet en cours de construction. **Alpha** (un ami proche, avant la bêta) : image du site et installation sur
 > l'instance Scaleway existante ([docs/deploiement/alpha.md](docs/deploiement/alpha.md),
 > [ADR 0025](docs/adr/0025-hebergement-alpha.md)) ; les points propres à la bêta (8c, 8d,
-> juridique) viennent après. Étape 8b terminée (PR #25, #26) : 8b-2, récupération (la preuve par
+> juridique) viennent après. En cours : vue unifiée des calendriers reçus (`/recus`, grille du
+> mois, filtres, visionneuse avec intercalaires) et grille du mois pour ses propres calendriers,
+> 5 photos par jour au plus, plafond imposé par la base
+> ([ADR 0026](docs/adr/0026-vue-recue-unifiee.md)). Étape 8b terminée (PR #25, #26) : 8b-2, récupération (la preuve par
 > email, lien magique ou code de moins de 10 minutes, permet de reprendre une inscription même
 > pendant l'heure de mise en place des clés, et la connexion par lien n'est plus bloquée par la
 > limite des nouveaux appareils ; [ADR 0024](docs/adr/0024-recuperation-preuve-email.md)) ;
@@ -69,32 +72,47 @@ redemandé si la dernière authentification par mot de passe ou lien email a plu
 sans ouvrir de nouvelle session), `/contacts` (invitations, contacts et vérification de leurs
 clés), `/calendriers` (mes calendriers et création, puis la section « Calendriers reçus » ;
 titres chiffrés et ouverts dans le navigateur), `/calendriers/<identifiant>` (renommer, ajouter
-ou retirer des destinataires parmi les contacts, supprimer ; ajouter une photo JPEG, PNG ou HEIC
-avec sa date d'ouverture, la remplacer ou la retirer tant que sa case n'est ouverte pour
-personne, la partager avec un destinataire ajouté, en voir l'aperçu) et `/recus/<identifiant>`
-(calendrier reçu : cases verrouillées ou ouvertes, ouverture des photos). La photo est préparée
+ou retirer des destinataires parmi les contacts, supprimer ; grille du mois de ses photos, où un
+tap sur un jour ouvre son édition : ajouter jusqu'à 5 photos JPEG, PNG ou HEIC par jour avec leur
+heure d'ouverture, remplacer ou retirer une photo tant qu'elle n'est ouverte pour personne, la
+partager avec un destinataire ajouté, en voir l'aperçu) et `/recus` (tous les calendriers reçus
+dans une grille du mois, avec un filtre par calendrier et une visionneuse du jour ;
+`/recus/<identifiant>` y renvoie, filtré sur ce calendrier). La photo est préparée
 (sans EXIF) et chiffrée dans le navigateur ; les fichiers chiffrés partent par la route
 `PUT /api/item-media/…` du site. Le HEIC n'est lu que par Safari. Depuis l'étape 6, les fichiers
 chiffrés se téléchargent par la route `GET /api/item-reveal/<item>/<photo|thumbnail>` du site,
 qui passe par l'Edge Function `reveal-item` (servie en local par la pile Supabase,
 `edge-runtime`).
 
-### Calendriers reçus (étape 7a)
+### Calendriers reçus (étape 7a, vue unifiée de l'ADR 0026)
 
 Sur `/calendriers`, la section « Calendriers reçus » liste les calendriers dont le compte est
-destinataire, avec le pseudo de l'expéditeur ; chacun mène à `/recus/<identifiant>`. Une case
-fermée montre son jour, un cadenas et sa date d'ouverture (heure de chez vous) ; rien n'est
-téléchargé pour elle. Une case ouverte montre « Ouvrir » : au clic, la photo est téléchargée,
-vérifiée (signature de l'expéditeur, case, révision, empreinte) et déchiffrée dans le navigateur,
-puis la porte pivote et la photo apparaît en Polaroid (un simple fondu si le système demande
-moins d'animations). Une case déjà découverte sur ce navigateur affiche sa miniature (25 au plus
-par affichage de la page). Si la clé de l'expéditeur a changé, rien ne s'ouvre tant qu'il n'a pas
-été revérifié en personne sur `/contacts`. L'expéditeur, lui, voit un bouton « Aperçu » sur
-chaque photo prête de `/calendriers/<identifiant>`, sans rien figer.
+destinataire, avec le pseudo de l'expéditeur ; chacun mène à `/recus?calendrier=<identifiant>`.
+La page `/recus` (lien « Calendriers reçus » de `/espace`) réunit tous les calendriers reçus dans
+une grille du mois : une puce de filtre par calendrier (« Tous » par défaut, filtre gardé dans
+l'adresse), un point par calendrier dans chaque case qui a une photo (plein si une photo est
+ouverte, cadenas sinon), flèches, « Aujourd'hui » et balayage horizontal sur téléphone. Un tap sur
+un jour ouvre la visionneuse : pour chaque calendrier, un intercalaire « {titre} · {pseudo} — N
+photos » (« Ouvrir » ou « Passer »), puis ses photos une à une (balayage, « Précédent »,
+« Suivant », Échap pour fermer). Une photo fermée montre son jour, un cadenas et sa date
+d'ouverture (heure de chez vous) ; rien n'est téléchargé pour elle. Une photo ouverte montre
+« Ouvrir » : au clic, elle est téléchargée, vérifiée (signature de l'expéditeur, case, révision,
+empreinte) et déchiffrée dans le navigateur, puis la porte pivote et la photo apparaît en
+Polaroid (un simple fondu si le système demande moins d'animations). Une photo déjà découverte
+sur ce navigateur affiche sa miniature (25 au plus par affichage de la page). Si la clé de
+l'expéditeur a changé, rien ne s'ouvre tant qu'il n'a pas été revérifié en personne sur
+`/contacts`. L'expéditeur, lui, voit un bouton « Aperçu » sur chaque photo prête dans l'édition
+d'un jour de `/calendriers/<identifiant>`, sans rien figer.
+
+Côté expéditeur, `/calendriers/<identifiant>` montre ses photos dans une grille du mois (ouverte
+sur le mois de la prochaine photo, avec un champ « Aller au mois ») : une photo par jour montre
+sa miniature, plusieurs donnent des cartes empilées avec « ×N », une photo figée porte un
+cadenas. Un tap ouvre l'édition du jour (feuille du bas sur téléphone) ; les photos d'une
+sélection partent l'une après l'autre, à la même heure d'ouverture (minuit par défaut). La base
+refuse une 6e photo le même jour d'un même calendrier, envois inachevés compris.
 
 Pour essayer en local : deux comptes contacts l'un de l'autre, un calendrier du premier avec le
-second pour destinataire et une photo à une date passée ; le second la voit ouverte sur
-`/recus/<identifiant>`.
+second pour destinataire et une photo à une date passée ; le second la voit ouverte sur `/recus`.
 
 ### Notifications du jour de révélation (étape 7b-1)
 
@@ -314,8 +332,10 @@ destinataires dans `features/calendars/{application,infrastructure,interface}` (
 et ouverts dans le navigateur ; photos préparées, scellées et envoyées depuis 5c-2 ; livraison
 des fichiers chiffrés par l'Edge Function depuis 6 ; vue destinataire, ouverture des photos dans
 le navigateur et aperçu de l'expéditeur depuis 7a), route d'envoi des fichiers chiffrés dans
-`app/api/item-media/`, route de livraison dans `app/api/item-reveal/` (6), page d'un calendrier
-reçu dans `app/recus/` (7a), notifications du jour de révélation dans
+`app/api/item-media/`, route de livraison dans `app/api/item-reveal/` (6), vue unifiée des
+calendriers reçus dans `app/recus/` (7a, puis ADR 0026 ; grille du mois générique, vue reçue et
+grille du propriétaire dans
+`features/calendars/interface/components/{month-grid,received-month,owner-month}/`), notifications du jour de révélation dans
 `features/notifications/{application,infrastructure,interface}` avec leur page
 `app/reglages/notifications/` et la route interne du planificateur
 `app/api/internal/notifications/dispatch/` (7b-1 ; emails d'invitation différés en plus depuis

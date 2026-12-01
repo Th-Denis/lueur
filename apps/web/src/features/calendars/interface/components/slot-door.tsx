@@ -1,75 +1,48 @@
 'use client';
 
 /**
- * Vue d'un calendrier reçu (étape 7a, ADR 0019) : titre, grille des cases et
- * ouverture des photos, dans le navigateur.
+ * Porte d'une case reçue et ouverture de sa photo (étape 7a, ADR 0019, D2 à
+ * D4), extraite de l'ancienne page d'un calendrier reçu pour la visionneuse
+ * de la vue unifiée (ADR 0026, D2) : le parcours est EXACTEMENT le même.
  *
- * - Titre et photos ne s'ouvrent qu'avec la clé de signature de l'expéditeur
- *   retenue par le contrôle local (`useTrustedSenders`) : une clé changée
- *   bloque tout, avec un renvoi vers la vérification en personne (D2).
- * - Case fermée : porte avec cadenas et date « s'ouvre le … ». Rien n'est
- *   jamais demandé au serveur pour elle (aucun préchargement, D3).
+ * - Case fermée : porte avec cadenas et date « dès le … ». Rien n'est jamais
+ *   demandé au serveur pour elle (aucun préchargement, ADR 0019, D3).
  * - Case ouverte, pas encore découverte sur cet appareil : bouton « Ouvrir ».
- *   Au clic, la photo est téléchargée, vérifiée et déchiffrée, puis la porte
- *   pivote et la photo apparaît en Polaroid (D4).
+ *   Au clic, la photo est téléchargée, vérifiée et déchiffrée
+ *   (`loadMedia`), puis la porte pivote et la photo est confiée à l'appelant
+ *   (`onShow`), qui l'affiche en Polaroid et révoque son URL.
  * - Case déjà découverte sur cet appareil (`seen-items.ts`, jamais en base) :
- *   sa miniature, et la photo au clic. Au plus `MAX_AUTO_THUMBNAILS` (25)
- *   miniatures sont chargées d'office par affichage de la page ; au-delà, la
- *   case montre son numéro et la photo se charge au clic (relecture 7a, N4).
+ *   sa miniature, et la photo au clic. Le nombre de miniatures chargées
+ *   d'office est plafonné par l'appelant (`useThumbnailBudget`,
+ *   `MAX_AUTO_THUMBNAILS`, relecture 7a, N4).
  *
- * L'expéditeur attendu par les vérifications est toujours le propriétaire du
- * calendrier, jamais l'expéditeur annoncé par le serveur. Les URL `blob:` des
- * images sont révoquées dès qu'elles ne sont plus affichées, ou aussitôt si
- * elles arrivent après le départ de la page (relecture 7a, N2). Rien de ce
- * qui est déchiffré ne quitte le navigateur.
+ * L'appelant fournit l'item avec le calendrier et l'expéditeur attendus (le
+ * PROPRIÉTAIRE du calendrier, jamais l'expéditeur annoncé par le serveur) et
+ * la clé de signature retenue par le contrôle local (`useTrustedSenders`).
+ * Les URL `blob:` sont révoquées dès qu'elles ne sont plus affichées, ou
+ * aussitôt si elles arrivent après le départ de la porte (relecture 7a, N2).
  */
-import Link from 'next/link';
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
 
-import type { VerifiableContact } from '../../../contacts/interface/verification-status';
-import type { CalendarSlot, OpenedItem } from '../../application/received-ports';
+import type { CalendarSlot } from '../../application/received-ports';
 import type { OpenableItem } from '../media-opening';
-import { browserSeenItems, type SeenItems } from '../seen-items';
-import type { RecipientTitleCopy } from '../title-copies';
-import { CalendarTitleText } from './calendar-title-text';
-import { formatRevealLocal } from './calendar-items';
+import type { SeenItems } from '../seen-items';
+import { formatRevealLocal } from './reveal-local-format';
 import { loadMedia, mediaErrorMessage, type MediaLoadResult } from './media-loader';
-import { KEYS_UNAVAILABLE } from './messages';
-import { useRecipientTitles, useTrustedSenders } from './received-trust';
 
-/** Expéditeur tel que la page le transmet (contact du destinataire). */
-export interface ReceivedOwner extends VerifiableContact {
-  readonly pseudo: string;
-}
-
-/** Propriétés du composant. */
-export interface ReceivedCalendarProps {
-  /** Compte de la session (le destinataire). */
-  readonly userId: string;
-  /** Copie du titre du destinataire. */
-  readonly calendar: RecipientTitleCopy;
-  /** Propriétaire du calendrier, ou `null` s'il n'est plus un contact. */
-  readonly owner: ReceivedOwner | null;
-  /** Cases, de la plus proche à la plus lointaine. */
-  readonly slots: readonly CalendarSlot[];
-  /** Items des cases ouvertes. */
-  readonly openedItems: readonly OpenedItem[];
-}
-
-/** Photo affichée en grand. */
-interface ShownPhoto {
-  readonly itemId: string;
-  readonly url: string;
-  readonly revealLocal: string;
-}
+/**
+ * Durée de l'animation d'ouverture, en millisecondes : celle de la transition
+ * de `.advent-door__leaf` dans globals.css (à garder égales). La photo n'est
+ * montrée qu'une fois la porte pivotée.
+ */
+export const DOOR_OPENING_MS = 700;
 
 /**
  * Révoque une URL `blob:` à la fin de son affichage : au remplacement par une
@@ -80,8 +53,12 @@ interface ShownPhoto {
  * relire.
  *
  * @param url - URL affichée, ou `null`.
+ * @example
+ * ```ts
+ * useRevokedOnChange(shown?.url ?? null);
+ * ```
  */
-function useRevokedOnChange(url: string | null): void {
+export function useRevokedOnChange(url: string | null): void {
   useEffect(
     () => () => {
       if (url !== null) {
@@ -108,7 +85,7 @@ function dayOf(revealLocal: string): string {
  * un calendrier de l'Avent entier, sans qu'une suite de rechargements
  * n'épuise vite le plafond quotidien des téléchargements (2 000).
  */
-const MAX_AUTO_THUMBNAILS = 25;
+export const MAX_AUTO_THUMBNAILS = 25;
 
 /** Format court d'une date d'ouverture sur une case fermée (jamais converti). */
 const SHORT_REVEAL_FORMAT = new Intl.DateTimeFormat('fr-FR', {
@@ -141,131 +118,55 @@ function subscribeNever(): () => void {
   return () => undefined;
 }
 
+/** Plafond partagé des miniatures chargées d'office. */
+export interface ThumbnailBudget {
+  /** Réserve une place ; `false` si le plafond est atteint. */
+  readonly take: () => boolean;
+  /** Rend une place réservée mais pas utilisée. */
+  readonly release: () => void;
+}
+
 /**
- * Vue d'un calendrier reçu : titre, avertissement si la clé de l'expéditeur
- * ne peut pas être crue, photo affichée en grand et grille des cases.
+ * Plafond des miniatures chargées d'office pendant un affichage de la page
+ * (relecture 7a, N4) : au-delà, la porte montre son numéro et la photo se
+ * charge au clic.
  *
- * @param props - Voir `ReceivedCalendarProps`.
- * @returns Le contenu de la page.
+ * Pourquoi une référence et non un état : le compteur ne doit provoquer
+ * aucun rendu, et toutes les portes de la page le partagent.
+ *
+ * @param max - Nombre de places (par défaut `MAX_AUTO_THUMBNAILS`).
+ * @returns Les fonctions de réservation, stables entre deux rendus.
  * @example
- * ```tsx
- * <ReceivedCalendar userId={id} calendar={copy} owner={owner} slots={slots} openedItems={items} />
+ * ```ts
+ * const budget = useThumbnailBudget();
  * ```
  */
-export function ReceivedCalendar({
-  userId,
-  calendar,
-  owner,
-  slots,
-  openedItems,
-}: ReceivedCalendarProps): ReactNode {
-  const owners = useMemo(() => (owner === null ? [] : [owner]), [owner]);
-  const ownerIds = useMemo(() => [calendar.ownerId], [calendar.ownerId]);
-  const copies = useMemo(() => [calendar], [calendar]);
-  const senders = useTrustedSenders(userId, owners, ownerIds);
-  const titles = useRecipientTitles(userId, copies, senders);
-  const seen = useMemo(() => browserSeenItems(userId), [userId]);
-  // Compteur partagé par toute la page des miniatures chargées d'office.
-  const thumbnailsLoaded = useRef(0);
-  const takeThumbnailSlot = useCallback((): boolean => {
-    if (thumbnailsLoaded.current >= MAX_AUTO_THUMBNAILS) {
+export function useThumbnailBudget(max: number = MAX_AUTO_THUMBNAILS): ThumbnailBudget {
+  const loaded = useRef(0);
+  const take = useCallback((): boolean => {
+    if (loaded.current >= max) {
       return false;
     }
-    thumbnailsLoaded.current += 1;
+    loaded.current += 1;
     return true;
+  }, [max]);
+  const release = useCallback((): void => {
+    loaded.current = Math.max(0, loaded.current - 1);
   }, []);
-  const releaseThumbnailSlot = useCallback((): void => {
-    thumbnailsLoaded.current = Math.max(0, thumbnailsLoaded.current - 1);
-  }, []);
-  const [shown, setShown] = useState<ShownPhoto | null>(null);
-  useRevokedOnChange(shown?.url ?? null);
-
-  const signingKey =
-    senders.state === 'ready' ? (senders.signingKeys.get(calendar.ownerId) ?? null) : null;
-  const items = useMemo(() => {
-    const byId = new Map<string, OpenableItem>();
-    for (const item of openedItems) {
-      // L'expéditeur attendu est le PROPRIÉTAIRE du calendrier (celui dont la
-      // clé a été retenue), jamais la valeur annoncée par le serveur.
-      byId.set(item.id, { ...item, calendarId: calendar.id, senderId: calendar.ownerId });
-    }
-    return byId;
-  }, [openedItems, calendar.id, calendar.ownerId]);
-  const title = titles.state === 'ready' ? titles.titles.get(calendar.id) : undefined;
-  const ownerName = owner?.pseudo ?? 'un ancien contact';
-
-  return (
-    <>
-      <h1>
-        {title === undefined || title.blocked ? (
-          'Calendrier reçu'
-        ) : (
-          <CalendarTitleText title={title.text} />
-        )}
-      </h1>
-      <p>Offert par {ownerName}. Chaque case s’ouvre à sa date, à l’heure de chez vous.</p>
-      {senders.state === 'unavailable' ? (
-        <p className="auth-form__message auth-form__message--error" role="alert">
-          {KEYS_UNAVAILABLE}
-        </p>
-      ) : null}
-      {senders.state === 'ready' && signingKey === null ? (
-        <p className="auth-form__message auth-form__message--error" role="alert">
-          La clé de {ownerName} a changé ou est illisible : rien ne peut être ouvert tant que vous
-          ne l’avez pas vérifiée de nouveau en personne.{' '}
-          <Link href="/contacts">Voir mes contacts</Link>
-        </p>
-      ) : null}
-      {shown === null ? null : (
-        <figure className="polaroid" aria-live="polite">
-          {/* URL blob: d'une image déchiffrée en mémoire : next/image ne s'applique pas. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={shown.url} alt={`Photo du ${formatRevealLocal(shown.revealLocal)}`} />
-          <figcaption>{formatRevealLocal(shown.revealLocal)}</figcaption>
-          <button
-            type="button"
-            onClick={() => {
-              setShown(null);
-            }}
-          >
-            Fermer
-          </button>
-        </figure>
-      )}
-      {slots.length === 0 ? (
-        <p>Ce calendrier n’a pas encore de case.</p>
-      ) : (
-        <ol className="advent-grid" aria-label="Cases du calendrier">
-          {slots.map((slot) => (
-            <li key={slot.itemId} className="advent-grid__cell">
-              <SlotDoor
-                userId={userId}
-                slot={slot}
-                item={items.get(slot.itemId) ?? null}
-                signingKey={signingKey}
-                seen={seen}
-                takeThumbnailSlot={takeThumbnailSlot}
-                releaseThumbnailSlot={releaseThumbnailSlot}
-                onShow={(url) => {
-                  setShown({ itemId: slot.itemId, url, revealLocal: slot.revealLocal });
-                }}
-              />
-            </li>
-          ))}
-        </ol>
-      )}
-    </>
-  );
+  return { take, release };
 }
 
 /** Propriétés d'une case. */
-interface SlotDoorProps {
+export interface SlotDoorProps {
+  /** Compte de la session (le destinataire). */
   readonly userId: string;
+  /** Case affichée (date et état décidés par la base). */
   readonly slot: CalendarSlot;
   /** Item de la case, seulement si elle est ouverte. */
   readonly item: OpenableItem | null;
   /** Clé de signature retenue de l'expéditeur, ou `null` (bloqué ou en cours). */
   readonly signingKey: Uint8Array | null;
+  /** Mémoire locale des cases déjà découvertes. */
   readonly seen: SeenItems;
   /** Réserve une des miniatures chargeables d'office sur cette page. */
   readonly takeThumbnailSlot: () => boolean;
@@ -289,8 +190,13 @@ type DoorPhase =
  *
  * @param props - Voir `SlotDoorProps`.
  * @returns La case.
+ * @example
+ * ```tsx
+ * <SlotDoor userId={id} slot={slot} item={item} signingKey={key} seen={seen}
+ *   takeThumbnailSlot={budget.take} releaseThumbnailSlot={budget.release} onShow={show} />
+ * ```
  */
-function SlotDoor({
+export function SlotDoor({
   userId,
   slot,
   item,
@@ -417,7 +323,8 @@ function SlotDoor({
     if (firstTime) {
       // La porte pivote, puis la photo apparaît (animation CSS, réduite à un
       // fondu si l'utilisateur le demande). Les 700 ms sont la durée de la
-      // transition de `.advent-door__leaf` dans globals.css : à garder égales.
+      // transition de `.advent-door__leaf` dans globals.css : à garder égales
+      // (constante `DOOR_OPENING_MS`).
       setDoor({ phase: 'opening' });
       pendingUrl.current = result.url;
       openingTimer.current = window.setTimeout(() => {
@@ -425,7 +332,7 @@ function SlotDoor({
         pendingUrl.current = null;
         setDoor({ phase: 'open' });
         onShow(result.url);
-      }, 700);
+      }, DOOR_OPENING_MS);
       return;
     }
     setDoor({ phase: 'open' });

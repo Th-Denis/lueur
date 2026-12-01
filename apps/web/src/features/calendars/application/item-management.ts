@@ -145,7 +145,8 @@ export async function listItems(
  * @param input - `{ calendarId, itemId, revealLocal, mediaType, photoHash,
  *   thumbnailHash, photoSize, thumbnailSize, grants }` (octets en base64url).
  * @returns `done`, ou un motif fermé (`stale` si les destinataires ont changé,
- *   `limit_reached` au-delà de 200 items ou 300 envois par 24 h).
+ *   `limit_reached` au-delà de 200 items ou 300 envois par 24 h, `day_full`
+ *   si 5 photos sont déjà prévues ce jour-là dans ce calendrier, ADR 0026).
  * @example
  * ```ts
  * await createItem(dependencies, context, creationInput);

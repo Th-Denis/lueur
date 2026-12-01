@@ -139,6 +139,7 @@ function ownedItemOf(sealed: SealedPhoto, overrides: Partial<OwnedItem> = {}): O
       ownerGrant === undefined
         ? null
         : { wrappedKey: ownerGrant.wrappedKey, signature: ownerGrant.signature },
+    frozen: false,
     ...overrides,
   };
 }

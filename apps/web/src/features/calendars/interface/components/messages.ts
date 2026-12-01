@@ -64,6 +64,7 @@ const ITEM_REFUSAL_MESSAGES: Partial<Record<ItemErrorReason, string>> = {
     'Cette case est déjà ouverte pour au moins un destinataire : sa photo ne peut plus être modifiée ni retirée.',
   incomplete: 'L’envoi de la photo n’est pas allé jusqu’au bout. Réessayez.',
   limit_reached: 'Limite atteinte : 200 photos par calendrier, et 300 envois par jour au plus.',
+  day_full: 'Ce jour a déjà 5 photos, le maximum : retirez-en une ou choisissez un autre jour.',
   throttled: 'Trop de demandes depuis votre connexion. Réessayez plus tard.',
   not_signed_in: 'Votre session a expiré. Reconnectez-vous.',
   mfa_required:

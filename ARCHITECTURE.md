@@ -4,7 +4,12 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **étape 8b** terminée en PR : 8b-2 (récupération : la preuve par email permet la
+> État : **vue reçue unifiée** en PR (page `/recus` en grille du mois avec filtres et
+> visionneuse du jour, grille du propriétaire, 5 photos par jour au plus, plafond imposé par la
+> base ; voir [ADR 0026](docs/adr/0026-vue-recue-unifiee.md),
+> [Vue unifiée](#vue-unifiée-des-calendriers-reçus-adr-0026-d1-à-d3) et
+> [Grille du propriétaire](#grille-du-propriétaire-et-édition-dun-jour-adr-0026-d4-et-d5)), après
+> l'**étape 8b** : 8b-2 (récupération : la preuve par email permet la
 > reprise d'une inscription pendant l'heure d'amorçage et exempte la connexion par lien de la
 > limite des nouveaux appareils ; voir [ADR 0024](docs/adr/0024-recuperation-preuve-email.md) et
 > [Reprise d'une inscription abandonnée](#reprise-dune-inscription-abandonnée-étapes-3c-2-et-8b-2)),
@@ -317,7 +322,7 @@ comparaison à temps constant, 404 vide identique) est sorti de la route des not
 
 | Dossier                                  | Couche         | Contenu                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ---------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app/`                                   | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA), `/reglages/securite` (3b-2), `/bienvenue/cles` (3c-1), `/bienvenue/reprise` (3c-2), `/reglages/appareils` (3d), `/contacts` (4b), `/calendriers` et `/calendriers/[calendarId]` (5c-1), route d'envoi des fichiers chiffrés `PUT /api/item-media/[itemId]/[revision]/[part]` (5c-2), route de livraison `GET /api/item-reveal/[itemId]/[part]` (6), `/recus/[calendarId]` (calendrier reçu, 7a), `/reglages/notifications` et route interne du planificateur `POST /api/internal/notifications/dispatch` (7b-1, envoi push en plus depuis 7b-2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `app/`                                   | Interface      | Pages et route `/auth/callback` (App Router), dont `/connexion/verification` (étape MFA), `/reglages/securite` (3b-2), `/bienvenue/cles` (3c-1), `/bienvenue/reprise` (3c-2), `/reglages/appareils` (3d), `/contacts` (4b), `/calendriers` et `/calendriers/[calendarId]` (5c-1), route d'envoi des fichiers chiffrés `PUT /api/item-media/[itemId]/[revision]/[part]` (5c-2), route de livraison `GET /api/item-reveal/[itemId]/[part]` (6), `/recus` (calendriers reçus, grille du mois et filtres, ADR 0026) et `/recus/[calendarId]` (7a, renvoi vers `/recus?calendrier=…`), `/reglages/notifications` et route interne du planificateur `POST /api/internal/notifications/dispatch` (7b-1, envoi push en plus depuis 7b-2)                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `features/auth/application/`             | Application    | Cas d'usage (inscription, connexion, liens email, session, MFA, sécurité du compte), ports, durées plancher                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `features/auth/infrastructure/`          | Infrastructure | Adaptateurs Supabase Auth (GoTrue, API admin) et profil, appareil, pseudo, registre des enrôlements MFA                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `features/auth/interface/`               | Interface      | Actions serveur (dont celles des réglages de sécurité), racine de composition, gardes de page, formulaires client, messages                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -332,7 +337,7 @@ comparaison à temps constant, 404 vide identique) est sorti de la route des not
 | `features/contacts/interface/`           | Interface      | Actions serveur des contacts, racine de composition, composant client `ContactsPanel` ; état de vérification calculé dans le navigateur (`verification-status.ts`, `components/contact-verification.tsx`, 4c) et confronté aux clés épinglées sur l'appareil (`key-pins.ts`, 5c-1)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `features/calendars/application/`        | Application    | Cas d'usage des calendriers (5c-1, `calendar-management.ts`) : liste et lecture d'un calendrier avec les contacts du compte, création, renommage, suppression, ajout et retrait d'un destinataire, compteur `calendar_change` par IP avant chaque écriture ; photos (5c-2, `item-management.ts`) : liste, création, remplacement, dépôt d'un fichier chiffré, confirmation et purge après la réponse, retrait, accès d'un destinataire ajouté ; livraison d'un fichier chiffré (6, `item-reveal.ts`) et compteur `item_download` par IP (`download-limit.ts`) ; vue destinataire (7a, `received-calendars.ts`) : liste des calendriers reçus et lecture d'un calendrier reçu, avec le contact propriétaire ; ports (`ports.ts`, `item-ports.ts`, port `ItemRevealer`, `received-ports.ts`) ; doublures de test (`test-doubles.ts`, `item-test-doubles.ts`)                                                                                                                                                                                                                                                                            |
 | `features/calendars/infrastructure/`     | Infrastructure | Adaptateurs Supabase : lecture sous RLS (`calendars`, `calendar_recipients`, colonnes nommées, lectures bornées) ; `create_calendar`, `set_calendar_title`, `delete_calendar`, `add_calendar_recipient`, `remove_calendar_recipient` (`service_role`), codes SQLSTATE traduits en liste fermée ; photos (5c-2, `supabase-items.ts`) : lecture sous RLS (`items`, sa propre ligne de `item_keys`), `create_item`, `replace_item_media`, `mark_item_uploaded`, `delete_item`, `add_item_keys` (`service_role`), dépôt (`upsert: false`) et purge des fichiers du bucket `item-media` (`service_role`) ; adaptateur de l'Edge Function de révélation (6, `edge-revealer.ts`) : appel au nom de la session, puis téléchargement par le chemin signé préfixé par l'adresse de Supabase de la configuration ; calendriers reçus (7a, `supabase-received.ts`) : lecture sous RLS de la ligne `calendar_recipients` du compte, de `calendar_item_slots`, et des seules lignes `items` et `item_keys` des cases déjà ouvertes                                                                                                                  |
-| `features/calendars/interface/`          | Interface      | Actions serveur des calendriers, racine de composition (dont `createRevealDependencies`, 6) ; scellement et ouverture des titres et plancher de révision (`title-copies.ts`, fonctions pures) ; composants client qui scellent dans le navigateur (`CalendarsOverview`, `CalendarEditor`, clés du coffre le temps d'une opération dans `owner-keys.ts`) et affichage isolé du titre (`CalendarTitleText`, `<bdi>`) ; photos (5c-2) : actions serveur (`item-actions.ts`), scellement et accès d'un destinataire ajouté (`item-sealing.ts`, fonctions pures), préparation de l'image (`components/image-processing.ts`) et section `CalendarItems` ; vue destinataire (7a) : ouverture du titre reçu et règle `canOpenFrom` (`title-copies.ts`), ouverture d'une photo (`media-opening.ts`, fonction pure), téléchargement borné (`envelope-fetch.ts`), cases découvertes sur l'appareil (`seen-items.ts`), confiance dans les expéditeurs (`components/received-trust.ts`), chargement en URL `blob:` (`components/media-loader.ts`), composants `ReceivedCalendarsList`, `ReceivedCalendar` et aperçu de l'expéditeur `OwnerPreview` |
+| `features/calendars/interface/`          | Interface      | Actions serveur des calendriers, racine de composition (dont `createRevealDependencies`, 6) ; scellement et ouverture des titres et plancher de révision (`title-copies.ts`, fonctions pures) ; composants client qui scellent dans le navigateur (`CalendarsOverview`, `CalendarEditor`, clés du coffre le temps d'une opération dans `owner-keys.ts`) et affichage isolé du titre (`CalendarTitleText`, `<bdi>`) ; photos (5c-2) : actions serveur (`item-actions.ts`), scellement et accès d'un destinataire ajouté (`item-sealing.ts`, fonctions pures), préparation de l'image (`components/image-processing.ts`) et section `CalendarItems` ; vue destinataire (7a) : ouverture du titre reçu et règle `canOpenFrom` (`title-copies.ts`), ouverture d'une photo (`media-opening.ts`, fonction pure), téléchargement borné (`envelope-fetch.ts`), cases découvertes sur l'appareil (`seen-items.ts`), confiance dans les expéditeurs (`components/received-trust.ts`), chargement en URL `blob:` (`components/media-loader.ts`), composants `ReceivedCalendarsList`, `ReceivedMonthView` ; aperçu de l'expéditeur `OwnerPreview` |
 | `features/notifications/application/`    | Application    | Notifications du jour de révélation (7b-1) : passage du planificateur (`dispatch.ts`, lots de 25 réservations, 8 au plus et 4 minutes au plus par passage, envois l'un après l'autre, compteurs seulement) ; préférences (`settings.ts` : session, étape MFA, Zod, compteur `notification_settings` par IP avant l'écriture) et leur schéma Zod partagé avec le formulaire (`notificationSettingsSchema` de `@lueur/core`) ; ports `NotificationClaimer` et `NotificationSettingsStore` ; doublures de test (`test-doubles.ts`) ; web push (7b-2) : passage push (`dispatchPushNotifications`, une notification vide par abonnement des comptes réservés, abonnement oublié sur 404 ou 410), abonnement de cet appareil (`push-settings.ts` : session, étape MFA, Zod, liste fermée, puis compteur `notification_settings`), ports `PushSubscriptionStore` et `PushEndpointDirectory`                                                                                                                                                                                                                                                 |
 | `features/notifications/infrastructure/` | Infrastructure | Adaptateurs Supabase (`supabase-notifications.ts`) : `claim_due_notifications` (`service_role`, réponse revalidée, adresses jamais journalisées) ; lecture de `profiles.notify_by_email` sous RLS, écriture par `set_notification_preferences` (`service_role`, 42501 traduit en `forbidden`) ; abonnements web push (7b-2) : `register_push_subscription`, `remove_push_subscription` (`service_role`, 22023 traduit en `invalid`, 42501 en `forbidden`), `push_endpoints_for` et `forget_push_endpoint` (planificateur), lignes revalidées                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `features/notifications/interface/`      | Interface      | Action serveur des préférences (`actions.ts`), racine de composition (`composition.ts` : transport SMTP partagé entre passages), formulaire client `NotificationSettingsForm` ; web push (7b-2) : actions `registerPushSubscriptionAction` et `removePushSubscriptionAction`, émetteur VAPID partagé (`vapidSigner`, `null` si le push est désactivé), abonnement dans le navigateur (`push-browser.ts`), bloc client « Sur cet appareil » (`PushDeviceForm`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -366,6 +371,21 @@ comparaison à temps constant, 404 vide identique) est sorti de la route des not
   `features/contacts` n'envoie plus d'email et n'utilise plus `after()`. Le port
   `BackgroundTasks` (tâches après la réponse) est défini dans
   `features/calendars/application/item-ports.ts`, son seul utilisateur (purges des fichiers).
+- Depuis la vue reçue unifiée ([ADR 0026](docs/adr/0026-vue-recue-unifiee.md)), en plus du
+  tableau : page `app/recus/page.tsx` (`readReceivedOverview` de
+  `features/calendars/application/received-calendars.ts`, au plus `MAX_OVERVIEW_CALENDARS` = 50
+  calendriers) ; dans `features/calendars/interface/components/` : grille générique du mois
+  `month-grid/` (`month-calendar.ts` et `swipe.ts`, fonctions pures ; `month-grid.tsx`,
+  `use-device-today.ts`, `use-horizontal-swipe.ts`), vue unifiée `received-month/` (logique pure
+  `received-days.ts` et `viewer-sequence.ts` ; `received-month-view.tsx`, `day-viewer.tsx`,
+  `calendar-filter-chips.tsx`, `day-dots.tsx`, `calendar-label.tsx`), grille du propriétaire
+  `owner-month/` (logique pure `owner-days.ts` ; envoi d'une photo `photo-sending.ts`, miniatures
+  `use-owner-thumbnails.ts`, case `owner-day-cell.tsx`, édition d'un jour `day-editor.tsx`),
+  porte d'une case reçue `slot-door.tsx` (extraite de l'ancien `ReceivedCalendar`, supprimé) et
+  affichage d'une date flottante `reveal-local-format.ts`. `CalendarItems` ne montre plus une
+  liste mais la grille du propriétaire. Issue fermée `day_full` dans
+  `features/calendars/application/item-ports.ts` (voir
+  [Grille du propriétaire](#grille-du-propriétaire-et-édition-dun-jour-adr-0026-d4-et-d5)).
 - Depuis 5a, les pages sont stylées par le design system (voir
   [Design system](#design-system-étape-5a)) ; leur structure et leurs classes n'ont pas changé.
 - Les cas d'usage ne dépendent que des ports (`features/auth/application/ports.ts`,
@@ -753,7 +773,10 @@ les épingles et les planchers de révision du compte (`clearAccountTraces`), ti
 
 Section « Photos » de `/calendriers/[calendarId]` (composant client `CalendarItems`) : ajouter une
 photo avec sa date d'ouverture, la remplacer ou la retirer tant que sa case n'est ouverte pour
-aucun destinataire. Décisions : [ADR 0017](docs/adr/0017-envoi-des-photos-web.md).
+aucun destinataire. Décisions : [ADR 0017](docs/adr/0017-envoi-des-photos-web.md). Depuis
+l'ADR 0026, la section est une grille du mois et chaque jour s'édite dans une fenêtre (voir
+[Grille du propriétaire](#grille-du-propriétaire-et-édition-dun-jour-adr-0026-d4-et-d5)) ; le
+parcours d'envoi d'une photo, ci-dessous, est inchangé (`owner-month/photo-sending.ts`).
 
 ```mermaid
 sequenceDiagram
@@ -816,10 +839,55 @@ révision local, puis enveloppe la clé de contenu pour le nouveau destinataire 
 sont déposés par `addItemKeysAction` (`add_item_keys`). Un item refusé n'est pas partagé ; un
 partage échoué se reprend par « Partager les photos avec … ».
 
-La liste montre la date d'ouverture (affichée telle quelle, sans conversion de fuseau) et l'état.
-Depuis 7a, une photo prête porte un bouton « Aperçu », qui la télécharge par l'Edge Function de
-révélation (étape 6, ci-dessous) et l'ouvre avec l'accès de l'expéditeur (voir
+L'édition d'un jour montre la date d'ouverture de chaque photo (affichée telle quelle, sans
+conversion de fuseau) et son état. Depuis 7a, une photo prête porte un bouton « Aperçu », qui la
+télécharge par l'Edge Function de révélation (étape 6, ci-dessous) et l'ouvre avec l'accès de
+l'expéditeur (voir
 [Aperçu de l'expéditeur](#vue-destinataire-et-ouverture-des-photos-étape-7a)).
+
+### Grille du propriétaire et édition d'un jour (ADR 0026, D4 et D5)
+
+La section « Photos » de `/calendriers/[calendarId]` (`CalendarItems`) est la grille générique du
+mois (`month-grid/month-grid.tsx`, `MonthGrid`), partagée avec la vue reçue. Décisions :
+[ADR 0026](docs/adr/0026-vue-recue-unifiee.md), D4 et D5.
+
+- **Cases** (`owner-month/owner-day-cell.tsx`) : un jour sans photo montre un « + » discret ; une
+  photo, sa miniature ; plusieurs, 2 ou 3 cartes empilées et un badge « ×N » ; une photo figée
+  porte un cadenas, un envoi inachevé une carte en pointillés. Le nom accessible de la case dit la
+  date et le contenu (`dayCellLabel`, `owner-month/owner-days.ts`).
+- **Miniatures** (`owner-month/use-owner-thumbnails.ts`) : même parcours que l'aperçu de
+  l'expéditeur (route de révélation, sa propre signature, `ownerGrant`) ; l'Edge Function ne pose
+  aucun gel pour l'expéditeur. Au plus 25 chargées d'office par affichage (`useThumbnailBudget`) ;
+  les autres à l'ouverture du jour. Une miniature est indexée par item **et** révision : un
+  remplacement en demande une nouvelle, l'ancienne URL `blob:` est révoquée.
+- **Mois initial** (`pickInitialMonth`) : celui de la prochaine photo à venir, aujourd'hui compris,
+  sinon le mois courant ; un champ « Aller au mois » mène à un mois lointain. Le jour de
+  l'appareil ne sert qu'à l'affichage (`use-device-today.ts`), jamais à une ouverture.
+- **Édition d'un jour** (`owner-month/day-editor.tsx`, `DayEditor`) : `<dialog>` modal, en feuille
+  du bas sur téléphone. Photos du jour (miniature, heure, état « prête », « envoi inachevé » ou
+  « figée ») ; « Aperçu » pour une photo prête ; « Remplacer » (photo prête) et « Retirer » (en
+  deux temps) pour une photo non figée. « Ajouter des photos » accepte une sélection multiple
+  limitée à 5 − photos présentes (`checkSelection`) : au-delà, toute la sélection est refusée sans
+  rien envoyer. Une seule heure d'ouverture (minuit par défaut) vaut pour toute la sélection (`revealLocalOf`,
+  revalidée par `revealLocalSchema`). Les photos sont envoyées **l'une après l'autre**
+  (`sendInOrder`, chacune par `sendPhoto` de `owner-month/photo-sending.ts`, parcours de 5c-2
+  inchangé) : la route de dépôt n'accorde que 2 places par compte. La première erreur arrête
+  l'envoi et le bilan (`describeInterruption`) dit lesquelles sont passées ; la fenêtre ne se
+  ferme pas pendant un envoi.
+- **Gel** : `frozen` vient de `public.calendar_item_slots` (`is_open`, déjà lisible par le
+  propriétaire depuis 5b ; jamais `first_delivered_at`). C'est un confort d'affichage : la base
+  refuse seule un remplacement ou un retrait d'une photo figée (55000), même depuis une vue
+  périmée.
+- **Plafond de 5 photos par jour, en base** (migration `20261208090000_items_per_day.sql`,
+  `private.max_items_per_day()`) : `public.create_item` compte, sous le verrou du calendrier
+  (`FOR NO KEY UPDATE`), les items du même jour de `reveal_local` (plage
+  `[début du jour, lendemain)`, servie par l'index `(calendar_id, reveal_local)`), envois en
+  attente compris, et refuse la 6e par 23514 avec le HINT stable `lueur_day_full`. L'adaptateur
+  (`toWriteFailure`, `supabase-items.ts`) traduit ce seul cas en issue fermée `day_full`, distincte
+  de `limit_reached` (200 items par calendrier, compteur `item_upload`) ; un HINT absent ou
+  différent retombe sur `limit_reached`. Ni le message ni le HINT de la base ne partent vers le
+  navigateur (règle 5). Le plafond côté client (`MAX_PHOTOS_PER_DAY`) évite seulement de préparer
+  une sélection qui serait refusée. Détail : [DATA_MODEL.md](docs/DATA_MODEL.md).
 
 ### Révélation des fichiers chiffrés (étape 6)
 
@@ -898,14 +966,22 @@ exige qu'elle soit identique au fichier versionné ; un autre interdit tout impo
 ### Vue destinataire et ouverture des photos (étape 7a)
 
 `/calendriers` montre, sous « Mes calendriers », la section « Calendriers reçus » (composant client
-`ReceivedCalendarsList`) ; chaque calendrier reçu mène à `/recus/[calendarId]` (composant client
-`ReceivedCalendar`). Gardes : celles de `/calendriers`. Un identifiant mal formé, un calendrier
-absent, supprimé, ou dont le compte n'est pas destinataire donnent la même page 404. Aucune
-migration. Décisions : [ADR 0019](docs/adr/0019-vue-destinataire-web.md).
+`ReceivedCalendarsList`) ; chaque calendrier reçu mène à la vue unifiée filtrée sur lui,
+`/recus?calendrier={id}`. `/espace` mène à `/recus` (tous les calendriers). Gardes : celles de
+`/calendriers`. Aucune migration. Décisions : [ADR 0019](docs/adr/0019-vue-destinataire-web.md),
+puis [ADR 0026](docs/adr/0026-vue-recue-unifiee.md) pour la vue unifiée (voir
+[Vue unifiée](#vue-unifiée-des-calendriers-reçus-adr-0026-d1-à-d3)).
+
+Depuis l'ADR 0026, l'ancienne page d'un calendrier reçu, `/recus/[calendarId]`, ne s'affiche plus :
+elle lit le calendrier (`readReceivedCalendar`) puis redirige vers `/recus?calendrier={id}`, avec
+l'identifiant relu en base. Un identifiant mal formé, un calendrier absent, supprimé, ou dont le
+compte n'est pas destinataire donnent toujours la même page 404, sans distinction.
+
+Le parcours ci-dessous vaut pour chaque calendrier de la vue unifiée.
 
 ```mermaid
 sequenceDiagram
-  participant P as Page serveur /recus/{id}
+  participant P as Page serveur /recus
   participant DB as Postgres (JWT, RLS)
   participant N as Navigateur
   participant V as Coffre local et localStorage
@@ -917,7 +993,7 @@ sequenceDiagram
   N->>N: useTrustedSenders : vérification recalculée, clé retenue ou bloquée (canOpenFrom)
   N->>V: clé privée (le temps de l'opération)
   N->>N: openRecipientTitle
-  Note over N: clic sur « Ouvrir » (case ouverte)
+  Note over N: visionneuse du jour, clic sur « Ouvrir » (case ouverte)
   N->>R: fetchEnvelope : GET …/photo, lu en flux et borné
   R-->>N: fichier chiffré
   N->>N: openMedia → openItemMedia : accès, signature, item et calendrier de la case, révision, empreinte, déchiffrement
@@ -925,7 +1001,8 @@ sequenceDiagram
   N->>N: URL blob:, porte qui pivote, Polaroid
 ```
 
-**Page serveur** (`readReceivedCalendar`, `features/calendars/application/received-calendars.ts`,
+**Page serveur** (`readReceivedOverview`, qui appelle pour chaque calendrier reçu la même lecture
+`readReceived` que `readReceivedCalendar`, `features/calendars/application/received-calendars.ts`,
 adaptateur `infrastructure/supabase-received.ts`), sous le JWT de l'utilisateur, sans
 `service_role` :
 
@@ -968,15 +1045,51 @@ aucune case ni aucun item.
    effacées, et une URL `blob:` est créée. Elle est révoquée à la fermeture, au remplacement, au
    démontage, ou aussitôt si elle arrive après le départ de la page.
 6. **Découverte** (`seen-items.ts`, `lueur:item-seen:v1`, sur l'appareil seulement) : une case
-   déjà découverte affiche sa miniature, au plus 25 par affichage de la page
-   (`MAX_AUTO_THUMBNAILS`) ; au-delà, son numéro, et la photo au clic.
+   déjà découverte affiche sa miniature quand la visionneuse la montre, au plus 25 par affichage
+   de la page (`MAX_AUTO_THUMBNAILS`, `useThumbnailBudget` de `components/slot-door.tsx`, partagé
+   par toute la page) ; au-delà, son numéro, et la photo au clic.
 7. **Animation** (`globals.css`, classes `advent-*` et `polaroid`) : CSS seulement ; la porte
-   pivote en 0,7 s, puis la photo apparaît en Polaroid ; `prefers-reduced-motion` réduit le tout
-   à un fondu. Chaque case ouvrable est un bouton au nom explicite ; une case fermée affiche son
-   jour, un cadenas et sa date, lue telle quelle (aucune heure de l'appareil).
+   (`SlotDoor`, `components/slot-door.tsx`) pivote en 0,7 s, puis la photo apparaît en Polaroid ;
+   `prefers-reduced-motion` réduit le tout à un fondu. Chaque case ouvrable est un bouton au nom
+   explicite ; une case fermée affiche son jour, un cadenas et sa date, lue telle quelle (aucune
+   heure de l'appareil).
+
+#### Vue unifiée des calendriers reçus (ADR 0026, D1 à D3)
+
+`/recus` (`app/recus/page.tsx`, composant client `ReceivedMonthView` de
+`components/received-month/`) réunit tous les calendriers reçus dans une seule grille du mois.
+
+- **Lecture** (`readReceivedOverview`) : la liste des calendriers reçus, triée du plus récent au
+  plus ancien puis par identifiant (ordre stable), bornée à `MAX_OVERVIEW_CALENDARS` (50) ; pour
+  chacun, la lecture de 7a ci-dessus, en parallèle. La panne d'une seule lecture rend toute la page
+  indisponible (une grille partielle ferait croire à un jour sans photo) ; un calendrier retiré
+  entre-temps (`not_found`) est ignoré. Aucune donnée de plus qu'en 7a n'est transmise.
+- **Filtres** (`calendar-filter-chips.tsx`) : « Tous », puis une puce par calendrier
+  (« {titre} · {pseudo} », `calendar-label.tsx`), dans l'ordre de la lecture. Le filtre est porté
+  par l'adresse (`/recus?calendrier={id}`) et mis à jour par `history.replaceState`, sans
+  requête ; la page serveur ne retient qu'un identifiant de la liste (`resolveCalendarFilter`),
+  toute autre valeur donne « Tous ».
+- **Grille** (`month-grid/month-grid.tsx`, `MonthGrid`) : semaines du lundi au dimanche, flèches,
+  « Aujourd'hui » et balayage horizontal au doigt (`use-horizontal-swipe.ts`, `swipe.ts` :
+  48 px au moins, geste nettement horizontal). Chaque case montre **un point par calendrier**
+  ayant une photo ce jour-là (`day-dots.tsx`, couleur stable par identifiant) : plein si au moins
+  une photo est ouverte, cadenas sinon. Les cases sont rangées par la partie date de
+  `reveal_local`, sans conversion de fuseau (`received-days.ts`, `groupSlotsByDay`) ; l'état vient
+  de `is_open`, décidé par la base. La grille ne télécharge rien.
+- **Visionneuse** (`day-viewer.tsx`, `DayViewer`, `<dialog>` modal plein écran) : pour chaque
+  calendrier du jour, une carte **intercalaire** « {titre} · {pseudo} — N photos » avec « Ouvrir »
+  et « Passer », puis ses photos une à une (`viewer-sequence.ts`). Balayage, boutons « Précédent »
+  et « Suivant », flèches du clavier ; « Fermer » et Échap rendent le focus à la case. Chaque
+  photo passe par `SlotDoor`, avec l'item attendu (calendrier de la case, propriétaire comme
+  expéditeur) et la clé retenue de ce propriétaire : le parcours de 7a est inchangé. Une photo
+  fermée affiche « s'ouvre le … » et n'est jamais demandée au serveur.
+- **Clé changée** : un avertissement par propriétaire bloqué, avec un renvoi vers `/contacts` ;
+  son intercalaire le rappelle et rien de ses calendriers ne s'ouvre.
+- **Jour de l'appareil** (`use-device-today.ts`) : lu seulement après l'hydratation, pour le mois
+  affiché et la case « aujourd'hui » ; jamais pour décider d'une ouverture.
 
 **Aperçu de l'expéditeur** (`components/owner-preview.tsx`, bouton « Aperçu » de chaque photo
-prête dans `CalendarItems`) : même route et même `loadMedia`, avec l'accès de l'expéditeur
+prête dans l'édition d'un jour, `owner-month/day-editor.tsx`) : même route et même `loadMedia`, avec l'accès de l'expéditeur
 (`ownerGrant`) et sa propre clé de signature lue dans le coffre (`'self'`). L'Edge Function ne
 pose aucun gel pour l'expéditeur (ADR 0018, D1) : l'aperçu ne fige rien.
 
