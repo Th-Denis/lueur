@@ -283,7 +283,17 @@ export async function makeJpegWithExif(page: Page, hue: number): Promise<Buffer>
     context.fillText(`Lueur ${String(h)}`, 40, 240);
     return canvas.toDataURL('image/jpeg', 0.92);
   }, hue);
-  const jpeg = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
+  return insertExif(Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64'));
+}
+
+/**
+ * Insère le segment EXIF distinctif juste après le début d'un JPEG (pour les
+ * tests qui dessinent leur propre image de test).
+ *
+ * @param jpeg - Octets d'un JPEG sans EXIF.
+ * @returns Les octets du JPEG avec le segment EXIF.
+ */
+export function insertExif(jpeg: Buffer): Buffer {
   expect([...jpeg.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
   return Buffer.concat([jpeg.subarray(0, 2), exifSegment(), jpeg.subarray(2)]);
 }

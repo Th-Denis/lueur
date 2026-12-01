@@ -9,9 +9,16 @@
  * 2. format RÉEL vérifié à la signature binaire (JPEG, PNG, HEIC), jamais à
  *    l'extension ni au type annoncé (`detectImageFormat`, `@lueur/core`) ;
  * 3. décodage par le navigateur, orientation de l'appareil photo appliquée ;
- * 4. redessin dans un canevas, réduit à 2 048 px sur le plus grand côté, et
- *    miniature de 480 px ;
- * 5. ré-encodage en JPEG.
+ * 4. retouches de l'éditeur (rotation, recadrage, filtre : `photo-edits` de
+ *    `@lueur/core`, ADR 0033), revalidées par leur schéma, puis redessin
+ *    dans un canevas, réduit à 2 048 px sur le plus grand côté, et miniature
+ *    de 480 px (tirée de la photo retouchée) ;
+ * 5. ré-encodage en JPEG, TOUJOURS, retouches ou non.
+ *
+ * L'aperçu de l'éditeur et les vignettes « Avant l'envoi » passent par les
+ * mêmes fonctions (`decodeCheckedPhoto`, `renderEdited`) : les contrôles de
+ * taille et de format précèdent tout décodage, et ce qui est montré est ce
+ * qui part.
  *
  * Pourquoi le ré-encodage suffit à retirer les EXIF (localisation, appareil,
  * date) : le canevas ne contient que des pixels ; le JPEG produit n'a aucune
@@ -22,7 +29,20 @@
  * savent (Safari) ; ailleurs, l'utilisateur est invité à convertir la photo.
  * Aucune dépendance n'est ajoutée pour cela (règle 9).
  */
-import { detectImageFormat, fitWithin, IMAGE_SIGNATURE_BYTES, MAX_MEDIA_BYTES } from '@lueur/core';
+import {
+  applyColorMatrix,
+  cropToPixels,
+  detectImageFormat,
+  filterMatrix,
+  fitWithin,
+  IMAGE_SIGNATURE_BYTES,
+  MAX_MEDIA_BYTES,
+  NO_EDITS,
+  photoEditsSchema,
+  rotatedSize,
+  sourceCrop,
+  type PhotoEdits,
+} from '@lueur/core';
 
 /** Plus grand côté de la photo envoyée (specs). */
 export const PHOTO_MAX_SIDE = 2048;
@@ -60,7 +80,7 @@ export class PhotoPreparationError extends Error {
 }
 
 /** Image décodée, prête à être dessinée. */
-interface DecodedImage {
+export interface DecodedImage {
   /** Image dessinable dans un canevas. */
   readonly source: CanvasImageSource;
   /** Largeur après orientation, en pixels. */
@@ -121,24 +141,34 @@ async function decodeImage(file: Blob): Promise<DecodedImage> {
 }
 
 /**
- * Redessine une image à la taille voulue et l'encode en JPEG.
+ * Dessine l'image retouchée (rotation, recadrage, filtre) dans un canevas,
+ * réduite à `maxSide` sur le plus grand côté.
  *
- * @param image - Image décodée.
- * @param maxSide - Plus grand côté.
- * @param quality - Qualité JPEG.
- * @returns Les octets du JPEG.
- * @throws {PhotoPreparationError} `undecodable` si l'encodage échoue.
+ * Pourquoi lire la zone dans l'image d'origine puis tourner en dessinant :
+ * un seul `drawImage`, sans canevas intermédiaire à la taille de l'original
+ * (jusqu'à 25 Mio de photo, donc beaucoup de mémoire sur un téléphone).
+ *
+ * @param image - Image décodée (orientation de l'appareil déjà appliquée).
+ * @param edits - Retouches choisies.
+ * @param maxSide - Plus grand côté du résultat.
+ * @returns Le canevas dessiné (à vider par l'appelant).
+ * @throws {PhotoPreparationError} `undecodable` sans contexte 2D.
  */
-async function encodeJpeg(
-  image: DecodedImage,
+export function renderEdited(
+  image: Pick<DecodedImage, 'source' | 'width' | 'height'>,
+  edits: PhotoEdits,
   maxSide: number,
-  quality: number,
-): Promise<Uint8Array> {
-  const size = fitWithin({ width: image.width, height: image.height }, maxSide);
+): HTMLCanvasElement {
+  const original = { width: image.width, height: image.height };
+  // Zone recadrée, en pixels de l'image tournée : elle fixe la taille finale.
+  const cropped = cropToPixels(edits.crop, rotatedSize(original, edits.turns));
+  const size = fitWithin({ width: cropped.width, height: cropped.height }, maxSide);
+  // La même zone, lue dans l'image d'origine (non tournée).
+  const source = cropToPixels(sourceCrop(edits.crop, edits.turns), original);
   const canvas = document.createElement('canvas');
   canvas.width = size.width;
   canvas.height = size.height;
-  const context = canvas.getContext('2d');
+  const context = canvas.getContext('2d', { willReadFrequently: edits.filter !== 'none' });
   if (context === null) {
     throw new PhotoPreparationError('undecodable');
   }
@@ -146,7 +176,77 @@ async function encodeJpeg(
   context.fillStyle = '#ffffff';
   context.fillRect(0, 0, size.width, size.height);
   context.imageSmoothingQuality = 'high';
-  context.drawImage(image.source, 0, 0, size.width, size.height);
+  // Rotation autour du centre du résultat ; avant rotation, la zone dessinée
+  // a les côtés échangés pour un nombre impair de quarts de tour.
+  const odd = edits.turns % 2 === 1;
+  const drawWidth = odd ? size.height : size.width;
+  const drawHeight = odd ? size.width : size.height;
+  context.translate(size.width / 2, size.height / 2);
+  context.rotate((edits.turns * Math.PI) / 2);
+  context.drawImage(
+    image.source,
+    source.x,
+    source.y,
+    source.width,
+    source.height,
+    -drawWidth / 2,
+    -drawHeight / 2,
+    drawWidth,
+    drawHeight,
+  );
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  const matrix = filterMatrix(edits.filter);
+  if (matrix !== null) {
+    const pixels = context.getImageData(0, 0, size.width, size.height);
+    applyColorMatrix(pixels.data, matrix);
+    context.putImageData(pixels, 0, 0);
+  }
+  return canvas;
+}
+
+/**
+ * Dessine l'image retouchée dans un canevas affiché (aperçu, vignettes), en
+ * copiant le rendu puis en le vidant.
+ *
+ * Pourquoi capter l'erreur ici : un échec de dessin (pas de contexte 2D,
+ * mémoire insuffisante) ne doit pas faire tomber toute la page sur l'écran
+ * d'erreur ; l'appelant affiche un message ou laisse la vignette vide
+ * (relecture photos, N4).
+ *
+ * @param target - Canevas affiché.
+ * @param image - Image décodée.
+ * @param edits - Retouches à montrer.
+ * @param maxSide - Plus grand côté du rendu.
+ * @returns `true` si le dessin a réussi.
+ */
+export function drawEditedInto(
+  target: HTMLCanvasElement,
+  image: Pick<DecodedImage, 'source' | 'width' | 'height'>,
+  edits: PhotoEdits,
+  maxSide: number,
+): boolean {
+  try {
+    const rendered = renderEdited(image, edits, maxSide);
+    target.width = rendered.width;
+    target.height = rendered.height;
+    target.getContext('2d')?.drawImage(rendered, 0, 0);
+    rendered.width = 0;
+    rendered.height = 0;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Encode un canevas en JPEG, puis le vide.
+ *
+ * @param canvas - Canevas dessiné.
+ * @param quality - Qualité JPEG.
+ * @returns Les octets du JPEG.
+ * @throws {PhotoPreparationError} `undecodable` si l'encodage échoue.
+ */
+async function encodeJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Uint8Array> {
   const blob = await new Promise<Blob | null>((resolve) => {
     canvas.toBlob(resolve, 'image/jpeg', quality);
   });
@@ -161,20 +261,14 @@ async function encodeJpeg(
 }
 
 /**
- * Prépare une photo choisie par l'utilisateur : contrôle, décodage,
- * redimensionnement, ré-encodage sans métadonnées, miniature.
+ * Contrôle un fichier choisi puis le décode (taille, format réel, décodage).
  *
  * @param file - Fichier choisi.
- * @returns La photo et sa miniature, prêtes à être chiffrées.
- * @throws {PhotoPreparationError} `too_large` (plus de 25 Mio),
- *   `unsupported` (ni JPEG, ni PNG, ni HEIC), `undecodable` (illisible par
- *   ce navigateur).
- * @example
- * ```ts
- * const { photo, thumbnail } = await preparePhoto(input.files[0]);
- * ```
+ * @returns L'image décodée, à libérer par l'appelant (`release`).
+ * @throws {PhotoPreparationError} `too_large`, `unsupported` ou
+ *   `undecodable`.
  */
-export async function preparePhoto(file: Blob): Promise<PreparedPhoto> {
+export async function decodeCheckedPhoto(file: Blob): Promise<DecodedImage> {
   if (file.size > MAX_MEDIA_BYTES) {
     throw new PhotoPreparationError('too_large');
   }
@@ -184,10 +278,41 @@ export async function preparePhoto(file: Blob): Promise<PreparedPhoto> {
   if (detectImageFormat(head) === null) {
     throw new PhotoPreparationError('unsupported');
   }
-  const image = await decodeImage(file);
+  return decodeImage(file);
+}
+
+/**
+ * Prépare une photo choisie par l'utilisateur : contrôle, décodage,
+ * retouches éventuelles, redimensionnement, ré-encodage sans métadonnées,
+ * miniature (tirée de la photo retouchée).
+ *
+ * @param file - Fichier choisi.
+ * @param edits - Retouches de l'éditeur (aucune par défaut).
+ * @returns La photo et sa miniature, prêtes à être chiffrées.
+ * @throws {PhotoPreparationError} `too_large` (plus de 25 Mio),
+ *   `unsupported` (ni JPEG, ni PNG, ni HEIC), `undecodable` (illisible par
+ *   ce navigateur).
+ * @example
+ * ```ts
+ * const { photo, thumbnail } = await preparePhoto(input.files[0]);
+ * ```
+ */
+export async function preparePhoto(
+  file: Blob,
+  edits: PhotoEdits = NO_EDITS,
+): Promise<PreparedPhoto> {
+  // Retouches revalidées (règle 13) : des valeurs hors bornes donnent un
+  // refus typé, jamais un canevas vide (relecture photos, N1).
+  if (!photoEditsSchema.safeParse(edits).success) {
+    throw new PhotoPreparationError('undecodable');
+  }
+  const image = await decodeCheckedPhoto(file);
   try {
-    const photo = await encodeJpeg(image, PHOTO_MAX_SIDE, PHOTO_QUALITY);
-    const thumbnail = await encodeJpeg(image, THUMBNAIL_MAX_SIDE, THUMBNAIL_QUALITY);
+    const photo = await encodeJpeg(renderEdited(image, edits, PHOTO_MAX_SIDE), PHOTO_QUALITY);
+    const thumbnail = await encodeJpeg(
+      renderEdited(image, edits, THUMBNAIL_MAX_SIDE),
+      THUMBNAIL_QUALITY,
+    );
     // Un JPEG de 2 048 px pèse quelques Mo : ce plafond n'est qu'une garde.
     if (photo.length > MAX_MEDIA_BYTES || thumbnail.length > MAX_MEDIA_BYTES) {
       throw new PhotoPreparationError('too_large');

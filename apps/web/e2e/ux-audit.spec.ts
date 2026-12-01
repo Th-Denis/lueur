@@ -30,6 +30,7 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 import { assignUniqueIp, newTestPseudo, submitPseudo } from './support/auth-flows';
 import {
   addPhotosToDay,
+  confirmPendingPhotos,
   closeDay,
   dayCell,
   dayEditor,
@@ -271,7 +272,29 @@ test('audit UX : parcours complet en 375 px', async ({ page, context, browser, b
     { timeout: 120_000 },
   );
   await closeDay(page);
-  await sendPhotoForDay(page, 200, `${singleDay}T18:00`);
+  // Photo simple, retouchée avant l'envoi (éditeur : carré, filtre, rotation).
+  const singleDialog = await openDay(page, singleDay);
+  await singleDialog.getByLabel('Heure d’ouverture').fill('18:00');
+  await singleDialog.getByLabel('Ajouter des photos').setInputFiles(await testPhotos(page, 1, 200));
+  await expect(singleDialog.getByRole('heading', { name: 'Avant l’envoi' })).toBeVisible();
+  await shot(page, 'jour-avant-envoi', false);
+  await singleDialog.getByRole('button', { name: /^Retoucher / }).click();
+  const photoEditor = page.getByRole('dialog', { name: 'Retoucher la photo' });
+  await expect(photoEditor.getByRole('group', { name: 'Cadre de recadrage' })).toBeVisible({
+    timeout: 30_000,
+  });
+  await shot(page, 'editeur-photo', false);
+  await photoEditor.getByRole('button', { name: 'Carré' }).click();
+  await photoEditor.getByRole('button', { name: 'Chaud' }).click();
+  await photoEditor.getByRole('button', { name: 'Pivoter à droite' }).click();
+  await shot(page, 'editeur-photo-retouchee', false);
+  await photoEditor.getByRole('button', { name: 'Valider' }).click();
+  await expect(singleDialog.getByText('(retouchée)')).toBeVisible();
+  await shot(page, 'jour-avant-envoi-retouchee', false);
+  await confirmPendingPhotos(singleDialog);
+  await expect(singleDialog.locator('.item-list__item .contact-list__status')).toHaveText([SENT], {
+    timeout: 60_000,
+  });
   await closeDay(page);
   await sendPhotoForDay(page, 280, `${closedDay}T08:00`);
   await closeDay(page);
@@ -333,6 +356,19 @@ test('audit UX : parcours complet en 375 px', async ({ page, context, browser, b
   await expect(photo).toBeVisible({ timeout: 30_000 });
   await photo.evaluate(async (image: HTMLImageElement) => image.decode().catch(() => undefined));
   await shot(beaPage, 'visionneuse-photo-ouverte', false);
+
+  // Plein écran : la photo seule, puis agrandie d'un double-clic.
+  await viewer.getByRole('button', { name: 'Voir la photo en plein écran' }).click();
+  const fullscreen = viewer.locator('.photo-zoom');
+  await expect(fullscreen).toBeVisible();
+  await shot(beaPage, 'visionneuse-plein-ecran', false);
+  await fullscreen.locator('.photo-zoom__stage').dblclick();
+  await expect(viewer.getByRole('button', { name: 'Réduire' })).toBeEnabled();
+  await shot(beaPage, 'visionneuse-plein-ecran-zoom', false);
+  // Échap quitte le plein écran seulement ; un second Échap ferme la visionneuse.
+  await beaPage.keyboard.press('Escape');
+  await expect(fullscreen).toHaveCount(0);
+  await expect(viewer).toBeVisible();
   await beaPage.keyboard.press('Escape');
   await expect(viewer).toHaveCount(0);
   await shot(beaPage, 'recus-apres-ouverture');

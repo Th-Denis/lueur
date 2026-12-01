@@ -23,6 +23,10 @@
  *   PROPRIÉTAIRE, déchiffrement local, animation la première fois, mémoire
  *   « déjà vue », plafond des miniatures). La photo montrée est une URL
  *   `blob:` révoquée dès qu'on change d'étape ou qu'on ferme.
+ * - Plein écran (`PhotoZoom`) : toucher la photo l'affiche seule, zoomable
+ *   (pincer, double-toucher, molette). Le mode reste actif d'une photo à
+ *   l'autre jusqu'à « Quitter le plein écran » ou Échap (qui ne ferme alors
+ *   que le plein écran, pas la visionneuse).
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
@@ -32,7 +36,8 @@ import { formatRevealLocal } from '../reveal-local-format';
 import { formatDay, type DayKey } from '../month-grid/month-calendar';
 import { useHorizontalSwipe } from '../month-grid/use-horizontal-swipe';
 import { SlotDoor, useRevokedOnChange, type ThumbnailBudget } from '../slot-door';
-import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from '../../../../../ui/icons';
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, ExpandIcon } from '../../../../../ui/icons';
+import { PhotoZoom } from '../photo-zoom/photo-zoom';
 import { nextStep, previousStep, skipCalendar, type ViewerStep } from './viewer-sequence';
 
 /** Alerte affichée quand la clé de l'expéditeur ne peut pas être crue. */
@@ -107,6 +112,17 @@ export function DayViewer({
   const titleId = useId();
   const [index, setIndex] = useState(0);
   const [shown, setShown] = useState<ShownPhoto | null>(null);
+  // Plein écran demandé : il s'applique à chaque photo affichée de la séquence.
+  const [immersive, setImmersive] = useState(false);
+  const expandButton = useRef<HTMLButtonElement>(null);
+  /** Quitte le plein écran ; le focus revient sur la photo. */
+  const leaveImmersive = (): void => {
+    setImmersive(false);
+    // Après le rendu : le bouton de la photo est de nouveau focalisable.
+    requestAnimationFrame(() => {
+      expandButton.current?.focus();
+    });
+  };
   useRevokedOnChange(shown?.url ?? null);
 
   // Ouverture en modale (focus piégé, fond inerte, Échap natif) au montage ;
@@ -144,6 +160,9 @@ export function DayViewer({
 
   const step = steps[index];
   const calendar = step === undefined ? undefined : calendars.get(step.calendarId);
+  // Photo de l'étape courante, déchiffrée et affichée : seule à pouvoir passer
+  // en plein écran.
+  const shownHere = step?.kind === 'photo' && shown?.itemId === step.slot.itemId ? shown : null;
 
   return (
     <dialog
@@ -151,6 +170,13 @@ export function DayViewer({
       className="day-viewer"
       aria-labelledby={titleId}
       onClose={onClose}
+      onCancel={(event) => {
+        // Échap en plein écran : on revient à la visionneuse, sans la fermer.
+        if (immersive) {
+          event.preventDefault();
+          leaveImmersive();
+        }
+      }}
       onKeyDown={onKeyDown}
     >
       <div className="day-viewer__bar">
@@ -213,11 +239,28 @@ export function DayViewer({
             {calendar.blocked ? (
               <p className="auth-form__message auth-form__message--error">{BLOCKED_SENDER_KEY}</p>
             ) : null}
-            {shown?.itemId === step.slot.itemId ? (
+            {shownHere !== null ? (
               <figure className="polaroid">
-                {/* URL blob: d'une image déchiffrée en mémoire : next/image ne s'applique pas. */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={shown.url} alt={`Photo du ${formatRevealLocal(step.slot.revealLocal)}`} />
+                <button
+                  ref={expandButton}
+                  type="button"
+                  className="polaroid__expand"
+                  aria-label="Voir la photo en plein écran"
+                  title="Voir en plein écran"
+                  onClick={() => {
+                    setImmersive(true);
+                  }}
+                >
+                  {/* URL blob: d'une image déchiffrée en mémoire : next/image ne s'applique pas. */}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={shownHere.url}
+                    alt={`Photo du ${formatRevealLocal(step.slot.revealLocal)}`}
+                  />
+                  <span className="polaroid__expand-icon" aria-hidden="true">
+                    <ExpandIcon />
+                  </span>
+                </button>
                 <figcaption>{formatRevealLocal(step.slot.revealLocal)}</figcaption>
               </figure>
             ) : (
@@ -272,6 +315,17 @@ export function DayViewer({
           <ChevronRightIcon />
         </button>
       </div>
+      {immersive && shownHere !== null && step?.kind === 'photo' ? (
+        <PhotoZoom
+          key={shownHere.url}
+          url={shownHere.url}
+          alt={`Photo du ${formatRevealLocal(step.slot.revealLocal)}`}
+          onClose={leaveImmersive}
+          onSwipe={(direction) => {
+            goTo(direction === 'next' ? nextStep(steps, index) : previousStep(index));
+          }}
+        />
+      ) : null}
     </dialog>
   );
 }

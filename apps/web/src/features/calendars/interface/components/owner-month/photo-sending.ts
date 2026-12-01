@@ -6,7 +6,8 @@
  * parcours est EXACTEMENT le même, photo par photo.
  *
  * Entièrement dans le navigateur jusqu'au chiffrement :
- * 1. préparation (`preparePhoto`) : format réel, 2 048 px, JPEG sans EXIF ;
+ * 1. préparation (`preparePhoto`) : format réel, retouches de l'éditeur
+ *    revalidées puis appliquées (ADR 0033), 2 048 px, JPEG sans EXIF ;
  * 2. chiffrement et accès de chaque membre (`sealPhoto`), avec les clés du
  *    coffre local, effacées aussitôt ; refus si la clé d'un destinataire a
  *    changé (ADR 0016, D4) ;
@@ -20,7 +21,7 @@
  * (`sendInOrder`) : chacune reste un item, avec ses propres clés et
  * signatures (ADR 0026, D4).
  */
-import { generateUuidV7 } from '@lueur/core';
+import { generateUuidV7, NO_EDITS, type PhotoEdits } from '@lueur/core';
 
 import type { OwnedItem } from '../../../application/item-ports';
 import {
@@ -110,6 +111,7 @@ async function uploadEnvelope(
  * @param context - Compte, calendrier, destinataires, suivi des étapes.
  * @param file - Fichier choisi.
  * @param target - Nouvel item (avec sa date) ou item remplacé.
+ * @param edits - Retouches de l'éditeur, appliquées avant chiffrement.
  * @returns L'issue (`ok`, un refus fermé du serveur, `blocked` ou
  *   `upload_failed`).
  * @throws {PhotoPreparationError} si la photo est refusée avant tout envoi.
@@ -123,6 +125,7 @@ export async function sendPhoto(
   context: PhotoSendingContext,
   file: File,
   target: PhotoTarget,
+  edits: PhotoEdits = NO_EDITS,
 ): Promise<PhotoOutcome> {
   const { ownerId, calendarId, onStep } = context;
   const recipients = context.sealRecipients();
@@ -130,7 +133,7 @@ export async function sendPhoto(
     return 'blocked';
   }
   onStep?.('preparing');
-  const prepared = await preparePhoto(file);
+  const prepared = await preparePhoto(file, edits);
   onStep?.('sealing');
   const revision = target.kind === 'create' ? 1 : target.item.revision + 1;
   // Au remplacement, la date reprise est celle de la liste du serveur, sans
