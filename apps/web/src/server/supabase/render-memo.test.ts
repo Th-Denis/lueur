@@ -51,9 +51,7 @@ function loadReactServerBuild(): ReactServerBuild {
 /**
  * Importe `render-memo` avec le build `react-server` à la place de `react`.
  */
-async function importWithReactServer(
-  build: ReactServerBuild,
-): Promise<typeof RenderMemo> {
+async function importWithReactServer(build: ReactServerBuild): Promise<typeof RenderMemo> {
   vi.resetModules();
   vi.doMock('react', () => build);
   return import('./render-memo');
