@@ -319,136 +319,151 @@ export function PhotoEditor({ file, initial, onDone, onCancel }: PhotoEditorProp
         </button>
       </div>
 
-      <div className="photo-editor__body">
-        {failure !== null ? (
-          <p className="auth-form__message auth-form__message--error" role="alert">
-            {failure}
-          </p>
-        ) : image === null ? (
-          <p role="status">Ouverture de la photo…</p>
-        ) : (
-          <div className="photo-editor__stage">
-            <div ref={area} className="photo-editor__area">
-              <canvas ref={preview} className="photo-editor__preview" aria-hidden="true" />
-              <div
-                ref={frame}
-                className="photo-editor__crop"
-                role="group"
-                aria-label="Cadre de recadrage"
-                aria-describedby={cropHintId}
-                tabIndex={0}
-                onPointerDown={onPointerDown}
-                onPointerMove={onPointerMove}
-                onPointerUp={endGesture}
-                onPointerCancel={endGesture}
-                onKeyDown={onCropKeyDown}
-              >
-                {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
-                  <span
-                    key={corner}
-                    className={`photo-editor__handle photo-editor__handle--${corner}`}
-                    data-handle={corner}
-                    aria-hidden="true"
-                  />
-                ))}
-              </div>
-            </div>
-            <p id={cropHintId} className="sr-only">
-              Flèches : déplacer le cadre. Maj et flèches : le redimensionner.
+      {/* Photo en haut et panneau fixe en bas sur téléphone ; côte à côte en
+          paysage et sur grand écran (globals.css) : les réglages restent
+          toujours visibles, sans défilement. */}
+      <div className="photo-editor__layout">
+        <div className="photo-editor__stage">
+          {failure !== null ? (
+            <p className="auth-form__message auth-form__message--error" role="alert">
+              {failure}
             </p>
+          ) : image === null ? (
+            <p role="status">Ouverture de la photo…</p>
+          ) : (
+            <>
+              <div ref={area} className="photo-editor__area">
+                <canvas ref={preview} className="photo-editor__preview" aria-hidden="true" />
+                <div
+                  ref={frame}
+                  className="photo-editor__crop"
+                  role="group"
+                  aria-label="Cadre de recadrage"
+                  aria-describedby={cropHintId}
+                  tabIndex={0}
+                  onPointerDown={onPointerDown}
+                  onPointerMove={onPointerMove}
+                  onPointerUp={endGesture}
+                  onPointerCancel={endGesture}
+                  onKeyDown={onCropKeyDown}
+                >
+                  {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+                    <span
+                      key={corner}
+                      className={`photo-editor__handle photo-editor__handle--${corner}`}
+                      data-handle={corner}
+                      aria-hidden="true"
+                    />
+                  ))}
+                </div>
+              </div>
+              <p id={cropHintId} className="sr-only">
+                Flèches : déplacer le cadre. Maj et flèches : le redimensionner.
+              </p>
+            </>
+          )}
+        </div>
+
+        <div className="photo-editor__panel">
+          {image === null ? null : (
+            <>
+              <div className="photo-editor__row">
+                <div
+                  className="photo-editor__tools"
+                  role="toolbar"
+                  aria-label="Recadrage et rotation"
+                >
+                  <button
+                    type="button"
+                    className="photo-editor__tool photo-editor__tool--icon"
+                    aria-label="Pivoter à gauche"
+                    title="Pivoter à gauche"
+                    onClick={() => {
+                      rotate(-1);
+                    }}
+                  >
+                    <span aria-hidden="true">↺</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="photo-editor__tool photo-editor__tool--icon"
+                    aria-label="Pivoter à droite"
+                    title="Pivoter à droite"
+                    onClick={() => {
+                      rotate(1);
+                    }}
+                  >
+                    <span aria-hidden="true">↻</span>
+                  </button>
+                </div>
+                <fieldset className="photo-editor__choices">
+                  <legend>Proportions</legend>
+                  {CROP_ASPECTS.map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      className="filter-chip"
+                      aria-pressed={aspect === entry.id}
+                      onClick={() => {
+                        chooseAspect(entry.id);
+                      }}
+                    >
+                      {entry.label}
+                    </button>
+                  ))}
+                </fieldset>
+                <button
+                  type="button"
+                  className="photo-editor__tool"
+                  onClick={() => {
+                    setAspect('free');
+                    setEdits(NO_EDITS);
+                  }}
+                >
+                  Réinitialiser
+                </button>
+              </div>
+              <fieldset className="photo-editor__choices photo-editor__filters">
+                <legend>Filtre</legend>
+                {PHOTO_FILTERS.map((filter) => (
+                  <button
+                    key={filter}
+                    type="button"
+                    className="photo-editor__filter"
+                    aria-pressed={edits.filter === filter}
+                    onClick={() => {
+                      setEdits({ ...edits, filter });
+                    }}
+                  >
+                    <FilterSwatch image={image} turns={edits.turns} filter={filter} />
+                    <span>{PHOTO_FILTER_LABELS[filter]}</span>
+                  </button>
+                ))}
+              </fieldset>
+            </>
+          )}
+
+          <div className="photo-editor__actions">
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => {
+                dialog.current?.close();
+              }}
+            >
+              Annuler
+            </button>
+            <button
+              type="button"
+              disabled={image === null}
+              onClick={() => {
+                onDone(edits);
+              }}
+            >
+              Valider
+            </button>
           </div>
-        )}
-
-        {image === null ? null : (
-          <>
-            <div className="photo-editor__tools" role="toolbar" aria-label="Recadrage et rotation">
-              <button
-                type="button"
-                className="photo-editor__tool"
-                aria-label="Pivoter à gauche"
-                onClick={() => {
-                  rotate(-1);
-                }}
-              >
-                ↺ Gauche
-              </button>
-              <button
-                type="button"
-                className="photo-editor__tool"
-                aria-label="Pivoter à droite"
-                onClick={() => {
-                  rotate(1);
-                }}
-              >
-                Droite ↻
-              </button>
-              <button
-                type="button"
-                className="photo-editor__tool"
-                onClick={() => {
-                  setAspect('free');
-                  setEdits(NO_EDITS);
-                }}
-              >
-                Réinitialiser
-              </button>
-            </div>
-            <fieldset className="photo-editor__choices">
-              <legend>Proportions</legend>
-              {CROP_ASPECTS.map((entry) => (
-                <button
-                  key={entry.id}
-                  type="button"
-                  className="filter-chip"
-                  aria-pressed={aspect === entry.id}
-                  onClick={() => {
-                    chooseAspect(entry.id);
-                  }}
-                >
-                  {entry.label}
-                </button>
-              ))}
-            </fieldset>
-            <fieldset className="photo-editor__choices photo-editor__filters">
-              <legend>Filtre</legend>
-              {PHOTO_FILTERS.map((filter) => (
-                <button
-                  key={filter}
-                  type="button"
-                  className="photo-editor__filter"
-                  aria-pressed={edits.filter === filter}
-                  onClick={() => {
-                    setEdits({ ...edits, filter });
-                  }}
-                >
-                  <FilterSwatch image={image} turns={edits.turns} filter={filter} />
-                  <span>{PHOTO_FILTER_LABELS[filter]}</span>
-                </button>
-              ))}
-            </fieldset>
-          </>
-        )}
-      </div>
-
-      <div className="photo-editor__actions">
-        <button
-          type="button"
-          className="button-secondary"
-          onClick={() => {
-            dialog.current?.close();
-          }}
-        >
-          Annuler
-        </button>
-        <button
-          type="button"
-          disabled={image === null}
-          onClick={() => {
-            onDone(edits);
-          }}
-        >
-          Valider
-        </button>
+        </div>
       </div>
     </dialog>
   );
