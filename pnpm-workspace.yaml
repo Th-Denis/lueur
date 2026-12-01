@@ -98,6 +98,13 @@ engineStrict: true
 # Correctif de sécurité urgent : exception nominative et justifiée dans
 # minimumReleaseAgeExclude, à retirer une fois le délai écoulé.
 minimumReleaseAge: 10080
+minimumReleaseAgeExclude:
+  # GHSA-ghv9-86vm-4v8m (critique, voir « overrides ») : la seule version
+  # corrigée a moins de 7 jours. Diff relu le 2026-12-01 (correctif
+  # d'échappement, aucune dépendance ni script nouveaux) ; exception autorisée
+  # par Thibaut le 2026-12-01. À retirer après le 2026-12-06 (7 jours après
+  # sa publication du 2026-11-29).
+  - cross-spawn@7.1.2
 
 # Interdit aux dépendances indirectes de venir d'une source « exotique »
 # (dépôt git, URL d'archive) : tout doit venir du registre npm, vérifiable.
@@ -123,6 +130,12 @@ overrides:
   # dépend de minimatch ^10.2.6, vulnérable ; la 11.0.9 est corrigée et garde
   # la même API. Outil de build uniquement, jamais livré dans l'app.
   '@expo/fingerprint>minimatch': 11.0.9
+  # GHSA-ghv9-86vm-4v8m (critique, Windows seulement : injection de commande en
+  # lançant un fichier .bat ou .cmd) : cross-spawn 7.0.x, tiré par eslint et
+  # les outils de build, jamais livré dans le site. La 7.1.2 corrige (diff relu
+  # le 2026-12-01 : échappement propre aux fichiers batch, aucune dépendance
+  # ni script d'installation nouveaux) et garde la même API.
+  'cross-spawn@>=7.0.0 <7.1.0': 7.1.2
 
 patchedDependencies:
   react-native-libsodium@1.7.0: patches/react-native-libsodium@1.7.0.patch
