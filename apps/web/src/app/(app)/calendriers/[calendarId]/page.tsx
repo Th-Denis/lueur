@@ -32,6 +32,7 @@ import {
   createItemDependencies,
 } from '../../../../features/calendars/interface/composition';
 import { RecoveryPhraseReminder } from '../../../../features/keys/interface/components/recovery-phrase-reminder';
+import { CopiedSessionCheck } from '../../../../features/keys/interface/components/copied-session-check';
 import { requireVerifiedDevicePage } from '../../../../features/keys/interface/page-guards';
 
 /** Titre de l'onglet : générique, le titre réel n'est connu que du navigateur. */
@@ -89,6 +90,8 @@ export default async function CalendarPage({ params }: CalendarPageProps): Promi
     // panneau des destinataires (ADR 0028, D4).
     <main className="auth-page month-page page--wide">
       <RecoveryPhraseReminder userId={session.userId} />
+      {/* App installée sur iPhone sans les clés de Safari (ADR 0031). */}
+      <CopiedSessionCheck userId={session.userId} />
       <CalendarEditor
         ownerId={session.userId}
         calendar={{

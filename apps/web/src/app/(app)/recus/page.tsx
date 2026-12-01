@@ -33,6 +33,7 @@ import { resolveCalendarFilter } from '../../../features/calendars/interface/com
 import { ReceivedMonthView } from '../../../features/calendars/interface/components/received-month/received-month-view';
 import { createReceivedDependencies } from '../../../features/calendars/interface/composition';
 import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
+import { CopiedSessionCheck } from '../../../features/keys/interface/components/copied-session-check';
 import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
 import { ClearAppBadge } from '../../../ui/install/clear-app-badge';
 import { PageHeader } from '../../../ui/page-header';
@@ -90,6 +91,8 @@ export default async function ReceivedPage({
       {/* Pastille de l'icône retirée : les cases du jour sont à l'écran (ADR 0030). */}
       <ClearAppBadge />
       <RecoveryPhraseReminder userId={session.userId} />
+      {/* App installée sur iPhone sans les clés de Safari (ADR 0031). */}
+      <CopiedSessionCheck userId={session.userId} />
       <p>Chaque photo s’ouvre à sa date, à l’heure de chez vous. Touchez un jour pour la voir.</p>
       {/* Champs recopiés un à un : le composant client ne reçoit que ce dont
           il a besoin, jamais une ligne entière venue de la base. */}
