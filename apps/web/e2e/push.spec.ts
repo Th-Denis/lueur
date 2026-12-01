@@ -80,6 +80,7 @@ import {
   sqlRows,
   sqlUuid,
 } from './support/photo-flows';
+import { addPhotosToDay, closeDay } from './support/day-editor';
 import {
   E2E_VAPID_SUBJECT,
   e2eVapidKeys,
@@ -315,17 +316,17 @@ function localToday(userId: string): string {
  *
  * @param page - Page du calendrier (expéditrice).
  * @param calendarId - Calendrier.
- * @param when - Valeur du champ (AAAA-MM-JJTHH:MM).
+ * @param when - Date et heure (AAAA-MM-JJTHH:MM).
  */
 async function sendPhoto(page: Page, calendarId: string, when: string): Promise<void> {
-  const form = page.getByRole('form', { name: 'Ajouter une photo' });
-  await form.getByLabel('Photo', { exact: true }).setInputFiles({
-    name: 'photo-du-jour.jpg',
-    mimeType: 'image/jpeg',
-    buffer: await makeJpegWithExif(page, 200),
-  });
-  await form.getByLabel('Date et heure d’ouverture').fill(when);
-  await form.getByRole('button', { name: 'Ajouter la photo' }).click();
+  // Édition du jour de la grille (ADR 0026) : heure, puis la photo.
+  await addPhotosToDay(page, when, [
+    {
+      name: 'photo-du-jour.jpg',
+      mimeType: 'image/jpeg',
+      buffer: await makeJpegWithExif(page, 200),
+    },
+  ]);
   await expect
     .poll(
       () =>
@@ -336,6 +337,7 @@ async function sendPhoto(page: Page, calendarId: string, when: string): Promise<
       { timeout: 30_000 },
     )
     .toBe(`ready ${when.replace('T', ' ')}:00`);
+  await closeDay(page);
 }
 
 /**

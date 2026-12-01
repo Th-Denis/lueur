@@ -436,6 +436,7 @@ describe('écritures : résultats de la base', () => {
     ['frozen', 'frozen'],
     ['incomplete', 'incomplete'],
     ['limit_reached', 'limit_reached'],
+    ['day_full', 'day_full'],
     ['invalid_input', 'invalid_input'],
     ['failed', 'unavailable'],
   ];
@@ -581,6 +582,7 @@ describe('confirmItemUpload : purge des révisions remplacées', () => {
     'frozen',
     'incomplete',
     'limit_reached',
+    'day_full',
     'invalid_input',
     'failed',
   ] as const)('ne purge rien si la confirmation renvoie %s', async (base) => {

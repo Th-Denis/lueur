@@ -167,12 +167,6 @@
     margin-top: 0.5rem;
   }
 
-  .item-list__replace {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-
   /* Vue destinataire (7a, ADR 0019, D4) : petites portes en carton, piste A.
      CSS seulement, sans bibliothèque d'animation (dépendance écartée par
      l'ADR). Grille fluide : 3 colonnes au moins sur un téléphone, plus si la
@@ -251,7 +245,7 @@
 
   /* Porte ouvrable : carton kraft avec un ruban rouge sapin.
      La durée de la transition (0,7 s) doit rester égale au délai avant
-     l'affichage de la photo dans received-calendar.tsx (700 ms) : la photo
+     l'affichage de la photo dans slot-door.tsx (`DOOR_OPENING_MS`) : la photo
      n'apparaît qu'une fois la porte pivotée. */
   .advent-door__leaf {
     box-sizing: border-box;
@@ -386,6 +380,766 @@
       to {
         opacity: 1;
       }
+    }
+  }
+
+  /* Vue unifiée des calendriers reçus (ADR 0026) : page plus large, et sans
+     marges sur téléphone pour que chaque case du mois garde au moins 44 px. */
+  .month-page {
+    max-width: 40rem;
+  }
+
+  @media (max-width: 30rem) {
+    .month-page {
+      margin: 0;
+      padding: 1.25rem 0.75rem;
+      border-inline: 0;
+      border-radius: 0;
+    }
+  }
+
+  /* Zone de balayage : le navigateur garde le défilement vertical et laisse
+     les gestes horizontaux à la page (use-horizontal-swipe.ts). */
+  .swipe-area {
+    touch-action: pan-y;
+  }
+
+  /* Bouton secondaire : contour, pour les actions moins importantes. */
+  .button-secondary {
+    color: var(--color-accent);
+    background: var(--color-surface);
+    border: 2px solid var(--color-accent);
+  }
+
+  .button-secondary:hover {
+    color: var(--color-on-accent);
+  }
+
+  /* Grille du mois générique (month-grid.tsx) : 7 colonnes, cases carrées. */
+  .month-grid {
+    margin: 1rem 0 1.5rem;
+  }
+
+  .month-grid__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .month-grid__title {
+    margin: 0;
+    text-align: center;
+    text-transform: capitalize;
+  }
+
+  .month-grid__arrow {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0;
+    font-size: 1.6rem;
+    line-height: 1;
+  }
+
+  .month-grid__today {
+    display: block;
+    min-height: 2.75rem;
+    margin: 0.5rem auto 0.75rem;
+  }
+
+  .month-grid__weekdays,
+  .month-grid__days {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0.2rem;
+  }
+
+  .month-grid__weekdays {
+    margin-bottom: 0.25rem;
+    text-align: center;
+    color: var(--color-text-muted);
+    font-size: 0.85rem;
+    font-weight: 700;
+  }
+
+  .month-grid__weekdays abbr {
+    text-decoration: none;
+  }
+
+  .month-grid__days {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .month-grid__day {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 0;
+    aspect-ratio: 1;
+    padding-top: 0.2rem;
+    color: var(--color-text-muted);
+    background: var(--color-surface-muted);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+  }
+
+  .month-grid__day--filled {
+    padding: 0;
+    background: var(--color-surface);
+  }
+
+  /* Aujourd'hui : bordure épaisse rouge sapin et numéro en gras. */
+  .month-grid__day--today {
+    border: 3px solid var(--color-accent);
+    color: var(--color-text);
+    font-weight: 800;
+  }
+
+  .month-grid__button {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    height: 100%;
+    padding: 0.2rem 0.1rem 0.3rem;
+    color: var(--color-text);
+    background: transparent;
+    border-radius: var(--radius-sm);
+  }
+
+  .month-grid__button:hover {
+    background: var(--color-surface-muted);
+  }
+
+  .month-grid__number {
+    font-family: var(--font-display);
+    font-size: 1rem;
+    line-height: 1;
+  }
+
+  /* Points d'une case : un par calendrier (day-dots.tsx). */
+  .day-dots {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.15rem;
+  }
+
+  .day-dots__more {
+    font-size: 0.65rem;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  /* Couleur stable de chaque calendrier : uniquement des rôles de texte de la
+     piste A, tous à 4,5:1 au moins sur les fonds clairs (tokens.test.ts),
+     donc au-delà des 3:1 exigés pour un élément graphique. */
+  .calendar-color-0 {
+    color: var(--color-accent);
+  }
+
+  .calendar-color-1 {
+    color: var(--color-link);
+  }
+
+  .calendar-color-2 {
+    color: var(--color-text);
+  }
+
+  .calendar-color-3 {
+    color: var(--color-text-muted);
+  }
+
+  .day-dot {
+    position: relative;
+    display: inline-block;
+    flex: none;
+  }
+
+  /* Photo ouverte : point plein. */
+  .day-dot--open {
+    width: 0.6rem;
+    height: 0.6rem;
+    background: currentcolor;
+    border-radius: 50%;
+  }
+
+  /* Photos à venir : petit cadenas (même dessin que les portes fermées). */
+  .day-dot--locked {
+    width: 0.55rem;
+    height: 0.42rem;
+    margin-top: 0.3rem;
+    background: currentcolor;
+    border-radius: 0.08rem;
+  }
+
+  .day-dot--locked::before {
+    content: '';
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    box-sizing: border-box;
+    width: 0.38rem;
+    height: 0.3rem;
+    border: 0.09rem solid currentcolor;
+    border-bottom: 0;
+    border-radius: 0.2rem 0.2rem 0 0;
+    transform: translateX(-50%);
+  }
+
+  /* Puces de filtre : une rangée qui défile horizontalement sur téléphone. */
+  .filter-chips {
+    display: flex;
+    gap: 0.5rem;
+    margin: 1rem 0;
+    padding-bottom: 0.25rem;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  .filter-chip {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 2.75rem;
+    max-width: 16rem;
+    padding: 0.4rem 0.9rem;
+    color: var(--color-text);
+    background: var(--color-surface);
+    border: 2px solid var(--color-border);
+    border-radius: 999px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .filter-chip > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .filter-chip:hover {
+    background: var(--color-surface-muted);
+  }
+
+  .filter-chip[aria-pressed='true'] {
+    border-color: var(--color-accent);
+    box-shadow: inset 0 0 0 1px var(--color-accent);
+  }
+
+  /* Visionneuse du jour (day-viewer.tsx) : plein écran, modale. */
+  .day-viewer {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    height: 100%;
+    max-height: 100%;
+    margin: 0;
+    padding: 0;
+    color: var(--color-text);
+    background: var(--color-background);
+    border: 0;
+  }
+
+  .day-viewer[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* La page derrière la visionneuse ne défile pas pendant qu'elle est ouverte. */
+  body:has(.day-viewer[open]) {
+    overflow: hidden;
+  }
+
+  .day-viewer::backdrop {
+    background: rgb(59 42 30 / 60%);
+  }
+
+  .day-viewer__bar,
+  .day-viewer__nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    background: var(--color-surface);
+  }
+
+  .day-viewer__bar {
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .day-viewer__nav {
+    border-top: 1px solid var(--color-border);
+  }
+
+  .day-viewer__title {
+    margin: 0;
+    font-size: 1.3rem;
+  }
+
+  .day-viewer__close,
+  .day-viewer__nav button {
+    min-height: 2.75rem;
+  }
+
+  .day-viewer__progress {
+    color: var(--color-text-muted);
+    font-weight: 700;
+  }
+
+  .day-viewer__stage {
+    flex: 1;
+    overflow-y: auto;
+    padding: 1rem;
+  }
+
+  .viewer-divider,
+  .viewer-photo {
+    max-width: 26rem;
+    margin: 0 auto;
+    text-align: center;
+  }
+
+  /* Carte intercalaire : une étiquette de carton, comme une page de garde. */
+  .viewer-divider {
+    margin-top: 2rem;
+    padding: 1.5rem 1rem;
+    background: var(--color-surface);
+    border: 2px dashed var(--color-border);
+    border-radius: var(--radius-md);
+  }
+
+  .viewer-divider__title {
+    margin: 0 0 0.5rem;
+    font-size: 1.4rem;
+    color: var(--color-link);
+  }
+
+  .viewer-divider__actions {
+    display: flex;
+    justify-content: center;
+    gap: 0.75rem;
+    margin-top: 1rem;
+  }
+
+  .viewer-divider__actions button {
+    min-width: 6rem;
+    min-height: 2.75rem;
+  }
+
+  .viewer-photo__context {
+    margin: 0 0 1rem;
+    color: var(--color-text-muted);
+    font-weight: 600;
+  }
+
+  .viewer-photo__door {
+    width: min(100%, 16rem);
+    margin: 0 auto;
+  }
+
+  .viewer-photo__door .advent-door__day {
+    font-size: 2.6rem;
+  }
+
+  .viewer-photo__hint {
+    margin-top: 1rem;
+  }
+
+  /* Champ « Aller au mois » de la grille (month-grid.tsx, `monthPicker`) :
+     un mois lointain sans des dizaines de flèches. */
+  .month-grid__picker {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    margin: 0 0 0.75rem;
+    font-size: 0.95rem;
+  }
+
+  .month-grid__picker input {
+    min-height: 2.75rem;
+    padding: 0.4rem 0.6rem;
+    color: inherit;
+    background: var(--color-background);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+  }
+
+  /* Grille du propriétaire (calendar-items.tsx, ADR 0026) : chaque case est
+     un bouton, même vide ; la photo remplit la case sous son numéro. */
+  .owner-day .month-grid__button {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .owner-day .month-grid__content {
+    position: absolute;
+    inset: 0;
+  }
+
+  /* Numéro posé sur une petite étiquette, lisible sur la photo. */
+  .month-grid__day--photos .month-grid__number {
+    position: relative;
+    z-index: 2;
+    margin-top: 0.1rem;
+    padding: 0.05rem 0.25rem;
+    background: var(--color-surface);
+    border-radius: var(--radius-sm);
+  }
+
+  /* Case vide : un « + » discret, visible au survol ou au focus seulement. */
+  .owner-cell__add {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    padding-top: 0.8rem;
+    box-sizing: border-box;
+    color: var(--color-accent);
+    font-size: 1.3rem;
+    font-weight: 700;
+    opacity: 0;
+    transition: opacity 0.15s ease-out;
+  }
+
+  .owner-day .month-grid__button:hover .owner-cell__add,
+  .owner-day .month-grid__button:focus-visible .owner-cell__add {
+    opacity: 1;
+  }
+
+  .owner-cell {
+    position: absolute;
+    inset: 0;
+  }
+
+  /* Carte miniature : cadre de papier, comme un petit Polaroid. */
+  .photo-card {
+    position: absolute;
+    box-sizing: border-box;
+    overflow: hidden;
+    background: var(--color-surface-muted);
+    border: 2px solid var(--color-surface);
+    border-radius: var(--radius-sm);
+    box-shadow: 0 0.1rem 0.3rem rgb(59 42 30 / 30%);
+    transition: transform 0.2s ease-out;
+  }
+
+  .photo-card img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  /* Envoi inachevé : carte en pointillés. */
+  .photo-card--pending {
+    border: 2px dashed var(--color-text-muted);
+  }
+
+  /* Une photo : toute la case. */
+  .owner-cell--single .photo-card--top {
+    inset: 0;
+    border-width: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  /* Pile : cartes décalées et légèrement pivotées, la photo du dessus en
+     avant ; les cartes de dessous dépassent en haut à droite. */
+  .photo-stack .photo-card {
+    inset: 1.05rem 0.45rem 0.3rem 0.3rem;
+  }
+
+  .photo-stack .photo-card--back2 {
+    transform: translate(0.3rem, -0.3rem) rotate(9deg);
+  }
+
+  .photo-stack .photo-card--back1 {
+    transform: translate(0.15rem, -0.15rem) rotate(4deg);
+  }
+
+  .photo-stack .photo-card--top {
+    z-index: 1;
+    transform: rotate(-3deg);
+  }
+
+  /* Au survol ou au focus, la pile s'évase un peu. */
+  .owner-day .month-grid__button:hover .photo-card--back2,
+  .owner-day .month-grid__button:focus-visible .photo-card--back2 {
+    transform: translate(0.4rem, -0.35rem) rotate(13deg);
+  }
+
+  .owner-day .month-grid__button:hover .photo-card--back1,
+  .owner-day .month-grid__button:focus-visible .photo-card--back1 {
+    transform: translate(0.2rem, -0.2rem) rotate(7deg);
+  }
+
+  .photo-stack__badge {
+    position: absolute;
+    right: 0.1rem;
+    bottom: 0.1rem;
+    z-index: 3;
+    padding: 0 0.25rem;
+    color: var(--color-on-accent);
+    background: var(--color-accent);
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 800;
+    line-height: 1.4;
+  }
+
+  /* Cadenas « figée », dessiné en CSS comme celui des portes fermées. */
+  .photo-lock {
+    position: relative;
+    display: inline-block;
+    width: 0.6rem;
+    height: 0.45rem;
+    background: var(--color-text);
+    border-radius: 0.08rem;
+  }
+
+  .photo-lock::before {
+    content: '';
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    box-sizing: border-box;
+    width: 0.42rem;
+    height: 0.33rem;
+    border: 0.09rem solid var(--color-text);
+    border-bottom: 0;
+    border-radius: 0.2rem 0.2rem 0 0;
+    transform: translateX(-50%);
+  }
+
+  .owner-cell__lock,
+  .day-photo__thumb .photo-lock {
+    position: absolute;
+    bottom: 0.3rem;
+    left: 0.3rem;
+    z-index: 3;
+    outline: 0.12rem solid var(--color-surface);
+  }
+
+  /* Édition d'un jour (day-editor.tsx) : feuille du bas sur téléphone. */
+  .day-editor {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    max-height: 90dvh;
+    margin: auto 0 0;
+    padding: 0;
+    color: var(--color-text);
+    background: var(--color-background);
+    border: 0;
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+  }
+
+  .day-editor[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* La page derrière l'édition ne défile pas pendant qu'elle est ouverte. */
+  body:has(.day-editor[open]) {
+    overflow: hidden;
+  }
+
+  .day-editor::backdrop {
+    background: rgb(59 42 30 / 60%);
+  }
+
+  .day-editor__bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    background: var(--color-surface);
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .day-editor__title {
+    margin: 0;
+    font-size: 1.3rem;
+  }
+
+  .day-editor__close {
+    min-height: 2.75rem;
+  }
+
+  .day-editor__body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    overflow-y: auto;
+    padding: 1rem;
+  }
+
+  .day-editor__list,
+  .day-editor__queue {
+    margin: 0;
+  }
+
+  .day-editor__queue {
+    padding-left: 1.25rem;
+  }
+
+  .day-editor__file {
+    overflow-wrap: anywhere;
+  }
+
+  .day-editor__subtitle {
+    margin: 0.5rem 0 0;
+    font-size: 1.15rem;
+    color: var(--color-link);
+  }
+
+  .day-editor__add {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .day-editor__time {
+    align-self: flex-start;
+    min-height: 2.75rem;
+    padding: 0.4rem 0.6rem;
+    color: inherit;
+    background: var(--color-background);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+  }
+
+  /* Écran plus large : panneau centré. */
+  @media (min-width: 40rem) {
+    .day-editor {
+      width: 34rem;
+      max-height: 85dvh;
+      margin: auto;
+      border-radius: var(--radius-md);
+    }
+  }
+
+  /* Bouton de choix de fichiers : un libellé stylé comme un bouton ; le champ
+     reste lu par les lecteurs d'écran (sr-only) et atteint au clavier. */
+  .file-button {
+    display: inline-flex;
+    align-self: flex-start;
+    align-items: center;
+    box-sizing: border-box;
+    min-height: 2.75rem;
+    padding: 0.65rem 1.1rem;
+    font-weight: 700;
+    color: var(--color-on-accent);
+    background: var(--color-accent);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+  }
+
+  .file-button:hover {
+    background: var(--color-accent-hover);
+  }
+
+  input:focus-visible + .file-button {
+    outline: 3px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  /* Variante secondaire (« Remplacer ») : contour, comme .button-secondary. */
+  .file-button.button-secondary {
+    color: var(--color-accent);
+    background: var(--color-surface);
+    border: 2px solid var(--color-accent);
+  }
+
+  .file-button.button-secondary:hover {
+    color: var(--color-on-accent);
+    background: var(--color-accent-hover);
+  }
+
+  .file-button--disabled,
+  .file-button--disabled:hover {
+    background: var(--color-accent);
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .file-button.button-secondary.file-button--disabled,
+  .file-button.button-secondary.file-button--disabled:hover {
+    color: var(--color-accent);
+    background: var(--color-surface);
+  }
+
+  /* Une photo du jour : miniature, texte, puis actions sur toute la largeur. */
+  .day-photo {
+    display: grid;
+    grid-template-columns: 4rem 1fr;
+    gap: 0.25rem 0.75rem;
+    align-items: start;
+  }
+
+  .day-photo .item-list__actions {
+    grid-column: 1 / -1;
+  }
+
+  /* Actions plus compactes : les trois tiennent sur une ligne à 375 px. */
+  .day-photo .item-list__actions button,
+  .day-photo .item-list__actions .file-button {
+    min-height: 2.75rem;
+    padding: 0.5rem 0.8rem;
+  }
+
+  .day-photo__thumb {
+    position: relative;
+    display: block;
+    box-sizing: border-box;
+    width: 4rem;
+    aspect-ratio: 1;
+    overflow: hidden;
+    background: var(--color-surface-muted);
+    border: 2px solid var(--color-surface);
+    border-radius: var(--radius-sm);
+    box-shadow: 0 0.1rem 0.3rem rgb(59 42 30 / 30%);
+  }
+
+  .day-photo__thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .day-photo__note {
+    display: block;
+    color: var(--color-text-muted);
+    font-size: 0.9rem;
+  }
+
+  /* Mouvement réduit : ni évasement de la pile ni fondu du « + ». */
+  @media (prefers-reduced-motion: reduce) {
+    .photo-card,
+    .owner-cell__add {
+      transition: none;
+    }
+
+    .owner-day .month-grid__button:hover .photo-card--back2,
+    .owner-day .month-grid__button:focus-visible .photo-card--back2 {
+      transform: translate(0.3rem, -0.3rem) rotate(9deg);
+    }
+
+    .owner-day .month-grid__button:hover .photo-card--back1,
+    .owner-day .month-grid__button:focus-visible .photo-card--back1 {
+      transform: translate(0.15rem, -0.15rem) rotate(4deg);
     }
   }
 

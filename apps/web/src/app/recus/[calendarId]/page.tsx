@@ -1,26 +1,19 @@
 /**
- * Page d'un calendrier reçu (étape 7a, ADR 0019) : titre, cases verrouillées
- * ou ouvertes, ouverture des photos.
+ * Ancienne adresse d'un calendrier reçu (étape 7a, ADR 0019) : depuis la vue
+ * unifiée (ADR 0026, D1), elle renvoie vers `/recus?calendrier={id}`.
  *
- * Mêmes gardes que « /calendriers ». Un identifiant mal formé, un calendrier
- * absent, supprimé, ou dont le compte n'est pas destinataire donnent la même
- * page 404 : aucune distinction (A01, IDOR). La RLS reste seule juge.
- *
- * Le navigateur reçoit la copie scellée du titre du destinataire, les cases
- * (date et état décidés par la base, à l'heure du serveur) et, pour les seules
- * cases déjà ouvertes, l'item (champs signés) et la clé enveloppée du
- * destinataire ; jamais une photo ni un fichier chiffré. Il reçoit aussi le
- * contact propriétaire (jeu de clés actif, vérification enregistrée) pour
- * recalculer lui-même si sa clé peut être crue (règle 1).
+ * Mêmes gardes que « /recus ». Pourquoi lire le calendrier avant de
+ * rediriger : un identifiant mal formé, un calendrier absent, supprimé, ou
+ * dont le compte n'est pas destinataire doivent donner la MÊME page 404
+ * qu'avant, sans distinction (A01, IDOR) ; une redirection systématique
+ * ferait de la vue unifiée le seul juge, et changerait la réponse observable.
+ * La RLS reste seule juge de l'accès.
  */
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
-import type { ReactNode } from 'react';
 
 import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
 import { readReceivedCalendar } from '../../../features/calendars/application/received-calendars';
-import { ReceivedCalendar } from '../../../features/calendars/interface/components/received-calendar';
 import { createReceivedDependencies } from '../../../features/calendars/interface/composition';
 import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
 
@@ -44,17 +37,17 @@ interface ReceivedCalendarPageProps {
 }
 
 /**
- * Page serveur d'un calendrier reçu.
+ * Redirige vers la vue unifiée filtrée sur ce calendrier, ou 404.
  *
  * @param props - Paramètres de route.
- * @returns La page.
+ * @returns Jamais : redirige ou rend la page 404.
  * @throws {MfaStateUnavailableError} si l'état de la MFA ne peut pas être lu.
  * @throws {KeyStatusUnavailableError} si l'état des clés ne peut pas être lu.
  * @throws {ReceivedCalendarUnavailableError} si le calendrier ne peut pas être lu.
  */
 export default async function ReceivedCalendarPage({
   params,
-}: ReceivedCalendarPageProps): Promise<ReactNode> {
+}: ReceivedCalendarPageProps): Promise<never> {
   const { session, pseudo } = await requireSignedInPage();
   if (pseudo === null) {
     redirect('/bienvenue');
@@ -68,35 +61,6 @@ export default async function ReceivedCalendarPage({
   if (result.outcome !== 'found') {
     throw new ReceivedCalendarUnavailableError();
   }
-  const { calendar, slots, openedItems } = result.detail;
-  const { owner } = result;
-  return (
-    <main className="auth-page">
-      <ReceivedCalendar
-        userId={session.userId}
-        calendar={{
-          id: calendar.id,
-          ownerId: calendar.ownerId,
-          titleRevision: calendar.titleRevision,
-          sealedTitle: calendar.sealedTitle,
-          titleSignature: calendar.titleSignature,
-        }}
-        owner={
-          owner === null
-            ? null
-            : {
-                userId: owner.userId,
-                pseudo: owner.pseudo,
-                keys: owner.keys,
-                verification: owner.verification,
-              }
-        }
-        slots={slots}
-        openedItems={openedItems}
-      />
-      <p>
-        <Link href="/calendriers">Retour à mes calendriers</Link>
-      </p>
-    </main>
-  );
+  // Identifiant relu en base (UUID validé), jamais le texte brut de l'adresse.
+  redirect(`/recus?calendrier=${result.detail.calendar.id}`);
 }

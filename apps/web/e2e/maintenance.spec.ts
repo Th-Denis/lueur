@@ -49,6 +49,7 @@ import {
   runSql,
   sqlUuid,
 } from './support/photo-flows';
+import { addPhotosToDay, closeDay } from './support/day-editor';
 
 /** Route interne de maintenance. */
 const MAINTENANCE_PATH = '/api/internal/maintenance';
@@ -177,14 +178,9 @@ test.describe('purge d’un calendrier supprimé depuis plus de 24 h', () => {
     // Arrange : une expéditrice, un calendrier, une photo envoyée (prête).
     await createVerifiedAccount(page, 'menage');
     const calendarId = await createCalendar(page, 'Calendrier à purger');
-    const form = page.getByRole('form', { name: 'Ajouter une photo' });
-    await form.getByLabel('Photo', { exact: true }).setInputFiles({
-      name: 'a-purger.jpg',
-      mimeType: 'image/jpeg',
-      buffer: await makeJpegWithExif(page, 200),
-    });
-    await form.getByLabel('Date et heure d’ouverture').fill('2099-12-24T08:00');
-    await form.getByRole('button', { name: 'Ajouter la photo' }).click();
+    await addPhotosToDay(page, '2099-12-24T08:00', [
+      { name: 'a-purger.jpg', mimeType: 'image/jpeg', buffer: await makeJpegWithExif(page, 200) },
+    ]);
     await expect
       .poll(
         () =>
@@ -201,7 +197,9 @@ test.describe('purge d’un calendrier supprimé depuis plus de 24 h', () => {
     const folder = `${calendarId}/${itemId}/1`;
     expect(await bucketNames(folder)).toEqual(['photo', 'thumbnail']);
 
-    // Arrange : suppression par l'interface (suppression logique).
+    // Arrange : suppression par l'interface (suppression logique), édition
+    // du jour fermée.
+    await closeDay(page);
     await page.getByRole('button', { name: 'Supprimer ce calendrier' }).click();
     await page.getByRole('button', { name: 'Supprimer définitivement' }).click();
     await expect(page).toHaveURL(/\/calendriers$/);

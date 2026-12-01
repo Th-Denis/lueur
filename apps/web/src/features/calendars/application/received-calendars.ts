@@ -5,7 +5,10 @@
  *   avec le contact propriétaire de chacun (pseudo, jeu de clés actif,
  *   vérification enregistrée) ;
  * - `readReceivedCalendar` : un calendrier reçu, ses cases et les items des
- *   cases déjà ouvertes, avec le contact propriétaire.
+ *   cases déjà ouvertes, avec le contact propriétaire ;
+ * - `readReceivedOverview` : la vue unifiée « Reçus » (ADR 0026, D3) : au plus
+ *   `MAX_OVERVIEW_CALENDARS` calendriers reçus, chacun avec ses cases et les
+ *   items de ses cases ouvertes, lus en parallèle par le même port.
  *
  * Le navigateur recalcule lui-même l'état de vérification du propriétaire
  * (épinglage compris) avant d'ouvrir le titre ou une photo : le serveur ne
@@ -143,4 +146,105 @@ export async function readReceivedCalendar(
     detail,
     owner: findOwner(overview.contacts, detail.calendar.ownerId),
   };
+}
+
+/**
+ * Nombre maximal de calendriers lus par la vue unifiée (ADR 0026, D3).
+ *
+ * Pourquoi 50 : une lecture par calendrier, en parallèle ; au-delà, la page
+ * deviendrait lente et chère pour la base. Largement assez pour l'alpha
+ * (quelques calendriers) ; une fonction d'agrégation en base est l'évolution
+ * prévue si ce nombre grandit (ADR 0026, alternatives écartées).
+ */
+export const MAX_OVERVIEW_CALENDARS = 50;
+
+/** Calendrier de la vue unifiée : son contenu et son propriétaire. */
+export interface ReceivedOverviewEntry {
+  /** Copie du titre, cases et items des cases ouvertes (lus sous RLS). */
+  readonly detail: ReceivedCalendarDetail;
+  /** Contact propriétaire, ou `null` s'il n'en est plus un. */
+  readonly owner: ContactSummary | null;
+}
+
+/** Résultat de la lecture de la vue unifiée. */
+export type ReceivedOverviewOutcome =
+  | { readonly outcome: 'listed'; readonly calendars: readonly ReceivedOverviewEntry[] }
+  | CalendarRefusal;
+
+/**
+ * Ordre stable des calendriers reçus : du plus récent au plus ancien, puis
+ * par identifiant pour départager deux ajouts à la même date.
+ *
+ * Pourquoi un départage : deux rendus de la page doivent donner le même
+ * ordre (puces de filtre, intercalaires de la visionneuse).
+ *
+ * @param a - Premier calendrier.
+ * @param b - Second calendrier.
+ * @returns Négatif si `a` passe avant `b`.
+ */
+function compareReceived(a: ReceivedCalendar, b: ReceivedCalendar): number {
+  // Les dates ISO 8601 en UTC se comparent comme du texte.
+  return b.receivedAt.localeCompare(a.receivedAt) || a.id.localeCompare(b.id);
+}
+
+/**
+ * Lit la vue unifiée des calendriers reçus (ADR 0026, D1 et D3) : les
+ * calendriers (au plus `MAX_OVERVIEW_CALENDARS`, ordre stable), et pour
+ * chacun ses cases et les items de ses cases déjà ouvertes, avec son
+ * propriétaire.
+ *
+ * Mêmes gardes et mêmes lectures sous RLS que `readReceivedCalendar` : rien
+ * de plus n'est transmis au navigateur. Les lectures des calendriers sont
+ * faites en parallèle.
+ *
+ * Pourquoi la panne d'un seul calendrier rend tout indisponible : afficher
+ * une grille partielle laisserait croire qu'un calendrier n'a pas de photo ce
+ * jour-là (refus fermé). Un calendrier retiré entre la liste et sa lecture
+ * (`not_found`) est simplement ignoré : il n'est plus reçu.
+ *
+ * @param dependencies - Ports d'infrastructure.
+ * @returns Les calendriers et leurs propriétaires, ou un refus
+ *   (`CalendarRefusal` : session absente, étape MFA, ou `unavailable` si une
+ *   lecture échoue).
+ * @example
+ * ```ts
+ * const result = await readReceivedOverview(await createReceivedDependencies());
+ * ```
+ */
+export async function readReceivedOverview(
+  dependencies: ReceivedDependencies,
+): Promise<ReceivedOverviewOutcome> {
+  const authorization = await requireCalendarSession(dependencies);
+  if (!('session' in authorization)) {
+    return authorization;
+  }
+  const { session } = authorization;
+  const [calendars, overview] = await Promise.all([
+    dependencies.received.listReceived(session),
+    dependencies.contacts.readOverview(session),
+  ]);
+  if (calendars === null || overview === null) {
+    return { outcome: 'unavailable' };
+  }
+  const selected = [...calendars].sort(compareReceived).slice(0, MAX_OVERVIEW_CALENDARS);
+  const details = await Promise.all(
+    selected.map((calendar) => dependencies.received.readReceived(session, calendar.id)),
+  );
+  const entries: ReceivedOverviewEntry[] = [];
+  for (const [index, detail] of details.entries()) {
+    if (detail === null) {
+      return { outcome: 'unavailable' };
+    }
+    if (detail === 'not_found') {
+      continue;
+    }
+    // Défense en profondeur : un contenu qui ne correspond pas au calendrier
+    // demandé trahit une erreur de lecture ; refus fermé plutôt qu'une case
+    // rangée sous le mauvais calendrier.
+    if (detail.calendar.id !== selected[index]?.id) {
+      return { outcome: 'unavailable' };
+    }
+    entries.push({ detail, owner: findOwner(overview.contacts, detail.calendar.ownerId) });
+  }
+  return { outcome: 'listed', calendars: entries };
 }

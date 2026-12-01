@@ -67,6 +67,7 @@ export function ownedItem(id: string, revealLocal: string): OwnedItem {
     photoHash: 'cGhvdG8',
     thumbnailHash: 'bWluaQ',
     ownerGrant: null,
+    frozen: false,
   };
 }
 

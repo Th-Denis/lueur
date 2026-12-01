@@ -2,15 +2,16 @@
  * Page d'un calendrier (étape 5c-1, ADR 0016) : titre, renommage,
  * destinataires et suppression, pour son propriétaire ; depuis l'étape 5c-2
  * (ADR 0017), ses photos (ajout, remplacement, retrait, partage avec un
- * destinataire ajouté).
+ * destinataire ajouté) ; depuis l'ADR 0026, ses photos sont présentées en
+ * grille du mois, avec l'édition d'un jour (jusqu'à 5 photos par jour).
  *
  * Mêmes gardes que « /calendriers ». Un identifiant mal formé, un calendrier
  * absent, supprimé ou d'un autre compte donnent la même page 404 : aucune
  * distinction (A01, IDOR). La RLS reste seule juge de ce qui est lu.
  *
  * Le navigateur reçoit la copie scellée du titre du propriétaire, les
- * destinataires actuels, les photos (date, état, empreintes et l'accès du
- * propriétaire, jamais une photo ni un fichier chiffré) et les contacts du
+ * destinataires actuels, les photos (date, état, gel, empreintes et l'accès
+ * du propriétaire, jamais une photo ni un fichier chiffré) et les contacts du
  * compte avec leur jeu de clés actif et leur vérification enregistrée : il
  * ouvre le titre, recalcule l'état de chaque contact et scelle lui-même les
  * copies et les photos (règle 1).
@@ -79,7 +80,9 @@ export default async function CalendarPage({ params }: CalendarPageProps): Promi
   }
   const { calendar, recipientIds } = result.detail;
   return (
-    <main className="auth-page">
+    // `month-page` : page plus large, sans marges sur téléphone, pour que
+    // chaque case de la grille du mois garde au moins 44 px (ADR 0026).
+    <main className="auth-page month-page">
       <CalendarEditor
         ownerId={session.userId}
         calendar={{

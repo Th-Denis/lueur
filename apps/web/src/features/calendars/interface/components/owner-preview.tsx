@@ -26,8 +26,12 @@ export interface OwnerPreviewProps {
   readonly calendarId: string;
   /** Item prêt, avec l'accès de l'expéditeur. */
   readonly item: OwnedItem & { readonly ownerGrant: NonNullable<OwnedItem['ownerGrant']> };
-  /** Libellé de la date, pour les noms accessibles. */
-  readonly when: string;
+  /**
+   * Nom de la photo dans les noms accessibles, par exemple « photo du
+   * 24 décembre 2026 à 08:00 » ou « photo 2 sur 3 du … » quand un jour en a
+   * plusieurs (édition du jour, ADR 0026).
+   */
+  readonly photoName: string;
 }
 
 /** État de l'aperçu. */
@@ -45,10 +49,15 @@ type PreviewState =
  * @returns Le bouton et, une fois chargée, la photo.
  * @example
  * ```tsx
- * <OwnerPreview ownerId={ownerId} calendarId={calendarId} item={item} when={when} />
+ * <OwnerPreview ownerId={ownerId} calendarId={calendarId} item={item} photoName="photo du 24 décembre 2026 à 08:00" />
  * ```
  */
-export function OwnerPreview({ ownerId, calendarId, item, when }: OwnerPreviewProps): ReactNode {
+export function OwnerPreview({
+  ownerId,
+  calendarId,
+  item,
+  photoName,
+}: OwnerPreviewProps): ReactNode {
   const [preview, setPreview] = useState<PreviewState>({ state: 'idle' });
   // Composant encore affiché ? Une photo arrivée après le départ de la page
   // est révoquée aussitôt (relecture 7a, N2).
@@ -74,7 +83,7 @@ export function OwnerPreview({ ownerId, calendarId, item, when }: OwnerPreviewPr
     return (
       <figure className="polaroid polaroid--small">
         {/* eslint-disable-next-line @next/next/no-img-element -- URL blob: d'une image déchiffrée */}
-        <img src={preview.url} alt={`Aperçu de la photo du ${when}`} />
+        <img src={preview.url} alt={`Aperçu de la ${photoName}`} />
         <button
           type="button"
           onClick={() => {
@@ -125,7 +134,14 @@ export function OwnerPreview({ ownerId, calendarId, item, when }: OwnerPreviewPr
           });
         }}
       >
-        {preview.state === 'loading' ? 'Chargement…' : `Aperçu de la photo du ${when}`}
+        {preview.state === 'loading' ? (
+          'Chargement…'
+        ) : (
+          // Texte court à l'écran, nom complet pour les lecteurs d'écran.
+          <>
+            Aperçu<span className="sr-only"> de la {photoName}</span>
+          </>
+        )}
       </button>
       {preview.state === 'error' ? (
         <p className="auth-form__message auth-form__message--error" role="alert">

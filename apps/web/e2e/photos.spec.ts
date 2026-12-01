@@ -3,7 +3,10 @@
  * la pile Supabase locale et le build de production.
  *
  * Couvre :
- * - envoi d'une photo (propriétaire et un destinataire) : « photo envoyée »,
+ * Depuis l'ADR 0026, les photos se gèrent dans la grille du mois : chaque
+ * geste passe par l'édition du jour (`support/day-editor.ts`).
+ *
+ * - envoi d'une photo (propriétaire et un destinataire) : « prête »,
  *   item `ready` en base avec deux accès (propriétaire et destinataire), deux
  *   fichiers dans le bucket `{cal}/{item}/1/photo` et `/thumbnail`, identiques
  *   aux corps envoyés ;
@@ -15,7 +18,7 @@
  *   attente dont le fichier existe, jamais 204, fichier inchangé ; PUT d'un
  *   AUTRE compte → 400 ; Origin étranger → 403 ; sans session → 401 ;
  *   Content-Type différent → 400 ; corps de taille différente → 400 ;
- * - remplacement : révision 2, « photo envoyée », fichiers de la révision 1
+ * - remplacement : révision 2, « prête », fichiers de la révision 1
  *   purgés du bucket après la réponse ;
  * - retrait après confirmation : plus de ligne, fichiers purgés (aussi pour
  *   un envoi inachevé) ;
@@ -24,7 +27,13 @@
  * - clé d'un destinataire changée en silence : envoi bloqué dans le
  *   navigateur, aucune action serveur, aucun dépôt ;
  * - gel : une photo dont la date est passée pour un destinataire actuel ne
- *   peut plus être remplacée ni retirée (« déjà ouverte ») ;
+ *   peut plus être remplacée ni retirée (« déjà ouverte ») : la base refuse
+ *   même depuis une vue périmée qui propose encore ces gestes, et la vue à
+ *   jour la montre « figée », sans « Remplacer » ni « Retirer » ;
+ * - 5 photos par jour (ADR 0026, D4) : 5 photos sélectionnées d'un coup sont
+ *   envoyées l'une après l'autre, la case montre une pile « ×5 », l'ajout
+ *   est désactivé ; une 6e est refusée par la base même si le navigateur
+ *   la laissait passer ; après un retrait, l'ajout redevient possible ;
  * - fichier non image et date invalide refusés dans le navigateur, sans
  *   aucune requête.
  *
@@ -65,10 +74,20 @@ import {
   sqlRows,
   sqlUuid,
 } from './support/photo-flows';
+import {
+  addPhotosToDay,
+  closeDay,
+  dayCell,
+  dayEditor,
+  dayPhotoRow,
+  FROZEN,
+  goToMonth,
+  openDay,
+  READY,
+  UNFINISHED,
+} from './support/day-editor';
 
 /** Messages affichés. */
-const PHOTO_SENT = '(photo envoyée)';
-const UNFINISHED = '(envoi inachevé)';
 const INCOMPLETE_MESSAGE = 'L’envoi de la photo n’est pas allé jusqu’au bout. Réessayez.';
 const FROZEN_MESSAGE = 'Cette case est déjà ouverte pour au moins un destinataire';
 const SEAL_BLOCKED = 'La clé d’un destinataire a changé ou est illisible';
@@ -112,35 +131,40 @@ function recordRequests(page: Page): Observed[] {
 }
 
 /**
- * Choisit une photo et une date, puis envoie.
+ * Ouvre le jour de la photo, choisit l'heure et la photo : l'envoi part
+ * aussitôt (édition du jour, ADR 0026).
  *
  * @param page - Page du calendrier.
  * @param file - Fichier choisi.
- * @param when - Valeur du champ (AAAA-MM-JJTHH:MM).
+ * @param when - Date et heure (AAAA-MM-JJTHH:MM).
  */
 async function submitPhoto(
   page: Page,
   file: { name: string; mimeType: string; buffer: Buffer },
   when: string,
 ): Promise<void> {
-  const form = page.getByRole('form', { name: 'Ajouter une photo' });
-  await form.getByLabel('Photo', { exact: true }).setInputFiles(file);
-  await form.getByLabel('Date et heure d’ouverture').fill(when);
-  await form.getByRole('button', { name: 'Ajouter la photo' }).click();
+  await addPhotosToDay(page, when, [file]);
 }
 
 /**
- * Ligne d'une photo de la liste, par sa date affichée.
+ * Ligne d'une photo de l'édition du jour ouverte, par sa date affichée.
  *
  * @param page - Page du calendrier.
  * @param when - Fragment de la date affichée (« 24 décembre 2099 »).
  * @returns Le localisateur.
  */
 function photoRow(page: Page, when: string) {
-  return page
-    .getByRole('list', { name: 'Photos du calendrier' })
-    .locator('.item-list__item')
-    .filter({ hasText: when });
+  return dayPhotoRow(page, when);
+}
+
+/**
+ * Alerte de l'édition du jour ouverte.
+ *
+ * @param page - Page du calendrier.
+ * @returns Le localisateur.
+ */
+function editorAlert(page: Page) {
+  return dayEditor(page).getByRole('alert');
 }
 
 /**
@@ -257,7 +281,7 @@ test.describe('envoi, remplacement et retrait d’une photo', () => {
 
     // Assert (a) : « photo envoyée » ; item prêt, accès du propriétaire et du destinataire.
     await expect(photoRow(page, '24 décembre 2099').locator('.contact-list__status')).toHaveText(
-      PHOTO_SENT,
+      READY,
       { timeout: 30_000 },
     );
     const [firstRow] = itemRows(calendarId);
@@ -353,9 +377,12 @@ test.describe('envoi, remplacement et retrait d’une photo', () => {
       { name: 'noel.jpg', mimeType: 'image/jpeg', buffer: pendingSource },
       '2099-12-25T09:30',
     );
-    await expect(page.getByRole('main').getByRole('alert')).toHaveText(INCOMPLETE_MESSAGE, {
+    await expect(editorAlert(page)).toContainText(INCOMPLETE_MESSAGE, {
       timeout: 30_000,
     });
+    // Bilan : rien n'est passé, la photo en échec est nommée.
+    await expect(editorAlert(page)).toContainText('Aucune photo n’a été envoyée.');
+    await expect(editorAlert(page)).toContainText('« noel.jpg »');
     await page.unrouteAll({ behavior: 'wait' });
     // Un seul dépôt tenté (la photo) : la miniature n'est jamais envoyée après l'échec.
     expect(blocked).toHaveLength(1);
@@ -399,10 +426,16 @@ test.describe('envoi, remplacement et retrait d’une photo', () => {
 
     // Act (d) : remplacement de la photo prête.
     await page.reload();
+    await openDay(page, '2099-12-25');
     await expect(photoRow(page, '25 décembre 2099').locator('.contact-list__status')).toHaveText(
       UNFINISHED,
     );
+    // Un envoi inachevé ne se remplace pas : seul « Retirer » est proposé.
+    await expect(photoRow(page, '25 décembre 2099').getByLabel(/^Remplacer la photo/)).toHaveCount(
+      0,
+    );
     const replacement = await makeJpegWithExif(page, 300);
+    await openDay(page, '2099-12-24');
     await photoRow(page, '24 décembre 2099')
       .getByLabel(/^Remplacer la photo du/)
       .setInputFiles({ name: 'autre.jpg', mimeType: 'image/jpeg', buffer: replacement });
@@ -412,7 +445,7 @@ test.describe('envoi, remplacement et retrait d’une photo', () => {
       .poll(() => itemRows(calendarId).find((row) => row.startsWith(itemId)), { timeout: 30_000 })
       .toBe(`${itemId}|2|ready`);
     await expect(photoRow(page, '24 décembre 2099').locator('.contact-list__status')).toHaveText(
-      PHOTO_SENT,
+      READY,
     );
     expect(itemKeyRows(itemId)).toEqual([`${aliceId}|2`, `${beaId}|2`].sort());
     await expect.poll(() => bucketNames(prefix), { timeout: 20_000 }).toEqual(['2']);
@@ -443,13 +476,17 @@ test.describe('envoi, remplacement et retrait d’une photo', () => {
     await expect.poll(() => bucketNames(prefix), { timeout: 20_000 }).toEqual([]);
 
     // Act + Assert (e) : retrait de l'envoi inachevé, son fichier déposé purgé.
+    await expect(dayEditor(page).getByText('Aucune photo ce jour-là.')).toBeVisible();
+    await openDay(page, '2099-12-25');
     await photoRow(page, '25 décembre 2099')
       .getByRole('button', { name: /^Retirer la photo du/ })
       .click();
     await photoRow(page, '25 décembre 2099')
       .getByRole('button', { name: 'Retirer définitivement' })
       .click();
-    await expect(page.getByText('Aucune photo pour l’instant.')).toBeVisible({ timeout: 20_000 });
+    await expect(dayEditor(page).getByText('Aucune photo ce jour-là.')).toBeVisible({
+      timeout: 20_000,
+    });
     expect(itemRows(calendarId)).toEqual([]);
     await expect
       .poll(() => bucketNames(`${calendarId}/${pendingId}`), { timeout: 20_000 })
@@ -482,9 +519,9 @@ test.describe('gel, destinataire ajouté et clé changée', () => {
     await becomeContacts(second.page, page, alice, bea);
     await becomeContacts(third.page, page, alice, dan);
     const calendarId = await createCalendar(page, 'Calendrier figé');
-    await addRecipient(page, bea);
 
-    // Act (h) : photo dont la date est passée pour tout fuseau.
+    // Act (h) : photo dont la date est passée pour tout fuseau, envoyée
+    // AVANT tout destinataire : la vue la montre « prête », non figée.
     const source = await makeJpegWithExif(page, 90);
     await submitPhoto(
       page,
@@ -492,36 +529,64 @@ test.describe('gel, destinataire ajouté et clé changée', () => {
       '2020-01-01T00:00',
     );
     await expect(photoRow(page, '1 janvier 2020').locator('.contact-list__status')).toHaveText(
-      PHOTO_SENT,
+      READY,
       {
         timeout: 30_000,
       },
     );
     const itemId = sqlUuid(itemRows(calendarId)[0]?.split('|')[0] ?? '');
 
-    // Assert (h) : remplacement refusé, « déjà ouverte », rien n'a changé.
+    // Act (h) : B devient destinataire depuis un AUTRE onglet (accès aux
+    // photos prêtes compris) : la case est désormais ouverte pour B, donc
+    // figée en base ; ce premier onglet garde une vue périmée qui propose
+    // encore « Remplacer » et « Retirer ».
+    const otherTab = await context.newPage();
+    await otherTab.goto(`/calendriers/${calendarId}`);
+    await addRecipient(otherTab, bea);
+    await expect
+      .poll(() => itemKeyRows(itemId), { timeout: 20_000 })
+      .toEqual([`${aliceId}|1`, `${beaId}|1`].sort());
+    await otherTab.close();
+
+    // Assert (h) : remplacement refusé par la base, « déjà ouverte », rien n'a changé.
     const replacement = await makeJpegWithExif(page, 180);
     await photoRow(page, '1 janvier 2020')
       .getByLabel(/^Remplacer la photo du/)
       .setInputFiles({ name: 'autre.jpg', mimeType: 'image/jpeg', buffer: replacement });
-    await expect(page.getByRole('main').getByRole('alert')).toContainText(FROZEN_MESSAGE, {
+    await expect(editorAlert(page)).toContainText(FROZEN_MESSAGE, {
       timeout: 30_000,
     });
     expect(itemRows(calendarId)).toEqual([`${itemId}|1|ready`]);
 
-    // Assert (h) : retrait refusé, « déjà ouverte », fichiers en place.
+    // Assert (h) : retrait refusé par la base, « déjà ouverte », fichiers en place.
     await photoRow(page, '1 janvier 2020')
       .getByRole('button', { name: /^Retirer la photo du/ })
       .click();
     await photoRow(page, '1 janvier 2020')
       .getByRole('button', { name: 'Retirer définitivement' })
       .click();
-    await expect(page.getByRole('main').getByRole('alert')).toContainText(FROZEN_MESSAGE);
+    await expect(editorAlert(page)).toContainText(FROZEN_MESSAGE);
     expect(itemRows(calendarId)).toEqual([`${itemId}|1|ready`]);
     expect(await bucketNames(`${calendarId}/${itemId}/1`)).toEqual(['photo', 'thumbnail']);
 
-    // Act (f) : D ajouté APRÈS l'envoi.
+    // Assert (h) : la vue à jour montre la photo figée (cadenas dans la case),
+    // sans « Remplacer » ni « Retirer ».
     await page.reload();
+    await goToMonth(page, '2020-01-01');
+    await expect(dayCell(page, '2020-01-01')).toHaveAccessibleName(
+      '1 janvier 2020 : 1 photo, dont 1 figée',
+    );
+    await openDay(page, '2020-01-01');
+    await expect(photoRow(page, '1 janvier 2020').locator('.contact-list__status')).toHaveText(
+      FROZEN,
+    );
+    await expect(photoRow(page, '1 janvier 2020').getByLabel(/^Remplacer la photo/)).toHaveCount(0);
+    await expect(
+      photoRow(page, '1 janvier 2020').getByRole('button', { name: /^Retirer la photo/ }),
+    ).toHaveCount(0);
+    await closeDay(page);
+
+    // Act (f) : D ajouté APRÈS l'envoi.
     await addRecipient(page, dan);
 
     // Assert (f) : D a un accès à la révision courante, à côté de A et B.
@@ -552,7 +617,7 @@ test.describe('gel, destinataire ajouté et clé changée', () => {
       { name: 'bloquee.jpg', mimeType: 'image/jpeg', buffer: await makeJpegWithExif(page, 45) },
       '2099-06-01T10:00',
     );
-    await expect(page.getByRole('main').getByRole('alert')).toContainText(SEAL_BLOCKED);
+    await expect(editorAlert(page)).toContainText(SEAL_BLOCKED);
     expect(
       observed.filter((request) => request.actionId !== undefined || request.method === 'PUT'),
     ).toEqual([]);
@@ -585,7 +650,7 @@ test.describe('saisies refusées dans le navigateur', () => {
       },
       '2099-12-24T08:00',
     );
-    await expect(page.getByRole('main').getByRole('alert')).toHaveText(UNSUPPORTED_MESSAGE);
+    await expect(editorAlert(page)).toContainText(UNSUPPORTED_MESSAGE);
 
     // Act + Assert : vraie image, date hors de la plage (2019).
     await submitPhoto(
@@ -593,7 +658,7 @@ test.describe('saisies refusées dans le navigateur', () => {
       { name: 'vraie.jpg', mimeType: 'image/jpeg', buffer: await makeJpegWithExif(page, 10) },
       '2019-12-24T08:00',
     );
-    await expect(page.getByRole('main').getByRole('alert')).toHaveText(INVALID_DATE_MESSAGE);
+    await expect(editorAlert(page)).toHaveText(INVALID_DATE_MESSAGE);
 
     // Assert : aucune action serveur, aucun dépôt, aucun item.
     expect(

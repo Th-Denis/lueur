@@ -35,6 +35,7 @@ import type { ItemGrantBytes, ItemMediaFields } from '../application/item-ports'
 import {
   createSupabaseItemDirectory,
   createSupabaseItemWriter,
+  DAY_FULL_DATABASE_HINT,
   createSupabaseMediaStore,
   ITEM_MEDIA_BUCKET,
   mediaObjectPath,
@@ -121,7 +122,7 @@ function keyRow(itemId: string, revision = 1) {
 }
 
 /** Item attendu pour une ligne valide. */
-function expectedItem(id: string, ownerGrant: boolean, revision = 1) {
+function expectedItem(id: string, ownerGrant: boolean, revision = 1, frozen = false) {
   return {
     id,
     revision,
@@ -133,13 +134,17 @@ function expectedItem(id: string, ownerGrant: boolean, revision = 1) {
     ownerGrant: ownerGrant
       ? { wrappedKey: base64Url(bytes(80, 3)), signature: base64Url(bytes(64, 4)) }
       : null,
+    frozen,
   };
 }
+
+/** Lecture réussie et vide des cases (`calendar_item_slots`). */
+const NO_SLOTS = { 'rpc:calendar_item_slots': { data: [], error: null } } as const;
 
 /** Résultat simulé d'une requête PostgREST. */
 interface QueryResult {
   readonly data?: unknown;
-  readonly error: { code: string; message: string } | null;
+  readonly error: { code: string; message: string; hint?: string | undefined } | null;
 }
 
 /** Erreur de base factice dont le message ne doit jamais sortir. */
@@ -191,7 +196,14 @@ function fakeUserClient(results: Partial<Record<string, QueryResult>>) {
       return chain;
     },
   });
-  return { client: { from } as unknown as LueurSupabaseClient, reads };
+  // RPC de lecture (`calendar_item_slots`) : enregistrée comme une lecture
+  // `rpc:<nom>`, ses arguments dans `columns` ; résultat réglé sous ce nom.
+  const rpc = (name: string, args: Record<string, unknown>) => {
+    const table = `rpc:${name}`;
+    reads.push({ table, columns: JSON.stringify(args), filters: [] });
+    return Promise.resolve(results[table] ?? { data: null, error: dbError('XX000') });
+  };
+  return { client: { from, rpc } as unknown as LueurSupabaseClient, reads };
 }
 
 /**
@@ -285,6 +297,7 @@ describe('createSupabaseItemDirectory.listOwned', () => {
     const { client, reads } = fakeUserClient({
       items: { data: [], error: null },
       item_keys: { data: [], error: null },
+      ...NO_SLOTS,
     });
 
     // Act
@@ -311,6 +324,11 @@ describe('createSupabaseItemDirectory.listOwned', () => {
           'limit 250',
         ],
       },
+      {
+        table: 'rpc:calendar_item_slots',
+        columns: JSON.stringify({ p_calendar_id: CALENDAR_ID }),
+        filters: [],
+      },
     ]);
   });
 
@@ -319,6 +337,7 @@ describe('createSupabaseItemDirectory.listOwned', () => {
     const { client } = fakeUserClient({
       items: { data: [itemRow(ITEM_ID), itemRow(OTHER_ITEM_ID)], error: null },
       item_keys: { data: [keyRow(ITEM_ID)], error: null },
+      ...NO_SLOTS,
     });
 
     // Act
@@ -334,6 +353,7 @@ describe('createSupabaseItemDirectory.listOwned', () => {
     const { client } = fakeUserClient({
       items: { data: [itemRow(ITEM_ID, 2)], error: null },
       item_keys: { data: [keyRow(ITEM_ID, 1)], error: null },
+      ...NO_SLOTS,
     });
 
     // Act
@@ -353,6 +373,7 @@ describe('createSupabaseItemDirectory.listOwned', () => {
     const { client } = fakeUserClient({
       items: { data: [itemRow(ITEM_ID)], error: null },
       item_keys: { data: [{ ...keyRow(ITEM_ID), ...change }], error: null },
+      ...NO_SLOTS,
     });
 
     // Act
@@ -374,6 +395,7 @@ describe('createSupabaseItemDirectory.listOwned', () => {
     const { client } = fakeUserClient({
       items: { data: [{ ...itemRow(ITEM_ID), ...change }, itemRow(OTHER_ITEM_ID)], error: null },
       item_keys: { data: [], error: null },
+      ...NO_SLOTS,
     });
 
     // Act
@@ -383,14 +405,51 @@ describe('createSupabaseItemDirectory.listOwned', () => {
     expect(items).toEqual([expectedItem(OTHER_ITEM_ID, false)]);
   });
 
-  it.each(['items', 'item_keys'])(
+  it('marque figés les items prêts que calendar_item_slots dit ouverts, et eux seuls', async () => {
+    // Arrange : ITEM_ID ouvert pour un destinataire ; OTHER_ITEM_ID fermé ;
+    // un item en attente annoncé ouvert (forme impossible) reste modifiable.
+    const PENDING_ID = '0190f0f0-0000-7000-8000-0000000000e3';
+    const { client } = fakeUserClient({
+      items: {
+        data: [
+          itemRow(ITEM_ID),
+          itemRow(OTHER_ITEM_ID),
+          { ...itemRow(PENDING_ID), status: 'pending' },
+        ],
+        error: null,
+      },
+      item_keys: { data: [], error: null },
+      'rpc:calendar_item_slots': {
+        data: [
+          { item_id: ITEM_ID, is_open: true },
+          { item_id: OTHER_ITEM_ID, is_open: false },
+          { item_id: PENDING_ID, is_open: true },
+        ],
+        error: null,
+      },
+    });
+
+    // Act
+    const items = await createSupabaseItemDirectory(client).listOwned(SESSION, CALENDAR_ID);
+
+    // Assert
+    expect(items?.map((item) => [item.id, item.frozen])).toEqual([
+      [ITEM_ID, true],
+      [OTHER_ITEM_ID, false],
+      [PENDING_ID, false],
+    ]);
+  });
+
+  it.each(['items', 'item_keys', 'rpc:calendar_item_slots'])(
     'renvoie null avec un code technique fermé si la lecture de %s échoue',
     async (failing) => {
       // Arrange
       const ok = { data: [], error: null };
+      const failed = { data: null, error: dbError('42501') };
       const { client } = fakeUserClient({
-        items: failing === 'items' ? { data: null, error: dbError('42501') } : ok,
-        item_keys: failing === 'item_keys' ? { data: null, error: dbError('42501') } : ok,
+        items: failing === 'items' ? failed : ok,
+        item_keys: failing === 'item_keys' ? failed : ok,
+        'rpc:calendar_item_slots': failing === 'rpc:calendar_item_slots' ? failed : ok,
       });
 
       // Act
@@ -674,6 +733,52 @@ describe('createSupabaseItemWriter : codes de la base', () => {
       // Assert
       expect(result).toBe(expected);
       expect(technicalOutput()).toBe('');
+    },
+  );
+
+  it('createItem traduit 23514 avec le HINT du jour plein en day_full, sans le message', async () => {
+    // Arrange : erreur levée par create_item (migration 20261208090000).
+    const { client } = fakeServiceClient({
+      error: { code: '23514', message: 'trop de photos ce jour-là', hint: DAY_FULL_DATABASE_HINT },
+    });
+
+    // Act
+    const result = await WRITES[0][2](createSupabaseItemWriter(client));
+
+    // Assert : issue fermée ; le texte de la base n'apparaît nulle part.
+    expect(result).toBe('day_full');
+    expect(technicalOutput()).toBe('');
+  });
+
+  it.each([
+    ["trop d'items", undefined],
+    ["trop d'envois", undefined],
+    ['trop de photos ce jour-là', undefined],
+    ['trop de photos ce jour-là', 'LUEUR_DAY_FULL'],
+    ['trop de photos ce jour-là', 'lueur_day_full '],
+  ])('createItem garde limit_reached pour 23514 « %s » (hint %s)', async (message, hint) => {
+    // Arrange : plafond de 200, compteur item_upload, ou HINT absent ou inattendu :
+    // seul le HINT exact compte, jamais le texte du message.
+    const { client } = fakeServiceClient({ error: { code: '23514', message, hint } });
+
+    // Act + Assert : comparaison stricte, échec vers le refus général.
+    await expect(WRITES[0][2](createSupabaseItemWriter(client))).resolves.toBe('limit_reached');
+  });
+
+  it.each(WRITES.slice(1))(
+    '%s (%s) ne renvoie jamais day_full, même avec le message du jour plein',
+    async (_name, _rpc, run) => {
+      // Arrange : seul create_item applique le plafond par jour.
+      const { client } = fakeServiceClient({
+        error: {
+          code: '23514',
+          message: 'trop de photos ce jour-là',
+          hint: DAY_FULL_DATABASE_HINT,
+        },
+      });
+
+      // Act + Assert
+      await expect(run(createSupabaseItemWriter(client))).resolves.toBe('limit_reached');
     },
   );
 

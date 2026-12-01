@@ -15,7 +15,12 @@
  *   `not_found`, refus fermé) ;
  * - calendriers reçus du plus récent au plus ancien ; propriétaire associé
  *   par son identifiant parmi les contacts, `null` s'il n'en est plus un (le
- *   navigateur refuse alors d'ouvrir) : jamais le contact d'un autre.
+ *   navigateur refuse alors d'ouvrir) : jamais le contact d'un autre ;
+ * - vue unifiée (ADR 0026, D3) : mêmes gardes ; une lecture par calendrier
+ *   reçu (au plus 50, ordre stable), avec la session vérifiée ; panne d'un
+ *   seul calendrier → `unavailable` (refus fermé) ; calendrier retiré entre
+ *   la liste et sa lecture (`not_found`) → ignoré ; contenu qui ne correspond
+ *   pas au calendrier demandé → `unavailable`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -34,7 +39,9 @@ import type {
 } from '../../contacts/application/ports';
 import {
   listReceivedCalendars,
+  MAX_OVERVIEW_CALENDARS,
   readReceivedCalendar,
+  readReceivedOverview,
   type ReceivedDependencies,
 } from './received-calendars';
 import type { ReceivedCalendar, ReceivedCalendarDetail, ReceivedDirectory } from './received-ports';
@@ -94,10 +101,23 @@ const DETAIL: ReceivedCalendarDetail = {
   openedItems: [],
 };
 
+/**
+ * Contenu d'un calendrier reçu sans case.
+ *
+ * @param calendar - Calendrier.
+ * @returns Le contenu.
+ */
+function emptyDetail(calendar: ReceivedCalendar): ReceivedCalendarDetail {
+  return { calendar, slots: [], openedItems: [] };
+}
+
 /** Réglages des doublures. */
 interface Settings {
   list: readonly ReceivedCalendar[] | null;
+  /** Contenu de `CALENDAR_ID` et de tout calendrier absent de `detailsById`. */
   detail: ReceivedCalendarDetail | 'not_found' | null;
+  /** Contenu des autres calendriers, par identifiant. */
+  detailsById: Map<string, ReceivedCalendarDetail | 'not_found' | null>;
   overview: ContactOverview | null;
 }
 
@@ -111,7 +131,15 @@ let dependencies: ReceivedDependencies;
 beforeEach(() => {
   auth = createAuthDoubles();
   calls = auth.calls;
-  settings = { list: RECEIVED, detail: DETAIL, overview: OVERVIEW };
+  settings = {
+    list: RECEIVED,
+    detail: DETAIL,
+    detailsById: new Map([
+      [RECEIVED[0]?.id ?? '', emptyDetail(RECEIVED[0] ?? DETAIL.calendar)],
+      [RECEIVED[2]?.id ?? '', emptyDetail(RECEIVED[2] ?? DETAIL.calendar)],
+    ]),
+    overview: OVERVIEW,
+  };
   directory = {
     listReceived: vi.fn(() => {
       calls.push('received.listReceived');
@@ -119,7 +147,11 @@ beforeEach(() => {
     }),
     readReceived: vi.fn((_session: VerifiedSession, calendarId: string) => {
       calls.push(`received.readReceived ${calendarId}`);
-      return Promise.resolve(settings.detail);
+      return Promise.resolve(
+        settings.detailsById.has(calendarId)
+          ? (settings.detailsById.get(calendarId) ?? null)
+          : settings.detail,
+      );
     }),
   };
   contacts = {
@@ -142,6 +174,7 @@ const RECEIVED_PORT_CALLS = /^(received\.|contacts\.)/;
 const OPERATIONS = [
   ['listReceivedCalendars', () => listReceivedCalendars(dependencies)],
   ['readReceivedCalendar', () => readReceivedCalendar(dependencies, CALENDAR_ID)],
+  ['readReceivedOverview', () => readReceivedOverview(dependencies)],
 ] as const;
 
 describe('contrôles communs (session, étape MFA)', () => {
@@ -340,5 +373,128 @@ describe('readReceivedCalendar', () => {
     await expect(readReceivedCalendar(dependencies, CALENDAR_ID)).resolves.toEqual({
       outcome: 'unavailable',
     });
+  });
+});
+
+describe('readReceivedOverview', () => {
+  it('lit chaque calendrier reçu avec la session vérifiée, dans un ordre stable, avec son propriétaire', async () => {
+    // Act
+    const result = await readReceivedOverview(dependencies);
+
+    // Assert : du plus récent au plus ancien, comme la liste.
+    expect(result).toEqual({
+      outcome: 'listed',
+      calendars: [
+        { detail: DETAIL, owner: DAN },
+        { detail: emptyDetail(RECEIVED[2] ?? DETAIL.calendar), owner: null },
+        { detail: emptyDetail(RECEIVED[0] ?? DETAIL.calendar), owner: ALICE },
+      ],
+    });
+    expect(directory.listReceived).toHaveBeenCalledExactlyOnceWith(TEST_SESSION);
+    expect(contacts.readOverview).toHaveBeenCalledExactlyOnceWith(TEST_SESSION);
+    expect(directory.readReceived).toHaveBeenCalledTimes(3);
+    for (const call of directory.readReceived.mock.calls) {
+      expect(call[0]).toBe(TEST_SESSION);
+    }
+  });
+
+  it('départage deux calendriers reçus au même instant par leur identifiant', async () => {
+    // Arrange
+    const same = '2026-11-30T08:00:00.000Z';
+    const later = received('0190f0f0-0000-7000-8000-0000000000f2', ALICE_ID, same);
+    const earlier = received('0190f0f0-0000-7000-8000-0000000000f1', ALICE_ID, same);
+    settings.list = [later, earlier];
+    settings.detailsById = new Map([
+      [later.id, emptyDetail(later)],
+      [earlier.id, emptyDetail(earlier)],
+    ]);
+
+    // Act
+    const result = await readReceivedOverview(dependencies);
+
+    // Assert
+    expect(
+      result.outcome === 'listed' ? result.calendars.map((entry) => entry.detail.calendar.id) : [],
+    ).toEqual([earlier.id, later.id]);
+  });
+
+  it(`ne lit pas plus de ${String(MAX_OVERVIEW_CALENDARS)} calendriers, les plus récents`, async () => {
+    // Arrange : 60 calendriers, reçus un jour après l'autre.
+    const many = Array.from({ length: 60 }, (_unused, index) => {
+      const suffix = (0x100 + index).toString(16).padStart(12, '0');
+      const day = new Date(Date.UTC(2026, 0, 1 + index)).toISOString();
+      return received(`0190f0f0-0000-7000-8000-${suffix}`, ALICE_ID, day);
+    });
+    settings.list = many;
+    settings.detailsById = new Map(many.map((calendar) => [calendar.id, emptyDetail(calendar)]));
+
+    // Act
+    const result = await readReceivedOverview(dependencies);
+
+    // Assert
+    expect(directory.readReceived).toHaveBeenCalledTimes(MAX_OVERVIEW_CALENDARS);
+    const ids =
+      result.outcome === 'listed' ? result.calendars.map((entry) => entry.detail.calendar.id) : [];
+    expect(ids).toHaveLength(MAX_OVERVIEW_CALENDARS);
+    expect(ids[0]).toBe(many[59]?.id);
+    expect(ids).not.toContain(many[0]?.id);
+  });
+
+  it('ignore un calendrier retiré entre la liste et sa lecture (not_found)', async () => {
+    // Arrange
+    settings.detailsById.set(RECEIVED[0]?.id ?? '', 'not_found');
+
+    // Act
+    const result = await readReceivedOverview(dependencies);
+
+    // Assert
+    expect(
+      result.outcome === 'listed' ? result.calendars.map((entry) => entry.detail.calendar.id) : [],
+    ).toEqual([CALENDAR_ID, RECEIVED[2]?.id]);
+  });
+
+  it('renvoie unavailable si UN seul calendrier ne peut pas être lu (refus fermé)', async () => {
+    // Arrange
+    settings.detailsById.set(RECEIVED[2]?.id ?? '', null);
+
+    // Act + Assert
+    await expect(readReceivedOverview(dependencies)).resolves.toEqual({ outcome: 'unavailable' });
+  });
+
+  it('renvoie unavailable si un contenu ne correspond pas au calendrier demandé', async () => {
+    // Arrange : la lecture de d2 rend le contenu d'un autre calendrier.
+    settings.detailsById.set(RECEIVED[0]?.id ?? '', DETAIL);
+
+    // Act + Assert
+    await expect(readReceivedOverview(dependencies)).resolves.toEqual({ outcome: 'unavailable' });
+  });
+
+  it.each([
+    ['les calendriers reçus', 'list'],
+    ['les contacts', 'overview'],
+  ] as const)(
+    'renvoie unavailable si %s ne peuvent pas être lus, sans lire aucun calendrier',
+    async (_label, key) => {
+      // Arrange
+      settings[key] = null;
+
+      // Act + Assert
+      await expect(readReceivedOverview(dependencies)).resolves.toEqual({
+        outcome: 'unavailable',
+      });
+      expect(directory.readReceived).not.toHaveBeenCalled();
+    },
+  );
+
+  it('renvoie une liste vide sans aucune lecture de calendrier', async () => {
+    // Arrange
+    settings.list = [];
+
+    // Act + Assert
+    await expect(readReceivedOverview(dependencies)).resolves.toEqual({
+      outcome: 'listed',
+      calendars: [],
+    });
+    expect(directory.readReceived).not.toHaveBeenCalled();
   });
 });

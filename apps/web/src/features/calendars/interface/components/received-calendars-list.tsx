@@ -16,8 +16,7 @@ import { useMemo, type ReactNode } from 'react';
 import type { RecipientTitleCopy } from '../title-copies';
 import { CalendarTitleText } from './calendar-title-text';
 import { KEYS_UNAVAILABLE } from './messages';
-import type { ReceivedOwner } from './received-calendar';
-import { useRecipientTitles, useTrustedSenders } from './received-trust';
+import { useRecipientTitles, useTrustedSenders, type ReceivedOwner } from './received-trust';
 
 /** Calendrier reçu tel que la page le transmet. */
 export interface ReceivedCalendarItem {
@@ -35,7 +34,8 @@ export interface ReceivedCalendarsListProps {
 }
 
 /**
- * Liste des calendriers reçus, chacun menant à sa vue `/recus/{id}`.
+ * Liste des calendriers reçus, chacun menant à la vue unifiée filtrée sur
+ * lui (`/recus?calendrier={id}`, ADR 0026, D1).
  *
  * Pourquoi `ownerIds` en plus de `owners` : un propriétaire qui n'est plus un
  * contact n'a pas de jeu de clés à vérifier, mais doit tout de même figurer,
@@ -89,7 +89,7 @@ export function ReceivedCalendarsList({
             const from = owner?.pseudo ?? 'un ancien contact';
             return (
               <li key={copy.id} className="calendar-list__item">
-                <Link href={`/recus/${copy.id}`}>
+                <Link href={`/recus?calendrier=${copy.id}`}>
                   {title === undefined ? (
                     'Calendrier reçu'
                   ) : title.blocked ? (

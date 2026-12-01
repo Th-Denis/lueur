@@ -16,8 +16,10 @@
  *   - règle 11 : aucune réponse (en-têtes et corps) ne contient `token=` ni
  *     `/object/sign/` ;
  * - gel définitif (N1, D1) : après une livraison au destinataire, retrait du
- *   destinataire, puis remplacement et retrait de la photo refusés (« déjà
- *   ouverte ») ; contrôle : une photo du même calendrier ouverte mais jamais
+ *   destinataire, puis remplacement et retrait de la photo refusés par la
+ *   base (« déjà ouverte »), depuis un onglet ouvert AVANT le gel dont la vue
+ *   proposait encore ces gestes (grille du mois, ADR 0026) ; la vue à jour
+ *   la montre « figée » ; contrôle : une photo du même calendrier ouverte mais jamais
  *   livrée (seul l'expéditeur l'a téléchargée) redevient retirable ; le
  *   destinataire retiré reçoit 404 ;
  * - Edge Function appelée directement : 401 sans jeton (passerelle), 405 en
@@ -64,6 +66,7 @@ import {
   sqlRows,
   sqlUuid,
 } from './support/photo-flows';
+import { closeDay, dayPhotoRow, FROZEN, openDay, sendPhotoForDay } from './support/day-editor';
 
 /** Clé publique de développement de la pile locale (exigée par la passerelle). */
 const ANON_KEY =
@@ -74,8 +77,6 @@ const FUNCTION_URL = `${SUPABASE_URL}/functions/v1/reveal-item`;
 const SIGNED_PREFIX = '/storage/v1/object/sign/item-media/';
 /** Message affiché pour une case figée. */
 const FROZEN_MESSAGE = 'Cette case est déjà ouverte pour au moins un destinataire';
-/** Message affiché après l'envoi. */
-const PHOTO_SENT = '(photo envoyée)';
 /** Item jamais créé (UUID v7 bien formé). */
 const UNKNOWN_ITEM_ID = '0190f0f0-0000-7000-8000-00000000dead';
 
@@ -214,39 +215,25 @@ function itemIds(calendarId: string): string[] {
 }
 
 /**
- * Ligne d'une photo de la liste, par sa date affichée.
+ * Ligne d'une photo de l'édition du jour ouverte, par sa date affichée.
  *
  * @param page - Page du calendrier.
  * @param when - Fragment de la date affichée.
  * @returns Le localisateur.
  */
 function photoRow(page: Page, when: string) {
-  return page
-    .getByRole('list', { name: 'Photos du calendrier' })
-    .locator('.item-list__item')
-    .filter({ hasText: when });
+  return dayPhotoRow(page, when);
 }
 
 /**
- * Envoie une photo et attend « photo envoyée ».
+ * Envoie une photo par l'édition de son jour et attend « prête ».
  *
  * @param page - Page du calendrier.
  * @param hue - Teinte de l'image de test.
- * @param when - Valeur du champ (AAAA-MM-JJTHH:MM).
- * @param shown - Fragment de la date affichée.
+ * @param when - Date et heure (AAAA-MM-JJTHH:MM).
  */
-async function sendPhoto(page: Page, hue: number, when: string, shown: string): Promise<void> {
-  const form = page.getByRole('form', { name: 'Ajouter une photo' });
-  await form.getByLabel('Photo', { exact: true }).setInputFiles({
-    name: `photo-${String(hue)}.jpg`,
-    mimeType: 'image/jpeg',
-    buffer: await makeJpegWithExif(page, hue),
-  });
-  await form.getByLabel('Date et heure d’ouverture').fill(when);
-  await form.getByRole('button', { name: 'Ajouter la photo' }).click();
-  await expect(photoRow(page, shown).locator('.contact-list__status')).toHaveText(PHOTO_SENT, {
-    timeout: 30_000,
-  });
+async function sendPhoto(page: Page, hue: number, when: string): Promise<void> {
+  await sendPhotoForDay(page, hue, when);
 }
 
 /**
@@ -325,15 +312,40 @@ test.describe('révélation d’une photo', () => {
     await createVerifiedAccount(third.page, 'rv-e');
     await becomeContacts(second.page, page, alice, bea);
     const calendarId = await createCalendar(page, 'Calendrier révélé');
-    await addRecipient(page, bea);
 
-    // Arrange : quatre photos. 2020 : ouvertes pour tout fuseau ; 2099 : fermées.
-    await sendPhoto(page, 30, '2020-01-01T00:00', '1 janvier 2020');
-    await sendPhoto(page, 90, '2020-01-02T00:00', '2 janvier 2020');
-    await sendPhoto(page, 150, '2020-01-03T00:00', '3 janvier 2020');
-    await sendPhoto(page, 210, '2099-12-24T08:00', '24 décembre 2099');
+    // Arrange : quatre photos. 2020 : ouvertes pour tout fuseau ; 2099 :
+    // fermées. Envoyées AVANT tout destinataire : rien n'est encore figé.
+    await sendPhoto(page, 30, '2020-01-01T00:00');
+    await sendPhoto(page, 90, '2020-01-02T00:00');
+    await sendPhoto(page, 150, '2020-01-03T00:00');
+    await sendPhoto(page, 210, '2099-12-24T08:00');
+    await closeDay(page);
     const ids = itemIds(calendarId).map(sqlUuid);
     expect(ids).toHaveLength(4);
+
+    // Arrange : un second onglet ouvert MAINTENANT sur le 1er janvier 2020 ;
+    // sa vue, jamais rechargée, proposera encore « Remplacer » et « Retirer »
+    // après le gel (k).
+    const staleTab = await context.newPage();
+    await staleTab.goto(`/calendriers/${calendarId}`);
+    await openDay(staleTab, '2020-01-01');
+    await expect(
+      photoRow(staleTab, '1 janvier 2020').getByRole('button', { name: /^Retirer la photo du/ }),
+    ).toBeVisible();
+
+    // Arrange : B devient destinataire ; les photos prêtes lui sont partagées.
+    await addRecipient(page, bea);
+    await expect
+      .poll(
+        () =>
+          sqlRows(
+            `select count(*) from public.item_keys k join public.items i on i.id = k.item_id
+               where i.calendar_id = '${sqlUuid(calendarId)}'
+                 and k.recipient_id <> i.sender_id and k.item_revision = i.revision;`,
+          ),
+        { timeout: 20_000 },
+      )
+      .toEqual(['4']);
     const [openedId = '', controlId = '', concurrentId = '', futureId = ''] = ids;
     const beaApi = second.context.request;
     const eveApi = third.context.request;
@@ -501,25 +513,37 @@ test.describe('révélation d’une photo', () => {
     expectRouteRefusal(await reveal(beaApi, openedId, 'photo'), 404);
 
     // Assert (k, gel définitif) : la photo livrée ne peut plus être
-    // remplacée ni retirée, alors qu'aucun destinataire actuel ne l'a ouverte.
-    await page.reload();
-    await photoRow(page, '1 janvier 2020')
+    // remplacée ni retirée, alors qu'aucun destinataire actuel ne l'a ouverte :
+    // la base refuse, même depuis la vue périmée du second onglet.
+    await photoRow(staleTab, '1 janvier 2020')
       .getByLabel(/^Remplacer la photo du/)
       .setInputFiles({
         name: 'autre.jpg',
         mimeType: 'image/jpeg',
-        buffer: await makeJpegWithExif(page, 270),
+        buffer: await makeJpegWithExif(staleTab, 270),
       });
-    await expect(page.getByRole('main').getByRole('alert')).toContainText(FROZEN_MESSAGE, {
+    const staleAlert = staleTab.getByRole('dialog').getByRole('alert');
+    await expect(staleAlert).toContainText(FROZEN_MESSAGE, {
       timeout: 30_000,
     });
-    await photoRow(page, '1 janvier 2020')
+    await photoRow(staleTab, '1 janvier 2020')
       .getByRole('button', { name: /^Retirer la photo du/ })
       .click();
-    await photoRow(page, '1 janvier 2020')
+    await photoRow(staleTab, '1 janvier 2020')
       .getByRole('button', { name: 'Retirer définitivement' })
       .click();
-    await expect(page.getByRole('main').getByRole('alert')).toContainText(FROZEN_MESSAGE);
+    await expect(staleAlert).toContainText(FROZEN_MESSAGE);
+    await staleTab.close();
+    // La vue à jour la montre figée, sans « Remplacer » ni « Retirer ».
+    await page.reload();
+    await openDay(page, '2020-01-01');
+    await expect(photoRow(page, '1 janvier 2020').locator('.contact-list__status')).toHaveText(
+      FROZEN,
+    );
+    await expect(photoRow(page, '1 janvier 2020').getByLabel(/^Remplacer la photo/)).toHaveCount(0);
+    await expect(
+      photoRow(page, '1 janvier 2020').getByRole('button', { name: /^Retirer la photo/ }),
+    ).toHaveCount(0);
     expect(itemIds(calendarId)).toContain(openedId);
     expect(sqlRows(`select revision from public.items where id = '${openedId}';`)).toEqual(['1']);
     expect(await bucketNames(`${calendarId}/${openedId}/1`)).toEqual(['photo', 'thumbnail']);
@@ -528,6 +552,7 @@ test.describe('révélation d’une photo', () => {
     // l'expéditrice, requêtes d'une autre origine refusées) redevient
     // retirable sans destinataire : le gel ci-dessus vient bien de la livraison.
     await page.reload();
+    await openDay(page, '2020-01-02');
     await photoRow(page, '2 janvier 2020')
       .getByRole('button', { name: /^Retirer la photo du/ })
       .click();

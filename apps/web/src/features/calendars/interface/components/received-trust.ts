@@ -22,6 +22,12 @@ import {
 import { canOpenFrom, openRecipientTitle, type RecipientTitleCopy } from '../title-copies';
 import { sharedTitleRevisionMemory, withOwnerKeys } from './owner-keys';
 
+/** Expéditeur tel que la page le transmet (contact du destinataire). */
+export interface ReceivedOwner extends VerifiableContact {
+  /** Pseudo (validé côté serveur). */
+  readonly pseudo: string;
+}
+
 /** Clés de signature des expéditeurs, après le contrôle local. */
 export type TrustedSendersView =
   | { readonly state: 'loading' }

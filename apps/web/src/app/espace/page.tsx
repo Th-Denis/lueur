@@ -44,6 +44,9 @@ export default async function SpacePage(): Promise<ReactNode> {
       <h1>Bonjour {pseudo}</h1>
       <p>Vous êtes connecté.</p>
       <p>
+        <Link href="/recus">Calendriers reçus</Link>
+      </p>
+      <p>
         <Link href="/calendriers">Mes calendriers</Link>
       </p>
       <p>
