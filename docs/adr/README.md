@@ -29,6 +29,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0022](0022-hygiene-des-donnees.md)                         | Hygiène des données : purges planifiées et nettoyage du stockage (étape 8a)    | Accepté                                   |
 | [0023](0023-emails-plafond-et-invitations-differees.md)     | Emails : plafond commun des alertes et email d'invitation différé (étape 8b-1) | Accepté                                   |
 | [0024](0024-recuperation-preuve-email.md)                   | Récupération : la preuve par email passe les limites d'un tiers (étape 8b-2)   | Accepté                                   |
+| [0025](0025-hebergement-alpha.md)                           | Hébergement de l'alpha : l'instance existante et Supabase Cloud                | Accepté                                   |
 
 ## Modèle
 

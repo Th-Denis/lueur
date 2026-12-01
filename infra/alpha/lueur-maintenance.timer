@@ -1,0 +1,11 @@
+# Maintenance (ADR 0022) : purges et nettoyage du stockage, une fois par heure.
+[Unit]
+Description=Lueur alpha : maintenance horaire
+
+[Timer]
+OnCalendar=*:17
+Unit=lueur-internal@maintenance.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

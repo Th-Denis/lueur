@@ -1,0 +1,15 @@
+# Appel d'une route interne du site de l'alpha (ADR 0025), lancé par les
+# minuteries lueur-dispatch.timer et lueur-maintenance.timer.
+#
+# Instance : chemin de la route sans /api/internal/, avec « - » à la place de
+# « / » (notifications-dispatch, maintenance) ; %I le rétablit.
+# Le secret est lu par curl dans /opt/lueur/internal-header (root, mode 600,
+# « Authorization: Bearer … ») : il n'apparaît ni dans la ligne de commande,
+# ni dans les journaux.
+[Unit]
+Description=Lueur alpha : route interne %I
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 300 -X POST -H @/opt/lueur/internal-header -o /dev/null -w "%%{http_code}\n" http://127.0.0.1:8080/api/internal/%I
