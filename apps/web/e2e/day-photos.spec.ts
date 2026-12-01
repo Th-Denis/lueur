@@ -38,6 +38,7 @@ import { assignUniqueIp } from './support/auth-flows';
 import {
   addPhotosToDay,
   closeDay,
+  confirmPendingPhotos,
   dayCell,
   dayEditor,
   openDay,
@@ -221,6 +222,7 @@ test.describe('édition d’un jour : jusqu’à 5 photos', () => {
       throw new Error('photo de test absente');
     }
     await dayEditor(staleTab).getByLabel('Ajouter des photos').setInputFiles(sixth);
+    await confirmPendingPhotos(dayEditor(staleTab));
 
     // Assert : refus de la base (day_full), message clair, rien de brut, rien déposé.
     const staleAlert = dayEditor(staleTab).getByRole('alert');

@@ -19,6 +19,10 @@
  *     image JPEG valide (`naturalWidth > 0`, URL `blob:`), gel posé en base
  *     pour cet item seulement ; traces locales `item-seen` et
  *     `item-revision` posées ; Échap ferme et rend le focus à la case ;
+ *   - plein écran de la photo : même URL `blob:`, double-clic → `scale(2.5)`
+ *     et « Réduire » actif, molette, « Quitter le plein écran » puis Échap ne
+ *     quittent que le plein écran (visionneuse ouverte, focus sur la photo),
+ *     second Échap ferme ; aucune requête réseau ni violation de CSP ;
  *   - après rechargement : miniature de la case découverte dans la
  *     visionneuse (une seule requête `thumbnail`) ;
  *   - la HTML (flux RSC compris) ne contient ni empreinte, ni clé enveloppée,
@@ -435,6 +439,113 @@ test.describe('vue destinataire', () => {
     );
     expect(traces).toEqual({ seen: '1', revision: '1' });
     await capture(beaPage, 'recus-polaroid');
+
+    // Arrange (c bis) : plein écran. Toute requête (quelle qu'elle soit) et
+    // toute violation de CSP sont relevées à partir d'ici : le plein écran
+    // réutilise l'URL blob: déjà déchiffrée, rien n'est retéléchargé, et la
+    // transformation est posée en CSSOM (pas de style en ligne interdit).
+    const polaroidSrc = await photo.getAttribute('src');
+    const extraRequests: string[] = [];
+    const onRequest = (request: { url: () => string }): void => {
+      // Une URL blob: est locale (aucun octet ne sort) : seules les autres comptent.
+      if (!request.url().startsWith('blob:')) {
+        extraRequests.push(new URL(request.url()).pathname);
+      }
+    };
+    beaPage.on('request', onRequest);
+    const cspErrors: string[] = [];
+    beaPage.on('console', (message) => {
+      if (message.type() === 'error' && /Content Security Policy/i.test(message.text())) {
+        cspErrors.push(message.text());
+      }
+    });
+    await beaPage.evaluate(() => {
+      document.addEventListener('securitypolicyviolation', (event) => {
+        (window as unknown as { cspViolations?: string[] }).cspViolations ??= [];
+        (window as unknown as { cspViolations: string[] }).cspViolations.push(
+          `${event.violatedDirective} ${event.blockedURI}`,
+        );
+      });
+    });
+
+    // Act (c bis) : la photo du Polaroid passe en plein écran.
+    const expandButton = dayViewer.getByRole('button', { name: 'Voir la photo en plein écran' });
+    await expandButton.click();
+
+    // Assert (c bis) : couche plein écran, même URL blob:, focus sur « Quitter ».
+    const fullscreen = dayViewer.getByRole('group', {
+      name: new RegExp(`^Photo du ${day1.shown}`),
+    });
+    await expect(fullscreen).toBeVisible();
+    const zoomImage = fullscreen.getByRole('img');
+    expect(await zoomImage.getAttribute('src')).toBe(polaroidSrc);
+    const zoomed = await decodedImage(zoomImage);
+    expect(zoomed.width).toBeGreaterThan(0);
+    expect(zoomed.scheme).toBe('blob:');
+    const leaveButton = fullscreen.getByRole('button', { name: 'Quitter le plein écran' });
+    // Inactif, « Réduire » est masqué (`visibility: hidden`, règle des boutons
+    // de la visionneuse) : on le cherche aussi hors de l'arbre d'accessibilité.
+    const zoomOut = fullscreen.getByRole('button', { name: 'Réduire' });
+    await expect(leaveButton).toBeFocused();
+    await expect(zoomOut).toBeDisabled();
+
+    // Act + Assert (c bis) : double-clic au centre → échelle du double-toucher.
+    const stage = fullscreen.locator('.photo-zoom__stage');
+    await stage.dblclick();
+    await expect(zoomOut).toBeEnabled();
+    const transformOf = (): Promise<string> =>
+      zoomImage.evaluate((element: HTMLImageElement) => element.style.transform);
+    expect(await transformOf()).toContain('scale(2.5)');
+    await capture(beaPage, 'recus-plein-ecran-zoom');
+
+    // Act + Assert (c bis) : molette vers le bas → échelle réduite (< 2,5),
+    // puis jusqu'à la photo entière (« Réduire » de nouveau inactif).
+    const box = await stage.boundingBox();
+    expect(box).not.toBeNull();
+    await beaPage.mouse.move(
+      (box?.x ?? 0) + (box?.width ?? 0) / 2,
+      (box?.y ?? 0) + (box?.height ?? 0) / 2,
+    );
+    await beaPage.mouse.wheel(0, 200);
+    await expect
+      .poll(async () => Number(/scale\(([^)]+)\)/.exec(await transformOf())?.[1]))
+      .toBeLessThan(2.5);
+    await beaPage.mouse.wheel(0, 2000);
+    await expect(zoomOut).toBeDisabled();
+    await expect.poll(transformOf).toContain('scale(1)');
+    // Molette vers le haut : agrandie de nouveau.
+    await beaPage.mouse.wheel(0, -300);
+    await expect(zoomOut).toBeEnabled();
+
+    // Act + Assert (c bis) : « Quitter le plein écran » ne ferme que le plein
+    // écran ; la visionneuse reste ouverte, le focus revient sur la photo.
+    await leaveButton.click();
+    await expect(fullscreen).toHaveCount(0);
+    await expect(dayViewer).toBeVisible();
+    await expect(expandButton).toBeFocused();
+
+    // Act + Assert (c bis) : au clavier, retour en plein écran ; Échap ne quitte
+    // que le plein écran, un second Échap ferme la visionneuse.
+    await beaPage.keyboard.press('Enter');
+    await expect(fullscreen).toBeVisible();
+    await beaPage.keyboard.press('Escape');
+    await expect(fullscreen).toHaveCount(0);
+    await expect(dayViewer).toBeVisible();
+    await expect(expandButton).toBeFocused();
+    await beaPage.keyboard.press('Escape');
+    await expect(dayViewer).toHaveCount(0);
+
+    // Assert (c bis) : aucune requête, aucune violation de CSP.
+    await beaPage.waitForLoadState('networkidle');
+    beaPage.off('request', onRequest);
+    expect(extraRequests).toEqual([]);
+    expect(requested).toEqual([`/api/item-reveal/${openedId}/photo`]);
+    cspErrors.push(
+      ...(await beaPage.evaluate(
+        () => (window as unknown as { cspViolations?: string[] }).cspViolations ?? [],
+      )),
+    );
+    expect(cspErrors).toEqual([]);
 
     // Act (d) : rechargement, retour sur la photo découverte.
     requested.length = 0;

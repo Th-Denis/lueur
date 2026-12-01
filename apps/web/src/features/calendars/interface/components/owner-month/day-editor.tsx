@@ -19,17 +19,27 @@
  * - « Ajouter des photos » : sélection multiple limitée à la place restante
  *   (5 − photos déjà là) ; au-delà, refus de toute la sélection avec un
  *   message clair, sans rien envoyer. Une heure d'ouverture choisie une fois
- *   pour toute la sélection (minuit par défaut). Les photos sont préparées,
- *   scellées et envoyées l'une après l'autre (`sendInOrder`), avec la
- *   progression ; la première erreur arrête l'envoi et le bilan dit
- *   lesquelles sont passées. Jour plein : bouton désactivé, « 5 photos au
- *   plus par jour ».
+ *   pour toute la sélection (minuit par défaut).
+ * - Avant l'envoi (ajout comme remplacement, ADR 0033, D2), les photos
+ *   choisies sont listées avec leur vignette (`PendingPhotoThumb`) :
+ *   « Retoucher » ouvre l'éditeur (`PhotoEditor` : recadrage, rotation,
+ *   filtre), la corbeille écarte une photo de la sélection (ajout
+ *   seulement : un remplacement n'a qu'une photo). Rien ne part avant
+ *   « Envoyer » (ou « Remplacer la photo »). Les photos sont ensuite
+ *   préparées avec leurs retouches, scellées et envoyées l'une après l'autre
+ *   (`sendInOrder`), avec la progression ; la première erreur arrête l'envoi
+ *   et le bilan dit lesquelles sont passées. Jour plein : bouton désactivé,
+ *   « 5 photos au plus par jour ».
+ * - L'éditeur est une seconde `<dialog>`, rendue DANS celle du jour : ses
+ *   événements `close` et `cancel` ne doivent pas remonter jusqu'ici (voir
+ *   `PhotoEditor`).
  *
  * Gel : une photo figée (ouverte pour au moins un destinataire, lu par la
  * base) ne propose plus ni remplacement ni retrait. C'est un confort
  * d'affichage : la base refuse de toute façon (55000) et le message
  * correspondant reste affiché si la vue est périmée.
  */
+import { isIdentityEdit, NO_EDITS, type PhotoEdits } from '@lueur/core';
 import { useEffect, useId, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 
 import type { OwnedItem } from '../../../application/item-ports';
@@ -56,8 +66,25 @@ import {
   type PhotoOutcome,
   type PhotoSendingContext,
 } from './photo-sending';
+import { PendingPhotoThumb } from './pending-photo-thumb';
+import { PhotoEditor } from './photo-editor';
 import type { OwnerThumbnails } from './use-owner-thumbnails';
 import { CloseIcon, LockIcon, TrashIcon } from '../../../../../ui/icons';
+
+/** Photo choisie, pas encore envoyée, avec ses retouches. */
+interface PendingEntry {
+  readonly file: File;
+  readonly edits: PhotoEdits;
+}
+
+/** Sélection montrée avant l'envoi : nouvelles photos, ou remplacement. */
+type PendingSelection =
+  | { readonly kind: 'add'; readonly entries: readonly PendingEntry[] }
+  | {
+      readonly kind: 'replace';
+      readonly item: OwnedItem;
+      readonly entries: readonly PendingEntry[];
+    };
 
 /** Types proposés par le sélecteur de fichier (le contrôle réel est binaire). */
 export const ACCEPTED_TYPES = 'image/jpeg,image/png,image/heic,image/heif,.heic,.heif';
@@ -157,6 +184,10 @@ export function DayEditor({
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
   const [queue, setQueue] = useState<readonly QueueEntry[]>([]);
+  // Photos choisies, pas encore envoyées : ajout, ou remplacement d'un item.
+  const [pending, setPending] = useState<PendingSelection | null>(null);
+  // Photo de la sélection ouverte dans l'éditeur (position), ou aucune.
+  const [editing, setEditing] = useState<number | null>(null);
   // Heure choisie une fois pour toute la sélection ; gardée d'une sélection
   // à l'autre tant que la fenêtre est ouverte (comme l'ancien formulaire).
   const [time, setTime] = useState(DEFAULT_REVEAL_TIME);
@@ -215,11 +246,12 @@ export function DayEditor({
   };
 
   /**
-   * Envoie une sélection de photos pour ce jour, l'une après l'autre.
+   * Contrôle une sélection de photos pour ce jour, puis la montre avant
+   * l'envoi (retouches possibles).
    *
    * @param files - Fichiers choisis.
    */
-  const addPhotos = async (files: readonly File[]): Promise<void> => {
+  const choosePhotos = (files: readonly File[]): void => {
     setError(null);
     setQueue([]);
     const check = checkSelection(items.length, files.length);
@@ -235,11 +267,27 @@ export function DayEditor({
       );
       return;
     }
+    setPending({
+      kind: 'add',
+      entries: files.map((file) => ({ file, edits: NO_EDITS })),
+    });
+  };
+
+  /**
+   * Envoie la sélection, l'une après l'autre, avec les retouches choisies.
+   *
+   * @param entries - Photos choisies et leurs retouches.
+   */
+  const addPhotos = async (entries: readonly PendingEntry[]): Promise<void> => {
+    setError(null);
+    setQueue([]);
     const revealLocal = revealLocalOf(day, time);
     if (revealLocal === null) {
       setError(INVALID_REVEAL);
       return;
     }
+    setPending(null);
+    const files = entries.map((entry) => entry.file);
     const total = files.length;
     const setEntry = (index: number, state: QueueState): void => {
       setQueue((previous) =>
@@ -259,7 +307,12 @@ export function DayEditor({
             ? `Envoi de la photo 1 sur ${String(total)}…`
             : `${formatProgress(index, total)} ; envoi de la photo ${String(index + 1)}…`,
         );
-        return sendPhoto(sending, file, { kind: 'create', revealLocal });
+        return sendPhoto(
+          sending,
+          file,
+          { kind: 'create', revealLocal },
+          entries[index]?.edits ?? NO_EDITS,
+        );
       },
       (outcome) => outcome !== 'blocked' && outcome !== 'upload_failed' && outcome.status === 'ok',
       (count) => {
@@ -347,6 +400,111 @@ export function DayEditor({
           </ol>
         )}
 
+        {pending === null ? null : (
+          <section className="day-editor__pending" aria-labelledby={`${addId}-pending`}>
+            <h3 id={`${addId}-pending`} className="day-editor__subtitle">
+              {pending.kind === 'add' ? 'Avant l’envoi' : 'Photo de remplacement'}
+            </h3>
+            <p className="auth-form__hint">
+              Recadrez, pivotez ou appliquez un filtre si besoin : les retouches sont faites sur cet
+              appareil, avant le chiffrement.
+            </p>
+            <ul className="pending-photos">
+              {pending.entries.map((entry, index) => (
+                <li key={`${String(index)}-${entry.file.name}`} className="pending-photos__item">
+                  <PendingPhotoThumb file={entry.file} edits={entry.edits} />
+                  <span className="pending-photos__name">
+                    {entry.file.name}
+                    {isIdentityEdit(entry.edits) ? null : (
+                      <span className="contact-list__status"> (retouchée)</span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    aria-label={`Retoucher ${entry.file.name}`}
+                    disabled={busy}
+                    onClick={() => {
+                      setEditing(index);
+                    }}
+                  >
+                    Retoucher
+                  </button>
+                  {pending.kind === 'add' ? (
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`Retirer ${entry.file.name} de la sélection`}
+                      title="Retirer de la sélection"
+                      disabled={busy}
+                      onClick={() => {
+                        const entries = pending.entries.filter((_, position) => position !== index);
+                        setPending(entries.length === 0 ? null : { ...pending, entries });
+                      }}
+                    >
+                      <TrashIcon />
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+            <div className="pending-photos__actions">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  if (pending.kind === 'add') {
+                    void addPhotos(pending.entries);
+                    return;
+                  }
+                  const [entry] = pending.entries;
+                  const { item } = pending;
+                  setPending(null);
+                  if (entry !== undefined) {
+                    void runOne(() =>
+                      sendPhoto(sending, entry.file, { kind: 'replace', item }, entry.edits),
+                    );
+                  }
+                }}
+              >
+                {pending.kind === 'replace'
+                  ? 'Remplacer la photo'
+                  : pending.entries.length > 1
+                    ? `Envoyer les ${String(pending.entries.length)} photos`
+                    : 'Envoyer la photo'}
+              </button>
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={busy}
+                onClick={() => {
+                  setPending(null);
+                }}
+              >
+                Annuler
+              </button>
+            </div>
+          </section>
+        )}
+        {pending !== null && editing !== null && pending.entries[editing] !== undefined ? (
+          <PhotoEditor
+            file={pending.entries[editing].file}
+            initial={pending.entries[editing].edits}
+            onCancel={() => {
+              setEditing(null);
+            }}
+            onDone={(edits) => {
+              setPending({
+                ...pending,
+                entries: pending.entries.map((entry, position) =>
+                  position === editing ? { ...entry, edits } : entry,
+                ),
+              });
+              setEditing(null);
+            }}
+          />
+        ) : null}
+
         {items.some((item) => item.frozen) ? (
           <p className="auth-form__hint">
             <LockIcon /> Les photos au cadenas sont déjà ouvertes chez un destinataire : elles ne
@@ -366,9 +524,11 @@ export function DayEditor({
                 calendarId={sending.calendarId}
                 thumbnails={thumbnails}
                 disabled={busy}
-                onReplace={(file) =>
-                  runOne(() => sendPhoto(sending, file, { kind: 'replace', item }))
-                }
+                onReplace={(file) => {
+                  setError(null);
+                  setPending({ kind: 'replace', item, entries: [{ file, edits: NO_EDITS }] });
+                  return Promise.resolve();
+                }}
                 onDelete={() =>
                   runOne(async (): Promise<ItemActionResult> => {
                     const result = await deleteItemAction({ itemId: item.id });
@@ -428,7 +588,7 @@ export function DayEditor({
               // Vidé aussitôt : la même sélection peut être refaite après
               // une erreur.
               event.target.value = '';
-              void addPhotos(files);
+              choosePhotos(files);
             }}
           />
           {/* Après le champ : son focus clavier se voit sur le libellé (CSS). */}

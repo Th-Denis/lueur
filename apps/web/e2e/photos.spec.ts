@@ -77,6 +77,7 @@ import {
 import {
   addPhotosToDay,
   closeDay,
+  confirmPendingPhotos,
   dayCell,
   dayEditor,
   dayPhotoRow,
@@ -131,8 +132,8 @@ function recordRequests(page: Page): Observed[] {
 }
 
 /**
- * Ouvre le jour de la photo, choisit l'heure et la photo : l'envoi part
- * aussitôt (édition du jour, ADR 0026).
+ * Ouvre le jour de la photo, choisit l'heure et la photo, puis valide la
+ * liste « Avant l'envoi » sans retouche (édition du jour, ADR 0026 et 0033).
  *
  * @param page - Page du calendrier.
  * @param file - Fichier choisi.
@@ -439,6 +440,7 @@ test.describe('envoi, remplacement et retrait d’une photo', () => {
     await photoRow(page, '24 décembre 2099')
       .getByLabel(/^Remplacer la photo du/)
       .setInputFiles({ name: 'autre.jpg', mimeType: 'image/jpeg', buffer: replacement });
+    await confirmPendingPhotos(page.getByRole('dialog'));
 
     // Assert (d) : révision 2 prête, accès renouvelés, révision 1 purgée.
     await expect
@@ -553,6 +555,7 @@ test.describe('gel, destinataire ajouté et clé changée', () => {
     await photoRow(page, '1 janvier 2020')
       .getByLabel(/^Remplacer la photo du/)
       .setInputFiles({ name: 'autre.jpg', mimeType: 'image/jpeg', buffer: replacement });
+    await confirmPendingPhotos(page.getByRole('dialog'));
     await expect(editorAlert(page)).toContainText(FROZEN_MESSAGE, {
       timeout: 30_000,
     });

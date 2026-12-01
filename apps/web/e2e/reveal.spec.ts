@@ -66,7 +66,14 @@ import {
   sqlRows,
   sqlUuid,
 } from './support/photo-flows';
-import { closeDay, dayPhotoRow, FROZEN, openDay, sendPhotoForDay } from './support/day-editor';
+import {
+  closeDay,
+  confirmPendingPhotos,
+  dayPhotoRow,
+  FROZEN,
+  openDay,
+  sendPhotoForDay,
+} from './support/day-editor';
 
 /** Clé publique de développement de la pile locale (exigée par la passerelle). */
 const ANON_KEY =
@@ -526,6 +533,7 @@ test.describe('révélation d’une photo', () => {
         mimeType: 'image/jpeg',
         buffer: await makeJpegWithExif(staleTab, 270),
       });
+    await confirmPendingPhotos(staleTab.getByRole('dialog'));
     const staleAlert = staleTab.getByRole('dialog').getByRole('alert');
     await expect(staleAlert).toContainText(FROZEN_MESSAGE, {
       timeout: 30_000,
