@@ -16,11 +16,12 @@
 --     neuf sur un compte ancien sans clés ne la rouvre pas ;
 --   - public.reset_abandoned_signup(p_user_id, p_session_id) : preuve par
 --     email récente exigée (auth.mfa_amr_claims, otp ou magiclink, moins de
---     10 min), fenêtre échue, refusée si le compte a eu un appareil vérifié
+--     10 min), refusée si le compte a eu un appareil vérifié
 --     (même révoqué) ; sinon clés et sauvegarde supprimées, appareils
 --     révoqués, autres sessions sans appareil supprimées, fenêtre rouverte et
 --     réservée à la session de preuve (key_bootstrap_session_id), journal
---     signup_reset ;
+--     signup_reset. La reprise pendant la fenêtre d'amorçage encore ouverte
+--     (permise depuis l'ADR 0024) est testée dans 041_recovery_email_proof ;
 --   - N2 : verrou commun du compte pris avant tout contrôle (garde-fou sur
 --     les définitions) ;
 --   - N1 : la branche de vérification du trigger des appareils refuse toute
@@ -36,7 +37,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(42);
+select plan(41);
 
 -- -----------------------------------------------------------------------------
 -- Arrange
@@ -289,7 +290,7 @@ reset role;
 select set_config('request.jwt.claims', '', true);
 
 -- -----------------------------------------------------------------------------
--- reset_abandoned_signup : preuve par email, fenêtre échue, jamais vérifié
+-- reset_abandoned_signup : preuve par email, jamais vérifié
 -- -----------------------------------------------------------------------------
 
 select function_privs_are('public', 'reset_abandoned_signup', array['uuid', 'uuid'], 'authenticated', array[]::text[],
@@ -327,12 +328,7 @@ select throws_ok($$ select public.reset_abandoned_signup('bbbbbbbb-bbbb-4bbb-8bb
   '42501', 'réinitialisation refusée',
   'réinitialisation refusée sans preuve par email (session ouverte par mot de passe)');
 reset role;
-select pg_temp.amr(pg_temp.sid('b', 3), 'magiclink', interval '0');
-set local role service_role;
-select throws_ok($$ select public.reset_abandoned_signup('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', pg_temp.sid('b', 3)) $$,
-  '42501', 'réinitialisation refusée',
-  'réinitialisation refusée tant que la fenêtre d''amorçage est ouverte');
-reset role;
+-- (Le refus pendant la fenêtre ouverte a disparu avec l'ADR 0024 : voir 041.)
 update public.profiles set key_bootstrap_opened_at = now() - interval '1 hour'
 where user_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 select pg_temp.amr(pg_temp.sid('b', 3), 'magiclink', interval '10 minutes 1 second');
@@ -415,7 +411,7 @@ select ok(
   and strpos(pg_get_functiondef('public.mark_device_verified(uuid, uuid)'::regprocedure), 'for no key update')
       < strpos(pg_get_functiondef('public.mark_device_verified(uuid, uuid)'::regprocedure), 'from public.devices')
   and strpos(pg_get_functiondef('public.reset_abandoned_signup(uuid, uuid)'::regprocedure), 'for no key update')
-      < strpos(pg_get_functiondef('public.reset_abandoned_signup(uuid, uuid)'::regprocedure), 'auth.mfa_amr_claims')
+      < strpos(pg_get_functiondef('public.reset_abandoned_signup(uuid, uuid)'::regprocedure), 'private.session_has_recent_email_proof(')
   and strpos(pg_get_functiondef('private.user_keys_set_publisher()'::regprocedure), 'for no key update') > 0
   and strpos(pg_get_functiondef('private.user_keys_set_publisher()'::regprocedure), 'for no key update')
       < strpos(pg_get_functiondef('private.user_keys_set_publisher()'::regprocedure), 'current_session_is_active_device'),

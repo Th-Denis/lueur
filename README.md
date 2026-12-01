@@ -3,7 +3,11 @@
 Calendrier de photos programmées (par exemple un calendrier de l'Avent), chiffrées de bout en bout :
 ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
-> Projet en cours de construction. Étape 8b-1 en cours : emails (plafond commun des alertes de
+> Projet en cours de construction. Étape 8b terminée en PR : 8b-2, récupération (la preuve par
+> email, lien magique ou code de moins de 10 minutes, permet de reprendre une inscription même
+> pendant l'heure de mise en place des clés, et la connexion par lien n'est plus bloquée par la
+> limite des nouveaux appareils ; [ADR 0024](docs/adr/0024-recuperation-preuve-email.md)) ;
+> 8b-1, emails (plafond commun des alertes de
 > sécurité, 5 par 24 h par compte et par type ; email d'invitation différé et regroupé par le
 > planificateur ; [ADR 0023](docs/adr/0023-emails-plafond-et-invitations-differees.md)). Étape 8a
 > terminée : hygiène des données (route interne de
@@ -211,8 +215,10 @@ Parcours d'une inscription : `/inscription` → lien de confirmation reçu par e
 → `/bienvenue` (pseudo) → `/bienvenue/cles` (12 mots à noter, 3 à ressaisir) → `/espace`. Les
 clés privées restent dans le navigateur (IndexedDB) ; dans un autre navigateur, `/bienvenue/cles`
 demande la phrase de 12 mots et y restaure les clés (un email « nouvel appareil » part alors dans
-Mailpit). Passé une heure après la confirmation de l'email sans avoir créé ses clés, la page
-propose un lien de reprise envoyé par email, qui mène à `/bienvenue/reprise`. La génération et la
+Mailpit). Passé une heure après la confirmation de l'email sans avoir créé ses clés, ou si des
+clés inconnues ont été publiées (bouton « Je n'ai jamais créé de phrase »), la page propose un
+lien de reprise envoyé par email, qui mène à `/bienvenue/reprise` ; depuis 8b-2, la reprise
+fonctionne aussi pendant cette heure, tant qu'aucun appareil n'a été vérifié. La génération et la
 restauration des clés utilisent Argon2id (64 Mio) et prennent quelques secondes.
 
 Le site web s'ouvre sur **http://127.0.0.1:3000** (et non `localhost`) : les cookies sont propres

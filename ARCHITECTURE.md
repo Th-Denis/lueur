@@ -4,7 +4,11 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **étape 8b-1** en cours (emails : plafond commun des alertes de sécurité par compte et
+> État : **étape 8b** terminée en PR : 8b-2 (récupération : la preuve par email permet la
+> reprise d'une inscription pendant l'heure d'amorçage et exempte la connexion par lien de la
+> limite des nouveaux appareils ; voir [ADR 0024](docs/adr/0024-recuperation-preuve-email.md) et
+> [Reprise d'une inscription abandonnée](#reprise-dune-inscription-abandonnée-étapes-3c-2-et-8b-2)),
+> après 8b-1 (emails : plafond commun des alertes de sécurité par compte et
 > par type, point d'envoi unique `sendSecurityAlert` ; email d'invitation différé et regroupé
 > par le planificateur ; voir [ADR 0023](docs/adr/0023-emails-plafond-et-invitations-differees.md)
 > et [Contacts et invitations](#contacts-et-invitations-étapes-4b-et-4c)), après l'étape 8a
@@ -508,9 +512,11 @@ sequenceDiagram
   S->>D: consume_device_challenge, puis mark_device_verified
 ```
 
-### Reprise d'une inscription abandonnée (étape 3c-2)
+### Reprise d'une inscription abandonnée (étapes 3c-2 et 8b-2)
 
-Passé l'heure d'amorçage sans appareil vérifié, la publication est refusée (`bootstrap_closed`) :
+Passé l'heure d'amorçage sans appareil vérifié, la publication est refusée (`bootstrap_closed`) ;
+le bouton « Je n'ai jamais créé de phrase » de l'écran de restauration (clés publiées par un
+tiers) mène au même lien :
 
 1. la page propose « Recevoir le lien » : action `requestResumeLinkAction`, lien magique envoyé à
    l'adresse **du compte** (lue dans Supabase Auth, jamais dans la requête), vers
@@ -520,11 +526,26 @@ Passé l'heure d'amorçage sans appareil vérifié, la publication est refusée 
    (composant client `ResumeSignup`). Rien n'est effacé à l'ouverture de la page ;
 3. le bouton « Recommencer » appelle `restartSignupAction` → `public.reset_abandoned_signup`, qui
    vérifie tout en base (preuve `magiclink` ou `otp` de moins de 10 minutes sur cette session,
-   fenêtre échue, aucun appareil jamais vérifié), efface les clés jamais prouvées, révoque les
-   autres appareils en conservant celui de la session de preuve (migration `20261129214500`) et
-   rouvre la fenêtre pour cette session ;
+   lue par `private.session_has_recent_email_proof`, et aucun appareil jamais vérifié), efface
+   les clés jamais prouvées, révoque les autres appareils en conservant celui de la session de
+   preuve (migration `20261129214500`) et rouvre la fenêtre pour cette session ;
 4. email « création de vos clés recommencée », coffre local du navigateur vidé, retour sur
    `/bienvenue/cles` pour créer de nouvelles clés.
+
+Depuis l'étape 8b-2 (migration `20261206090000`,
+[ADR 0024](docs/adr/0024-recuperation-preuve-email.md)) :
+
+- **la reprise est permise aussi pendant l'heure d'amorçage** (D1) : le titulaire alerté efface
+  tout de suite un jeu publié par un tiers qui a le mot de passe, sans attendre la fin de l'heure ;
+- **une connexion prouvée par email échappe à la limite des nouveaux appareils** (D2) : le
+  trigger des appareils (`private.devices_apply_rules`) appelle la même fonction
+  `private.session_has_recent_email_proof` ; pour une telle session, pas de limite des 10
+  nouveaux appareils par 24 h, et plafond d'appareils actifs à 25 au lieu de 20. Un tiers qui se
+  connecte en boucle par mot de passe ne bloque donc plus la connexion du titulaire par lien.
+
+Aucune signature publique ne change, ni côté base ni côté web : seuls des commentaires du web ont
+été mis à jour. Limites assumées : [SECURITY.md](SECURITY.md) (« Le titulaire peut se bloquer
+lui-même », « Plafond de 25 appareils pour une session prouvée »).
 
 ### Gestion des appareils et réauthentification (étape 3d)
 

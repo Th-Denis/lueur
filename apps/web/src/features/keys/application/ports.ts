@@ -97,8 +97,9 @@ export type BackupDeliveryResult =
 /**
  * Résultat de la réinitialisation d'une inscription abandonnée
  * (`public.reset_abandoned_signup`) : `refused` (42501) regroupe preuve par
- * email absente ou trop ancienne, fenêtre encore ouverte et appareil déjà
- * vérifié, sans les distinguer.
+ * email absente ou trop ancienne et appareil déjà vérifié, sans les
+ * distinguer (la fenêtre encore ouverte n'est plus un refus depuis
+ * l'étape 8b-2, ADR 0024, D1).
  */
 export type SignupResetResult = 'reset' | 'refused' | 'failed';
 

@@ -261,9 +261,10 @@ export function createSupabaseDeviceVerification(
       if (error === null) {
         return 'reset';
       }
-      // 42501 : refus générique de la base (preuve par email, fenêtre,
-      // appareil vérifié), sans distinction : le détail n'aiderait qu'un
-      // attaquant.
+      // 42501 : refus générique de la base (preuve par email absente ou de
+      // plus de 10 minutes, ou appareil déjà vérifié ; la fenêtre d'amorçage
+      // ouverte n'est plus un refus depuis 8b-2, ADR 0024, D1), sans
+      // distinction : le détail n'aiderait qu'un attaquant.
       if (error.code === '42501') {
         return 'refused';
       }
