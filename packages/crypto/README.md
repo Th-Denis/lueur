@@ -28,7 +28,10 @@ Exceptions étroites et documentées, toutes dans ce paquet :
 - le coffre local du navigateur chiffre les clés privées par AES-GCM de WebCrypto, seul capable
   de créer une clé non extractable (`src/web/key-vault.ts`,
   [ADR 0011](../../docs/adr/0011-cles-web-coffre-local-et-defi-signe.md)). Le nonce y est tiré
-  par libsodium ;
+  par libsodium. Depuis l'[ADR 0027](../../docs/adr/0027-phrase-de-recuperation-plus-tard.md), un
+  troisième emplacement, `recovery-phrase`, y garde de la même façon la phrase de récupération
+  notée « plus tard » (12 index de mots, liés à la clé publique de signature du jeu sauvegardé ;
+  rendue seulement si ce jeu est le jeu actif). Aucune primitive nouvelle ;
 - le jeton VAPID du web push est signé ES256 (ECDSA P-256) par `node:crypto`, libsodium n'ayant
   pas P-256 (`src/server/vapid.ts`, [ADR 0021](../../docs/adr/0021-notifications-web-push.md),
   D1, validée par Thibaut le 2026-11-30). Portée : tirer une paire de clés, vérifier leur
@@ -41,7 +44,7 @@ Exceptions étroites et documentées, toutes dans ce paquet :
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@lueur/crypto`             | API publique (`loadLueurCrypto`), types, `CryptoError`                                                                                          |
 | `@lueur/crypto/server`      | Serveur Node seulement : pseudonymisation, cookie d'appareil, HIBP, codes MFA, défis d'appareil, secret des routes internes, jeton VAPID (7b-2) |
-| `@lueur/crypto/web`         | Navigateur seulement : coffre local des clés privées (`openBrowserKeyVault`, IndexedDB, 3c-1)                                                   |
+| `@lueur/crypto/web`         | Navigateur seulement : coffre local des clés privées (`openBrowserKeyVault`, IndexedDB, 3c-1 ; phrase à noter, ADR 0027)                        |
 | `@lueur/crypto/conformance` | Suite de conformité (`runConformanceSuite`), tests seulement                                                                                    |
 | `@lueur/crypto/csp-nonce`   | `generateCspNonce`, pour le proxy Next.js                                                                                                       |
 

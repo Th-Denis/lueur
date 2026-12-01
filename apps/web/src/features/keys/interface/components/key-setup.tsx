@@ -6,9 +6,13 @@
  * Nouveau compte, étapes :
  * 1. génération, dans un Web Worker, des clés, de la phrase de récupération
  *    (12 mots) et de la sauvegarde chiffrée (Argon2id) ;
- * 2. affichage de la phrase, puis ressaisie de 3 mots tirés au hasard
- *    (décision de Thibaut du 2026-11-29) : sans phrase notée, la perte de
- *    l'appareil rendrait les photos illisibles pour toujours ;
+ * 2. affichage de la phrase, précédé de son explication (ADR 0027, D1), puis
+ *    ressaisie de 3 mots tirés au hasard (décision de Thibaut du
+ *    2026-11-29) : sans phrase notée, la perte de l'appareil rendrait les
+ *    photos illisibles pour toujours. Ou bien « Plus tard » (ADR 0027, D2) :
+ *    la phrase est gardée, chiffrée, dans l'emplacement « phrase à noter »
+ *    du coffre local, et un bandeau la rappelle dans l'espace jusqu'à sa
+ *    ressaisie (« /espace/phrase ») ;
  * 3. enregistrement des clés privées dans l'emplacement EN ATTENTE du coffre
  *    local (IndexedDB, clé AES-GCM non extractable), publication des clés
  *    publiques et de la sauvegarde chiffrée, puis promotion des clés en
@@ -47,7 +51,9 @@ import {
   type BackupActionResult,
   type KeyActionResult,
 } from '../actions';
+import { checkedWordsMatch } from '../../application/recovery-phrase-check';
 import type { WorkerResponse } from '../key-generation.worker';
+import { RecoveryPhraseWords, RecoveryWordFields } from './recovery-phrase-view';
 
 /** Propriétés du composant. */
 export interface KeySetupProps {
@@ -106,22 +112,10 @@ const REASON_MESSAGES: Readonly<
 };
 
 /**
- * Normalise un mot pour la comparaison (casse, accents, espaces).
- *
- * Pourquoi pas `normalizeRecoveryPhrase` de `@lueur/crypto` : elle valide une
- * phrase complète de 12 mots ; ici, on compare un mot isolé à celui affiché.
- * Aucune cryptographie : simple comparaison de texte, sans charger libsodium.
- *
- * @param word - Mot saisi ou affiché.
- * @returns Le mot comparable.
+ * Façon de terminer la création des clés : phrase ressaisie tout de suite,
+ * ou à noter plus tard (ADR 0027, D2).
  */
-function comparable(word: string): string {
-  return word
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .trim()
-    .toLowerCase();
-}
+type PhraseChoice = 'confirmed' | 'later';
 
 /**
  * Efface les clés privées d'une copie en mémoire (relecture 3c-1, N3), y
@@ -355,33 +349,75 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
   }
 
   /**
-   * Vérifie les mots ressaisis, enregistre les clés, publie, vérifie l'appareil.
+   * Vérifie les mots ressaisis, puis publie (phrase notée tout de suite).
    *
    * @param generated - Clés et phrase générées.
    * @param formData - Mots saisis (`word-<position>`).
    */
   async function confirmAndPublish(generated: Generated, formData: FormData): Promise<void> {
-    const allMatch = generated.checkPositions.every((position) => {
-      const typed = formData.get(`word-${String(position)}`);
-      return (
-        typeof typed === 'string' &&
-        comparable(typed) === comparable(generated.words[position] ?? '')
-      );
-    });
+    const allMatch = checkedWordsMatch(generated.words, generated.checkPositions, (position) =>
+      formData.get(`word-${String(position)}`),
+    );
     if (!allMatch) {
       setConfirmError('Un mot ne correspond pas. Vérifiez votre phrase notée et réessayez.');
       return;
     }
+    await publish(generated, 'confirmed');
+  }
+
+  /**
+   * Enregistre les clés, publie, vérifie l'appareil.
+   *
+   * « Plus tard » (ADR 0027, D2) : la phrase est gardée dans l'emplacement
+   * « phrase à noter » du coffre AVANT la publication. Pourquoi avant : une
+   * fois la sauvegarde publiée, la phrase est le seul moyen de l'ouvrir ; si
+   * l'onglet se fermait entre la publication et l'écriture, elle serait
+   * perdue sans que l'utilisateur le sache. Cohérence en cas d'échec :
+   * - publication REFUSÉE : rien n'a été publié, la phrase ne sert à rien ;
+   *   l'emplacement revient à son état antérieur (la phrase valide d'un autre
+   *   onglet qui aurait déjà publié, sinon vide) ;
+   * - erreur imprévue (réseau coupé pendant la publication) : on ne sait pas
+   *   si la sauvegarde a été publiée ; la phrase est gardée, comme les clés en
+   *   attente. Si la publication n'a pas eu lieu, le coffre ne rend la phrase
+   *   que pour le jeu ACTIF de mêmes clés publiques : une phrase périmée n'est
+   *   jamais montrée, et la page de la phrase l'efface ;
+   * - publication réussie : la phrase est réécrite depuis la mémoire (comme
+   *   les clés, relecture 3c-1, N6), au cas où un second onglet l'aurait
+   *   remplacée entre-temps.
+   * Phrase ressaisie : rien n'est écrit dans l'emplacement ; après une
+   * publication réussie, il est seulement vidé d'une éventuelle phrase
+   * périmée (tentative abandonnée, jamais publiée puisque le serveur vient
+   * d'accepter ce jeu-ci).
+   *
+   * @param generated - Clés et phrase générées.
+   * @param choice - Phrase ressaisie (`confirmed`) ou à noter plus tard.
+   */
+  async function publish(generated: Generated, choice: PhraseChoice): Promise<void> {
     setConfirmError(null);
     setStep({ name: 'working' });
+    const phrase = { words: generated.words, signingPublicKey: generated.keys.signing.publicKey };
     try {
       const vault = await openBrowserKeyVault();
       // Coffre d'abord, dans l'emplacement en attente : si la publication
       // échoue, les clés actives éventuelles restent intactes.
       await vault.savePending(userId, generated.keys);
+      // Phrase valide déjà gardée (celle d'un autre onglet qui a publié),
+      // relue pour être remise en place si notre publication est refusée.
+      // Illisible ou périmée : rien à remettre.
+      const previousLookup =
+        choice === 'later' ? await vault.loadPendingRecoveryPhrase(userId).catch(() => null) : null;
+      const previousPhrase = previousLookup?.status === 'ok' ? previousLookup.phrase : null;
+      if (choice === 'later') {
+        await vault.savePendingRecoveryPhrase(userId, phrase);
+      }
       const published = await publishKeysAction(generated.publication);
       if (published.status === 'error') {
         await vault.discardPending(userId);
+        if (choice === 'later') {
+          await (previousPhrase === null
+            ? vault.clearPendingRecoveryPhrase(userId)
+            : vault.savePendingRecoveryPhrase(userId, previousPhrase));
+        }
         await wipeKeys(generated.keys);
         setStep(
           published.reason === 'bootstrap_closed'
@@ -395,6 +431,10 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
       // onglet aurait pu remplacer entre-temps (relecture 3c-1, N6).
       await vault.save(userId, generated.keys);
       await vault.discardPending(userId);
+      // Même raisonnement pour la phrase (voir la JSDoc).
+      await (choice === 'later'
+        ? vault.savePendingRecoveryPhrase(userId, phrase)
+        : vault.clearPendingRecoveryPhrase(userId));
     } catch {
       await wipeKeys(generated.keys);
       setStep({ name: 'failed', message: REASON_MESSAGES.unavailable });
@@ -541,15 +581,7 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
       return (
         <section aria-labelledby={`${idPrefix}-phrase`}>
           <h2 id={`${idPrefix}-phrase`}>Votre phrase de récupération</h2>
-          <p>
-            Notez ces 12 mots, dans l’ordre, sur papier. Ne la prenez pas en photo et ne la copiez
-            pas dans un service en ligne.
-          </p>
-          <ol className="recovery-phrase">
-            {step.generated.words.map((word, index) => (
-              <li key={`${String(index)}-${word}`}>{word}</li>
-            ))}
-          </ol>
+          <RecoveryPhraseWords words={step.generated.words} />
           <button
             type="button"
             onClick={() => {
@@ -570,20 +602,7 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
           }}
         >
           <p>Pour vérifier que votre phrase est bien notée, saisissez ces mots.</p>
-          {step.generated.checkPositions.map((position) => (
-            <div className="auth-form__field" key={position}>
-              <label htmlFor={`${idPrefix}-word-${String(position)}`}>Mot n° {position + 1}</label>
-              <input
-                id={`${idPrefix}-word-${String(position)}`}
-                name={`word-${String(position)}`}
-                type="text"
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-              />
-            </div>
-          ))}
+          <RecoveryWordFields idPrefix={idPrefix} positions={step.generated.checkPositions} />
           <button type="submit">Valider</button>
           <button
             type="button"
@@ -593,6 +612,20 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
           >
             Revoir ma phrase
           </button>
+          <button
+            type="button"
+            aria-describedby={`${idPrefix}-later`}
+            onClick={() => {
+              void publish(step.generated, 'later');
+            }}
+          >
+            Plus tard
+          </button>
+          <p className="auth-form__hint" id={`${idPrefix}-later`}>
+            Votre phrase restera sur cet appareil, chiffrée, jusqu’à ce que vous la notiez : un
+            rappel s’affichera dans votre espace. Si vous perdez cet appareil avant, vos photos
+            seront perdues.
+          </p>
           {confirmError === null ? null : (
             <p className="auth-form__message auth-form__message--error" role="alert">
               {confirmError}

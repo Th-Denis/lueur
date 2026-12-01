@@ -6,7 +6,10 @@ ni le serveur ni l'équipe technique ne peuvent voir les photos.
 > Projet en cours de construction. **Alpha** (un ami proche, avant la bêta) : image du site et installation sur
 > l'instance Scaleway existante ([docs/deploiement/alpha.md](docs/deploiement/alpha.md),
 > [ADR 0025](docs/adr/0025-hebergement-alpha.md)) ; les points propres à la bêta (8c, 8d,
-> juridique) viennent après. En cours : vue unifiée des calendriers reçus (`/recus`, grille du
+> juridique) viennent après. En cours : phrase de récupération expliquée et notable « plus tard »
+> (gardée chiffrée dans le coffre local jusqu'à ce qu'elle soit notée, bandeau de rappel, page
+> `/espace/phrase` ; [ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md)). Terminée
+> (PR #28) : vue unifiée des calendriers reçus (`/recus`, grille du
 > mois, filtres, visionneuse avec intercalaires) et grille du mois pour ses propres calendriers,
 > 5 photos par jour au plus, plafond imposé par la base
 > ([ADR 0026](docs/adr/0026-vue-recue-unifiee.md)). Étape 8b terminée (PR #25, #26) : 8b-2, récupération (la preuve par
@@ -62,7 +65,8 @@ Pages principales du site en local : `/inscription`, `/connexion`, `/connexion/v
 (étape de validation en deux étapes), `/bienvenue` (choix du pseudo), `/bienvenue/cles`
 (création des clés, phrase de récupération, vérification de l'appareil, ou restauration par la
 phrase sur un nouvel appareil), `/bienvenue/reprise` (reprise d'une inscription abandonnée, par
-le lien reçu par email), `/espace`, `/reglages/securite` (validation en deux étapes, codes de
+le lien reçu par email), `/espace`, `/espace/phrase` (phrase de récupération notée « plus
+tard », ADR 0027), `/reglages/securite` (validation en deux étapes, codes de
 secours, mot de passe, déconnexion de tous les appareils), `/reglages/notifications` (recevoir ou
 non l'email du jour où une case s'ouvre, et depuis 7b-2 les notifications web push de cet
 appareil, depuis un appareil vérifié) et `/reglages/appareils` (appareils
@@ -233,7 +237,13 @@ essai immédiat ne supprime donc rien. Les dépôts de fichiers sont aussi limit
 8a (`media_upload`, 800 par 24 h).
 
 Parcours d'une inscription : `/inscription` → lien de confirmation reçu par email (dans Mailpit)
-→ `/bienvenue` (pseudo) → `/bienvenue/cles` (12 mots à noter, 3 à ressaisir) → `/espace`. Les
+→ `/bienvenue` (pseudo) → `/bienvenue/cles` (12 mots à noter, 3 à ressaisir, ou « Plus tard »)
+→ `/espace`. Avec « Plus tard » ([ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md)),
+la phrase reste chiffrée dans le coffre local de ce navigateur, jamais envoyée au serveur : un
+bandeau « Notez votre phrase de récupération » la rappelle dans l'espace, les calendriers, les
+reçus et les contacts, et mène à `/espace/phrase` (affichage, ressaisie de 3 mots, puis
+effacement de la phrase du coffre). Perdre ce navigateur avant de l'avoir notée fait perdre
+l'accès aux photos (sauf autre appareil déjà vérifié). Les
 clés privées restent dans le navigateur (IndexedDB) ; dans un autre navigateur, `/bienvenue/cles`
 demande la phrase de 12 mots et y restaure les clés (un email « nouvel appareil » part alors dans
 Mailpit). Passé une heure après la confirmation de l'email sans avoir créé ses clés, ou si des

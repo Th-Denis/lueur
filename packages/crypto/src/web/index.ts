@@ -2,10 +2,12 @@
  * Point d'entrée `@lueur/crypto/web` : cryptographie propre au navigateur
  * (étape 3c-1), jamais importée par le serveur ni par l'app mobile.
  *
- * Contenu : le coffre local des clés privées (IndexedDB, clé AES-GCM non
- * extractable de WebCrypto, exception étroite à la règle 2, ADR 0011).
- * Utilisé par la page « /bienvenue/cles » et par le bouton de déconnexion
- * (option « appareil partagé ») d'apps/web.
+ * Contenu : le coffre local des clés privées, et de la phrase de
+ * récupération notée « plus tard » (ADR 0027) : IndexedDB, clé AES-GCM non
+ * extractable de WebCrypto, exception étroite à la règle 2, ADR 0011.
+ * Utilisé par la page « /bienvenue/cles », la page « /espace/phrase », le
+ * bandeau de rappel et le bouton de déconnexion (option « appareil
+ * partagé ») d'apps/web.
  *
  * Limite assumée (SECURITY.md) : le coffre protège des copies du disque et
  * de la base IndexedDB, pas d'un script qui s'exécuterait dans la page.
@@ -19,7 +21,14 @@ import { createIndexedDbKeyVaultStorage } from './indexeddb-storage';
 import { createKeyVault, type KeyVault } from './key-vault';
 
 export { createKeyVault } from './key-vault';
-export type { KeyVault, KeyVaultDependencies, KeyVaultRecord, KeyVaultStorage } from './key-vault';
+export type {
+  KeyVault,
+  KeyVaultDependencies,
+  KeyVaultRecord,
+  KeyVaultStorage,
+  PendingRecoveryPhrase,
+  PendingRecoveryPhraseLookup,
+} from './key-vault';
 
 /**
  * Ouvre le coffre local du navigateur.

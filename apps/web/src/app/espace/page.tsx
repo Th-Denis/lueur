@@ -10,6 +10,11 @@
  * appareil vérifié, la RLS ne donne accès à aucune donnée sensible, et les
  * futures photos ne pourraient pas être déchiffrées. La déconnexion propose
  * d'effacer les clés de ce navigateur (« appareil partagé »).
+ *
+ * ADR 0027 : un bandeau rappelle de noter la phrase de récupération tant que
+ * le coffre de ce navigateur en garde une « à noter plus tard » ; il mène à
+ * « /espace/phrase ». Même bandeau sur les calendriers, les reçus et les
+ * contacts.
  */
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -19,6 +24,7 @@ import type { ReactNode } from 'react';
 import { signOutAction } from '../../features/auth/interface/actions';
 import { requireSignedInPage } from '../../features/auth/interface/page-guards';
 import { SignOutForm } from '../../features/keys/interface/components/sign-out-form';
+import { RecoveryPhraseReminder } from '../../features/keys/interface/components/recovery-phrase-reminder';
 import { requireVerifiedDevicePage } from '../../features/keys/interface/page-guards';
 
 /** Titre de l'onglet. */
@@ -43,6 +49,7 @@ export default async function SpacePage(): Promise<ReactNode> {
     <main className="auth-page">
       <h1>Bonjour {pseudo}</h1>
       <p>Vous êtes connecté.</p>
+      <RecoveryPhraseReminder userId={session.userId} />
       <p>
         <Link href="/recus">Calendriers reçus</Link>
       </p>

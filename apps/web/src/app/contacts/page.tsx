@@ -24,6 +24,7 @@ import { requireSignedInPage } from '../../features/auth/interface/page-guards';
 import { listContacts } from '../../features/contacts/application/contact-management';
 import { ContactsPanel } from '../../features/contacts/interface/components/contacts-panel';
 import { createContactDependencies } from '../../features/contacts/interface/composition';
+import { RecoveryPhraseReminder } from '../../features/keys/interface/components/recovery-phrase-reminder';
 import { requireVerifiedDevicePage } from '../../features/keys/interface/page-guards';
 
 /** Titre de l'onglet. */
@@ -63,6 +64,7 @@ export default async function ContactsPage(): Promise<ReactNode> {
   return (
     <main className="auth-page">
       <h1>Mes contacts</h1>
+      <RecoveryPhraseReminder userId={session.userId} />
       <p>
         Vos contacts sont les proches à qui vous pourrez offrir un calendrier. Votre pseudo est{' '}
         <strong>{pseudo}</strong> : donnez-le à vos proches pour qu’ils vous invitent.

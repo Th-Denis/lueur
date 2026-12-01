@@ -25,6 +25,7 @@ import {
   createCalendarDependencies,
   createReceivedDependencies,
 } from '../../features/calendars/interface/composition';
+import { RecoveryPhraseReminder } from '../../features/keys/interface/components/recovery-phrase-reminder';
 import { requireVerifiedDevicePage } from '../../features/keys/interface/page-guards';
 
 /** Titre de l'onglet. */
@@ -67,6 +68,7 @@ export default async function CalendarsPage(): Promise<ReactNode> {
   return (
     <main className="auth-page">
       <h1>Mes calendriers</h1>
+      <RecoveryPhraseReminder userId={session.userId} />
       <p>
         Créez un calendrier, puis choisissez parmi vos contacts ceux qui le recevront. Chaque photo
         restera cachée jusqu’à sa date d’ouverture.

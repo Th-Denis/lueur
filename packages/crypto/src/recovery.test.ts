@@ -18,6 +18,7 @@ import {
   createKeyBackup,
   generateRecoveryPhrase,
   normalizeRecoveryPhrase,
+  recoveryWordIndex,
   restoreKeyBackup,
   wordAtIndex,
   type KeyBackup,
@@ -89,6 +90,28 @@ describe('generateRecoveryPhrase', () => {
   it('refuse un index hors de la liste (vérification défensive)', () => {
     expect(wordAtIndex(2047)).toBe(FRENCH_BIP39_WORDLIST[2047]);
     expect(() => wordAtIndex(2048)).toThrow(expect.objectContaining({ code: 'INVALID_INPUT' }));
+  });
+
+  it('retrouve l’index de chaque mot, avec ou sans accents ni majuscules', () => {
+    // Arrange : tous les mots, sous leur forme affichée.
+    const indexes = FRENCH_BIP39_WORDLIST.map((word) => recoveryWordIndex(word));
+    // Act + Assert : aller-retour exact, et saisie tolérante.
+    expect(indexes).toEqual(FRENCH_BIP39_WORDLIST.map((_word, index) => index));
+    // Mot qui porte un accent, quelle que soit la forme Unicode de la liste.
+    const stripAccents = (word: string): string => word.normalize('NFKD').replace(/\p{M}/gu, '');
+    const index = FRENCH_BIP39_WORDLIST.findIndex((word) => stripAccents(word) !== word);
+    expect(index).toBeGreaterThanOrEqual(0);
+    const plain = stripAccents(FRENCH_BIP39_WORDLIST[index] ?? '').toUpperCase();
+    expect(recoveryWordIndex(plain)).toBe(index);
+  });
+
+  it('refuse un mot hors de la liste ou une valeur non textuelle, sans citer le mot', () => {
+    for (const value of [UNKNOWN_WORD, '', 42 as unknown as string]) {
+      expect(() => recoveryWordIndex(value)).toThrow(
+        expect.objectContaining({ code: 'INVALID_RECOVERY_PHRASE' }),
+      );
+    }
+    expect(() => recoveryWordIndex(UNKNOWN_WORD)).not.toThrow(new RegExp(UNKNOWN_WORD));
   });
 
   it('couvre toute la liste de façon homogène (aucun biais grossier)', async () => {

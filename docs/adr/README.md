@@ -15,7 +15,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0008](0008-schema-comptes-cles-appareils.md)               | Schéma des comptes, des clés et des appareils                                  | Accepté                                   |
 | [0009](0009-authentification-web-serveur.md)                | Authentification web côté serveur et cryptographie du serveur                  | Accepté                                   |
 | [0010](0010-mfa-codes-de-secours-et-alertes.md)             | MFA TOTP, codes de secours, réglages de sécurité et alertes                    | Accepté                                   |
-| [0011](0011-cles-web-coffre-local-et-defi-signe.md)         | Clés sur le web : coffre local, phrase de récupération et défi signé           | Accepté (complété par 0024)               |
+| [0011](0011-cles-web-coffre-local-et-defi-signe.md)         | Clés sur le web : coffre local, phrase de récupération et défi signé           | Accepté (complété par 0024 et 0027)       |
 | [0012](0012-gestion-des-appareils-et-reauthentification.md) | Gestion des appareils et réauthentification sans nouvelle session              | Accepté                                   |
 | [0013](0013-contacts-et-invitations.md)                     | Contacts et invitations                                                        | Accepté (remplacé en partie par 0023, D2) |
 | [0014](0014-design-system-piste-a.md)                       | Design system : piste A, jetons partagés et Tailwind 4                         | Accepté                                   |
@@ -31,6 +31,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0024](0024-recuperation-preuve-email.md)                   | Récupération : la preuve par email passe les limites d'un tiers (étape 8b-2)   | Accepté                                   |
 | [0025](0025-hebergement-alpha.md)                           | Hébergement de l'alpha : l'instance existante et Supabase Cloud                | Accepté                                   |
 | [0026](0026-vue-recue-unifiee.md)                           | Vue unifiée des calendriers reçus et gestion en grille du mois                 | Accepté                                   |
+| [0027](0027-phrase-de-recuperation-plus-tard.md)            | Phrase de récupération : expliquée, et notable « plus tard »                   | Accepté                                   |
 
 ## Modèle
 

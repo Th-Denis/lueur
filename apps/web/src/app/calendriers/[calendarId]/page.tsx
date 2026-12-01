@@ -29,6 +29,7 @@ import {
   createCalendarDependencies,
   createItemDependencies,
 } from '../../../features/calendars/interface/composition';
+import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
 import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
 
 /** Titre de l'onglet : générique, le titre réel n'est connu que du navigateur. */
@@ -83,6 +84,7 @@ export default async function CalendarPage({ params }: CalendarPageProps): Promi
     // `month-page` : page plus large, sans marges sur téléphone, pour que
     // chaque case de la grille du mois garde au moins 44 px (ADR 0026).
     <main className="auth-page month-page">
+      <RecoveryPhraseReminder userId={session.userId} />
       <CalendarEditor
         ownerId={session.userId}
         calendar={{

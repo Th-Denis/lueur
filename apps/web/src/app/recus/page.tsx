@@ -28,6 +28,7 @@ import { readReceivedOverview } from '../../features/calendars/application/recei
 import { resolveCalendarFilter } from '../../features/calendars/interface/components/received-month/received-days';
 import { ReceivedMonthView } from '../../features/calendars/interface/components/received-month/received-month-view';
 import { createReceivedDependencies } from '../../features/calendars/interface/composition';
+import { RecoveryPhraseReminder } from '../../features/keys/interface/components/recovery-phrase-reminder';
 import { requireVerifiedDevicePage } from '../../features/keys/interface/page-guards';
 
 /** Titre de l'onglet : générique, les titres réels ne sont connus que du navigateur. */
@@ -80,6 +81,7 @@ export default async function ReceivedPage({
   return (
     <main className="auth-page month-page">
       <h1>Calendriers reçus</h1>
+      <RecoveryPhraseReminder userId={session.userId} />
       <p>Chaque photo s’ouvre à sa date, à l’heure de chez vous. Touchez un jour pour la voir.</p>
       {/* Champs recopiés un à un : le composant client ne reçoit que ce dont
           il a besoin, jamais une ligne entière venue de la base. */}
