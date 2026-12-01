@@ -36,6 +36,29 @@ import type {
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
+ * Préfixe que `@supabase/auth-js` ajoute lui-même au QR code renvoyé par
+ * `mfa.enroll` (le serveur, lui, renvoie le SVG brut).
+ *
+ * Pourquoi le retirer ici : le port `enrollTotp` promet un SVG brut, que la
+ * couche interface encode ensuite en adresse `data:`. Sans ce retrait, le
+ * préfixe était ajouté deux fois et le navigateur affichait une image cassée.
+ */
+const AUTH_JS_QR_CODE_PREFIX = 'data:image/svg+xml;utf-8,';
+
+/**
+ * Ramène le QR code renvoyé par la bibliothèque à son SVG brut, qu'il porte
+ * ou non le préfixe `data:` ajouté par `@supabase/auth-js`.
+ *
+ * @param qrCode - Valeur `totp.qr_code` renvoyée par `mfa.enroll`.
+ * @returns Le balisage SVG seul.
+ */
+function toRawSvg(qrCode: string): string {
+  return qrCode.startsWith(AUTH_JS_QR_CODE_PREFIX)
+    ? qrCode.slice(AUTH_JS_QR_CODE_PREFIX.length)
+    : qrCode;
+}
+
+/**
  * Indique si une erreur de GoTrue est une panne (et non un refus).
  *
  * @param error - Erreur renvoyée par supabase-js.
@@ -297,7 +320,7 @@ export function createSupabaseAuthProvider(supabase: LueurSupabaseClient): AuthP
       // Le QR code et le secret ne sont jamais journalisés (règle 5).
       return {
         factorId: data.id.toLowerCase(),
-        qrCodeSvg: data.totp.qr_code,
+        qrCodeSvg: toRawSvg(data.totp.qr_code),
         secret: data.totp.secret,
       };
     },

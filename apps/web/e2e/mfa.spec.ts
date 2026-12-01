@@ -71,6 +71,15 @@ async function createAccountWithMfa(
   await page.goto('/reglages/securite');
   await page.getByRole('button', { name: 'Activer la validation en deux étapes' }).click();
   await expect(page.getByRole('img', { name: /QR code/ })).toBeVisible();
+  // L'image doit réellement se décoder (régression : préfixe data: en double,
+  // image cassée dont seul le texte de remplacement s'affichait).
+  await expect
+    .poll(() =>
+      page
+        .getByRole('img', { name: /QR code/ })
+        .evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0),
+    )
+    .toBe(true);
   const secret = (await page.locator('.totp-secret').textContent()) ?? '';
   expect(secret).toMatch(/^[A-Z2-7]{16,}$/);
 
