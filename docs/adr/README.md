@@ -38,6 +38,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0031](0031-app-installee-session-copiee.md)                | Application installée sur iPhone : quitter la session copiée de Safari         | Accepté                                   |
 | [0032](0032-sauvegarde-des-cles-par-passkey.md)             | Sauvegarde des clés par passkey (WebAuthn PRF)                                 | Accepté                                   |
 | [0033](0033-photo-plein-ecran-et-editeur.md)                | Photo en plein écran avec zoom, et petit éditeur avant chiffrement             | Accepté                                   |
+| [0034](0034-moins-d-allers-retours-et-squelettes.md)        | Pages plus rapides : moins d’allers-retours vers Supabase, et squelettes       | Accepté                                   |
 
 ## Modèle
 

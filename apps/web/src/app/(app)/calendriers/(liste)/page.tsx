@@ -12,22 +12,21 @@
  * serveur ne voit jamais un titre en clair (règle 1).
  */
 import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 
-import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
-import { listCalendars } from '../../../features/calendars/application/calendar-management';
-import { listReceivedCalendars } from '../../../features/calendars/application/received-calendars';
-import { CalendarsOverview } from '../../../features/calendars/interface/components/calendars-overview';
-import { ReceivedCalendarsList } from '../../../features/calendars/interface/components/received-calendars-list';
+import { listCalendars } from '../../../../features/calendars/application/calendar-management';
+import { listReceivedCalendars } from '../../../../features/calendars/application/received-calendars';
+import { CalendarsOverview } from '../../../../features/calendars/interface/components/calendars-overview';
+import { ReceivedCalendarsList } from '../../../../features/calendars/interface/components/received-calendars-list';
 import {
   createCalendarDependencies,
   createReceivedDependencies,
-} from '../../../features/calendars/interface/composition';
-import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
-import { CopiedSessionCheck } from '../../../features/keys/interface/components/copied-session-check';
-import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
-import { PageHeader } from '../../../ui/page-header';
+} from '../../../../features/calendars/interface/composition';
+import { RecoveryPhraseReminder } from '../../../../features/keys/interface/components/recovery-phrase-reminder';
+import { CopiedSessionCheck } from '../../../../features/keys/interface/components/copied-session-check';
+import { requireReadyPage } from '../../../../features/keys/interface/page-guards';
+import { startEarly } from '../../../../server/start-early';
+import { PageHeader } from '../../../../ui/page-header';
 
 /** Titre de l'onglet. */
 export const metadata: Metadata = { title: 'Mes calendriers · Lueur' };
@@ -52,15 +51,19 @@ class CalendarListUnavailableError extends Error {
  * @throws {CalendarListUnavailableError} si les calendriers ne peuvent pas être lus.
  */
 export default async function CalendarsPage(): Promise<ReactNode> {
-  const { session, pseudo } = await requireSignedInPage();
-  if (pseudo === null) {
-    redirect('/bienvenue');
-  }
-  await requireVerifiedDevicePage(session);
-  const [result, received] = await Promise.all([
-    listCalendars(await createCalendarDependencies()),
-    listReceivedCalendars(await createReceivedDependencies()),
+  // Session, étape MFA, pseudo, clés et appareil, lus ensemble (ADR 0034).
+  // Données demandées pendant la garde, lues seulement après elle (ADR 0034).
+  // Dépendances assemblées AVANT de lancer les lectures (aucune lecture
+  // orpheline si l'assemblage échoue).
+  const [calendarDependencies, receivedDependencies] = await Promise.all([
+    createCalendarDependencies(),
+    createReceivedDependencies(),
   ]);
+  const lists = startEarly(
+    Promise.all([listCalendars(calendarDependencies), listReceivedCalendars(receivedDependencies)]),
+  );
+  const { session } = await requireReadyPage();
+  const [result, received] = await lists;
   if (result.outcome !== 'listed' || received.outcome !== 'listed') {
     // Session et MFA déjà vérifiées par la page : tout autre refus est une
     // panne (refus fermé, sans détail).

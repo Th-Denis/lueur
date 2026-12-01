@@ -628,6 +628,9 @@ test.describe('vue destinataire', () => {
       '/recus',
     ]) {
       const response = await third.page.goto(path);
+      // Squelette de chargement (ADR 0034) : la page est lue une fois rendue,
+      // jamais pendant que le squelette et la page coexistent.
+      await expect(third.page.locator('main.page-skeleton')).toHaveCount(0);
       filtered.push({
         status: response?.status(),
         text: await third.page.locator('main').innerText(),
