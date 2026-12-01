@@ -27,6 +27,7 @@ import { signOutAction } from '../../../features/auth/interface/actions';
 import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
 import { SignOutForm } from '../../../features/keys/interface/components/sign-out-form';
 import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
+import { CopiedSessionCheck } from '../../../features/keys/interface/components/copied-session-check';
 import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
 import { BellIcon, ChevronRightIcon, DeviceIcon, KeyIcon } from '../../../ui/icons';
 import { InstallAppRow } from '../../../ui/install/install-app-row';
@@ -54,6 +55,8 @@ export default async function SpacePage(): Promise<ReactNode> {
     <main className="auth-page">
       <PageHeader title={`Bonjour ${pseudo}`} />
       <RecoveryPhraseReminder userId={session.userId} />
+      {/* App installée sur iPhone sans les clés de Safari (ADR 0031). */}
+      <CopiedSessionCheck userId={session.userId} />
       <h2 className="sr-only">Réglages</h2>
       <ul className="row-list">
         <li>

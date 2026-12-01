@@ -24,6 +24,7 @@ import { listContacts } from '../../../features/contacts/application/contact-man
 import { ContactsPanel } from '../../../features/contacts/interface/components/contacts-panel';
 import { createContactDependencies } from '../../../features/contacts/interface/composition';
 import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
+import { CopiedSessionCheck } from '../../../features/keys/interface/components/copied-session-check';
 import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
 import { PageHeader } from '../../../ui/page-header';
 
@@ -65,6 +66,8 @@ export default async function ContactsPage(): Promise<ReactNode> {
     <main className="auth-page">
       <PageHeader title="Mes contacts" />
       <RecoveryPhraseReminder userId={session.userId} />
+      {/* App installée sur iPhone sans les clés de Safari (ADR 0031). */}
+      <CopiedSessionCheck userId={session.userId} />
       <p>
         Vos contacts sont les proches à qui vous pourrez offrir un calendrier. Votre pseudo est{' '}
         <strong>{pseudo}</strong> : donnez-le à vos proches pour qu’ils vous invitent.

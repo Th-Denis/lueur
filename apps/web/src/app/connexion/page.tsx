@@ -11,6 +11,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 import { signInAction } from '../../features/auth/interface/actions';
+import { COPIED_SESSION_NOTICE } from '../../features/auth/interface/copied-session';
 import { AuthForm } from '../../features/auth/interface/components/auth-form';
 import { AUTH_MESSAGES } from '../../features/auth/interface/form-state';
 
@@ -38,11 +39,25 @@ interface SignInPageProps {
  * @returns La page de connexion.
  */
 export default async function SignInPage({ searchParams }: SignInPageProps): Promise<ReactNode> {
-  const { erreur, deconnexion } = await searchParams;
+  const { erreur, deconnexion, app } = await searchParams;
   const linkError = typeof erreur === 'string' ? LINK_ERRORS.get(erreur) : undefined;
   return (
     <main className="auth-page">
       <h1>Se connecter</h1>
+      {/* Application installée sur iPhone, séparée de Safari (ADR 0031). */}
+      {app === COPIED_SESSION_NOTICE ? (
+        <div className="recovery-reminder" role="status">
+          <p className="recovery-reminder__title">Connectez-vous une première fois dans l’app.</p>
+          <p>
+            Sur iPhone, l’app de l’écran d’accueil a son propre espace, séparé de Safari : elle
+            devient un nouvel appareil et retrouvera vos clés avec votre phrase de récupération.
+            Safari reste en principe connecté ; sinon, reconnectez-vous-y aussi.
+          </p>
+          <p>
+            Phrase pas encore notée ? Notez-la d’abord dans Safari, depuis le bandeau de rappel.
+          </p>
+        </div>
+      ) : null}
       {deconnexion === 'tous' ? (
         <p className="auth-form__message" role="status">
           Tous vos appareils ont été déconnectés.
