@@ -14,11 +14,9 @@
  * seulement).
  */
 import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 
-import { requireSignedInPage } from '../../../../features/auth/interface/page-guards';
-import { requireVerifiedDevicePage } from '../../../../features/keys/interface/page-guards';
+import { requireReadyPage } from '../../../../features/keys/interface/page-guards';
 import { readNotificationSettings } from '../../../../features/notifications/application/settings';
 import { NotificationSettingsForm } from '../../../../features/notifications/interface/components/notification-settings-form';
 import { PushDeviceForm } from '../../../../features/notifications/interface/components/push-device-form';
@@ -27,6 +25,7 @@ import {
   vapidSigner,
 } from '../../../../features/notifications/interface/composition';
 import { getServerEnvironment } from '../../../../server/config/environment';
+import { startEarly } from '../../../../server/start-early';
 import { PageHeader } from '../../../../ui/page-header';
 
 /** Titre de l'onglet. */
@@ -52,12 +51,11 @@ class NotificationSettingsUnavailableError extends Error {
  * @throws {NotificationSettingsUnavailableError} si les préférences ne peuvent pas être lues.
  */
 export default async function NotificationSettingsPage(): Promise<ReactNode> {
-  const { session, pseudo } = await requireSignedInPage();
-  if (pseudo === null) {
-    redirect('/bienvenue');
-  }
-  await requireVerifiedDevicePage(session);
-  const result = await readNotificationSettings(await createSettingsDependencies());
+  // Session, étape MFA, pseudo, clés et appareil, lus ensemble (ADR 0034).
+  // Données demandées pendant la garde, lues seulement après elle (ADR 0034).
+  const settings = startEarly(readNotificationSettings(await createSettingsDependencies()));
+  await requireReadyPage();
+  const result = await settings;
   const environment = getServerEnvironment();
   // Émetteur VAPID : absent si le push n'est pas configuré ou ses clés invalides.
   const vapid = vapidSigner();

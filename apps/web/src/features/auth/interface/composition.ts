@@ -37,6 +37,7 @@ import { createSupabaseAdministration } from '../infrastructure/supabase-adminis
 import { createSupabaseAuthProvider } from '../infrastructure/supabase-auth-provider';
 import { createSupabaseMfaRegistry } from '../infrastructure/supabase-mfa-registry';
 import { deviceNameFromUserAgent } from './device-name';
+import { renderScopedAuthProvider, renderScopedMfaRegistry } from './render-scoped-auth';
 
 /**
  * Nom du cookie d'appareil connu.
@@ -65,7 +66,8 @@ export async function createAuthDependencies(): Promise<AuthDependencies> {
   const serviceClient = createServiceSupabaseClient();
   const serverCrypto = await getServerCrypto();
   return {
-    authProvider: createSupabaseAuthProvider(userClient),
+    // Session et facteurs lus une fois par rendu de page (ADR 0034).
+    authProvider: renderScopedAuthProvider(createSupabaseAuthProvider(userClient)),
     accounts: createSupabaseAccountRepository(userClient),
     pseudos: createSupabasePseudoRegistry(serviceClient),
     limiter: createAttemptLimiter(serviceClient),
@@ -77,7 +79,7 @@ export async function createAuthDependencies(): Promise<AuthDependencies> {
     hasher: serverCrypto,
     timing: SYSTEM_TIMING,
     administration: createSupabaseAdministration(serviceClient),
-    mfa: createSupabaseMfaRegistry(serviceClient),
+    mfa: renderScopedMfaRegistry(createSupabaseMfaRegistry(serviceClient)),
     mailer: (sharedMailer ??= createSecurityMailer(environment)),
   };
 }

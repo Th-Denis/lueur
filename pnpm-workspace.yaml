@@ -136,6 +136,15 @@ overrides:
   # le 2026-12-01 : échappement propre aux fichiers batch, aucune dépendance
   # ni script d'installation nouveaux) et garde la même API.
   'cross-spawn@>=7.0.0 <7.1.0': 7.1.2
+  # GHSA-6jpm-p5cq-9q44 (modéré) : terser < 5.51.3 recopie le contenu des
+  # sources d'une carte de sources d'entrée dans la sienne. Tiré par vite,
+  # c'est-à-dire par les outils de test (vitest) : jamais livré dans le site.
+  # La 5.51.4 (publiée le 2026-11-20, plus de 7 jours) garde la même API.
+  'terser@>=5.0.0 <5.51.3': 5.51.4
+  # GHSA-w73w-hhm4-q25p (faible) : node-forge <= 1.4.3 lit mal les clés RSA
+  # multi-premiers. Tiré par la CLI d'Expo (signature de code mobile) : jamais
+  # livré dans le site. La 1.4.4 (publiée le 2026-11-23) garde la même API.
+  'node-forge@<1.4.4': 1.4.4
 
 patchedDependencies:
   react-native-libsodium@1.7.0: patches/react-native-libsodium@1.7.0.patch
