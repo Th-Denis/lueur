@@ -5,9 +5,10 @@
 # À lancer par Thibaut, depuis la racine du dépôt, dans SON terminal :
 #   bash infra/alpha/bascule-paris.sh <NEW_REF>
 #
-# Les secrets (chaînes de connexion et clés) sont saisis sans écho au début,
-# gardés en mémoire du shell seulement, jamais affichés ni écrits sur disque ;
-# psql les reçoit par l'environnement du conteneur.
+# Secrets : les clés API sont lues par la CLI Supabase (session de Thibaut) ;
+# seuls les deux mots de passe des bases sont saisis, sans écho. Tout reste
+# en mémoire du shell, jamais affiché ni écrit sur disque ; psql reçoit les
+# chaînes de connexion par l'environnement du conteneur.
 #
 # Garde-fous :
 # - tout est vérifié AVANT de couper le site (connexions, nouveau projet vide) ;
@@ -55,18 +56,45 @@ on_error() {
 trap on_error ERR
 trap cleanup EXIT
 
-step "Secrets (saisis sans écho, jamais affichés)"
-read -rsp "Chaîne de connexion de l'ANCIEN projet (Session pooler, mot de passe compris) : " OLD_DB_URL && echo
-read -rsp "Chaîne de connexion du NOUVEAU projet (Session pooler, mot de passe compris) : " NEW_DB_URL && echo
-read -rsp "Clé service_role de l'ANCIEN projet : " LUEUR_SOURCE_SERVICE_ROLE_KEY && echo
-read -rsp "Clé service_role du NOUVEAU projet : " LUEUR_TARGET_SERVICE_ROLE_KEY && echo
-read -rsp "Clé anon du NOUVEAU projet : " NEW_ANON_KEY && echo
+step "Secrets"
+# Clés API lues par la CLI Supabase (session de Thibaut), jamais affichées.
+api_key() {
+  pnpm exec supabase projects api-keys --remote="$1" --output-format json 2>/dev/null |
+    python -c "import sys, json; raw = sys.stdin.read(); data = json.loads(raw[raw.find('{'):]); print(next(k['api_key'] for k in data['keys'] if k['id'] == sys.argv[1]))" "$2"
+}
+LUEUR_SOURCE_SERVICE_ROLE_KEY=$(api_key "$OLD_REF" service_role)
+LUEUR_TARGET_SERVICE_ROLE_KEY=$(api_key "$NEW_REF" service_role)
+NEW_ANON_KEY=$(api_key "$NEW_REF" anon)
+for key in "$LUEUR_SOURCE_SERVICE_ROLE_KEY" "$LUEUR_TARGET_SERVICE_ROLE_KEY" "$NEW_ANON_KEY"; do
+  [[ ${#key} -gt 100 ]] || { echo "Clé API introuvable (connexion de la CLI ?)."; exit 1; }
+done
+echo "Clés API lues par la CLI."
+
+# Seuls les mots de passe des bases sont saisis (sans écho) ; les adresses
+# du pooler sont connues (projet, région).
+read -rsp "Mot de passe de la base de l'ANCIEN projet (Lueur, Stockholm) : " OLD_DB_PASSWORD && echo
+read -rsp "Mot de passe de la base du NOUVEAU projet (Lueur - Alpha, Paris) : " NEW_DB_PASSWORD && echo
+encode() { python -c "import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=''))" "$1"; }
+pooler_url() { echo "postgresql://postgres.$1:$(encode "$2")@$3:5432/postgres"; }
+NEW_DB_URL=$(pooler_url "$NEW_REF" "$NEW_DB_PASSWORD" aws-0-eu-west-3.pooler.supabase.com)
+OLD_DB_URL=""
+for host in aws-0-eu-north-1.pooler.supabase.com aws-1-eu-north-1.pooler.supabase.com; do
+  candidate=$(pooler_url "$OLD_REF" "$OLD_DB_PASSWORD" "$host")
+  if [[ "$(psql_on "$candidate" -tAc 'select 1' 2>/dev/null)" == 1 ]]; then
+    OLD_DB_URL="$candidate"
+    break
+  fi
+done
+unset OLD_DB_PASSWORD NEW_DB_PASSWORD candidate
+[[ -n "$OLD_DB_URL" ]] || { echo "Connexion à l'ancien projet impossible (mot de passe ?)."; exit 1; }
+[[ "$(psql_on "$NEW_DB_URL" -tAc 'select 1' 2>/dev/null)" == 1 ]] || { echo "Connexion au nouveau projet impossible (mot de passe ?)."; exit 1; }
+echo "Connexions aux deux bases : OK."
+
 export LUEUR_SOURCE_SERVICE_ROLE_KEY LUEUR_TARGET_SERVICE_ROLE_KEY
 export LUEUR_SOURCE_SUPABASE_URL="https://${OLD_REF}.supabase.co"
 export LUEUR_TARGET_SUPABASE_URL="https://${NEW_REF}.supabase.co"
 
 step "Vérifications avant coupure"
-[[ "$(psql_on "$OLD_DB_URL" -tAc 'select 1')" == 1 ]] || { echo "Ancien projet injoignable."; exit 1; }
 users=$(psql_on "$NEW_DB_URL" -tAc 'select count(*) from auth.users')
 [[ "$users" == 0 ]] || { echo "Le nouveau projet contient déjà ${users} compte(s) : arrêt."; exit 1; }
 migrations=$(psql_on "$NEW_DB_URL" -tAc 'select count(*) from supabase_migrations.schema_migrations')
