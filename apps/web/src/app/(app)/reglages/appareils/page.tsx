@@ -14,14 +14,14 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 
-import { requireSignedInPage } from '../../../../features/auth/interface/page-guards';
 import { listAccountDevices } from '../../../../features/devices/application/device-management';
 import {
   DeviceList,
   type DeviceListItem,
 } from '../../../../features/devices/interface/components/device-list';
 import { createDeviceDependencies } from '../../../../features/devices/interface/composition';
-import { requireVerifiedDevicePage } from '../../../../features/keys/interface/page-guards';
+import { requireReadyPage } from '../../../../features/keys/interface/page-guards';
+import { startEarly } from '../../../../server/start-early';
 import { PageHeader } from '../../../../ui/page-header';
 
 /** Titre de l'onglet. */
@@ -62,9 +62,12 @@ function formatDate(date: Date, timezone: string): string {
  * @throws {DeviceListUnavailableError} si les appareils ne peuvent pas être lus.
  */
 export default async function DevicesSettingsPage(): Promise<ReactNode> {
-  const { session, mfa } = await requireSignedInPage();
-  await requireVerifiedDevicePage(session);
-  const result = await listAccountDevices(await createDeviceDependencies());
+  // Session, étape MFA, clés et appareil, lus ensemble (ADR 0034) ; pas
+  // d'exigence de pseudo sur cette page.
+  // Données demandées pendant la garde, lues seulement après elle (ADR 0034).
+  const devices = startEarly(listAccountDevices(await createDeviceDependencies()));
+  const { mfa } = await requireReadyPage({ requirePseudo: false });
+  const result = await devices;
   if (result.outcome !== 'listed') {
     // La page a déjà vérifié la session et la MFA : tout autre refus est une
     // panne (refus fermé, sans détail).

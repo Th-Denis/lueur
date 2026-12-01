@@ -16,16 +16,15 @@
  * enregistrée, qu'il revérifie lui-même : le serveur ne dit jamais « vérifié ».
  */
 import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 
-import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
 import { listContacts } from '../../../features/contacts/application/contact-management';
 import { ContactsPanel } from '../../../features/contacts/interface/components/contacts-panel';
 import { createContactDependencies } from '../../../features/contacts/interface/composition';
 import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
 import { CopiedSessionCheck } from '../../../features/keys/interface/components/copied-session-check';
-import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
+import { requireReadyPage } from '../../../features/keys/interface/page-guards';
+import { startEarly } from '../../../server/start-early';
 import { PageHeader } from '../../../ui/page-header';
 
 /** Titre de l'onglet. */
@@ -51,12 +50,11 @@ class ContactListUnavailableError extends Error {
  * @throws {ContactListUnavailableError} si les contacts ne peuvent pas être lus.
  */
 export default async function ContactsPage(): Promise<ReactNode> {
-  const { session, pseudo } = await requireSignedInPage();
-  if (pseudo === null) {
-    redirect('/bienvenue');
-  }
-  await requireVerifiedDevicePage(session);
-  const result = await listContacts(await createContactDependencies());
+  // Session, étape MFA, pseudo, clés et appareil, lus ensemble (ADR 0034).
+  // Données demandées pendant la garde, lues seulement après elle (ADR 0034).
+  const contacts = startEarly(listContacts(await createContactDependencies()));
+  const { session, pseudo } = await requireReadyPage();
+  const result = await contacts;
   if (result.outcome !== 'listed') {
     // La page a déjà vérifié la session et la MFA : tout autre refus est une
     // panne (refus fermé, sans détail).

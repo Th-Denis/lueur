@@ -12,12 +12,10 @@
  * client `RecoveryPhraseNotes`.
  */
 import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 
-import { requireSignedInPage } from '../../../../features/auth/interface/page-guards';
 import { RecoveryPhraseNotes } from '../../../../features/keys/interface/components/recovery-phrase-notes';
-import { requireVerifiedDevicePage } from '../../../../features/keys/interface/page-guards';
+import { requireReadyPage } from '../../../../features/keys/interface/page-guards';
 import { PageHeader } from '../../../../ui/page-header';
 
 /** Titre de l'onglet. */
@@ -32,11 +30,8 @@ export const metadata: Metadata = { title: 'Phrase de récupération · Lueur' }
  *   (refus fermé).
  */
 export default async function RecoveryPhrasePage(): Promise<ReactNode> {
-  const { session, pseudo } = await requireSignedInPage();
-  if (pseudo === null) {
-    redirect('/bienvenue');
-  }
-  await requireVerifiedDevicePage(session);
+  // Session, étape MFA, pseudo, clés et appareil, lus ensemble (ADR 0034).
+  const { session } = await requireReadyPage();
   return (
     <main className="auth-page">
       <PageHeader

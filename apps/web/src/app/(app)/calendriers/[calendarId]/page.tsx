@@ -20,10 +20,9 @@
  * copies et les photos (règle 1).
  */
 import type { Metadata } from 'next';
-import { notFound, redirect } from 'next/navigation';
+import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 
-import { requireSignedInPage } from '../../../../features/auth/interface/page-guards';
 import { readCalendar } from '../../../../features/calendars/application/calendar-management';
 import { listItems } from '../../../../features/calendars/application/item-management';
 import { CalendarEditor } from '../../../../features/calendars/interface/components/calendar-editor';
@@ -33,7 +32,8 @@ import {
 } from '../../../../features/calendars/interface/composition';
 import { RecoveryPhraseReminder } from '../../../../features/keys/interface/components/recovery-phrase-reminder';
 import { CopiedSessionCheck } from '../../../../features/keys/interface/components/copied-session-check';
-import { requireVerifiedDevicePage } from '../../../../features/keys/interface/page-guards';
+import { requireReadyPage } from '../../../../features/keys/interface/page-guards';
+import { startEarly } from '../../../../server/start-early';
 
 /** Titre de l'onglet : générique, le titre réel n'est connu que du navigateur. */
 export const metadata: Metadata = { title: 'Calendrier · Lueur' };
@@ -64,16 +64,23 @@ interface CalendarPageProps {
  * @throws {CalendarUnavailableError} si le calendrier ne peut pas être lu.
  */
 export default async function CalendarPage({ params }: CalendarPageProps): Promise<ReactNode> {
-  const { session, pseudo } = await requireSignedInPage();
-  if (pseudo === null) {
-    redirect('/bienvenue');
-  }
-  await requireVerifiedDevicePage(session);
+  // Session, étape MFA, pseudo, clés et appareil, lus ensemble (ADR 0034).
   const { calendarId } = await params;
-  const [result, itemList] = await Promise.all([
-    readCalendar(await createCalendarDependencies(), calendarId),
-    listItems(await createItemDependencies(), calendarId),
+  // Données demandées pendant la garde, lues seulement après elle (ADR 0034).
+  // Dépendances assemblées AVANT de lancer les lectures : si l'une échoue,
+  // aucune lecture déjà partie ne reste sans suivi.
+  const [calendarDependencies, itemDependencies] = await Promise.all([
+    createCalendarDependencies(),
+    createItemDependencies(),
   ]);
+  const reads = startEarly(
+    Promise.all([
+      readCalendar(calendarDependencies, calendarId),
+      listItems(itemDependencies, calendarId),
+    ]),
+  );
+  const { session } = await requireReadyPage();
+  const [result, itemList] = await reads;
   if (result.outcome === 'not_found') {
     notFound();
   }
