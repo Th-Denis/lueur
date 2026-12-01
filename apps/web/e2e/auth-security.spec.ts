@@ -104,6 +104,10 @@ test.describe('verrouillage de la connexion', () => {
   test('5 échecs verrouillent l’email, même avec le bon mot de passe ; même réponse sans compte', async ({
     page,
   }) => {
+    // Une inscription et 12 connexions, chacune tenue à une durée de réponse
+    // constante (anti-énumération) : plus que les 30 s par défaut quand la
+    // suite tourne en parallèle (échecs intermittents observés en CI locale).
+    test.setTimeout(90_000);
     // Arrange : un compte existant et un email sans compte.
     const email = newTestEmail('verrou');
     const unknown = newTestEmail('verrou-inconnu');
@@ -128,6 +132,9 @@ test.describe('verrouillage de la connexion', () => {
     browser,
     baseURL,
   }) => {
+    // Inscription puis 8 connexions à durée constante : même raison que
+    // ci-dessus pour le délai.
+    test.setTimeout(90_000);
     // Arrange : compte, puis une connexion par mot de passe réussie qui pose le cookie.
     const email = newTestEmail('appareil-connu');
     await createSignedOutAccount(page, email, newTestPseudo('connu'));
