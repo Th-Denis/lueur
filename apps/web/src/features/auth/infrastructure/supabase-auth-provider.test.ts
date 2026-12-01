@@ -687,6 +687,24 @@ describe('enrollTotp', () => {
     expect(technicalOutput()).toBe('');
   });
 
+  it('retire le préfixe data: ajouté par @supabase/auth-js (sinon QR code cassé)', async () => {
+    // Arrange : forme réellement renvoyée par la bibliothèque.
+    const { auth, provider } = fakeClient();
+    auth.mfa.enroll.mockResolvedValue({
+      data: {
+        id: FACTOR_ID,
+        totp: { qr_code: 'data:image/svg+xml;utf-8,<svg/>', secret: TOTP_SECRET },
+      },
+      error: null,
+    });
+
+    // Act
+    const enrollment = await provider.enrollTotp();
+
+    // Assert : SVG brut, encodé une seule fois en adresse data: par l'interface.
+    expect(enrollment?.qrCodeSvg).toBe('<svg/>');
+  });
+
   it('renvoie null, signalé sans détail, en cas d’erreur', async () => {
     // Arrange
     const { auth, provider } = fakeClient();
