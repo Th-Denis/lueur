@@ -4,6 +4,9 @@
  * (ADR 0017), ses photos (ajout, remplacement, retrait, partage avec un
  * destinataire ajouté) ; depuis l'ADR 0026, ses photos sont présentées en
  * grille du mois, avec l'édition d'un jour (jusqu'à 5 photos par jour).
+ * L'en-tête (retour, titre, crayon, menu « ⋮ ») est dessiné par
+ * `CalendarEditor` et non par `PageHeader` : le titre n'est connu qu'une fois
+ * ouvert dans le navigateur (ADR 0028, D4).
  *
  * Mêmes gardes que « /calendriers ». Un identifiant mal formé, un calendrier
  * absent, supprimé ou d'un autre compte donnent la même page 404 : aucune
@@ -17,20 +20,19 @@
  * copies et les photos (règle 1).
  */
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 
-import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
-import { readCalendar } from '../../../features/calendars/application/calendar-management';
-import { listItems } from '../../../features/calendars/application/item-management';
-import { CalendarEditor } from '../../../features/calendars/interface/components/calendar-editor';
+import { requireSignedInPage } from '../../../../features/auth/interface/page-guards';
+import { readCalendar } from '../../../../features/calendars/application/calendar-management';
+import { listItems } from '../../../../features/calendars/application/item-management';
+import { CalendarEditor } from '../../../../features/calendars/interface/components/calendar-editor';
 import {
   createCalendarDependencies,
   createItemDependencies,
-} from '../../../features/calendars/interface/composition';
-import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
-import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
+} from '../../../../features/calendars/interface/composition';
+import { RecoveryPhraseReminder } from '../../../../features/keys/interface/components/recovery-phrase-reminder';
+import { requireVerifiedDevicePage } from '../../../../features/keys/interface/page-guards';
 
 /** Titre de l'onglet : générique, le titre réel n'est connu que du navigateur. */
 export const metadata: Metadata = { title: 'Calendrier · Lueur' };
@@ -83,7 +85,9 @@ export default async function CalendarPage({ params }: CalendarPageProps): Promi
   return (
     // `month-page` : page plus large, sans marges sur téléphone, pour que
     // chaque case de la grille du mois garde au moins 44 px (ADR 0026).
-    <main className="auth-page month-page">
+    // `page--wide` : sur PC, place pour deux colonnes, la grille et le
+    // panneau des destinataires (ADR 0028, D4).
+    <main className="auth-page month-page page--wide">
       <RecoveryPhraseReminder userId={session.userId} />
       <CalendarEditor
         ownerId={session.userId}
@@ -102,9 +106,6 @@ export default async function CalendarPage({ params }: CalendarPageProps): Promi
         }))}
         items={itemList.items}
       />
-      <p>
-        <Link href="/calendriers">Retour à mes calendriers</Link>
-      </p>
     </main>
   );
 }

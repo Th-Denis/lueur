@@ -507,6 +507,10 @@ test.describe('révélation d’une photo', () => {
     await contactIn(page, 'Destinataires', bea)
       .getByRole('button', { name: `Retirer ${bea}` })
       .click();
+    // Retrait en deux temps (ADR 0028, D3).
+    await contactIn(page, 'Destinataires', bea)
+      .getByRole('button', { name: 'Confirmer le retrait' })
+      .click();
     await expect(contactIn(page, 'Contacts à ajouter', bea)).toBeVisible();
 
     // Assert (k) : la destinataire retirée ne reçoit plus rien (404).

@@ -215,6 +215,29 @@ describe('séquence de la visionneuse', () => {
     expect(skipCalendar(steps, 3)).toBeNull();
   });
 
+  it('sans intercalaire quand un seul calendrier a des photos ce jour-là (ADR 0028, D5)', () => {
+    // Arrange : seul le calendrier de Léa (filtre, ou seul calendrier reçu).
+    const onlyLea = groupSlotsByDay([{ id: LEA, slots: LEA_SLOTS }]).get('2026-12-03') ?? [];
+
+    // Act
+    const single = buildViewerSequence(onlyLea);
+
+    // Assert : directement les photos ; « Passer » n'a plus d'intercalaire où aller.
+    expect(single.map((step) => step.kind)).toEqual(['photo', 'photo']);
+    expect(skipCalendar(single, 0)).toBeNull();
+  });
+
+  it('sans intercalaire non plus si l’autre calendrier n’a aucune photo ce jour-là', () => {
+    // Arrange : Tom présent dans les groupes, mais sans case ce jour-là.
+    const groups = [
+      ...(groupSlotsByDay([{ id: LEA, slots: LEA_SLOTS }]).get('2026-12-03') ?? []),
+      { calendarId: TOM, slots: [], openCount: 0, lockedCount: 0 },
+    ];
+
+    // Act + Assert
+    expect(buildViewerSequence(groups).every((step) => step.kind === 'photo')).toBe(true);
+  });
+
   it('ne fabrique rien pour un jour vide', () => {
     expect(buildViewerSequence([])).toEqual([]);
     expect(

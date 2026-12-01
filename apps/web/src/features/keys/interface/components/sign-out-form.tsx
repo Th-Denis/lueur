@@ -170,6 +170,7 @@ export function SignOutForm({ userId, signOut }: SignOutFormProps): ReactNode {
           </p>
           <button
             type="button"
+            className="button-danger"
             onClick={() => {
               void leave(true, true);
             }}
@@ -178,7 +179,9 @@ export function SignOutForm({ userId, signOut }: SignOutFormProps): ReactNode {
           </button>
         </div>
       ) : null}
-      <button type="submit">Se déconnecter</button>
+      <button type="submit" className="button-secondary button-block">
+        Se déconnecter
+      </button>
       {error === null ? null : (
         <p className="auth-form__message auth-form__message--error" role="alert">
           {error}

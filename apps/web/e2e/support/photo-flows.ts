@@ -84,10 +84,37 @@ export async function becomeContacts(
  */
 export async function createCalendar(page: Page, title: string): Promise<string> {
   await page.goto('/calendriers');
+  await openCalendarCreation(page);
   await page.getByLabel('Titre du nouveau calendrier').fill(title);
   await page.getByRole('button', { name: 'Créer le calendrier' }).click();
   await expect(page).toHaveURL(/\/calendriers\/[0-9a-f-]{36}$/, { timeout: 15_000 });
   return sqlUuid(new URL(page.url()).pathname.split('/').pop() ?? '');
+}
+
+/**
+ * Déplie le formulaire de création de « Mes calendriers » (replié derrière
+ * « Nouveau calendrier » dès qu'un calendrier existe, ADR 0028, D4).
+ *
+ * @param page - Page Playwright, sur « /calendriers ».
+ */
+export async function openCalendarCreation(page: Page): Promise<void> {
+  const creation = page.locator('details', { has: page.getByText('Nouveau calendrier') });
+  if ((await creation.getAttribute('open')) === null) {
+    await creation.locator('summary').click();
+  }
+}
+
+/**
+ * Déplie « Ajouter un destinataire » sur la page d'un calendrier (replié dès
+ * qu'il y a un destinataire, ADR 0028, D4).
+ *
+ * @param page - Page Playwright, sur la page d'un calendrier.
+ */
+export async function openAddRecipients(page: Page): Promise<void> {
+  const adding = page.locator('details', { has: page.getByText('Ajouter un destinataire') });
+  if ((await adding.getAttribute('open')) === null) {
+    await adding.locator('summary').click();
+  }
 }
 
 /**
@@ -116,6 +143,7 @@ export function contactIn(
  * @param pseudo - Pseudo du contact.
  */
 export async function addRecipient(page: Page, pseudo: string): Promise<void> {
+  await openAddRecipients(page);
   await contactIn(page, 'Contacts à ajouter', pseudo)
     .getByRole('button', { name: `Ajouter ${pseudo}` })
     .click();

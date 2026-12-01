@@ -12,17 +12,17 @@
  * l'appareil, son état et des dates déjà formatées dans le fuseau du compte.
  */
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import type { ReactNode } from 'react';
 
-import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
-import { listAccountDevices } from '../../../features/devices/application/device-management';
+import { requireSignedInPage } from '../../../../features/auth/interface/page-guards';
+import { listAccountDevices } from '../../../../features/devices/application/device-management';
 import {
   DeviceList,
   type DeviceListItem,
-} from '../../../features/devices/interface/components/device-list';
-import { createDeviceDependencies } from '../../../features/devices/interface/composition';
-import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
+} from '../../../../features/devices/interface/components/device-list';
+import { createDeviceDependencies } from '../../../../features/devices/interface/composition';
+import { requireVerifiedDevicePage } from '../../../../features/keys/interface/page-guards';
+import { PageHeader } from '../../../../ui/page-header';
 
 /** Titre de l'onglet. */
 export const metadata: Metadata = { title: 'Appareils connectés · Lueur' };
@@ -80,15 +80,15 @@ export default async function DevicesSettingsPage(): Promise<ReactNode> {
   }));
   return (
     <main className="auth-page">
-      <h1>Appareils connectés</h1>
+      <PageHeader
+        title="Appareils connectés"
+        back={{ href: '/espace', label: 'Retour aux réglages' }}
+      />
       <p>
         Les navigateurs connectés à votre compte. Déconnectez ceux que vous ne reconnaissez pas :
         ils perdent l’accès tout de suite, et un email vous le confirme.
       </p>
       <DeviceList devices={items} mfaEnabled={mfa.knownFactorId !== null} />
-      <p>
-        <Link href="/reglages/securite">Retour à la sécurité du compte</Link>
-      </p>
     </main>
   );
 }

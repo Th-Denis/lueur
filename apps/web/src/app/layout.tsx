@@ -8,7 +8,7 @@
  * Next.js ne peut l'insérer que dans une page rendue à la demande ; cet appel
  * désactive donc le rendu statique pour toute l'application.
  */
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { connection } from 'next/server';
 import type { ReactNode } from 'react';
 
@@ -25,6 +25,21 @@ export const metadata: Metadata = {
   description: 'Des photos à ouvrir chaque jour, chiffrées de bout en bout.',
   // Bêta privée : aucune indexation par les moteurs de recherche.
   robots: { index: false, follow: false },
+  // Application installée sur iOS (ADR 0028, D6) : plein écran, barre d'état
+  // sur le fond crème. Les icônes viennent de app/icon.svg et app/apple-icon.png.
+  appleWebApp: { capable: true, title: 'Lueur', statusBarStyle: 'default' },
+};
+
+/**
+ * Fenêtre d'affichage : `viewport-fit=cover` pour que la barre d'onglets du
+ * bas tienne compte de l'encoche (`env(safe-area-inset-bottom)`), couleur de
+ * thème assortie au fond crème.
+ */
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#F6EFE3',
 };
 
 /**

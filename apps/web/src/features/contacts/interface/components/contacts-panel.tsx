@@ -44,6 +44,7 @@ import {
   signContactVerification,
   useContactVerification,
 } from './contact-verification';
+import { ShieldCheckIcon } from '../../../../ui/icons';
 
 /** Contact tel que la page serveur le transmet. */
 export interface ContactItem {
@@ -149,7 +150,8 @@ const INVITATION_PROCESSED =
  * Panneau des contacts.
  *
  * @param props - Voir `ContactsPanelProps`.
- * @returns Le formulaire d'invitation, les invitations reçues et les contacts.
+ * @returns Les invitations reçues, les contacts, puis le formulaire
+ *   d'invitation.
  * @example
  * ```tsx
  * <ContactsPanel ownerId={session.userId} contacts={contacts} invitations={invitations} />
@@ -291,41 +293,6 @@ export function ContactsPanel({ ownerId, contacts, invitations }: ContactsPanelP
 
   return (
     <section>
-      <h2>Inviter un proche</h2>
-      <form
-        className="auth-form"
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          void onInvite();
-        }}
-      >
-        <div className="auth-form__field">
-          <label htmlFor={targetId}>Email ou pseudo</label>
-          <input
-            id={targetId}
-            name="target"
-            type="text"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            maxLength={254}
-            value={target}
-            aria-describedby={`${targetId}-hint`}
-            onChange={(event) => {
-              setTarget(event.target.value);
-            }}
-          />
-          <p className="auth-form__hint" id={`${targetId}-hint`}>
-            Votre proche doit avoir un compte Lueur. Il verra votre pseudo et pourra accepter ou
-            refuser.
-          </p>
-        </div>
-        <button type="submit" disabled={pending}>
-          Inviter
-        </button>
-      </form>
-
       {message === null ? null : (
         <p
           className={
@@ -363,6 +330,7 @@ export function ContactsPanel({ ownerId, contacts, invitations }: ContactsPanelP
               </button>{' '}
               <button
                 type="button"
+                className="button-ghost"
                 disabled={pending}
                 onClick={() => {
                   void performValidated(
@@ -400,6 +368,13 @@ export function ContactsPanel({ ownerId, contacts, invitations }: ContactsPanelP
             <li key={contact.userId} className="contact-list__item">
               <p>
                 <strong>{contact.pseudo}</strong>
+                {verification.state === 'ready' &&
+                verification.statuses.get(contact.userId) === 'verified' ? (
+                  <span className="verified-badge">
+                    {' '}
+                    <ShieldCheckIcon />
+                  </span>
+                ) : null}
                 {verification.state === 'ready' ? (
                   <>
                     {' · '}
@@ -442,6 +417,7 @@ export function ContactsPanel({ ownerId, contacts, invitations }: ContactsPanelP
                 <>
                   <button
                     type="button"
+                    className="button-secondary"
                     disabled={pending}
                     onClick={() => {
                       setConfirmingRemoval(null);
@@ -476,6 +452,7 @@ export function ContactsPanel({ ownerId, contacts, invitations }: ContactsPanelP
                   Retirer {contact.pseudo} de vos contacts ? Il n’en sera pas prévenu.{' '}
                   <button
                     type="button"
+                    className="button-danger"
                     disabled={pending}
                     onClick={() => {
                       setConfirmingRemoval(null);
@@ -491,6 +468,7 @@ export function ContactsPanel({ ownerId, contacts, invitations }: ContactsPanelP
                   </button>{' '}
                   <button
                     type="button"
+                    className="button-ghost"
                     disabled={pending}
                     onClick={() => {
                       setConfirmingRemoval(null);
@@ -502,6 +480,7 @@ export function ContactsPanel({ ownerId, contacts, invitations }: ContactsPanelP
               ) : (
                 <button
                   type="button"
+                  className="button-ghost"
                   disabled={pending}
                   onClick={() => {
                     setConfirmingRemoval(contact.userId);
@@ -514,6 +493,41 @@ export function ContactsPanel({ ownerId, contacts, invitations }: ContactsPanelP
           ))}
         </ul>
       )}
+
+      <h2>Inviter un proche</h2>
+      <form
+        className="auth-form"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          void onInvite();
+        }}
+      >
+        <div className="auth-form__field">
+          <label htmlFor={targetId}>Email ou pseudo</label>
+          <input
+            id={targetId}
+            name="target"
+            type="text"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            maxLength={254}
+            value={target}
+            aria-describedby={`${targetId}-hint`}
+            onChange={(event) => {
+              setTarget(event.target.value);
+            }}
+          />
+          <p className="auth-form__hint" id={`${targetId}-hint`}>
+            Votre proche doit avoir un compte Lueur. Il verra votre pseudo et pourra accepter ou
+            refuser.
+          </p>
+        </div>
+        <button type="submit" disabled={pending}>
+          Inviter
+        </button>
+      </form>
     </section>
   );
 }

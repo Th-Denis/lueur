@@ -12,13 +12,13 @@
  * client `RecoveryPhraseNotes`.
  */
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 
-import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
-import { RecoveryPhraseNotes } from '../../../features/keys/interface/components/recovery-phrase-notes';
-import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
+import { requireSignedInPage } from '../../../../features/auth/interface/page-guards';
+import { RecoveryPhraseNotes } from '../../../../features/keys/interface/components/recovery-phrase-notes';
+import { requireVerifiedDevicePage } from '../../../../features/keys/interface/page-guards';
+import { PageHeader } from '../../../../ui/page-header';
 
 /** Titre de l'onglet. */
 export const metadata: Metadata = { title: 'Phrase de récupération · Lueur' };
@@ -39,11 +39,11 @@ export default async function RecoveryPhrasePage(): Promise<ReactNode> {
   await requireVerifiedDevicePage(session);
   return (
     <main className="auth-page">
-      <h1>Phrase de récupération</h1>
+      <PageHeader
+        title="Phrase de récupération"
+        back={{ href: '/espace', label: 'Retour aux réglages' }}
+      />
       <RecoveryPhraseNotes userId={session.userId} />
-      <p>
-        <Link href="/espace">Retour à mon espace</Link>
-      </p>
     </main>
   );
 }

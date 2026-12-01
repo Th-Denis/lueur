@@ -2,13 +2,20 @@
 
 /**
  * Visionneuse d'un jour (ADR 0026, D2) : fenêtre modale plein écran
- * (`<dialog>`), avec pour chaque calendrier du jour une carte intercalaire
- * « {titre} · {pseudo} — N photos » (« Ouvrir », « Passer »), puis ses
- * photos une à une.
+ * (`<dialog>`) qui montre les photos du jour une à une. Quand plusieurs
+ * calendriers ont des photos ce jour-là, chacun est précédé d'une carte
+ * intercalaire « {titre} · {pseudo} — N photos » (« Ouvrir », « Passer ») ;
+ * avec un seul calendrier, les photos s'ouvrent directement et l'alerte
+ * « clé changée » est portée par la photo (ADR 0028, D5, voir
+ * `viewer-sequence`).
  *
- * - Navigation : balayage horizontal au doigt, boutons « Précédent » et
- *   « Suivant », flèches gauche et droite du clavier ; « Fermer » et Échap
- *   reviennent à la grille (le focus est rendu à la case par l'appelant).
+ * - Navigation : balayage horizontal au doigt, boutons-icônes « Précédent »
+ *   et « Suivant », flèches gauche et droite du clavier ; la croix
+ *   « Fermer » et Échap reviennent à la grille (le focus est rendu à la case
+ *   par l'appelant).
+ * - Fond brun très sombre et chaud (ADR 0028, D5) : la photo ressort, l'écran
+ *   éblouit moins le soir. Progression en points (en texte au-delà de
+ *   `MAX_DOTS` étapes).
  * - Photo fermée : porte avec cadenas et « s'ouvre le … », sans AUCUN appel
  *   au serveur (ADR 0019, D3).
  * - Photo ouverte : exactement le parcours de 7a, par `SlotDoor` (téléchargement
@@ -25,7 +32,12 @@ import { formatRevealLocal } from '../reveal-local-format';
 import { formatDay, type DayKey } from '../month-grid/month-calendar';
 import { useHorizontalSwipe } from '../month-grid/use-horizontal-swipe';
 import { SlotDoor, useRevokedOnChange, type ThumbnailBudget } from '../slot-door';
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from '../../../../../ui/icons';
 import { nextStep, previousStep, skipCalendar, type ViewerStep } from './viewer-sequence';
+
+/** Alerte affichée quand la clé de l'expéditeur ne peut pas être crue. */
+const BLOCKED_SENDER_KEY =
+  'La clé de l’expéditeur a changé : rien ne peut être ouvert tant que vous ne l’avez pas vérifiée de nouveau en personne.';
 
 /** Calendrier tel que la visionneuse en a besoin. */
 export interface ViewerCalendar {
@@ -145,8 +157,14 @@ export function DayViewer({
         <h2 id={titleId} className="day-viewer__title">
           {formatDay(day)}
         </h2>
-        <button type="button" className="day-viewer__close" onClick={close}>
-          Fermer
+        <button
+          type="button"
+          className="icon-button day-viewer__close"
+          aria-label="Fermer"
+          title="Fermer"
+          onClick={close}
+        >
+          <CloseIcon />
         </button>
       </div>
       <div className="day-viewer__stage swipe-area" {...swipe}>
@@ -157,10 +175,7 @@ export function DayViewer({
             <h3 className="viewer-divider__title">{calendar.label}</h3>
             <p>{step.photoCount > 1 ? `${String(step.photoCount)} photos` : '1 photo'}</p>
             {calendar.blocked ? (
-              <p className="auth-form__message auth-form__message--error">
-                La clé de l’expéditeur a changé : rien ne peut être ouvert tant que vous ne l’avez
-                pas vérifiée de nouveau en personne.
-              </p>
+              <p className="auth-form__message auth-form__message--error">{BLOCKED_SENDER_KEY}</p>
             ) : null}
             <div className="viewer-divider__actions">
               <button
@@ -192,6 +207,12 @@ export function DayViewer({
             <p className="viewer-photo__context" aria-live="polite">
               {calendar.label} — photo {step.position} sur {step.photoCount}
             </p>
+            {/* Alerte « clé changée » sur chaque photo du calendrier : il n'y a
+                pas toujours d'intercalaire pour la porter (un seul calendrier
+                ce jour-là), et on peut arriver sur la photo sans le lire. */}
+            {calendar.blocked ? (
+              <p className="auth-form__message auth-form__message--error">{BLOCKED_SENDER_KEY}</p>
+            ) : null}
             {shown?.itemId === step.slot.itemId ? (
               <figure className="polaroid">
                 {/* URL blob: d'une image déchiffrée en mémoire : next/image ne s'applique pas. */}
@@ -227,28 +248,71 @@ export function DayViewer({
       <div className="day-viewer__nav">
         <button
           type="button"
-          className="button-secondary"
+          className="icon-button"
+          aria-label="Précédent"
+          title="Précédent"
           disabled={index === 0}
           onClick={() => {
             goTo(previousStep(index));
           }}
         >
-          Précédent
+          <ChevronLeftIcon />
         </button>
-        <span className="day-viewer__progress">
-          {String(Math.min(index + 1, steps.length))} / {String(steps.length)}
-        </span>
+        <ViewerProgress index={index} count={steps.length} />
         <button
           type="button"
-          className="button-secondary"
+          className="icon-button"
+          aria-label="Suivant"
+          title="Suivant"
           disabled={index >= steps.length - 1}
           onClick={() => {
             goTo(nextStep(steps, index));
           }}
         >
-          Suivant
+          <ChevronRightIcon />
         </button>
       </div>
     </dialog>
+  );
+}
+
+/** Au-delà de ce nombre d'étapes, la progression s'écrit « 3 / 14 ». */
+const MAX_DOTS = 12;
+
+/** Propriétés de la progression. */
+interface ViewerProgressProps {
+  /** Étape affichée, à partir de 0. */
+  readonly index: number;
+  /** Nombre d'étapes. */
+  readonly count: number;
+}
+
+/**
+ * Progression dans la séquence : des points (étape courante en clair), ou
+ * « 3 / 14 » quand il y en a trop. Le texte reste lu par les lecteurs d'écran.
+ *
+ * @param props - Étape courante et nombre d'étapes.
+ * @returns La progression.
+ */
+function ViewerProgress({ index, count }: ViewerProgressProps): ReactNode {
+  const position = String(Math.min(index + 1, count));
+  if (count > MAX_DOTS || count <= 1) {
+    return (
+      <span className="day-viewer__progress">
+        {count <= 1 ? null : `${position} / ${String(count)}`}
+      </span>
+    );
+  }
+  return (
+    <span className="day-viewer__progress">
+      <span className="sr-only">
+        Étape {position} sur {String(count)}
+      </span>
+      <ol className="viewer-dots" aria-hidden="true">
+        {Array.from({ length: count }, (_, step) => (
+          <li key={step} aria-current={step === index ? 'step' : undefined} />
+        ))}
+      </ol>
+    </span>
   );
 }

@@ -4,7 +4,11 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **phrase de récupération notable « plus tard »** en PR (emplacement « phrase à noter »
+> État : **interface « application mobile »** en PR (navigation persistante, en-têtes compacts et
+> boutons-icônes, logo, manifeste d'application web ; voir
+> [ADR 0028](docs/adr/0028-interface-app-mobile.md) et
+> [Interface « application mobile »](#interface--application-mobile--adr-0028)), après la
+> **phrase de récupération notable « plus tard »** (emplacement « phrase à noter »
 > du coffre local, bandeau de rappel, page `/espace/phrase` ; voir
 > [ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md) et
 > [Phrase notée « plus tard »](#phrase-notée--plus-tard--adr-0027)), après la **vue reçue
@@ -255,6 +259,33 @@ flowchart LR
   avec les jetons dans `globals.css` (`@layer components`) ; les nouveaux composants utilisent
   directement les classes Tailwind.
 
+## Interface « application mobile » (ADR 0028)
+
+Décisions : [ADR 0028](docs/adr/0028-interface-app-mobile.md). Aucune nouvelle dépendance, aucune
+modification de la base, de `packages/crypto` ni des en-têtes de sécurité ; les adresses ne
+changent pas.
+
+- **Groupe de routes `app/(app)/`** : `/recus`, `/calendriers`, `/contacts`, `/espace` et
+  `/reglages/…` y sont regroupées ; son `layout.tsx` pose la navigation autour des pages, sans
+  lire aucune donnée ni rien protéger (chaque page garde ses gardes). Les pages d'accès
+  (connexion, inscription, bienvenue, mot de passe) restent hors du groupe, sans navigation.
+- **Navigation** (`src/ui/app-nav.tsx`, logique pure `nav-sections.ts`) : un seul balisage, deux
+  dispositions par la CSS : barre d'onglets fixe en bas sous 768 px (Reçus, Mes calendriers,
+  Contacts, Réglages), barre fixe en haut au-delà (logo, trois rubriques, engrenage). L'onglet
+  « Réglages » mène à `/espace`, devenu la page du compte ; l'adresse est gardée parce qu'elle
+  est l'arrivée de tous les parcours d'authentification.
+- **Composants partagés** de `apps/web/src/ui/` : icônes SVG faites maison (`icons.tsx`,
+  décoratives, le bouton porteur donne le nom accessible), logo « porte entrouverte »
+  (`logo.tsx`, recopié dans `app/icon.svg`, `app/apple-icon.png` et `public/icons/`), en-tête de
+  page compact (`page-header.tsx` : retour, titre, actions en icônes) qui remplace les liens
+  « Retour à… » en bas de page. Hiérarchie des boutons (`button-secondary`, `button-ghost`,
+  `button-danger`, `icon-button`) par des classes de `globals.css`.
+- **Installation sur l'écran d'accueil** : manifeste d'application web (`app/manifest.ts`, servi à
+  `/manifest.webmanifest`, `display: standalone`, ouverture sur `/recus`) et métadonnées
+  `appleWebApp` de `app/layout.tsx`. **Aucun service worker supplémentaire** : pas de cache hors
+  ligne de pages ni de données ; `/sw.js` (notifications push, 7b-2) reste le seul. La CSP
+  autorisait déjà `manifest-src 'self'`.
+
 ## Couches
 
 Chaque fonctionnalité suit quatre couches (CLAUDE.md, « Style de code ») :
@@ -376,7 +407,7 @@ comparaison à temps constant, 404 vide identique) est sorti de la route des not
   `BackgroundTasks` (tâches après la réponse) est défini dans
   `features/calendars/application/item-ports.ts`, son seul utilisateur (purges des fichiers).
 - Depuis la vue reçue unifiée ([ADR 0026](docs/adr/0026-vue-recue-unifiee.md)), en plus du
-  tableau : page `app/recus/page.tsx` (`readReceivedOverview` de
+  tableau : page `app/(app)/recus/page.tsx` (`readReceivedOverview` de
   `features/calendars/application/received-calendars.ts`, au plus `MAX_OVERVIEW_CALENDARS` = 50
   calendriers) ; dans `features/calendars/interface/components/` : grille générique du mois
   `month-grid/` (`month-calendar.ts` et `swipe.ts`, fonctions pures ; `month-grid.tsx`,
@@ -392,6 +423,11 @@ comparaison à temps constant, 404 vide identique) est sorti de la route des not
   [Grille du propriétaire](#grille-du-propriétaire-et-édition-dun-jour-adr-0026-d4-et-d5)).
 - Depuis 5a, les pages sont stylées par le design system (voir
   [Design system](#design-system-étape-5a)) ; leur structure et leurs classes n'ont pas changé.
+- Depuis l'[ADR 0028](docs/adr/0028-interface-app-mobile.md), en plus du tableau : les pages
+  connectées sont sous `app/(app)/` (groupe de routes, adresses inchangées, `layout.tsx` de la
+  navigation), le manifeste dans `app/manifest.ts`, et les composants d'interface partagés
+  (navigation, icônes, logo, en-tête de page) dans `ui/`, qui ne dépend d'aucune fonctionnalité
+  (voir [Interface « application mobile »](#interface--application-mobile--adr-0028)).
 - Les cas d'usage ne dépendent que des ports (`features/auth/application/ports.ts`,
   `features/keys/application/ports.ts`, `features/devices/application/ports.ts`,
   `features/contacts/application/ports.ts`, `features/calendars/application/ports.ts`,
@@ -529,7 +565,7 @@ navigateur ; aucune action serveur ni table n'est ajoutée, la phrase n'est jama
 - **Bandeau** `RecoveryPhraseReminder` (`features/keys/interface/components/`), affiché sur
   `/espace`, `/calendriers`, `/calendriers/[calendarId]`, `/recus` et `/contacts` tant que
   l'emplacement existe ; il mène à `/espace/phrase`. Coffre indisponible : pas de bandeau.
-- **Page `/espace/phrase`** (`app/espace/phrase/page.tsx`, mêmes gardes que l'espace : session et
+- **Page `/espace/phrase`** (`app/(app)/espace/phrase/page.tsx`, mêmes gardes que l'espace : session et
   étape MFA, pseudo, jeu publié, appareil vérifié) : le composant client `RecoveryPhraseNotes`
   relit la phrase, l'affiche avec la même explication (`RecoveryPhraseWords`), fait ressaisir
   3 mots tirés par libsodium (`pickRecoveryPhraseCheck`, `checkedWordsMatch`), puis efface
@@ -694,8 +730,8 @@ refus fermé.
 
 ### Contacts et invitations (étapes 4b et 4c)
 
-`/contacts` (lien depuis « Mon espace ») affiche le formulaire d'invitation, les invitations
-reçues en attente et les contacts du compte. Gardes : session et étape MFA, pseudo choisi (sinon
+`/contacts` (onglet « Contacts » de la navigation, ADR 0028) affiche les invitations reçues en
+attente, les contacts du compte, puis le formulaire d'invitation. Gardes : session et étape MFA, pseudo choisi (sinon
 `/bienvenue`), clés publiées et appareil vérifié (sinon `/bienvenue/cles`). Le navigateur ne
 reçoit que des pseudos et les identifiants nécessaires aux actions (invitation reçue, compte d'un
 contact), jamais les invitations envoyées ni le fuseau ou l'email d'un autre compte. Décisions :
@@ -773,8 +809,8 @@ calendriers ([ADR 0016](docs/adr/0016-ecrans-calendriers-web.md), D4).
 
 ### Calendriers et destinataires (étape 5c-1)
 
-`/calendriers` (lien depuis « Mon espace ») liste les calendriers du compte et propose la
-création ; `/calendriers/[calendarId]` permet de renommer, d'ajouter ou de retirer des
+`/calendriers` (onglet « Mes calendriers » de la navigation, ADR 0028) liste les calendriers du
+compte et propose la création derrière un « + » ; `/calendriers/[calendarId]` permet de renommer, d'ajouter ou de retirer des
 destinataires parmi les contacts, et de supprimer avec confirmation. Gardes : session et étape
 MFA, pseudo choisi (sinon `/bienvenue`), clés publiées et appareil vérifié (sinon
 `/bienvenue/cles`). Un identifiant mal formé et un calendrier absent, supprimé ou d'un autre
@@ -915,7 +951,9 @@ mois (`month-grid/month-grid.tsx`, `MonthGrid`), partagée avec la vue reçue. D
   sinon le mois courant ; un champ « Aller au mois » mène à un mois lointain. Le jour de
   l'appareil ne sert qu'à l'affichage (`use-device-today.ts`), jamais à une ouverture.
 - **Édition d'un jour** (`owner-month/day-editor.tsx`, `DayEditor`) : `<dialog>` modal, en feuille
-  du bas sur téléphone. Photos du jour (miniature, heure, état « prête », « envoi inachevé » ou
+  du bas sur téléphone, en panneau centré sur tablette et, depuis l'ADR 0028 (D4), en panneau
+  latéral à droite sur PC (≥ 1024 px), où la page montre aussi la grille et les destinataires en
+  deux colonnes. Photos du jour (miniature, heure, état « prête », « envoi inachevé » ou
   « figée ») ; « Aperçu » pour une photo prête ; « Remplacer » (photo prête) et « Retirer » (en
   deux temps) pour une photo non figée. « Ajouter des photos » accepte une sélection multiple
   limitée à 5 − photos présentes (`checkSelection`) : au-delà, toute la sélection est refusée sans
@@ -1107,7 +1145,7 @@ aucune case ni aucun item.
 
 #### Vue unifiée des calendriers reçus (ADR 0026, D1 à D3)
 
-`/recus` (`app/recus/page.tsx`, composant client `ReceivedMonthView` de
+`/recus` (`app/(app)/recus/page.tsx`, composant client `ReceivedMonthView` de
 `components/received-month/`) réunit tous les calendriers reçus dans une seule grille du mois.
 
 - **Lecture** (`readReceivedOverview`) : la liste des calendriers reçus, triée du plus récent au
@@ -1129,7 +1167,10 @@ aucune case ni aucun item.
   de `is_open`, décidé par la base. La grille ne télécharge rien.
 - **Visionneuse** (`day-viewer.tsx`, `DayViewer`, `<dialog>` modal plein écran) : pour chaque
   calendrier du jour, une carte **intercalaire** « {titre} · {pseudo} — N photos » avec « Ouvrir »
-  et « Passer », puis ses photos une à une (`viewer-sequence.ts`). Balayage, boutons « Précédent »
+  et « Passer », puis ses photos une à une (`viewer-sequence.ts`). Depuis l'ADR 0028 (D5),
+  l'intercalaire n'apparaît que si plusieurs calendriers ont des photos ce jour-là ; sinon les
+  photos s'ouvrent directement, et l'alerte « clé changée » est portée par la photo. Fond brun
+  très sombre, croix pour fermer, progression en points. Balayage, boutons « Précédent »
   et « Suivant », flèches du clavier ; « Fermer » et Échap rendent le focus à la case. Chaque
   photo passe par `SlotDoor`, avec l'item attendu (calendrier de la case, propriétaire comme
   expéditeur) et la clé retenue de ce propriétaire : le parcours de 7a est inchangé. Une photo

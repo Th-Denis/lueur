@@ -12,21 +12,21 @@
  * serveur ne voit jamais un titre en clair (règle 1).
  */
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 
-import { requireSignedInPage } from '../../features/auth/interface/page-guards';
-import { listCalendars } from '../../features/calendars/application/calendar-management';
-import { listReceivedCalendars } from '../../features/calendars/application/received-calendars';
-import { CalendarsOverview } from '../../features/calendars/interface/components/calendars-overview';
-import { ReceivedCalendarsList } from '../../features/calendars/interface/components/received-calendars-list';
+import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
+import { listCalendars } from '../../../features/calendars/application/calendar-management';
+import { listReceivedCalendars } from '../../../features/calendars/application/received-calendars';
+import { CalendarsOverview } from '../../../features/calendars/interface/components/calendars-overview';
+import { ReceivedCalendarsList } from '../../../features/calendars/interface/components/received-calendars-list';
 import {
   createCalendarDependencies,
   createReceivedDependencies,
-} from '../../features/calendars/interface/composition';
-import { RecoveryPhraseReminder } from '../../features/keys/interface/components/recovery-phrase-reminder';
-import { requireVerifiedDevicePage } from '../../features/keys/interface/page-guards';
+} from '../../../features/calendars/interface/composition';
+import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
+import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
+import { PageHeader } from '../../../ui/page-header';
 
 /** Titre de l'onglet. */
 export const metadata: Metadata = { title: 'Mes calendriers · Lueur' };
@@ -67,7 +67,7 @@ export default async function CalendarsPage(): Promise<ReactNode> {
   }
   return (
     <main className="auth-page">
-      <h1>Mes calendriers</h1>
+      <PageHeader title="Mes calendriers" />
       <RecoveryPhraseReminder userId={session.userId} />
       <p>
         Créez un calendrier, puis choisissez parmi vos contacts ceux qui le recevront. Chaque photo
@@ -106,9 +106,6 @@ export default async function CalendarsPage(): Promise<ReactNode> {
                 },
         }))}
       />
-      <p>
-        <Link href="/espace">Retour à mon espace</Link>
-      </p>
     </main>
   );
 }

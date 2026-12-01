@@ -16,16 +16,16 @@
  * enregistrée, qu'il revérifie lui-même : le serveur ne dit jamais « vérifié ».
  */
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 
-import { requireSignedInPage } from '../../features/auth/interface/page-guards';
-import { listContacts } from '../../features/contacts/application/contact-management';
-import { ContactsPanel } from '../../features/contacts/interface/components/contacts-panel';
-import { createContactDependencies } from '../../features/contacts/interface/composition';
-import { RecoveryPhraseReminder } from '../../features/keys/interface/components/recovery-phrase-reminder';
-import { requireVerifiedDevicePage } from '../../features/keys/interface/page-guards';
+import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
+import { listContacts } from '../../../features/contacts/application/contact-management';
+import { ContactsPanel } from '../../../features/contacts/interface/components/contacts-panel';
+import { createContactDependencies } from '../../../features/contacts/interface/composition';
+import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
+import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
+import { PageHeader } from '../../../ui/page-header';
 
 /** Titre de l'onglet. */
 export const metadata: Metadata = { title: 'Mes contacts · Lueur' };
@@ -63,7 +63,7 @@ export default async function ContactsPage(): Promise<ReactNode> {
   }
   return (
     <main className="auth-page">
-      <h1>Mes contacts</h1>
+      <PageHeader title="Mes contacts" />
       <RecoveryPhraseReminder userId={session.userId} />
       <p>
         Vos contacts sont les proches à qui vous pourrez offrir un calendrier. Votre pseudo est{' '}
@@ -82,9 +82,6 @@ export default async function ContactsPage(): Promise<ReactNode> {
           inviterPseudo: invitation.inviterPseudo,
         }))}
       />
-      <p>
-        <Link href="/espace">Retour à mon espace</Link>
-      </p>
     </main>
   );
 }

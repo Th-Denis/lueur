@@ -6,8 +6,9 @@
  *
  * - Liste : chaque titre est ouvert dans le navigateur avec la clé du coffre
  *   local, après vérification de la signature et de la révision. Une copie
- *   refusée s'affiche « Titre illisible », sans détail.
- * - Création : le titre est validé (`calendarTitleSchema`), l'identifiant
+ *   refusée s'affiche « Titre illisible », sans détail. Chaque calendrier est
+ *   une ligne cliquable menant à sa page (ADR 0028).
+ * - Création (repliée derrière « + Nouveau calendrier ») : le titre est validé (`calendarTitleSchema`), l'identifiant
  *   UUID v7 tiré ici, puis le titre est scellé et signé pour le seul
  *   propriétaire (révision 1). L'action serveur ne reçoit que la copie
  *   scellée (règle 1).
@@ -25,6 +26,7 @@ import { createCalendarAction } from '../actions';
 import { calendarErrorMessage, GENERIC_ERROR, KEYS_UNAVAILABLE } from './messages';
 import { OwnerKeysUnavailableError, sharedTitleRevisionMemory, withOwnerKeys } from './owner-keys';
 import { CalendarTitleText } from './calendar-title-text';
+import { CalendarIcon, ChevronRightIcon, PlusIcon } from '../../../../ui/icons';
 
 /** Propriétés du composant. */
 export interface CalendarsOverviewProps {
@@ -105,8 +107,17 @@ export function CalendarsOverview({ ownerId, calendars }: CalendarsOverviewProps
   const view = useOwnerTitles(ownerId, calendars);
   return (
     <>
-      <CalendarCreationForm ownerId={ownerId} />
-      <h2>Mes calendriers</h2>
+      {/* Création repliée derrière un « + » (ADR 0028, D4) : fermée, elle ne
+          prend qu'une ligne au-dessus de la liste, qui reste le contenu
+          principal ; ouverte d'office tant qu'il n'y a aucun calendrier. */}
+      <details className="disclosure" open={calendars.length === 0}>
+        <summary>
+          <PlusIcon />
+          Nouveau calendrier
+        </summary>
+        <CalendarCreationForm ownerId={ownerId} />
+      </details>
+      <h2 className="sr-only">Mes calendriers</h2>
       {view.state === 'unavailable' ? (
         <p className="auth-form__message auth-form__message--error" role="alert">
           {KEYS_UNAVAILABLE}
@@ -115,15 +126,19 @@ export function CalendarsOverview({ ownerId, calendars }: CalendarsOverviewProps
       {calendars.length === 0 ? (
         <p>Vous n’avez encore aucun calendrier.</p>
       ) : (
-        <ul className="calendar-list" aria-busy={view.state === 'loading'}>
+        <ul className="calendar-list row-list" aria-busy={view.state === 'loading'}>
           {calendars.map((calendar) => (
             <li key={calendar.id} className="calendar-list__item">
-              <Link href={`/calendriers/${calendar.id}`}>
-                {view.state === 'ready' ? (
-                  <CalendarTitleText title={view.titles.get(calendar.id) ?? null} />
-                ) : (
-                  'Calendrier'
-                )}
+              <Link href={`/calendriers/${calendar.id}`} className="row-link">
+                <CalendarIcon />
+                <span>
+                  {view.state === 'ready' ? (
+                    <CalendarTitleText title={view.titles.get(calendar.id) ?? null} />
+                  ) : (
+                    'Calendrier'
+                  )}
+                </span>
+                <ChevronRightIcon />
               </Link>
             </li>
           ))}

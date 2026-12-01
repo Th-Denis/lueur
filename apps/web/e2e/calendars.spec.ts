@@ -53,6 +53,7 @@ import {
   submitPseudo,
 } from './support/auth-flows';
 import { newTestEmail, SUPABASE_URL } from './support/local-stack';
+import { openAddRecipients, openCalendarCreation } from './support/photo-flows';
 
 /** Clés de développement de la pile locale. */
 const LOCAL_KEYS = localSupabaseEnvironment({ siteUrl: 'http://127.0.0.1' });
@@ -134,6 +135,7 @@ async function becomeContacts(
  */
 async function createCalendar(page: Page, title: string): Promise<string> {
   await page.goto(CALENDARS_PAGE);
+  await openCalendarCreation(page);
   await page.getByLabel('Titre du nouveau calendrier').fill(title);
   await page.getByRole('button', { name: 'Créer le calendrier' }).click();
   await expect(page).toHaveURL(/\/calendriers\/[0-9a-f-]{36}$/, { timeout: 15_000 });
@@ -405,6 +407,8 @@ test.describe('calendriers du propriétaire', () => {
     // Act : renommage.
     await listed.getByRole('link').click();
     await expect(calendarHeading(page)).toHaveText(title);
+    // Renommage derrière le crayon (ADR 0028, D2).
+    await page.getByRole('button', { name: 'Modifier le titre' }).click();
     await page.getByLabel('Nouveau titre').fill(renamed);
     await page.getByRole('button', { name: 'Renommer' }).click();
 
@@ -430,6 +434,8 @@ test.describe('calendriers du propriétaire', () => {
     }
 
     // Act : suppression, après confirmation.
+    // Suppression derrière le menu « ⋮ » (ADR 0028, D4).
+    await page.getByRole('button', { name: 'Plus d’actions' }).click();
     await page.getByRole('button', { name: 'Supprimer ce calendrier' }).click();
     await expect(page.getByText('La suppression est définitive')).toBeVisible();
     await page.getByRole('button', { name: 'Supprimer définitivement' }).click();
@@ -501,8 +507,14 @@ test.describe('destinataires et protection IDOR', () => {
       await contactIn(page, 'Destinataires', bea)
         .getByRole('button', { name: `Retirer ${bea}` })
         .click();
+      // Retrait en deux temps (ADR 0028, D3).
+      await contactIn(page, 'Destinataires', bea)
+        .getByRole('button', { name: 'Confirmer le retrait' })
+        .click();
     });
     const deleteCall = await captureAction(page, '"calendarId"', async () => {
+      // Suppression derrière le menu « ⋮ » (ADR 0028, D4).
+      await page.getByRole('button', { name: 'Plus d’actions' }).click();
       await page.getByRole('button', { name: 'Supprimer ce calendrier' }).click();
       await page.getByRole('button', { name: 'Supprimer définitivement' }).click();
     });
@@ -537,6 +549,10 @@ test.describe('destinataires et protection IDOR', () => {
     await expect(contactIn(page, 'Destinataires', bea)).toBeVisible();
     await contactIn(page, 'Destinataires', bea)
       .getByRole('button', { name: `Retirer ${bea}` })
+      .click();
+    // Retrait en deux temps (ADR 0028, D3).
+    await contactIn(page, 'Destinataires', bea)
+      .getByRole('button', { name: 'Confirmer le retrait' })
       .click();
 
     // Assert : disparu des destinataires, à l'écran et en base.
@@ -641,6 +657,7 @@ test.describe('épinglage local des clés (relecture 5c-1, B1)', () => {
 
     // Assert : B « clé changée » (et non « non vérifié »), ajout impossible.
     await page.reload();
+    await openAddRecipients(page);
     const beaCandidate = contactIn(page, 'Contacts à ajouter', bea);
     await expect(beaCandidate.locator('.contact-list__status')).toHaveText(CHANGED_NOTE);
     await expect(beaCandidate.getByRole('button', { name: `Ajouter ${bea}` })).toBeDisabled();
@@ -655,6 +672,8 @@ test.describe('épinglage local des clés (relecture 5c-1, B1)', () => {
         actionsSent.push(request.url());
       }
     });
+    // Renommage derrière le crayon (ADR 0028, D2).
+    await page.getByRole('button', { name: 'Modifier le titre' }).click();
     await page.getByLabel('Nouveau titre').fill('Nouveau titre pour la clé substituée');
     await page.getByRole('button', { name: 'Renommer' }).click();
     await expect(

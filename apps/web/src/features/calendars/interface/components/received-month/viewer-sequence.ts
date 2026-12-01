@@ -2,7 +2,10 @@
  * Séquence de la visionneuse d'un jour (ADR 0026, D2), logique pure.
  *
  * Pour chaque calendrier du jour (dans l'ordre des puces) : une carte
- * intercalaire, puis ses photos une à une. « Passer » saute à l'intercalaire
+ * intercalaire, puis ses photos une à une. Quand un seul calendrier a des
+ * photos ce jour-là (filtre sur un calendrier, un seul calendrier reçu, ou
+ * un seul ce jour-là), pas d'intercalaire : les photos s'ouvrent directement
+ * (ADR 0028, D5, demande de Thibaut). « Passer » saute à l'intercalaire
  * du calendrier suivant ; « Précédent » et « Suivant » parcourent la
  * séquence pas à pas, sans boucler.
  */
@@ -36,20 +39,23 @@ export type ViewerStep =
  * Construit la séquence d'un jour.
  *
  * @param groups - Groupes du jour, dans l'ordre des puces.
- * @returns Les étapes : intercalaire puis photos, calendrier après calendrier.
+ * @returns Les étapes : intercalaire puis photos, calendrier après calendrier ;
+ *   les photos seules si un seul calendrier a des photos ce jour-là.
  * @example
  * ```ts
  * buildViewerSequence(days.get(day) ?? []);
  * ```
  */
 export function buildViewerSequence(groups: readonly DayGroup[]): readonly ViewerStep[] {
+  const filled = groups.filter((group) => group.slots.length > 0);
+  // L'intercalaire ne sert qu'à choisir entre plusieurs calendriers.
+  const withDividers = filled.length > 1;
   const steps: ViewerStep[] = [];
-  for (const group of groups) {
-    if (group.slots.length === 0) {
-      continue;
-    }
+  for (const group of filled) {
     const photoCount = group.slots.length;
-    steps.push({ kind: 'divider', calendarId: group.calendarId, photoCount });
+    if (withDividers) {
+      steps.push({ kind: 'divider', calendarId: group.calendarId, photoCount });
+    }
     group.slots.forEach((slot, index) => {
       steps.push({
         kind: 'photo',
