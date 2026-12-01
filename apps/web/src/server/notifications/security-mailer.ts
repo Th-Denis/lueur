@@ -72,6 +72,10 @@ export type SecurityNotice =
   | 'signup_reset'
   /** Un appareil a tenté de publier d'autres clés que celles du compte (3c-2). */
   | 'key_set_conflict'
+  /** Une passkey a été ajoutée pour retrouver les clés (ADR 0032). */
+  | 'passkey_added'
+  /** Une passkey a été retirée du compte (ADR 0032, relecture N3). */
+  | 'passkey_removed'
   /** Un appareil du compte a été déconnecté depuis les réglages (3d). */
   | 'device_revoked'
   /**
@@ -143,6 +147,16 @@ const NOTICES: Readonly<
     subject: 'Lueur : tentative de création de clés',
     sentence:
       'Un appareil connecté à votre compte Lueur a tenté d’enregistrer des clés différentes de celles de votre compte. Cette tentative a été refusée.',
+  },
+  passkey_added: {
+    subject: 'Lueur : passkey ajoutée',
+    sentence:
+      'Une passkey vient d’être ajoutée à votre compte Lueur pour retrouver vos clés sur un nouvel appareil. Si ce n’est pas vous, retirez-la depuis les réglages de sécurité et changez votre mot de passe.',
+  },
+  passkey_removed: {
+    subject: 'Lueur : passkey retirée',
+    sentence:
+      'Une passkey vient d’être retirée de votre compte Lueur. Si ce n’est pas vous, changez votre mot de passe et vérifiez vos appareils connectés.',
   },
   device_revoked: {
     subject: 'Lueur : appareil déconnecté',

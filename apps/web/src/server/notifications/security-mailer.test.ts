@@ -38,6 +38,8 @@ const NOTICES: readonly SecurityNotice[] = [
   'key_backup_delivered',
   'signup_reset',
   'key_set_conflict',
+  'passkey_added',
+  'passkey_removed',
   'device_revoked',
   'contact_invitation_received',
   'item_opened_today',
@@ -140,12 +142,21 @@ describe('composeSecurityEmail', () => {
     ['signup_reset', 'Lueur : création de vos clés recommencée'],
     ['key_set_conflict', 'Lueur : tentative de création de clés'],
     ['device_revoked', 'Lueur : appareil déconnecté'],
+    ['passkey_added', 'Lueur : passkey ajoutée'],
+    ['passkey_removed', 'Lueur : passkey retirée'],
   ] as const)('donne à %s le sujet fixe %j (attendu par les tests e2e)', (notice, subject) => {
     expect(composeSecurityEmail(notice).subject).toBe(subject);
   });
 
-  it.each(['key_backup_delivered', 'signup_reset', 'key_set_conflict', 'device_revoked'] as const)(
-    'ne révèle pour %s ni phrase, ni clé, ni sauvegarde, ni code (règle 10)',
+  it.each([
+    'key_backup_delivered',
+    'signup_reset',
+    'key_set_conflict',
+    'device_revoked',
+    'passkey_added',
+    'passkey_removed',
+  ] as const)(
+    'ne révèle pour %s ni phrase, ni clé, ni sauvegarde, ni code, ni identifiant de passkey (règle 10)',
     (notice) => {
       // Act
       const { text } = composeSecurityEmail(notice);

@@ -35,6 +35,9 @@ export type AttemptAction =
   | 'mfa_verify'
   | 'pseudo_change'
   | 'key_backup_delivery'
+  // Ajout et retrait d'une passkey (ADR 0032), comptés par IP par l'action
+  // serveur ; le compteur par compte est tenu par la base.
+  | 'passkey_backup_change'
   // Émission et réponse au défi de vérification de l'appareil (étape 3c-1).
   | 'device_verification'
   // Envoi d'une invitation de contact, compté par IP par l'action serveur

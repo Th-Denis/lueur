@@ -34,7 +34,11 @@ export type CommonRefusal =
  *   tenu en base par `public.deliver_key_backup` (5 remises par 24 h), qui ne
  *   laisse pas l'action serveur le gonfler ni l'effacer.
  */
-export type KeyOperationCounter = 'device_verification' | 'key_backup_delivery';
+export type KeyOperationCounter =
+  | 'device_verification'
+  | 'key_backup_delivery'
+  // Ajout et retrait d'une passkey (ADR 0032) : par IP ici, par compte en base.
+  | 'passkey_backup_change';
 
 /**
  * Session vérifiée et étape MFA satisfaite, sans réserver de tentative.

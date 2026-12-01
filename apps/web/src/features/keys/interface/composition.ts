@@ -16,11 +16,13 @@ import {
   createUserSupabaseClient,
 } from '../../../server/supabase/clients';
 import { createAuthDependencies } from '../../auth/interface/composition';
+import type { PasskeyDependencies } from '../application/passkey-backups';
 import type { KeyDependencies } from '../application/ports';
 import {
   createSupabaseDeviceVerification,
   createSupabaseKeyRepository,
 } from '../infrastructure/supabase-keys';
+import { createSupabasePasskeyStore } from '../infrastructure/supabase-passkeys';
 
 /**
  * Assemble les dépendances des cas d'usage des clés.
@@ -35,5 +37,22 @@ export async function createKeyDependencies(): Promise<KeyDependencies> {
     keys: createSupabaseKeyRepository(await createUserSupabaseClient()),
     verification: createSupabaseDeviceVerification(createServiceSupabaseClient()),
     challengeCrypto: serverCrypto,
+  };
+}
+
+/**
+ * Dépendances des sauvegardes par passkey (ADR 0032) : celles des clés, plus
+ * le magasin des passkeys (fonctions service_role).
+ *
+ * @returns Les dépendances.
+ * @throws {ServerConfigurationError} si la configuration est invalide.
+ */
+export async function createPasskeyDependencies(): Promise<PasskeyDependencies> {
+  return {
+    ...(await createKeyDependencies()),
+    passkeys: createSupabasePasskeyStore(
+      createServiceSupabaseClient(),
+      await createUserSupabaseClient(),
+    ),
   };
 }

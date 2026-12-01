@@ -26,6 +26,7 @@ import {
   startMfaEnrollmentAction,
 } from '../../../../features/auth/interface/security-actions';
 import { PageHeader } from '../../../../ui/page-header';
+import { PasskeyManager } from '../../../../features/keys/interface/components/passkey-manager';
 
 /** Titre de l'onglet. */
 export const metadata: Metadata = { title: 'Sécurité du compte · Lueur' };
@@ -46,7 +47,7 @@ interface SecurityPageProps {
 export default async function SecuritySettingsPage({
   searchParams,
 }: SecurityPageProps): Promise<ReactNode> {
-  const { session, mfa } = await requireSignedInPage();
+  const { session, mfa, pseudo } = await requireSignedInPage();
   const { secours } = await searchParams;
   const remainingCodes =
     mfa.knownFactorId === null
@@ -118,6 +119,9 @@ export default async function SecuritySettingsPage({
           variant="danger"
         />
       </MfaEnrollment>
+
+      {/* Sauvegarde des clés par passkey (ADR 0032). */}
+      <PasskeyManager userId={session.userId} pseudo={pseudo ?? 'Lueur'} />
 
       <h2>Appareils</h2>
       <p>

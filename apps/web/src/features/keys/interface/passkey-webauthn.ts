@@ -1,0 +1,221 @@
+/**
+ * Accès WebAuthn du navigateur pour la sauvegarde par passkey (ADR 0032).
+ *
+ * Seule l'extension « PRF » sert : elle fait calculer à l'authentificateur
+ * (trousseau iCloud, gestionnaire Google…) un secret de 32 octets propre à la
+ * passkey, à partir d'une entrée fixe fournie par `@lueur/crypto`. Le serveur
+ * ne vérifie aucune assertion (la passkey ne sert pas à se connecter) : le
+ * défi est un simple aléa, tiré par `@lueur/crypto` lui aussi.
+ *
+ * La sortie PRF est un secret : elle n'est jamais journalisée ni transmise ;
+ * l'appelant l'efface (`wipe`) dès l'enveloppe chiffrée ou ouverte.
+ */
+import { base64UrlToBytes, bytesToBase64Url, hexToBytes } from '@lueur/core';
+
+/** Réussite : identifiant de la passkey et sortie PRF (à effacer après usage). */
+export interface PasskeyPrf {
+  readonly credentialId: string;
+  readonly prfOutput: Uint8Array;
+}
+
+/**
+ * Échec fermé :
+ * - `unsupported` : pas de WebAuthn, ou PRF non gérée par cet appareil ;
+ * - `cancelled` : refus ou fenêtre fermée par l'utilisateur ;
+ * - `failed` : autre erreur du navigateur.
+ */
+export interface PasskeyFailure {
+  readonly error: 'unsupported' | 'cancelled' | 'failed';
+}
+
+/** Entrées communes : aléa du défi et entrée PRF (de `@lueur/crypto`). */
+interface PasskeyRequest {
+  readonly challenge: Uint8Array;
+  readonly prfInput: Uint8Array;
+}
+
+/** Résultats d'extension PRF, absents des types DOM de certaines versions. */
+interface PrfExtensionOutput {
+  readonly prf?: {
+    readonly enabled?: boolean;
+    readonly results?: { readonly first?: BufferSource };
+  };
+}
+
+/**
+ * Efface sur place un tampon rendu par le navigateur (sortie PRF d'origine).
+ *
+ * @param source - Tampon à effacer.
+ */
+function wipeSource(source: BufferSource): void {
+  // Au mieux : le navigateur peut garder d'autres copies (relecture 0032, N4).
+  (source instanceof ArrayBuffer
+    ? new Uint8Array(source)
+    : new Uint8Array(source.buffer, source.byteOffset, source.byteLength)
+  ).fill(0);
+}
+
+/**
+ * Copie un tampon WebAuthn en `Uint8Array` indépendant.
+ *
+ * @param source - Tampon reçu.
+ * @returns Une copie.
+ */
+function toBytes(source: BufferSource): Uint8Array {
+  return source instanceof ArrayBuffer
+    ? new Uint8Array(source.slice(0))
+    : new Uint8Array(source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength));
+}
+
+/**
+ * Traduit une erreur du navigateur en échec fermé (sans aucun détail).
+ *
+ * @param error - Erreur levée par `navigator.credentials`.
+ * @returns L'échec.
+ */
+function toFailure(error: unknown): PasskeyFailure {
+  if (error instanceof DOMException && error.name === 'NotAllowedError') {
+    return { error: 'cancelled' };
+  }
+  if (error instanceof DOMException && error.name === 'NotSupportedError') {
+    return { error: 'unsupported' };
+  }
+  return { error: 'failed' };
+}
+
+/**
+ * Indique si l'appareil peut probablement créer une passkey avec PRF.
+ * Réponse prudente : `getClientCapabilities` quand il existe, sinon la seule
+ * présence d'un authentificateur de l'appareil (la PRF est confirmée à la
+ * création).
+ *
+ * @returns `true` si l'ajout d'une passkey vaut d'être proposé.
+ */
+export async function passkeyLikelySupported(): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof PublicKeyCredential === 'undefined') {
+    return false;
+  }
+  try {
+    const withCapabilities = PublicKeyCredential as typeof PublicKeyCredential & {
+      getClientCapabilities?: () => Promise<Record<string, boolean | undefined>>;
+    };
+    if (typeof withCapabilities.getClientCapabilities === 'function') {
+      const capabilities = await withCapabilities.getClientCapabilities();
+      if (capabilities['extension:prf'] === false) {
+        return false;
+      }
+    }
+    return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Lit la sortie PRF d'une passkey (fenêtre système : Face ID, empreinte…).
+ *
+ * @param request - Défi et entrée PRF.
+ * @param credentialId - Passkey attendue ; sans elle, l'utilisateur choisit
+ *   parmi ses passkeys de Lueur (passkey découvrable).
+ * @returns L'identifiant et la sortie PRF, ou l'échec.
+ */
+export async function readPasskeyPrf(
+  request: PasskeyRequest,
+  credentialId?: string,
+): Promise<PasskeyPrf | PasskeyFailure> {
+  try {
+    const expected = credentialId === undefined ? null : base64UrlToBytes(credentialId);
+    if (credentialId !== undefined && expected === null) {
+      return { error: 'failed' };
+    }
+    const allowCredentials =
+      expected === null
+        ? undefined
+        : [{ type: 'public-key' as const, id: expected as BufferSource }];
+    const credential = (await navigator.credentials.get({
+      publicKey: {
+        challenge: request.challenge as BufferSource,
+        userVerification: 'required',
+        ...(allowCredentials === undefined ? {} : { allowCredentials }),
+        extensions: { prf: { eval: { first: request.prfInput as BufferSource } } },
+      },
+    })) as PublicKeyCredential | null;
+    if (credential === null) {
+      return { error: 'cancelled' };
+    }
+    const output = credential.getClientExtensionResults() as PrfExtensionOutput;
+    const first = output.prf?.results?.first;
+    if (first === undefined) {
+      return { error: 'unsupported' };
+    }
+    const prfOutput = toBytes(first);
+    wipeSource(first);
+    return { credentialId: bytesToBase64Url(toBytes(credential.rawId)), prfOutput };
+  } catch (error) {
+    return toFailure(error);
+  }
+}
+
+/**
+ * Crée une passkey découvrable pour ce compte, avec PRF, et rend sa sortie
+ * PRF. Certains authentificateurs ne la donnent pas à la création : elle est
+ * alors lue aussitôt par une seconde demande (deuxième Face ID).
+ *
+ * @param request - Défi et entrée PRF.
+ * @param account - Compte (identifiant WebAuthn) et nom affiché dans le
+ *   gestionnaire de passkeys (le pseudo).
+ * @param existingCredentialIds - Passkeys déjà enregistrées (à exclure).
+ * @returns L'identifiant et la sortie PRF, ou l'échec.
+ */
+export async function createPasskeyWithPrf(
+  request: PasskeyRequest,
+  account: { readonly userId: string; readonly name: string },
+  existingCredentialIds: readonly string[] = [],
+): Promise<PasskeyPrf | PasskeyFailure | { readonly error: 'already_registered' }> {
+  try {
+    const userHandle = hexToBytes(account.userId.replaceAll('-', ''));
+    if (userHandle === null) {
+      return { error: 'failed' };
+    }
+    const credential = (await navigator.credentials.create({
+      publicKey: {
+        rp: { name: 'Lueur' },
+        // Identifiant WebAuthn : l'UUID du compte (aucune donnée personnelle).
+        user: { id: userHandle as BufferSource, name: account.name, displayName: account.name },
+        challenge: request.challenge as BufferSource,
+        pubKeyCredParams: [
+          { type: 'public-key', alg: -7 },
+          { type: 'public-key', alg: -257 },
+        ],
+        authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+        // Passkeys déjà enregistrées : pas de doublon qui remplacerait en
+        // silence l'ancienne dans le trousseau (relecture 0032, N2).
+        excludeCredentials: existingCredentialIds.flatMap((id) => {
+          const bytes = base64UrlToBytes(id);
+          return bytes === null ? [] : [{ type: 'public-key' as const, id: bytes as BufferSource }];
+        }),
+        extensions: { prf: { eval: { first: request.prfInput as BufferSource } } },
+      },
+    })) as PublicKeyCredential | null;
+    if (credential === null) {
+      return { error: 'cancelled' };
+    }
+    const credentialId = bytesToBase64Url(toBytes(credential.rawId));
+    const output = credential.getClientExtensionResults() as PrfExtensionOutput;
+    const first = output.prf?.results?.first;
+    if (first !== undefined) {
+      const prfOutput = toBytes(first);
+      wipeSource(first);
+      return { credentialId, prfOutput };
+    }
+    if (output.prf?.enabled !== true) {
+      return { error: 'unsupported' };
+    }
+    return await readPasskeyPrf(request, credentialId);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'InvalidStateError') {
+      return { error: 'already_registered' };
+    }
+    return toFailure(error);
+  }
+}

@@ -87,6 +87,7 @@ libsodium (`libsodium-wrappers-sumo` sur le web, `react-native-libsodium` sur mo
 - Les clés publiques sont publiées sur le serveur.
 - La clé privée est stockée dans le stockage sécurisé de l'appareil (Keychain iOS, Keystore Android, IndexedDB non exportable sur le web).
 - Sauvegarde et multi-appareils : la clé privée est chiffrée avec une clé dérivée d'une phrase de récupération **générée par l'application** (12 mots d'une liste française de 2 048 mots, 132 bits), par Argon2id (3 passes, 64 Mio, paramètres stockés par utilisateur), puis stockée sur le serveur. Sans cette phrase, le serveur ne peut rien en faire. Une phrase choisie par l'utilisateur serait trop faible face à un serveur qui tenterait de la deviner ([ADR 0007](adr/0007-format-cryptographique-v1.md)).
+- Sauvegarde par passkey, facultative ([ADR 0032](adr/0032-sauvegarde-des-cles-par-passkey.md)) : la même clé privée peut aussi être chiffrée avec une clé tirée de l'extension WebAuthn « PRF » d'une passkey de l'utilisateur (trousseau iCloud, gestionnaire Google…), dérivée par BLAKE2b à clé et liée au compte et à la passkey. La sortie PRF ne quitte jamais l'appareil ; le serveur ne garde que l'enveloppe chiffrée (5 passkeys au plus). La passkey sert seulement à retrouver les clés, pas à se connecter. La phrase reste le moyen de secours.
 - Perte de la phrase et de tous les appareils : les anciennes photos sont perdues. Ce comportement est assumé et expliqué clairement à l'utilisateur.
 
 ### Chiffrement d'une photo
@@ -217,7 +218,7 @@ Un code généré par IA a les mêmes failles qu'un code humain, en plus nombreu
 
 - Mots de passe vérifiés contre les fuites connues (Have I Been Pwned, mode k-anonymité). Refus ouvert (ADR 0009) : si le service ne répond pas en 2 s, le mot de passe est accepté (12 caractères minimum toujours imposés) et l'indisponibilité est signalée par un événement technique anonyme.
 - Changement d'email, de mot de passe ou ajout d'appareil : confirmation par email et notification sur les autres appareils.
-- Ajout d'un nouvel appareil : validation depuis un appareil existant ou via la phrase de récupération.
+- Ajout d'un nouvel appareil : validation depuis un appareil existant, via la phrase de récupération, ou via une passkey enregistrée (sauvegarde par passkey, ADR 0032 ; mêmes règles de remise que la sauvegarde par phrase, budget de remises commun). Ajouter ou retirer une passkey exige un appareil vérifié et déclenche un email d'alerte sans contenu.
 - Verrouillage progressif après échecs de connexion.
 - Appareil vérifié (ADR 0008) : l'accès aux données passe par une session liée à un appareil, et seul un appareil **vérifié** (il a signé un défi du serveur avec la clé de signature active du compte) accède aux données sensibles ; un nouvel appareil reçoit la sauvegarde chiffrée uniquement par une action serveur, limitée et journalisée. Seule exception : l'amorçage de l'inscription, borné à l'heure qui suit la confirmation de l'email.
 - Révocation renforcée (ADR 0008) : révoquer un appareil supprime sa session immédiatement ; révoquer un **autre** appareil exige un appareil vérifié, une authentification de premier facteur de moins de 10 minutes et, si la MFA est active, `aal2` en plus. Révoquer son propre appareil reste toujours possible.

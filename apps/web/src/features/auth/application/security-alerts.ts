@@ -45,8 +45,17 @@ export type SecurityAlert = Exclude<
  * déjà bornée en base (`deliver_key_backup`, 5 par 24 h) : un second compteur,
  * aux fenêtres décalées, pourrait laisser une remise réelle sans email
  * (relecture 8b-1, N1).
+ *
+ * Même raisonnement pour l'ajout et le retrait d'une passkey (relecture
+ * 0032, B1) : chaque changement est déjà borné en base (10 par 24 h,
+ * `passkey_backup_change`), et la section 7 bis promet un email pour CHAQUE
+ * ajout ou retrait.
  */
-const UNCAPPED_ALERTS: ReadonlySet<SecurityAlert> = new Set(['key_backup_delivered']);
+const UNCAPPED_ALERTS: ReadonlySet<SecurityAlert> = new Set([
+  'key_backup_delivered',
+  'passkey_added',
+  'passkey_removed',
+]);
 
 /**
  * Consomme une place du plafond d'alertes du couple {compte, type}.

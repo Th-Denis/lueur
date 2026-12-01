@@ -53,6 +53,21 @@ client malveillant ne pourrait enregistrer qu'une enveloppe inutilisable pour so
   (passkey découvrable, sans liste d'identifiants), la phrase en secours.
 - Sans PRF (iOS 17 et moins, certains gestionnaires) : rien ne change, la phrase reste le moyen.
 
+### D5. Paramètres WebAuthn (PR 2, relecture)
+
+- Création : passkey découvrable (`residentKey: required`), vérification de l'utilisateur exigée,
+  algorithmes ES256 et RS256, aucune attestation demandée ; `user.id` = UUID du compte (aucune donnée
+  personnelle), `user.name` = pseudo (déjà connu des contacts ; synchronisé chez Apple ou Google ;
+  périmé après un changement de pseudo : acceptable, l'email serait pire). Passkeys déjà
+  enregistrées exclues (`excludeCredentials`) pour éviter un doublon qui remplacerait l'ancienne.
+- Aucune assertion ni attestation n'est vérifiée côté serveur (D2) : à revoir **obligatoirement**
+  si la passkey devient un moyen de connexion.
+- Emails d'alerte d'ajout et de retrait **jamais plafonnés** (chaque changement est déjà borné en
+  base à 10 par 24 h), comme la remise de sauvegarde (relecture 8b-1, N1).
+- Pour la PR 3 : retrait atomique (fonction qui renvoie « supprimé » au lieu d'une lecture
+  préalable), `rp.id` fixé explicitement pour `create` et `get`, et contrôle de `userHandle` avant
+  la remise.
+
 ## Alternatives écartées
 
 - **Passkey comme moyen de connexion** : utile, mais chantier distinct (vérification
