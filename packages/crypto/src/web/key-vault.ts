@@ -208,6 +208,14 @@ export interface KeyVault {
    */
   load(userId: string): Promise<UserKeyPairs | null>;
   /**
+   * Indique seulement si des clés ACTIVES existent pour ce compte, sans les
+   * déchiffrer (ADR 0032 ; relecture 0031, N2) : détection d'une application
+   * installée au coffre vide, sans mettre de clé privée en mémoire.
+   *
+   * @throws {CryptoError} `OPERATION_FAILED`, `INVALID_INPUT`.
+   */
+  hasActiveKeys(userId: string): Promise<boolean>;
+  /**
    * Enregistre des clés EN ATTENTE de publication (les clés actives restent
    * intactes). Mêmes erreurs que `save`.
    */
@@ -664,6 +672,15 @@ export function createKeyVault(dependencies: KeyVaultDependencies): KeyVault {
   return {
     save: (userId, keys) => write(userId, 'active', keys),
     load: (userId) => read(userId, 'active'),
+    async hasActiveKeys(userId) {
+      assertCanonicalUuid(userId, 'Identifiant du compte');
+      try {
+        // Existence seule : rien n'est déchiffré.
+        return (await storage.get(storageKey(userId, 'active'))) !== undefined;
+      } catch {
+        throw new CryptoError('OPERATION_FAILED', 'Lecture du coffre local impossible.');
+      }
+    },
     savePending: (userId, keys) => write(userId, 'pending', keys),
     loadPending: (userId) => read(userId, 'pending'),
     async promotePending(userId) {

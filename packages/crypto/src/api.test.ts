@@ -89,6 +89,23 @@ describe('createLueurCrypto', () => {
     ).toEqual(sender);
   });
 
+  it('chiffre et restaure une sauvegarde par passkey (ADR 0032)', async () => {
+    // Arrange
+    const crypto = createLueurCrypto(await loadTestBackend());
+    const keys = crypto.generateUserKeyPairs();
+    const input = {
+      prfOutput: crypto.randomBytes(32),
+      userId: '0190f8f6-0000-7000-8000-0000000000aa',
+      credentialId: 'AAECAwQFBgcICQoLDA0ODw',
+    };
+
+    // Act
+    const envelope = crypto.createPasskeyKeyBackup({ ...input, keys });
+
+    // Assert
+    expect(crypto.restorePasskeyKeyBackup({ ...input, envelope })).toEqual(keys);
+  });
+
   it('n’expose aucune fonction élémentaire qui permettrait de déchiffrer sans vérifier', async () => {
     // Relecture de sécurité (N2) : seules sealItem et openItemMedia imposent
     // l'ordre signature → révision → empreinte → déchiffrement.
@@ -112,6 +129,8 @@ describe('createLueurCrypto', () => {
         'computeKeyFingerprint',
         'computeSafetyNumber',
         'createKeyBackup',
+        // ADR 0032 : sauvegarde par passkey (chiffrement authentifié complet).
+        'createPasskeyKeyBackup',
         'extendItemGrant',
         'generateRecoveryPhrase',
         'generateUserKeyPairs',
@@ -122,6 +141,7 @@ describe('createLueurCrypto', () => {
         'pickRecoveryPhraseCheck',
         'randomBytes',
         'restoreKeyBackup',
+        'restorePasskeyKeyBackup',
         'sealCalendarTitle',
         'sealItem',
         'signContactVerification',
