@@ -16,6 +16,28 @@ import { base64UrlToBytes, bytesToBase64Url, hexToBytes } from '@lueur/core';
 export interface PasskeyPrf {
   readonly credentialId: string;
   readonly prfOutput: Uint8Array;
+  /**
+   * Identifiant WebAuthn du compte de la passkey (`userHandle`, lecture
+   * seulement) : l'UUID du compte, en octets. Le navigateur le compare au
+   * compte de la session avant de demander l'enveloppe.
+   */
+  readonly userHandle?: Uint8Array;
+}
+
+/**
+ * Domaine de rattachement des passkeys (RP ID), fixé explicitement pour la
+ * création ET la lecture (relecture 0032, N3) : le nom d'hôte de la page.
+ * Le site n'est servi que sur un seul hôte (`lueur.photo` ; l'ancienne
+ * adresse redirige), donc la valeur est stable.
+ *
+ * Limite (relecture PR 3, N3, en suivi) : si le site devenait joignable sous
+ * un autre nom d'hôte, une passkey créée là ne serait pas lisible sur
+ * `lueur.photo` ; le RP ID devrait alors venir de la configuration.
+ *
+ * @returns Le RP ID.
+ */
+function relyingPartyId(): string {
+  return window.location.hostname;
 }
 
 /**
@@ -135,6 +157,7 @@ export async function readPasskeyPrf(
     const credential = (await navigator.credentials.get({
       publicKey: {
         challenge: request.challenge as BufferSource,
+        rpId: relyingPartyId(),
         userVerification: 'required',
         ...(allowCredentials === undefined ? {} : { allowCredentials }),
         extensions: { prf: { eval: { first: request.prfInput as BufferSource } } },
@@ -148,9 +171,19 @@ export async function readPasskeyPrf(
     if (first === undefined) {
       return { error: 'unsupported' };
     }
+    const response = credential.response as AuthenticatorAssertionResponse;
+    const usedCredentialId = bytesToBase64Url(toBytes(credential.rawId));
+    const userHandle = response.userHandle === null ? null : toBytes(response.userHandle);
+    // Copie de la sortie PRF en DERNIER : aucune ligne ne peut plus lever
+    // après elle, donc aucune copie n'échappe à l'effacement de l'appelant
+    // (relecture PR 3, N2).
     const prfOutput = toBytes(first);
     wipeSource(first);
-    return { credentialId: bytesToBase64Url(toBytes(credential.rawId)), prfOutput };
+    return {
+      credentialId: usedCredentialId,
+      prfOutput,
+      ...(userHandle === null ? {} : { userHandle }),
+    };
   } catch (error) {
     return toFailure(error);
   }
@@ -179,7 +212,7 @@ export async function createPasskeyWithPrf(
     }
     const credential = (await navigator.credentials.create({
       publicKey: {
-        rp: { name: 'Lueur' },
+        rp: { id: relyingPartyId(), name: 'Lueur' },
         // Identifiant WebAuthn : l'UUID du compte (aucune donnée personnelle).
         user: { id: userHandle as BufferSource, name: account.name, displayName: account.name },
         challenge: request.challenge as BufferSource,

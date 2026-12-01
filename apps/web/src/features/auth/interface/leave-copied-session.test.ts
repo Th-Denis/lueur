@@ -4,7 +4,7 @@
  * à Supabase, puis renvoi vers « /connexion » avec l'avis ; sans session,
  * même renvoi, sans erreur.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const cookieStore = vi.hoisted(() => ({
   current: [] as { name: string; value: string }[],
@@ -26,7 +26,16 @@ vi.mock('next/navigation', () => ({
   },
 }));
 
+/** Action testée, importée une fois (module lourd : tout le câblage d'auth). */
+let leaveCopiedSessionAction: () => Promise<void>;
+
 describe('leaveCopiedSessionAction', () => {
+  // Import hors du délai des tests : sous charge, le premier chargement du
+  // module peut dépasser 5 s sans que l'action soit en cause.
+  beforeAll(async () => {
+    ({ leaveCopiedSessionAction } = await import('./actions'));
+  }, 60_000);
+
   beforeEach(() => {
     cookieStore.set.mockClear();
   });
@@ -39,7 +48,6 @@ describe('leaveCopiedSessionAction', () => {
       { name: '__Host-lueur-device', value: 'jeton' },
       { name: 'autre', value: 'x' },
     ];
-    const { leaveCopiedSessionAction } = await import('./actions');
 
     // Act + Assert : renvoi fixe.
     await expect(leaveCopiedSessionAction()).rejects.toThrow(
@@ -60,7 +68,6 @@ describe('leaveCopiedSessionAction', () => {
 
   it('sans session, renvoie quand même vers la connexion, sans rien effacer', async () => {
     cookieStore.current = [{ name: '__Host-lueur-device', value: 'jeton' }];
-    const { leaveCopiedSessionAction } = await import('./actions');
 
     await expect(leaveCopiedSessionAction()).rejects.toThrow(
       'REDIRECT /connexion?app=nouvel-appareil',

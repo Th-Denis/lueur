@@ -1,5 +1,5 @@
 /**
- * Tests des actions serveur des passkeys (ADR 0032, PR 2), avec les cas
+ * Tests des actions serveur des passkeys (ADR 0032, PR 2 et 3), avec les cas
  * d'usage et la composition remplacés (aucune base, aucun cookie).
  *
  * Règles protégées :
@@ -9,7 +9,11 @@
  * - aucun champ du client ne désigne le compte ou la session (schéma
  *   strict : `userId`, `sessionId` refusés) ;
  * - résultats fermés : seule l'issue du cas d'usage est renvoyée, jamais un
- *   message, une enveloppe ou un identifiant.
+ *   message, une enveloppe ou un identifiant ;
+ * - remise (PR 3) : seuls l'enveloppe et les deux clés publiques sont
+ *   renvoyées, en base64url ; aucun autre champ (compte, session, jeu de
+ *   clés, identifiant de passkey) ; chaque refus du cas d'usage est rendu
+ *   tel quel, sans enveloppe.
  * Les refus sans session et l'absence de fuite de la sortie PRF sont vérifiés
  * de bout en bout (e2e/passkeys.spec.ts).
  */
@@ -22,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   registerPasskeyBackup: vi.fn(),
   removePasskeyBackup: vi.fn(),
   listPasskeyBackups: vi.fn(),
+  deliverPasskeyBackupToDevice: vi.fn(),
 }));
 
 vi.mock('./composition', () => ({ createPasskeyDependencies: mocks.createPasskeyDependencies }));
@@ -32,10 +37,15 @@ vi.mock('../application/passkey-backups', () => ({
   registerPasskeyBackup: mocks.registerPasskeyBackup,
   removePasskeyBackup: mocks.removePasskeyBackup,
   listPasskeyBackups: mocks.listPasskeyBackups,
+  deliverPasskeyBackupToDevice: mocks.deliverPasskeyBackupToDevice,
 }));
 
-const { listPasskeyBackupsAction, registerPasskeyBackupAction, removePasskeyBackupAction } =
-  await import('./passkey-actions');
+const {
+  deliverPasskeyBackupAction,
+  listPasskeyBackupsAction,
+  registerPasskeyBackupAction,
+  removePasskeyBackupAction,
+} = await import('./passkey-actions');
 
 /** Identifiant de passkey valide (16 octets). */
 const CREDENTIAL_ID = 'AAECAwQFBgcICQoLDA0ODw';
@@ -44,6 +54,12 @@ const VALID_INPUT = {
   credentialId: CREDENTIAL_ID,
   envelope: bytesToBase64Url(new Uint8Array(169).fill(4)),
   signingPublicKey: bytesToBase64Url(new Uint8Array(32).fill(2)),
+};
+/** Remise renvoyée par le faux cas d'usage (octets distincts par champ). */
+const DELIVERED_BACKUP = {
+  envelope: new Uint8Array(169).fill(0xab),
+  signingPublicKey: new Uint8Array(32).fill(2),
+  encryptionPublicKey: new Uint8Array(32).fill(1),
 };
 /** Dépendances factices (opaques pour l'action). */
 const DEPENDENCIES = { marker: 'dependencies' };
@@ -56,6 +72,10 @@ beforeEach(() => {
   mocks.registerPasskeyBackup.mockResolvedValue({ outcome: 'registered' });
   mocks.removePasskeyBackup.mockResolvedValue({ outcome: 'removed' });
   mocks.listPasskeyBackups.mockResolvedValue({ outcome: 'listed', passkeys: [] });
+  mocks.deliverPasskeyBackupToDevice.mockResolvedValue({
+    outcome: 'delivered',
+    backup: DELIVERED_BACKUP,
+  });
 });
 
 afterEach(() => {
@@ -68,6 +88,7 @@ function expectNothingCalled(): void {
   expect(mocks.readRequestContext).not.toHaveBeenCalled();
   expect(mocks.registerPasskeyBackup).not.toHaveBeenCalled();
   expect(mocks.removePasskeyBackup).not.toHaveBeenCalled();
+  expect(mocks.deliverPasskeyBackupToDevice).not.toHaveBeenCalled();
 }
 
 describe('registerPasskeyBackupAction', () => {
@@ -212,4 +233,87 @@ describe('listPasskeyBackupsAction', () => {
       });
     },
   );
+});
+
+describe('deliverPasskeyBackupAction', () => {
+  it('passe l’identifiant validé au cas d’usage et rend l’enveloppe et les clés publiques en base64url', async () => {
+    // Act
+    const result = await deliverPasskeyBackupAction({ credentialId: CREDENTIAL_ID });
+
+    // Assert : exactement ces quatre champs, rien d'autre.
+    expect(result).toStrictEqual({
+      status: 'ok',
+      envelope: bytesToBase64Url(DELIVERED_BACKUP.envelope),
+      signingPublicKey: bytesToBase64Url(DELIVERED_BACKUP.signingPublicKey),
+      encryptionPublicKey: bytesToBase64Url(DELIVERED_BACKUP.encryptionPublicKey),
+    });
+    expect(mocks.deliverPasskeyBackupToDevice).toHaveBeenCalledExactlyOnceWith(
+      DEPENDENCIES,
+      CONTEXT,
+      CREDENTIAL_ID,
+    );
+  });
+
+  it('ne rend jamais un champ en trop ajouté par le cas d’usage', async () => {
+    // Arrange : le cas d'usage renverrait (à tort) des champs supplémentaires.
+    mocks.deliverPasskeyBackupToDevice.mockResolvedValueOnce({
+      outcome: 'delivered',
+      backup: { ...DELIVERED_BACKUP, userKeyId: 'jeu-secret', prfOutput: 'sortie-prf' },
+      userId: 'compte-secret',
+    });
+
+    // Act
+    const result = await deliverPasskeyBackupAction({ credentialId: CREDENTIAL_ID });
+
+    // Assert
+    expect(Object.keys(result).sort()).toEqual([
+      'encryptionPublicKey',
+      'envelope',
+      'signingPublicKey',
+      'status',
+    ]);
+    expect(JSON.stringify(result)).not.toMatch(/secret|sortie-prf/);
+  });
+
+  it.each([
+    ['rien', undefined],
+    ['null', null],
+    ['texte', CREDENTIAL_ID],
+    ['identifiant vide', { credentialId: '' }],
+    ['identifiant trop court', { credentialId: 'AAEC' }],
+    ['identifiant non base64url', { credentialId: `${CREDENTIAL_ID}+/=` }],
+    ['identifiant non textuel', { credentialId: 42 }],
+    ['compte imposé par le client', { credentialId: CREDENTIAL_ID, userId: 'x' }],
+    ['session imposée par le client', { credentialId: CREDENTIAL_ID, sessionId: 'x' }],
+    [
+      'sortie PRF envoyée',
+      { credentialId: CREDENTIAL_ID, prfOutput: bytesToBase64Url(new Uint8Array(32)) },
+    ],
+  ])('refuse (invalid) une entrée invalide (%s), sans rien appeler', async (_label, input) => {
+    // Act
+    const result = await deliverPasskeyBackupAction(input);
+
+    // Assert
+    expect(result).toEqual({ status: 'error', reason: 'invalid' });
+    expectNothingCalled();
+  });
+
+  it.each([
+    'no_keys',
+    'no_backup',
+    'already_verified',
+    'not_signed_in',
+    'mfa_required',
+    'throttled',
+    'unavailable',
+  ] as const)('renvoie le motif fermé %s, sans enveloppe', async (outcome) => {
+    // Arrange
+    mocks.deliverPasskeyBackupToDevice.mockResolvedValueOnce({ outcome });
+
+    // Act
+    const result = await deliverPasskeyBackupAction({ credentialId: CREDENTIAL_ID });
+
+    // Assert
+    expect(result).toStrictEqual({ status: 'error', reason: outcome });
+  });
 });

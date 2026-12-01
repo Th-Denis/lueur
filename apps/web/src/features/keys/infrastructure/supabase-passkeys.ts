@@ -1,6 +1,8 @@
 /**
  * Magasin des sauvegardes par passkey (ADR 0032), adossé aux fonctions de
- * la migration `20261210090000_passkey_backups` (service_role seulement).
+ * la migration `20261210090000_passkey_backups` (service_role seulement) ;
+ * `remove_passkey_backup` renvoie un booléen depuis la migration
+ * `20261211090000_passkey_remove_returns_found` (retrait atomique, PR 3).
  *
  * Les SQLSTATE et le HINT de la base sont traduits en résultats fermés ;
  * aucun message de la base, aucune enveloppe ni aucun identifiant de
@@ -9,7 +11,7 @@
  */
 import 'server-only';
 
-import { bytesToHex, hexToBytes } from '@lueur/core';
+import { bytesToHex, hexToBytes, KEY_BACKUP_BYTES } from '@lueur/core';
 
 import { reportTechnicalEvent } from '../../../server/observability/technical-events';
 import type { LueurSupabaseClient } from '../../../server/supabase/clients';
@@ -103,13 +105,10 @@ export function createSupabasePasskeyStore(
     },
 
     async remove(userId, sessionId, credentialId) {
-      // Présence lue d'abord par la liste (la table n'a aucun droit direct,
-      // même pour service_role) : seul un retrait effectif alerte.
-      const before = await this.list(userId, sessionId);
-      if (before === 'forbidden' || before === 'failed') {
-        return before;
-      }
-      const { error } = await serviceClient.rpc('remove_passkey_backup', {
+      // La base dit elle-même si CET appel a supprimé une ligne (même
+      // transaction que le DELETE, ligne verrouillée) : seul ce cas déclenche
+      // l'email d'alerte (relecture 0032, N1).
+      const { data, error } = await serviceClient.rpc('remove_passkey_backup', {
         p_user_id: userId,
         p_session_id: sessionId,
         p_credential_id: credentialId,
@@ -123,7 +122,42 @@ export function createSupabasePasskeyStore(
         reportTechnicalEvent('error', 'key_store_unavailable');
         return 'failed';
       }
-      return before.some((passkey) => passkey.credentialId === credentialId) ? 'removed' : 'absent';
+      // Comparaison stricte à `true` sur une valeur non typée : une réponse
+      // inattendue (texte, nombre, tableau) ne vaut jamais « supprimé ».
+      const removed: unknown = data;
+      return removed === true ? 'removed' : 'absent';
+    },
+
+    async deliver(userId, sessionId, credentialId) {
+      const { data, error } = await serviceClient.rpc('deliver_passkey_backup', {
+        p_user_id: userId,
+        p_session_id: sessionId,
+        p_credential_id: credentialId,
+      });
+      if (error !== null) {
+        // P0002 : appareil introuvable ou aucune sauvegarde pour cette
+        // passkey ; 23514 : limite de remises (commune avec la phrase).
+        if (error.code === 'P0002') {
+          return { status: 'not_found' };
+        }
+        if (error.code === '23514') {
+          return { status: 'limit_reached' };
+        }
+        reportTechnicalEvent('error', 'key_store_unavailable');
+        return { status: 'failed' };
+      }
+      // Forme revalidée (défense en profondeur) : jamais une enveloppe de
+      // taille inattendue vers le navigateur.
+      const row: unknown = Array.isArray(data) && data.length === 1 ? data[0] : null;
+      const envelope =
+        typeof row === 'object' && row !== null && 'envelope' in row
+          ? fromPostgresBytea(row.envelope)
+          : null;
+      if (envelope?.length !== KEY_BACKUP_BYTES) {
+        reportTechnicalEvent('error', 'key_store_unavailable');
+        return { status: 'failed' };
+      }
+      return { status: 'delivered', envelope };
     },
 
     async list(userId, sessionId) {

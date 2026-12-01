@@ -133,7 +133,7 @@ async function signInAndRestore(
 ): Promise<void> {
   expect(await attemptSignIn(page, email, TEST_PASSWORD)).toBeNull();
   await page.getByLabel(RESTORE_PHRASE_LABEL, { exact: true }).fill(phrase.join(' '));
-  await page.getByRole('button', { name: 'Retrouver mes clés' }).click();
+  await page.getByRole('button', { name: 'Retrouver mes clés avec ma phrase' }).click();
   await expect(page).toHaveURL(/\/espace$/, { timeout: 30_000 });
 }
 
