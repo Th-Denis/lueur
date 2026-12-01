@@ -24,19 +24,18 @@
  * étant alors à l'écran.
  */
 import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 
-import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
-import { readReceivedOverview } from '../../../features/calendars/application/received-calendars';
-import { resolveCalendarFilter } from '../../../features/calendars/interface/components/received-month/received-days';
-import { ReceivedMonthView } from '../../../features/calendars/interface/components/received-month/received-month-view';
-import { createReceivedDependencies } from '../../../features/calendars/interface/composition';
-import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
-import { CopiedSessionCheck } from '../../../features/keys/interface/components/copied-session-check';
-import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
-import { ClearAppBadge } from '../../../ui/install/clear-app-badge';
-import { PageHeader } from '../../../ui/page-header';
+import { readReceivedOverview } from '../../../../features/calendars/application/received-calendars';
+import { resolveCalendarFilter } from '../../../../features/calendars/interface/components/received-month/received-days';
+import { ReceivedMonthView } from '../../../../features/calendars/interface/components/received-month/received-month-view';
+import { createReceivedDependencies } from '../../../../features/calendars/interface/composition';
+import { RecoveryPhraseReminder } from '../../../../features/keys/interface/components/recovery-phrase-reminder';
+import { CopiedSessionCheck } from '../../../../features/keys/interface/components/copied-session-check';
+import { requireReadyPage } from '../../../../features/keys/interface/page-guards';
+import { ClearAppBadge } from '../../../../ui/install/clear-app-badge';
+import { startEarly } from '../../../../server/start-early';
+import { PageHeader } from '../../../../ui/page-header';
 
 /** Titre de l'onglet : générique, les titres réels ne sont connus que du navigateur. */
 export const metadata: Metadata = { title: 'Calendriers reçus · Lueur' };
@@ -69,12 +68,11 @@ interface ReceivedPageProps {
 export default async function ReceivedPage({
   searchParams,
 }: ReceivedPageProps): Promise<ReactNode> {
-  const { session, pseudo } = await requireSignedInPage();
-  if (pseudo === null) {
-    redirect('/bienvenue');
-  }
-  await requireVerifiedDevicePage(session);
-  const result = await readReceivedOverview(await createReceivedDependencies());
+  // Session, étape MFA, pseudo, clés et appareil, lus ensemble (ADR 0034).
+  // Données demandées pendant la garde, lues seulement après elle (ADR 0034).
+  const overview = startEarly(readReceivedOverview(await createReceivedDependencies()));
+  const { session } = await requireReadyPage();
+  const result = await overview;
   if (result.outcome !== 'listed') {
     // Session et MFA déjà vérifiées par la page : tout autre refus est une
     // panne (refus fermé, sans détail).

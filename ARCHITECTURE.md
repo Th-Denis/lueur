@@ -276,9 +276,18 @@ modification de la base, de `packages/crypto` ni des en-têtes de sécurité ; l
 changent pas.
 
 - **Groupe de routes `app/(app)/`** : `/recus`, `/calendriers`, `/contacts`, `/espace` et
-  `/reglages/…` y sont regroupées ; son `layout.tsx` pose la navigation autour des pages, sans
-  lire aucune donnée ni rien protéger (chaque page garde ses gardes). Les pages d'accès
-  (connexion, inscription, bienvenue, mot de passe) restent hors du groupe, sans navigation.
+  `/reglages/…` y sont regroupées ; son `layout.tsx` pose la navigation autour des pages et
+  exige une session vérifiée (vrai 307 vers `/connexion`, au-dessus des squelettes de
+  chargement). Chaque page garde sa garde complète (`requireReadyPage` : session, MFA, pseudo,
+  clés, appareil). Les pages d'accès (connexion, inscription, bienvenue, mot de passe) restent
+  hors du groupe, sans navigation.
+- **Allers-retours et squelettes** (ADR 0034) :
+  - la session vérifiée, les facteurs MFA, le pseudo et l'état des clés sont lus une fois par
+    rendu de page (`server/supabase/render-memo.ts`, jamais hors rendu) ;
+  - la garde lit tout cela en parallèle ;
+  - les pages lancent leurs lectures pendant la garde (`server/start-early.ts`) ;
+  - les squelettes (`ui/page-skeleton.tsx`, `loading.tsx`) ne sont jamais au-dessus d'une page
+    qui répond 404 (`[calendarId]`).
 - **Navigation** (`src/ui/app-nav.tsx`, logique pure `nav-sections.ts`) : un seul balisage, deux
   dispositions par la CSS : barre d'onglets fixe en bas sous 768 px (Reçus, Mes calendriers,
   Contacts, Réglages), barre fixe en haut au-delà (logo, trois rubriques, engrenage). L'onglet

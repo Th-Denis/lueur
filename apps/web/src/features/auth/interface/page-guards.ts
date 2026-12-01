@@ -17,6 +17,12 @@
  * la MFA échoue. Dans ce cas seulement (vérifié auprès de GoTrue), la page
  * renvoie vers la connexion au lieu d'échouer ; toute autre panne reste un
  * refus fermé. L'accès aux données, lui, est déjà coupé par la RLS.
+ *
+ * Allers-retours (ADR 0034) : la session vérifiée et les facteurs MFA sont
+ * lus une fois par rendu (`createAuthDependencies`, lectures partagées avec
+ * les cas d'usage de la page), et l'état de la MFA et le pseudo sont lus EN
+ * MÊME TEMPS. Les décisions restent prises dans le même ordre : session,
+ * puis étape MFA, puis pseudo.
  */
 // Fait échouer le build si ce module est importé côté client (relecture 3b, N5).
 import 'server-only';
@@ -28,10 +34,8 @@ import { readMfaState, type MfaState } from '../application/mfa';
 import type { VerifiedSession } from '../application/ports';
 import { DEFAULT_NEXT_PAGE, MFA_PAGE, resolveNextPage } from '../application/session';
 import { createSupabaseAccountRepository } from '../infrastructure/supabase-accounts';
-import {
-  createSupabaseAuthProvider,
-  sessionWasRevoked,
-} from '../infrastructure/supabase-auth-provider';
+import { sessionWasRevoked } from '../infrastructure/supabase-auth-provider';
+import { memoizeDuringRender } from '../../../server/supabase/render-memo';
 import { createAuthDependencies } from './composition';
 
 /** Session et pseudo d'une page réservée. */
@@ -84,17 +88,38 @@ async function loadMfaState(
  * @throws {MfaStateUnavailableError} si l'état de la MFA ne peut pas être lu.
  */
 export async function requireSignedInPage(): Promise<SignedInPageContext> {
+  const session = await requirePageSession();
   const userClient = await createUserSupabaseClient();
-  const session = await createSupabaseAuthProvider(userClient).getVerifiedSession();
-  if (session === null) {
-    redirect('/connexion');
-  }
-  const mfa = await loadMfaState(session, userClient);
+  // Lectures indépendantes, lancées ensemble ; `Promise.all` suit aussi le
+  // rejet de la seconde si la première redirige (aucun rejet orphelin).
+  const [mfa, pseudo] = await Promise.all([
+    loadMfaState(session, userClient),
+    memoizeDuringRender(`account:pseudo:${session.userId}`, () =>
+      createSupabaseAccountRepository(userClient).getPseudo(session.userId),
+    ),
+  ]);
   if (mfa.knownFactorId !== null && session.assuranceLevel !== 'aal2') {
     redirect(MFA_PAGE);
   }
-  const pseudo = await createSupabaseAccountRepository(userClient).getPseudo(session.userId);
   return { session, pseudo, mfa };
+}
+
+/**
+ * Exige une session vérifiée (signature et expiration du JWT), sans rien
+ * d'autre ; redirige vers la connexion sinon. Lue une fois par rendu.
+ *
+ * Sert aux gardes qui lancent d'autres lectures dès que la session est
+ * connue (`requireReadyPage` des clés), avant de passer par
+ * `requireSignedInPage`, qui reste OBLIGATOIRE ensuite.
+ *
+ * @returns La session vérifiée.
+ */
+export async function requirePageSession(): Promise<VerifiedSession> {
+  const session = await (await createAuthDependencies()).authProvider.getVerifiedSession();
+  if (session === null) {
+    redirect('/connexion');
+  }
+  return session;
 }
 
 /**
@@ -106,11 +131,8 @@ export async function requireSignedInPage(): Promise<SignedInPageContext> {
  * @throws {MfaStateUnavailableError} si l'état de la MFA ne peut pas être lu.
  */
 export async function requireMfaPendingPage(next: string | null): Promise<VerifiedSession> {
+  const session = await requirePageSession();
   const userClient = await createUserSupabaseClient();
-  const session = await createSupabaseAuthProvider(userClient).getVerifiedSession();
-  if (session === null) {
-    redirect('/connexion');
-  }
   const mfa = await loadMfaState(session, userClient);
   if (mfa.knownFactorId === null || session.assuranceLevel === 'aal2') {
     redirect(next === null ? DEFAULT_NEXT_PAGE : resolveNextPage(next));

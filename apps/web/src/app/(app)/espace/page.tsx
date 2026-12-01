@@ -25,16 +25,14 @@
  */
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import { Suspense, type ReactNode } from 'react';
 
 import { signOutAction } from '../../../features/auth/interface/actions';
-import { requireSignedInPage } from '../../../features/auth/interface/page-guards';
 import { SignOutForm } from '../../../features/keys/interface/components/sign-out-form';
 import { PasskeySuggestionLoader } from '../../../features/keys/interface/components/passkey-suggestion-loader';
 import { RecoveryPhraseReminder } from '../../../features/keys/interface/components/recovery-phrase-reminder';
 import { CopiedSessionCheck } from '../../../features/keys/interface/components/copied-session-check';
-import { requireVerifiedDevicePage } from '../../../features/keys/interface/page-guards';
+import { requireReadyPage } from '../../../features/keys/interface/page-guards';
 import { BellIcon, ChevronRightIcon, DeviceIcon, KeyIcon } from '../../../ui/icons';
 import { InstallAppRow } from '../../../ui/install/install-app-row';
 import { PageHeader } from '../../../ui/page-header';
@@ -51,12 +49,8 @@ export const metadata: Metadata = { title: 'Réglages · Lueur' };
  *   (refus fermé).
  */
 export default async function SpacePage(): Promise<ReactNode> {
-  const { session, pseudo } = await requireSignedInPage();
-  if (pseudo === null) {
-    redirect('/bienvenue');
-  }
-  // Étape 3c-1 : clés publiées et appareil vérifié, sinon mise en place.
-  await requireVerifiedDevicePage(session);
+  // Session, étape MFA, pseudo, clés et appareil, lus ensemble (ADR 0034).
+  const { session, pseudo } = await requireReadyPage();
   return (
     <main className="auth-page">
       <PageHeader title={`Bonjour ${pseudo}`} />

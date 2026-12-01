@@ -12,10 +12,10 @@
 import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
 
-import { requireSignedInPage } from '../../../../features/auth/interface/page-guards';
 import { readReceivedCalendar } from '../../../../features/calendars/application/received-calendars';
 import { createReceivedDependencies } from '../../../../features/calendars/interface/composition';
-import { requireVerifiedDevicePage } from '../../../../features/keys/interface/page-guards';
+import { requireReadyPage } from '../../../../features/keys/interface/page-guards';
+import { startEarly } from '../../../../server/start-early';
 
 /** Titre de l'onglet : générique, le titre réel n'est connu que du navigateur. */
 export const metadata: Metadata = { title: 'Calendrier reçu · Lueur' };
@@ -48,13 +48,12 @@ interface ReceivedCalendarPageProps {
 export default async function ReceivedCalendarPage({
   params,
 }: ReceivedCalendarPageProps): Promise<never> {
-  const { session, pseudo } = await requireSignedInPage();
-  if (pseudo === null) {
-    redirect('/bienvenue');
-  }
-  await requireVerifiedDevicePage(session);
+  // Session, étape MFA, pseudo, clés et appareil, lus ensemble (ADR 0034).
   const { calendarId } = await params;
-  const result = await readReceivedCalendar(await createReceivedDependencies(), calendarId);
+  // Données demandées pendant la garde, lues seulement après elle (ADR 0034).
+  const received = startEarly(readReceivedCalendar(await createReceivedDependencies(), calendarId));
+  await requireReadyPage();
+  const result = await received;
   if (result.outcome === 'not_found') {
     notFound();
   }
