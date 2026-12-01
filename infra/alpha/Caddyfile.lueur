@@ -1,7 +1,8 @@
 # Bloc Caddy du site de l'alpha (ADR 0025), ajouté au Caddyfile de l'instance
 # par deploy.sh (entre les marqueurs « lueur-alpha »). Certificat Let's
-# Encrypt automatique sur le nom sslip.io de l'instance.
-lueur.78-232-60-241.sslip.io {
+# Encrypt automatique sur le domaine lueur.photo (zone DNS chez Scaleway,
+# enregistrement CAA limité à Let's Encrypt).
+lueur.photo {
 	encode zstd gzip
 	# Une photo chiffrée fait au plus 25 Mio (ADR 0017) : marge pour l'enveloppe.
 	request_body {
@@ -14,4 +15,9 @@ lueur.78-232-60-241.sslip.io {
 	# Sans trusted_proxies, Caddy remplace X-Forwarded-For par l'adresse du
 	# client : le site lit un seul saut (LUEUR_TRUSTED_PROXY_HOPS=1).
 	reverse_proxy 127.0.0.1:8080
+}
+
+# Ancienne adresse de l'alpha : renvoi permanent vers le domaine.
+lueur.78-232-60-241.sslip.io {
+	redir https://lueur.photo{uri} permanent
 }

@@ -41,8 +41,8 @@ pnpm exec supabase config push
 
 **Juste après `config push`**, dans la console Supabase :
 
-1. **Authentication, URL Configuration** : _Site URL_ = `https://lueur.78-232-60-241.sslip.io` ;
-   _Redirect URLs_ = `https://lueur.78-232-60-241.sslip.io/auth/callback**` seulement (retire
+1. **Authentication, URL Configuration** : _Site URL_ = `https://lueur.photo` ;
+   _Redirect URLs_ = `https://lueur.photo/auth/callback**` seulement (retire
    les adresses `127.0.0.1` que `config push` vient d'envoyer).
 2. **Authentication, SMTP Settings** : SMTP personnalisé avec TEM — hôte
    `smtp.tem.scaleway.com`, port 465, identifiants de l'étape 1, expéditeur
@@ -98,7 +98,7 @@ nouvelle version se déploie de la même façon.
 
 ## 4. Vérifications avant d'inviter ton ami
 
-1. `https://lueur.78-232-60-241.sslip.io/connexion` s'affiche ; `curl -I http://…` redirige vers
+1. `https://lueur.photo/connexion` s'affiche ; `curl -I http://…` redirige vers
    https ; les en-têtes contiennent `Strict-Transport-Security` et `Content-Security-Policy`.
 2. Routes internes non publiées : `curl -X POST https://…/api/internal/maintenance` répond 404,
    avec ou sans en-tête `Authorization`.
@@ -123,6 +123,6 @@ nouvelle version se déploie de la même façon.
   comprise) est lisible par root sur cette instance.
 - Pas de supervision ni d'alerte (8c), pas de scan ZAP ni de test de charge (8d), pas de textes
   juridiques.
-- Infrastructure hors Terraform ; adresse sslip.io au lieu d'un domaine.
+- Infrastructure hors Terraform.
 - Sauvegardes : celles de ton plan Supabase (le plan gratuit n'en garantit pas) : n'utilise que
   des photos que tu peux perdre.
