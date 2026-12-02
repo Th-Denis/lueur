@@ -89,6 +89,14 @@ Suivi, hors de cette PR :
 
 - **N5** : chaque vignette « Avant l'envoi » décode le fichier entier, et jusqu'à 5 le font en
   parallèle. Pistes : décoder une fois par fichier, ou `createImageBitmap` avec redimensionnement.
+  **Réglé le 2026-12-02** (`thumb-source-cache.ts`) :
+  - chaque fichier n'est décodé qu'une fois, un seul à la fois ;
+  - il est aussitôt réduit à 768 px, et l'image entière est libérée ;
+  - les retouches redessinent la vignette depuis cette copie.
+
+  `createImageBitmap` avec redimensionnement a été écarté : Safari ne gère pas ces options, et
+  leur interaction avec l'orientation EXIF varie selon les navigateurs.
+
 - **Sonde JIT de Zod 4** : sur `/calendriers`, Zod 4 essaie `Function("")` dans un `try` pour
   savoir s'il peut compiler ses schémas. La CSP le bloque, ce qui produit un rapport
   `script-src eval`, sans message dans la console. Le problème existait avant cette PR. Piste :

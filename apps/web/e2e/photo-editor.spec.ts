@@ -373,6 +373,16 @@ test.describe('éditeur de photo avant l’envoi', () => {
     // Assert (d) : éditeur fermé, photo « (retouchée) », toujours rien envoyé.
     await expect(photoEditor(page)).toHaveCount(0);
     await expect(pendingList.getByRole('listitem')).toContainText('plage.jpg (retouchée)');
+    // La vignette est redessinée avec les retouches, depuis la copie réduite
+    // gardée pour ce fichier (ADR 0033, N5) : carrée, non vide.
+    await expect
+      .poll(() =>
+        pendingList
+          .locator('canvas')
+          .first()
+          .evaluate((canvas: HTMLCanvasElement) => [canvas.width, canvas.height]),
+      )
+      .toEqual([112, 112]);
 
     // Act + Assert (e) : trois fermetures sans validation (« Annuler », la
     // croix, Échap), après des changements qui auraient tout défait : les

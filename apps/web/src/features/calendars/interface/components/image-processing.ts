@@ -282,6 +282,35 @@ export async function decodeCheckedPhoto(file: Blob): Promise<DecodedImage> {
 }
 
 /**
+ * Contrôle et décode un fichier, puis en garde une copie réduite (orientation
+ * appliquée, sans retouche) et libère aussitôt l'image décodée en entier.
+ *
+ * Pourquoi : les vignettes « Avant l'envoi » sont redessinées à chaque
+ * retouche ; les tirer de cette copie évite de garder ou de redécoder la
+ * photo entière (ADR 0033, suivi N5). Les mêmes contrôles de taille et de
+ * format précèdent le décodage (`decodeCheckedPhoto`).
+ *
+ * @param file - Fichier choisi.
+ * @param maxSide - Plus grand côté de la copie.
+ * @returns La copie, dessinable comme une image décodée (sans `release` :
+ *   un canevas est libéré avec sa dernière référence).
+ * @throws {PhotoPreparationError} `too_large`, `unsupported` ou
+ *   `undecodable`.
+ */
+export async function decodeReducedPhoto(
+  file: Blob,
+  maxSide: number,
+): Promise<Pick<DecodedImage, 'source' | 'width' | 'height'>> {
+  const image = await decodeCheckedPhoto(file);
+  try {
+    const reduced = renderEdited(image, NO_EDITS, maxSide);
+    return { source: reduced, width: reduced.width, height: reduced.height };
+  } finally {
+    image.release();
+  }
+}
+
+/**
  * Prépare une photo choisie par l'utilisateur : contrôle, décodage,
  * retouches éventuelles, redimensionnement, ré-encodage sans métadonnées,
  * miniature (tirée de la photo retouchée).
