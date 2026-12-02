@@ -2371,6 +2371,302 @@
     }
   }
 
+  /* --- Appareil photo de Lueur (camera-capture.tsx, ADR 0035) ------------- */
+
+  .camera {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    height: 100%;
+    max-height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    color: #f6efe3;
+    background: #000;
+    border: 0;
+  }
+
+  /* Debout : réglages en haut, aperçu, commandes en bas. Couché : commandes
+     dans une colonne à droite, comme sur l'iPhone. */
+  .camera[open] {
+    display: grid;
+    grid-template-areas:
+      'bar'
+      'stage'
+      'controls';
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+
+  .camera__bar {
+    grid-area: bar;
+  }
+
+  .camera__stage {
+    grid-area: stage;
+  }
+
+  .camera__controls {
+    grid-area: controls;
+  }
+
+  @media (orientation: landscape) {
+    .camera[open] {
+      grid-template-areas:
+        'bar controls'
+        'stage controls';
+      grid-template-rows: auto minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .camera__controls {
+      justify-content: center;
+      width: 13rem;
+      padding: max(0.75rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+        max(0.75rem, env(safe-area-inset-bottom)) 0.5rem;
+    }
+  }
+
+  .camera::backdrop {
+    background: #000;
+  }
+
+  .camera .icon-button {
+    color: #f6efe3;
+  }
+
+  .camera__bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: max(0.5rem, env(safe-area-inset-top)) 0.75rem 0.25rem;
+  }
+
+  .camera__settings,
+  .camera__aspects {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.4rem;
+  }
+
+  /* Réglages : pastilles sombres, la valeur active en jaune comme sur
+     l'appareil de l'iPhone. */
+  .camera__setting {
+    min-height: 2.5rem;
+    padding: 0.3rem 0.8rem;
+    color: #f6efe3;
+    white-space: nowrap;
+    background: rgb(255 255 255 / 12%);
+    border: 0;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    font-weight: 700;
+  }
+
+  .camera__setting[aria-pressed='true'] {
+    color: #1e1611;
+    background: #f5c542;
+  }
+
+  /* Zone de l'aperçu : conteneur de requête, pour que le cadre tienne en
+     largeur et en hauteur. */
+  .camera__stage {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    min-height: 0;
+    padding: 0.5rem;
+    container-type: size;
+  }
+
+  /* Cadre aux proportions choisies : l'aperçu y est rogné au centre, comme la
+     photo prise. Debout : en hauteur ; couché : en largeur. */
+  .camera__frame {
+    position: relative;
+    max-width: 100cqw;
+    max-height: 100cqh;
+    overflow: hidden;
+    background: #111;
+  }
+
+  .camera__frame--4-3 {
+    aspect-ratio: 3 / 4;
+    height: min(100cqh, calc(100cqw * 4 / 3));
+  }
+
+  .camera__frame--1-1 {
+    aspect-ratio: 1;
+    height: min(100cqh, 100cqw);
+  }
+
+  .camera__frame--16-9 {
+    aspect-ratio: 9 / 16;
+    height: min(100cqh, calc(100cqw * 16 / 9));
+  }
+
+  @media (orientation: landscape) {
+    .camera__frame--4-3 {
+      aspect-ratio: 4 / 3;
+      height: min(100cqh, calc(100cqw * 3 / 4));
+    }
+
+    .camera__frame--16-9 {
+      aspect-ratio: 16 / 9;
+      height: min(100cqh, calc(100cqw * 9 / 16));
+    }
+  }
+
+  .camera__video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  /* Caméra avant : en miroir, comme sur l'iPhone. */
+  .camera__video--mirror {
+    transform: scaleX(-1);
+  }
+
+  /* Grille des tiers. */
+  .camera__grid {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(
+        to right,
+        transparent calc(33.33% - 0.5px),
+        rgb(255 255 255 / 45%) calc(33.33% - 0.5px),
+        rgb(255 255 255 / 45%) calc(33.33% + 0.5px),
+        transparent calc(33.33% + 0.5px),
+        transparent calc(66.66% - 0.5px),
+        rgb(255 255 255 / 45%) calc(66.66% - 0.5px),
+        rgb(255 255 255 / 45%) calc(66.66% + 0.5px),
+        transparent calc(66.66% + 0.5px)
+      ),
+      linear-gradient(
+        to bottom,
+        transparent calc(33.33% - 0.5px),
+        rgb(255 255 255 / 45%) calc(33.33% - 0.5px),
+        rgb(255 255 255 / 45%) calc(33.33% + 0.5px),
+        transparent calc(33.33% + 0.5px),
+        transparent calc(66.66% - 0.5px),
+        rgb(255 255 255 / 45%) calc(66.66% - 0.5px),
+        rgb(255 255 255 / 45%) calc(66.66% + 0.5px),
+        transparent calc(66.66% + 0.5px)
+      );
+  }
+
+  /* Éclair blanc bref à la prise. */
+  .camera__flash {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: #fff;
+    animation: camera-flash 0.25s ease-out forwards;
+  }
+
+  @keyframes camera-flash {
+    from {
+      opacity: 0.85;
+    }
+
+    to {
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .camera__flash {
+      animation-duration: 0.01s;
+    }
+  }
+
+  .camera__countdown {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 6rem;
+    font-weight: 800;
+    text-shadow: 0 0 1.5rem rgb(0 0 0 / 60%);
+    pointer-events: none;
+  }
+
+  .camera__status {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    color: #f6efe3;
+  }
+
+  .camera__controls {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 0.6rem;
+    padding: 0.5rem 1rem max(1rem, env(safe-area-inset-bottom));
+  }
+
+  .camera__zoom {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 0.85rem;
+    font-weight: 700;
+  }
+
+  .camera__zoom input {
+    flex: 1;
+    accent-color: #f5c542;
+  }
+
+  .camera__shutter-row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+  }
+
+  /* Déclencheur : grand rond blanc cerclé, comme sur l'iPhone. */
+  .camera__shutter {
+    width: 4.5rem;
+    height: 4.5rem;
+    padding: 0;
+    background: #fff;
+    border: 0.3rem solid #1e1611;
+    border-radius: 999px;
+    box-shadow: 0 0 0 0.2rem #fff;
+  }
+
+  .camera__shutter:disabled {
+    opacity: 0.4;
+  }
+
+  .camera__shutter:focus-visible {
+    outline: 3px solid #f5c542;
+    outline-offset: 0.4rem;
+  }
+
+  .camera__flip {
+    justify-self: end;
+    min-width: 3rem;
+    font-size: 1.3rem;
+  }
+
+  .camera__spacer {
+    display: block;
+  }
+
   /* Photos choisies, avant l'envoi (day-editor.tsx). */
   .pending-photos {
     margin: 1rem 0;

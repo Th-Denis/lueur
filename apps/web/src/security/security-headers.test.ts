@@ -31,10 +31,10 @@ describe('SECURITY_HEADERS', () => {
     expect(headerValue('Referrer-Policy')).toBe('no-referrer');
   });
 
-  it('désactive caméra, micro et géolocalisation', () => {
+  it('caméra pour nos pages seulement (ADR 0035), micro et géolocalisation coupés', () => {
     const permissions = headerValue('Permissions-Policy') ?? '';
 
-    expect(permissions).toContain('camera=()');
+    expect(permissions).toContain('camera=(self)');
     expect(permissions).toContain('microphone=()');
     expect(permissions).toContain('geolocation=()');
   });

@@ -66,6 +66,7 @@ import {
   type PhotoOutcome,
   type PhotoSendingContext,
 } from './photo-sending';
+import { CameraCapture, cameraLikelyAvailable } from '../camera/camera-capture';
 import { PendingPhotoThumb } from './pending-photo-thumb';
 import { PhotoEditor } from './photo-editor';
 import type { OwnerThumbnails } from './use-owner-thumbnails';
@@ -188,6 +189,15 @@ export function DayEditor({
   const [pending, setPending] = useState<PendingSelection | null>(null);
   // Photo de la sélection ouverte dans l'éditeur (position), ou aucune.
   const [editing, setEditing] = useState<number | null>(null);
+  // Appareil photo de Lueur (ADR 0035) : proposé si le navigateur le permet
+  // (lu après le montage : le rendu serveur ne connaît pas la caméra).
+  const [cameraAvailable, setCameraAvailable] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  useEffect(() => {
+    // Lecture d'une capacité du navigateur, une seule fois après le montage.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCameraAvailable(cameraLikelyAvailable());
+  }, []);
   // Heure choisie une fois pour toute la sélection ; gardée d'une sélection
   // à l'autre tant que la fenêtre est ouverte (comme l'ancien formulaire).
   const [time, setTime] = useState(DEFAULT_REVEAL_TIME);
@@ -271,6 +281,29 @@ export function DayEditor({
       kind: 'add',
       entries: files.map((file) => ({ file, edits: NO_EDITS })),
     });
+  };
+
+  /**
+   * Ajoute une photo prise avec l'appareil de Lueur à la sélection en cours
+   * (ou en commence une), avec le même contrôle de place que le sélecteur.
+   *
+   * @param file - Photo prise.
+   */
+  const addCapturedPhoto = (file: File): void => {
+    setCameraOpen(false);
+    if (pending?.kind !== 'add') {
+      choosePhotos([file]);
+      return;
+    }
+    const check = checkSelection(items.length, pending.entries.length + 1);
+    if (check.status !== 'ok') {
+      setError(
+        `Ce jour ne peut plus recevoir qu’une sélection de ${String(allowed)} ${allowed > 1 ? 'photos' : 'photo'} (${DAY_FULL_HINT}).`,
+      );
+      return;
+    }
+    setError(null);
+    setPending({ ...pending, entries: [...pending.entries, { file, edits: NO_EDITS }] });
   };
 
   /**
@@ -598,6 +631,26 @@ export function DayEditor({
           >
             Ajouter des photos
           </label>
+          {cameraAvailable ? (
+            <button
+              type="button"
+              className="button-secondary day-editor__camera"
+              disabled={busy || full}
+              onClick={() => {
+                setCameraOpen(true);
+              }}
+            >
+              Prendre une photo
+            </button>
+          ) : null}
+          {cameraOpen ? (
+            <CameraCapture
+              onCaptured={addCapturedPhoto}
+              onClose={() => {
+                setCameraOpen(false);
+              }}
+            />
+          ) : null}
           <p id={addHintId} className="auth-form__hint">
             {full
               ? DAY_FULL_HINT
