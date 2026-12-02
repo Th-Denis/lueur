@@ -1,6 +1,7 @@
 {
   "name": "lueur",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "description": "Calendrier de photos programmées, chiffrées de bout en bout.",
   "packageManager": "pnpm@12.23.0",
   "engines": {
