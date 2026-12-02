@@ -2,6 +2,7 @@
   "name": "@lueur/edge-functions",
   "version": "0.0.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "description": "Code des Edge Functions Supabase (r\u00e9v\u00e9lation des photos), testable sans Deno.",
   "type": "module",
   "sideEffects": false,

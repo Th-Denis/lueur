@@ -2,6 +2,7 @@
   "name": "@lueur/mobile",
   "version": "0.0.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "description": "Application mobile Expo (squelette minimal, développée après la bêta web).",
   "main": "expo-router/entry",
   "scripts": {

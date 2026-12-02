@@ -418,3 +418,10 @@ identifiants UUID v7 générés par le client (`ids/uuid-v7.ts`, avec l'aléa de
 ## Sécurité
 
 Pour signaler une vulnérabilité, voir [SECURITY.md](SECURITY.md). N'ouvrez pas d'issue publique.
+
+## Licence
+
+Logiciel **propriétaire**, tous droits réservés : voir [LICENSE](LICENSE). Le dépôt est public pour
+la transparence du chiffrement, mais sa publication n'accorde **aucune** licence. Toute copie,
+modification, redistribution ou exécution, y compris pour proposer un service, exige l'accord écrit
+de l'auteur.

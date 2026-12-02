@@ -1,0 +1,79 @@
+Lueur — Licence propriétaire / Proprietary License
+
+Copyright (c) 2026 Th-Denis (https://github.com/Th-Denis). Tous droits réservés.
+All rights reserved.
+
+──────────────────────────────────────────────────────────────────────────────
+FRANÇAIS
+──────────────────────────────────────────────────────────────────────────────
+
+Le présent dépôt (code source, documentation, conceptions, maquettes, textes,
+logos, icônes et tout autre contenu, ci-après « le Logiciel ») est la propriété
+exclusive de son auteur. Il est protégé par le droit d'auteur.
+
+La publication du Logiciel sur un dépôt public n'accorde AUCUNE licence. Elle
+permet seulement de le consulter, sur la plateforme qui l'héberge, dans les
+limites prévues par les conditions d'utilisation de cette plateforme.
+
+Sauf autorisation écrite et préalable de l'auteur, il est interdit, en tout ou
+en partie, et par quelque moyen que ce soit :
+
+  1. de copier, reproduire ou télécharger le Logiciel, sauf pour le consulter ;
+  2. de le modifier, l'adapter, le traduire ou d'en créer des œuvres dérivées ;
+  3. de le distribuer, le publier, le sous-licencier, le louer ou le vendre ;
+  4. de l'utiliser, l'exécuter ou l'héberger, notamment pour fournir un service
+     à des tiers, à titre gratuit ou onéreux ;
+  5. de l'utiliser pour entraîner, évaluer ou alimenter un système
+     d'intelligence artificielle ;
+  6. de supprimer ou modifier la présente mention.
+
+Les contributions proposées au dépôt (issues, pull requests) ne confèrent
+aucun droit sur le Logiciel. Sauf accord écrit contraire, leur auteur accorde
+au titulaire, en les proposant, le droit de les utiliser librement dans le
+Logiciel.
+
+Les composants tiers inclus ou référencés (dépendances, bibliothèques) restent
+soumis à leurs propres licences.
+
+LE LOGICIEL EST FOURNI « EN L'ÉTAT », SANS GARANTIE D'AUCUNE SORTE. EN AUCUN CAS
+L'AUTEUR NE POURRA ÊTRE TENU RESPONSABLE D'UN DOMMAGE LIÉ À SA CONSULTATION.
+
+Pour toute demande d'autorisation : https://github.com/Th-Denis.
+
+──────────────────────────────────────────────────────────────────────────────
+ENGLISH
+──────────────────────────────────────────────────────────────────────────────
+
+This repository (source code, documentation, designs, mock-ups, texts, logos,
+icons and any other content, hereinafter "the Software") is the exclusive
+property of its author and is protected by copyright law.
+
+Publishing the Software in a public repository grants NO license. It only
+allows the Software to be viewed on the hosting platform, within the limits of
+that platform's terms of service.
+
+Without the author's prior written permission, you may not, in whole or in
+part, by any means:
+
+  1. copy, reproduce or download the Software, except to view it;
+  2. modify, adapt or translate it, or create derivative works;
+  3. distribute, publish, sublicense, rent or sell it;
+  4. use, run or host it, in particular to provide a service to third
+     parties, whether free of charge or not;
+  5. use it to train, evaluate or feed an artificial intelligence system;
+  6. remove or alter this notice.
+
+Contributions submitted to the repository (issues, pull requests) confer no
+rights in the Software. Unless otherwise agreed in writing, by submitting them
+their author grants the copyright holder the right to use them freely in the
+Software.
+
+Third-party components included or referenced (dependencies, libraries)
+remain subject to their own licenses.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. IN NO EVENT
+SHALL THE AUTHOR BE LIABLE FOR ANY DAMAGE ARISING FROM VIEWING IT.
+
+For any permission request: https://github.com/Th-Denis.
+
+In case of discrepancy, the French version prevails.
