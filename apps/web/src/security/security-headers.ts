@@ -46,7 +46,14 @@ export const SECURITY_HEADERS: readonly HttpHeader[] = [
   // Désactive les fonctions du navigateur dont nous n'avons pas besoin.
   {
     key: 'Permissions-Policy',
-    value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()',
+    // camera=(self) : l'appareil photo de Lueur (ADR 0035), sur nos pages
+    // seulement, jamais dans un cadre d'un autre site ; tout le reste coupé.
+    // Pourquoi sur tout le site et pas la seule page d'un calendrier : le
+    // navigateur applique cet en-tête au document chargé au départ, et Lueur
+    // navigue sans recharger ; une restriction par page bloquerait la caméra
+    // pour qui arrive sur un calendrier depuis une autre page (relecture 0035,
+    // N2, essayé puis écarté).
+    value: 'camera=(self), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()',
   },
   // Isole notre fenêtre des fenêtres ouvertes par d'autres sites.
   { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
