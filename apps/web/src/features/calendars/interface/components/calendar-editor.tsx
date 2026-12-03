@@ -55,7 +55,9 @@ import {
 } from '../actions';
 import { addItemKeysAction } from '../item-actions';
 import { extendGrants } from '../item-sealing';
+import type { ReactionAuthor } from '../../../reactions/interface/owner-reactions';
 import {
+  canOpenFrom,
   canSealFor,
   openOwnerTitle,
   sealTitleCopies,
@@ -235,6 +237,33 @@ export function CalendarEditor({
   const candidates = contacts.filter((contact) => !recipientSet.has(contact.userId));
   const statusOf = (userId: string): VerificationStatus | undefined =>
     verification.state === 'ready' ? verification.statuses.get(userId) : undefined;
+
+  /**
+   * Auteurs possibles d'une réaction (ADR 0036) : les destinataires actuels,
+   * avec leur clé de signature seulement s'ils peuvent être crus
+   * (`canOpenFrom`, contrôle local) ; `null` tant que le contrôle tourne.
+   */
+  const reactionAuthors = useMemo<ReadonlyMap<string, ReactionAuthor> | null>(() => {
+    if (verification.state !== 'ready') {
+      return null;
+    }
+    const authors = new Map<string, ReactionAuthor>();
+    for (const contact of contacts) {
+      if (!recipientSet.has(contact.userId)) {
+        continue;
+      }
+      const status = verification.statuses.get(contact.userId);
+      const keys = contact.keys === null ? null : decodeContactKeys(contact.keys);
+      authors.set(contact.userId, {
+        pseudo: contact.pseudo,
+        signingKey:
+          status !== undefined && canOpenFrom(status) && keys !== null
+            ? keys.signingPublicKey
+            : null,
+      });
+    }
+    return authors;
+  }, [verification, contacts, recipientSet]);
 
   /**
    * Exécute une opération : erreurs traduites en message, page rechargée
@@ -520,6 +549,7 @@ export function CalendarEditor({
             calendarId={calendar.id}
             items={items}
             sealRecipients={sealRecipients}
+            reactionAuthors={reactionAuthors}
             disabled={pending || keysMissing}
           />
         </div>

@@ -135,6 +135,13 @@ PC) ; les photos d'une
 sélection partent l'une après l'autre, à la même heure d'ouverture (minuit par défaut). La base
 refuse une 6e photo le même jour d'un même calendrier, envois inachevés compris.
 
+Réactions ([ADR 0036](docs/adr/0036-reactions-sur-les-photos.md)) : sous une photo ouverte, le
+destinataire choisit un emoji de la palette ou ajoute un mot (500 caractères au plus) ; il peut les
+modifier ou les retirer. Tout est chiffré dans son navigateur, pour l'expéditeur et pour lui
+seulement : les autres destinataires ne voient rien. Côté expéditeur, une pastille marque les
+jours dont une photo a reçu une réaction, et l'édition du jour les liste (pseudo, emoji, mot).
+Remplacer une photo efface ses réactions. Pas de notification en V1.
+
 Pour essayer en local : deux comptes contacts l'un de l'autre, un calendrier du premier avec le
 second pour destinataire et une photo à une date passée ; le second la voit ouverte sur `/recus`.
 
@@ -378,7 +385,9 @@ le navigateur et aperçu de l'expéditeur depuis 7a), route d'envoi des fichiers
 `app/api/item-media/`, route de livraison dans `app/api/item-reveal/` (6), vue unifiée des
 calendriers reçus dans `app/(app)/recus/` (7a, puis ADR 0026 ; grille du mois générique, vue reçue et
 grille du propriétaire dans
-`features/calendars/interface/components/{month-grid,received-month,owner-month}/`), notifications du jour de révélation dans
+`features/calendars/interface/components/{month-grid,received-month,owner-month}/`), réactions
+d'un destinataire sur une photo reçue (emoji et mot scellés pour l'expéditeur et l'auteur, ADR 0036)
+dans `features/reactions/{application,infrastructure,interface}`, notifications du jour de révélation dans
 `features/notifications/{application,infrastructure,interface}` avec leur page
 `app/(app)/reglages/notifications/` et la route interne du planificateur
 `app/api/internal/notifications/dispatch/` (7b-1 ; emails d'invitation différés en plus depuis
@@ -399,7 +408,8 @@ Points d'entrée de `packages/crypto` : `@lueur/crypto` (partout), `@lueur/crypt
 l'authentification (`auth/schemas.ts`), des échanges de clés (`keys/schemas.ts`), de la
 gestion des appareils (`devices/schemas.ts`), des contacts (`contacts/schemas.ts`) et des
 calendriers (`calendars/schemas.ts`, dont la validation du titre) et des photos
-(`items/schemas.ts`, dont la date d'ouverture), des notifications (`notifications/schemas.ts`,
+(`items/schemas.ts`, dont la date d'ouverture), des réactions (`reactions/schemas.ts`, dont la
+palette d'emojis, ADR 0036), des notifications (`notifications/schemas.ts`,
 dont la liste fermée des services de push depuis 7b-2), format réel d'une image
 (`media/image-format.ts`), encodage base64url et hexadécimal strict (`encoding/bytes.ts`),
 identifiants UUID v7 générés par le client (`ids/uuid-v7.ts`, avec l'aléa de `@lueur/crypto`).

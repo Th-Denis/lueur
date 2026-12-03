@@ -301,6 +301,55 @@ export type Database = {
           },
         ];
       };
+      item_reactions: {
+        Row: {
+          author_id: string;
+          author_signature: string;
+          created_at: string;
+          item_id: string;
+          revision: number;
+          sealed_for_author: string | null;
+          sealed_for_sender: string | null;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          author_id: string;
+          author_signature: string;
+          created_at?: string;
+          item_id: string;
+          revision?: number;
+          sealed_for_author?: string | null;
+          sealed_for_sender?: string | null;
+          updated_at?: string;
+        };
+        Update: {
+          author_id?: string;
+          author_signature?: string;
+          created_at?: string;
+          item_id?: string;
+          revision?: number;
+          sealed_for_author?: string | null;
+          sealed_for_sender?: string | null;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'item_reactions_author_id_fkey';
+            columns: ['author_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['user_id'];
+          },
+          {
+            foreignKeyName: 'item_reactions_item_id_fkey';
+            columns: ['item_id'];
+            isOneToOne: false;
+            referencedRelation: 'items';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       items: {
         Row: {
           audience_type: Database['public']['Enums']['audience_type'];
@@ -664,6 +713,16 @@ export type Database = {
         Args: { p_item_id: string; p_session_id: string; p_user_id: string };
         Returns: number;
       };
+      delete_item_reaction: {
+        Args: {
+          p_author_signature: string;
+          p_item_id: string;
+          p_revision: number;
+          p_session_id: string;
+          p_user_id: string;
+        };
+        Returns: undefined;
+      };
       deliver_key_backup: {
         Args: { p_session_id: string; p_user_id: string };
         Returns: {
@@ -830,6 +889,18 @@ export type Database = {
           p_user_id: string;
         };
         Returns: boolean;
+      };
+      set_item_reaction: {
+        Args: {
+          p_author_signature: string;
+          p_item_id: string;
+          p_revision: number;
+          p_sealed_for_author: string;
+          p_sealed_for_sender: string;
+          p_session_id: string;
+          p_user_id: string;
+        };
+        Returns: undefined;
       };
       set_notification_preferences: {
         Args: { p_notify_by_email: boolean; p_session_id: string; p_user_id: string };

@@ -138,15 +138,20 @@ describe('createLueurCrypto', () => {
         'normalizeRecoveryPhrase',
         'openCalendarTitle',
         'openItemMedia',
+        // ADR 0036 : réaction sur une photo (scellement et ouverture complets).
+        'openItemReaction',
         'pickRecoveryPhraseCheck',
         'randomBytes',
         'restoreKeyBackup',
         'restorePasskeyKeyBackup',
         'sealCalendarTitle',
         'sealItem',
+        'sealItemReaction',
         'signContactVerification',
         'signDeviceChallenge',
+        'signItemReactionRemoval',
         'verifyContactVerification',
+        'verifyItemReactionRemoval',
         'wipe',
       ].sort(),
     );
@@ -169,6 +174,13 @@ describe('createLueurCrypto', () => {
       'openCalendarTitle',
       'encodeCalendarTitleForSignature',
       'extendItemGrant',
+      // ADR 0036 : seules les limites et la taille du scellé sont exportées.
+      'sealItemReaction',
+      'openItemReaction',
+      'encodeItemReactionForSignature',
+      'signItemReactionRemoval',
+      'verifyItemReactionRemoval',
+      'encodeItemReactionRemovalForSignature',
     ]) {
       expect(packageEntry).not.toHaveProperty(name);
     }
@@ -255,6 +267,76 @@ describe('createLueurCrypto', () => {
         minimumTitleRevision: 1,
       }),
     ).toBe('Avent de Mamie');
+  });
+
+  it('scelle puis ouvre une réaction sur une photo, pour l’expéditeur et pour l’auteur (ADR 0036)', async () => {
+    // Arrange
+    const crypto = createLueurCrypto(await loadTestBackend());
+    const sender = crypto.generateUserKeyPairs();
+    const author = crypto.generateUserKeyPairs();
+    const context = {
+      itemId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a8e',
+      itemRevision: 2,
+      senderId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',
+      authorId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a6c',
+    };
+    const content = { emoji: '🎄', comment: 'Merci !' };
+    // Act
+    const reaction = crypto.sealItemReaction({
+      context,
+      revision: 1,
+      content,
+      senderEncryptionPublicKey: sender.encryption.publicKey,
+      authorEncryptionPublicKey: author.encryption.publicKey,
+      authorSigningPrivateKey: author.signing.privateKey,
+    });
+    const open = (reader: 'sender' | 'author') =>
+      crypto.openItemReaction({
+        expected: context,
+        reaction,
+        reader,
+        readerEncryptionKeyPair: reader === 'sender' ? sender.encryption : author.encryption,
+        authorSigningPublicKey: author.signing.publicKey,
+        minimumRevision: 1,
+      });
+    // Assert
+    expect(open('sender')).toEqual(content);
+    expect(open('author')).toEqual(content);
+  });
+
+  it('signe puis vérifie le retrait d’une réaction (tombe, ADR 0036)', async () => {
+    // Arrange
+    const crypto = createLueurCrypto(await loadTestBackend());
+    const author = crypto.generateUserKeyPairs();
+    const context = {
+      itemId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a8e',
+      itemRevision: 2,
+      senderId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',
+      authorId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a6c',
+    };
+    // Act
+    const signature = crypto.signItemReactionRemoval({
+      context,
+      revision: 2,
+      authorSigningPrivateKey: author.signing.privateKey,
+    });
+    const verify = (minimumRevision: number) => {
+      crypto.verifyItemReactionRemoval({
+        expected: context,
+        revision: 2,
+        signature,
+        authorSigningPublicKey: author.signing.publicKey,
+        minimumRevision,
+      });
+    };
+    // Assert
+    expect(signature).toHaveLength(64);
+    expect(() => {
+      verify(2);
+    }).not.toThrow();
+    expect(() => {
+      verify(3);
+    }).toThrow(expect.objectContaining({ code: 'STALE_REVISION' }));
   });
 
   it('refuse de publier des clés mal formées', async () => {

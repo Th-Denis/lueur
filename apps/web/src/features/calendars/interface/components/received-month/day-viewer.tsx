@@ -27,8 +27,13 @@
  *   (pincer, double-toucher, molette). Le mode reste actif d'une photo à
  *   l'autre jusqu'à « Quitter le plein écran » ou Échap (qui ne ferme alors
  *   que le plein écran, pas la visionneuse).
+ * - Réaction (ADR 0036) : sous une photo affichée, `ReactionBar` (emoji et
+ *   mot, scellés pour l'expéditeur et pour l'auteur seulement ; aucun autre
+ *   destinataire ne les lit).
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+
+import { ReactionBar } from '../../../../reactions/interface/components/reaction-bar';
 
 import type { OpenableItem } from '../../media-opening';
 import type { SeenItems } from '../../seen-items';
@@ -48,11 +53,18 @@ const BLOCKED_SENDER_KEY =
 export interface ViewerCalendar {
   /** Nom affiché (titre isolé et pseudo). */
   readonly label: ReactNode;
+  /** Propriétaire du calendrier : l'expéditeur de ses photos (V1). */
+  readonly ownerId: string;
   /**
    * Clé de signature du propriétaire retenue par le contrôle local, ou
    * `null` (clé changée, illisible, ou contrôle en cours) : rien ne s'ouvre.
    */
   readonly signingKey: Uint8Array | null;
+  /**
+   * Clé de chiffrement du propriétaire, retenue aux mêmes conditions que sa
+   * clé de signature, ou `null` : sans elle, pas de réaction (ADR 0036).
+   */
+  readonly encryptionKey: Uint8Array | null;
   /** `true` si la clé du propriétaire ne peut pas être crue (à revérifier). */
   readonly blocked: boolean;
   /**
@@ -151,6 +163,11 @@ export function DayViewer({
     goTo(direction === 'next' ? nextStep(steps, index) : previousStep(index));
   });
   const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>): void => {
+    // Les flèches déplacent le curseur dans le mot d'une réaction : elles ne
+    // changent pas de photo pendant la saisie.
+    if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) {
+      return;
+    }
     if (event.key === 'ArrowRight') {
       goTo(nextStep(steps, index));
     } else if (event.key === 'ArrowLeft') {
@@ -163,6 +180,10 @@ export function DayViewer({
   // Photo de l'étape courante, déchiffrée et affichée : seule à pouvoir passer
   // en plein écran.
   const shownHere = step?.kind === 'photo' && shown?.itemId === step.slot.itemId ? shown : null;
+  // Item de la photo affichée : sa révision (signée, vérifiée à l'ouverture)
+  // entre dans la signature d'une réaction (ADR 0036).
+  const shownItem =
+    shownHere !== null && calendar !== undefined ? calendar.items.get(shownHere.itemId) : undefined;
 
   return (
     <dialog
@@ -285,6 +306,21 @@ export function DayViewer({
                 S’ouvre le {formatRevealLocal(step.slot.revealLocal)} (heure de chez vous).
               </p>
             )}
+            {/* Réaction (ADR 0036) : seulement sous une photo déchiffrée et
+                affichée, pour un expéditeur dont la clé est crue. */}
+            {shownHere !== null &&
+            calendar.encryptionKey !== null &&
+            !calendar.blocked &&
+            shownItem !== undefined ? (
+              <ReactionBar
+                key={step.slot.itemId}
+                userId={userId}
+                itemId={step.slot.itemId}
+                itemRevision={shownItem.revision}
+                senderId={calendar.ownerId}
+                senderEncryptionKey={calendar.encryptionKey}
+              />
+            ) : null}
           </section>
         )}
       </div>

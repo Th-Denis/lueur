@@ -68,6 +68,8 @@ export type TechnicalEvent =
   | 'media_download_failed'
   /** Les notifications dues n'ont pas pu être réservées en base (étape 7b-1). */
   | 'notification_store_unavailable'
+  /** Les réactions sur les photos n'ont pas pu être lues ou écrites (ADR 0036). */
+  | 'reaction_store_unavailable'
   /** Un email de notification n'a pas pu partir (étape 7b-1). */
   | 'notification_email_failed'
   /** Une notification push n'a pas pu partir (étape 7b-2). */

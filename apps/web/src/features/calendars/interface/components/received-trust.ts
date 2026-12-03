@@ -40,6 +40,12 @@ export type TrustedSendersView =
        * cru (clé changée, illisible, ou plus un contact).
        */
       readonly signingKeys: ReadonlyMap<string, Uint8Array | null>;
+      /**
+       * Clé de chiffrement de chaque expéditeur, retenue aux mêmes conditions
+       * que sa clé de signature (`null` sinon) : une réaction n'est scellée
+       * que pour un expéditeur qui peut être cru (ADR 0036).
+       */
+      readonly encryptionKeys: ReadonlyMap<string, Uint8Array | null>;
     };
 
 /**
@@ -72,18 +78,19 @@ export function useTrustedSenders(
       return verification;
     }
     const signingKeys = new Map<string, Uint8Array | null>();
+    const encryptionKeys = new Map<string, Uint8Array | null>();
     for (const ownerId of ownerIds) {
       signingKeys.set(ownerId, null);
+      encryptionKeys.set(ownerId, null);
     }
     for (const owner of owners) {
       const status = verification.statuses.get(owner.userId);
       const keys = owner.keys === null ? null : decodeContactKeys(owner.keys);
-      signingKeys.set(
-        owner.userId,
-        status !== undefined && canOpenFrom(status) && keys !== null ? keys.signingPublicKey : null,
-      );
+      const trusted = status !== undefined && canOpenFrom(status) && keys !== null;
+      signingKeys.set(owner.userId, trusted ? keys.signingPublicKey : null);
+      encryptionKeys.set(owner.userId, trusted ? keys.encryptionPublicKey : null);
     }
-    return { state: 'ready', signingKeys };
+    return { state: 'ready', signingKeys, encryptionKeys };
   }, [verification, owners, ownerIds]);
 }
 

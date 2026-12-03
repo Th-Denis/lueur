@@ -2819,3 +2819,132 @@
     }
   }
 }
+
+/* --- Réactions sur une photo reçue (ADR 0036) ------------------------------ */
+@layer components {
+  /* Barre du destinataire, sous la photo de la visionneuse sombre. */
+  .reaction-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    align-items: center;
+    width: 100%;
+    max-width: 24rem;
+    margin: 1rem auto 0;
+  }
+
+  .reaction-bar--loading {
+    min-height: 3rem;
+  }
+
+  .reaction-bar__emojis {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    justify-content: center;
+  }
+
+  .reaction-bar__emoji {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0.2rem;
+    font-size: 1.4rem;
+    line-height: 1;
+    color: inherit;
+    background: rgb(246 239 227 / 10%);
+    border: 0.12rem solid transparent;
+    border-radius: 999px;
+  }
+
+  .reaction-bar__emoji:hover {
+    background: rgb(246 239 227 / 18%);
+  }
+
+  .reaction-bar__emoji[aria-pressed='true'] {
+    background: rgb(246 239 227 / 24%);
+    border-color: var(--color-accent);
+  }
+
+  .reaction-bar__comment,
+  .reaction-bar__form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    align-items: center;
+    width: 100%;
+  }
+
+  .reaction-bar__saved-comment {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+    text-align: center;
+  }
+
+  .reaction-bar__form textarea {
+    box-sizing: border-box;
+    width: 100%;
+    resize: vertical;
+  }
+
+  .reaction-bar__form-actions {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .reaction-bar__message {
+    min-height: 1.2em;
+    margin: 0;
+    font-size: 0.85rem;
+  }
+
+  .day-viewer .reaction-bar .button-ghost,
+  .day-viewer .reaction-bar__message {
+    color: var(--color-border);
+  }
+
+  /* Liste de l'expéditeur, dans l'édition du jour. */
+  .reaction-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin: 0.4rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .reaction-list__item {
+    display: flex;
+    gap: 0.4rem;
+    align-items: flex-start;
+  }
+
+  .reaction-list__emoji {
+    font-size: 1.15rem;
+    line-height: 1.2;
+  }
+
+  .reaction-list__text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .reaction-list__comment {
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+
+  /* Pastille d'une case dont une photo a reçu une réaction. */
+  .owner-cell__reaction {
+    position: absolute;
+    top: 0.3rem;
+    right: 0.3rem;
+    z-index: 3;
+    width: 0.6rem;
+    height: 0.6rem;
+    background: var(--color-accent);
+    border-radius: 999px;
+    outline: 0.12rem solid var(--color-surface);
+  }
+}

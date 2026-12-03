@@ -1283,6 +1283,34 @@ abonnements échouent ensuite ; ceux pour lesquels le service répond 404 ou 410
 autres restent en base jusque-là. Une clé de test (e2e) est tirée à chaque lancement et n'est
 jamais réutilisée.
 
+### Réactions sur une photo reçue (ADR 0036)
+
+Un destinataire peut laisser un emoji et un mot sur une photo déjà ouverte pour lui ; seul
+l'expéditeur de la photo les lit.
+
+- **Chiffrement** (`packages/crypto/src/item-reaction.ts`, règle 6) : contenu rempli à 2 048
+  octets fixes (le serveur n'apprend pas la longueur du mot), scellé deux fois
+  (`crypto_box_seal`) : pour l'expéditeur, et pour l'auteur, qui relit sa réaction sur ses autres
+  appareils. Jamais avec la clé de l'item, partagée par tous les destinataires.
+- **Signature de l'auteur** (Ed25519) sur l'item, la révision de la photo, l'expéditeur,
+  l'auteur, la révision de la réaction et les empreintes des deux scellés : le serveur ne peut ni
+  fabriquer une réaction, ni la déplacer sur une autre photo ou une photo remplacée. La clé de
+  l'auteur vient des contacts vérifiés (contrôle local `canOpenFrom`), jamais du serveur.
+- **Retrait signé** (« tombe », relecture B1) : la ligne garde sa révision et une signature de
+  retrait (domaine distinct), sans scellé ; la révision ne redescend jamais. Chaque navigateur
+  retient la plus haute révision vue dans `localStorage`, sous la clé `item@itemRevision/author` :
+  une réaction plus ancienne, ou retirée depuis, est refusée. La révision de la photo fait partie
+  de la clé : après un remplacement, les réactions de la nouvelle photo repartent à 1 sans être
+  refusées par l'ancien plancher.
+- **Base** : RLS en lecture seule (l'auteur lit les siennes, l'expéditeur celles de ses items,
+  un destinataire jamais celles des autres) ; écritures par deux fonctions `service_role`
+  (appareil vérifié, `can_access_item`, révision suivante exacte, tailles exactes, codes d'erreur
+  sans distinction d'existence) ; débit limité par le compteur `calendar_change`. Les réactions
+  et les tombes sont **supprimées physiquement** quand la photo est remplacée (trigger
+  `remove_reactions_on_replace`) ou quand le destinataire est retiré du calendrier (trigger
+  `remove_item_keys`), et disparaissent en cascade avec l'item ou le compte.
+- **Pas de notification** en V1 ; une future notification sera sans contenu (règle 10).
+
 ## Hygiène des données et maintenance planifiée (étape 8a)
 
 Décisions : [ADR 0022](docs/adr/0022-hygiene-des-donnees.md) ; fonctions et purges :
@@ -1450,6 +1478,15 @@ Supabase Cloud** (étape 9).
   et gardé en mémoire seulement si le stockage est interdit. Dans ces cas, le serveur peut
   resservir un ancien titre, toujours correctement signé par le propriétaire. Depuis 7a, les
   destinataires ont le même mécanisme, avec les mêmes limites.
+- **Métadonnées des réactions** (relecture de sécurité des réactions, N3) : le serveur ne lit ni
+  l'emoji ni le mot, mais il voit qui a réagi, à quelle photo, quand, combien de fois la réaction
+  a changé, et qu'elle a été retirée (tombe). Il peut aussi retenir la dernière version (ne rien
+  montrer de récent) ; il ne peut pas en servir une plus ancienne à un navigateur qui a vu la
+  suivante. Comme pour les titres, ce plancher est propre à chaque navigateur. Un destinataire
+  retiré puis invité de nouveau repart en révision 1 sous la même clé de mémoire : un navigateur
+  qui avait vu une révision plus haute refuse sa nouvelle réaction (échec fermé) jusqu'à ce
+  qu'elle dépasse le plancher, et un navigateur qui n'avait pas vu la suite peut se voir resservir
+  une réaction authentique antérieure au retrait (ADR 0036, Conséquences ; accepté pour la bêta).
 - **Suppression d'un calendrier** (relecture 5b, N7, voulu) : le propriétaire peut toujours
   supprimer un calendrier entier, y compris les photos déjà vues par ses destinataires (droit à
   l'effacement, specs 8 bis). Le gel protège une photo contre sa **modification**, pas le

@@ -89,6 +89,13 @@ export const DOMAIN = {
   // enveloppe par passkey ne peut pas passer pour une sauvegarde par phrase.
   passkeyPrf: 'lueur/passkey-prf/v1',
   passkeyBackup: 'lueur/passkey-backup/v1',
+  // ADR 0036 : réaction d'un destinataire sur une photo, signée par son
+  // auteur. Étiquette distincte : cette signature ne peut servir ni de
+  // signature d'item, ni de titre, ni de vérification de contact.
+  itemReaction: 'lueur/item-reaction/v1',
+  // Retrait signé d'une réaction (tombe) : étiquette distincte, une tombe ne
+  // peut jamais passer pour une réaction.
+  itemReactionRemoval: 'lueur/item-reaction-removal/v1',
 } as const;
 
 /**

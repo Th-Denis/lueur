@@ -17,6 +17,7 @@ import { describe, expect, it } from 'vitest';
 
 import { toHex, utf8 } from './bytes';
 import { CryptoError } from './errors';
+import { openItemReaction, sealItemReaction } from './item-reaction';
 import { unwrapContentKey, wrapContentKey } from './key-wrapping';
 import { generateUserKeyPairs } from './keys';
 import { decryptMedia, encryptMedia, generateContentKey, type MediaContext } from './media';
@@ -292,5 +293,55 @@ describe('non-fuite des secrets dans les erreurs', () => {
     // Assert
     expect(error).toMatchObject({ code: 'DECRYPTION_FAILED' });
     expectCleanCryptoError(error, [derivedKey, utf8(phrase)], [phrase, ...PHRASE_WORDS]);
+  });
+  it('openItemReaction ne révèle ni la clé privée du lecteur, ni le mot, ni l’emoji (ADR 0036)', async () => {
+    // Arrange : réaction valide ; un lecteur qui n'est pas destinataire, puis
+    // une libsodium bavarde qui citerait la clé privée du vrai lecteur.
+    const sodium = await loadTestBackend();
+    const sender = generateUserKeyPairs(sodium);
+    const author = generateUserKeyPairs(sodium);
+    const stranger = generateUserKeyPairs(sodium);
+    const context = {
+      itemId: ITEM_ID,
+      itemRevision: 1,
+      senderId: USER_ID,
+      authorId: '0190f8f6-0000-7000-8000-0000000000bb',
+    };
+    const comment = 'mot très privé pour Mamie';
+    const emoji = '🤫';
+    const reaction = sealItemReaction(sodium, {
+      context,
+      revision: 1,
+      content: { emoji, comment },
+      senderEncryptionPublicKey: sender.encryption.publicKey,
+      authorEncryptionPublicKey: author.encryption.publicKey,
+      authorSigningPrivateKey: author.signing.privateKey,
+    });
+    const openInput = {
+      expected: context,
+      reaction,
+      reader: 'sender' as const,
+      readerEncryptionKeyPair: sender.encryption,
+      authorSigningPublicKey: author.signing.publicKey,
+      minimumRevision: 1,
+    };
+
+    // Act
+    const strangerError = captureError(() =>
+      openItemReaction(sodium, { ...openInput, readerEncryptionKeyPair: stranger.encryption }),
+    );
+    const leakyError = captureError(() =>
+      openItemReaction(leakyBackend(sodium, new Uint8Array(32)), openInput),
+    );
+
+    // Assert
+    for (const error of [strangerError, leakyError]) {
+      expect(error).toMatchObject({ code: 'DECRYPTION_FAILED' });
+      expectCleanCryptoError(
+        error,
+        [stranger.encryption.privateKey, sender.encryption.privateKey, utf8(comment)],
+        [comment, emoji],
+      );
+    }
   });
 });

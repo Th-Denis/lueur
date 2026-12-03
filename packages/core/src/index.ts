@@ -27,7 +27,9 @@
  *   filtre), fonctions pures partagées avec le mobile, et schéma Zod des
  *   retouches (ADR 0033) ;
  * - `media/image-format` : format réel d'une image (signature binaire) et
- *   dimensions cibles (5c-2).
+ *   dimensions cibles (5c-2) ;
+ * - `reactions/schemas` : contenu d'une réaction sur une photo (validé dans
+ *   le navigateur avant chiffrement) et entrées de ses actions (ADR 0036).
  */
 export { DomainError } from './errors/domain-error';
 export {
@@ -194,3 +196,15 @@ export {
   pushSubscriptionSchema,
   type NotificationSettingsInput,
 } from './notifications/schemas';
+export {
+  itemReactionDeletionInputSchema,
+  itemReactionInputSchema,
+  MAX_REACTION_COMMENT_CHARACTERS,
+  REACTION_EMOJIS,
+  reactionContentSchema,
+  SEALED_ITEM_REACTION_BYTES,
+  type ItemReactionDeletionInput,
+  type ItemReactionInput,
+  type ReactionContent,
+  type ReactionEmoji,
+} from './reactions/schemas';

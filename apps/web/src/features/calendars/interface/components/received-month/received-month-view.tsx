@@ -157,7 +157,10 @@ export function ReceivedMonthView({
       }
       byId.set(copy.id, {
         label: <CalendarLabel title={titleOf(copy.id)} pseudo={owner?.pseudo ?? null} />,
+        ownerId: copy.ownerId,
         signingKey,
+        encryptionKey:
+          senders.state === 'ready' ? (senders.encryptionKeys.get(copy.ownerId) ?? null) : null,
         blocked: senders.state === 'ready' && signingKey === null,
         items,
       });

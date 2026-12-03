@@ -283,8 +283,8 @@ select set_eq(
                        'public.items'::regclass, 'public.item_keys'::regclass) $$,
   array['calendars.apply_rules', 'calendars.set_updated_at', 'calendar_recipients.apply_rules',
         'calendar_recipients.set_updated_at', 'calendar_recipients.remove_item_keys', 'items.apply_rules',
-        'items.set_updated_at', 'item_keys.apply_rules'],
-  'triggers des quatre tables'
+        'items.set_updated_at', 'items.remove_reactions_on_replace', 'item_keys.apply_rules'],
+  'triggers des quatre tables (remove_reactions_on_replace : migration 20261212090000, ADR 0036)'
 );
 
 -- -----------------------------------------------------------------------------

@@ -16,6 +16,9 @@
  *   la corbeille, puis « Retirer définitivement ») ; pour une photo prête,
  *   « Aperçu ». Une photo figée porte un cadenas, expliqué une seule fois
  *   au-dessus de la liste (ADR 0028, D5).
+ * - Sous chaque photo, les réactions reçues (pseudo, emoji, mot), déjà
+ *   vérifiées et ouvertes dans le navigateur (`ReactionList`, ADR 0036, D4).
+ *   Remplacer une photo efface ses réactions (côté base).
  * - « Ajouter des photos » : sélection multiple limitée à la place restante
  *   (5 − photos déjà là) ; au-delà, refus de toute la sélection avec un
  *   message clair, sans rien envoyer. Une heure d'ouverture choisie une fois
@@ -71,6 +74,11 @@ import { PendingPhotoThumb } from './pending-photo-thumb';
 import { PhotoEditor } from './photo-editor';
 import type { OwnerThumbnails } from './use-owner-thumbnails';
 import { CloseIcon, LockIcon, TrashIcon } from '../../../../../ui/icons';
+import { ReactionList } from '../../../../reactions/interface/components/reaction-list';
+import type { OpenedReaction } from '../../../../reactions/interface/owner-reactions';
+
+/** Aucune réaction : valeur stable. */
+const NO_REACTIONS: readonly OpenedReaction[] = [];
 
 /** Photo choisie, pas encore envoyée, avec ses retouches. */
 interface PendingEntry {
@@ -115,6 +123,8 @@ export interface DayEditorProps {
   readonly disabled: boolean;
   /** Miniatures de la page. */
   readonly thumbnails: OwnerThumbnails;
+  /** Réactions ouvertes, par photo (ADR 0036). */
+  readonly reactions?: ReadonlyMap<string, readonly OpenedReaction[]>;
   /** Une photo a été ajoutée, remplacée ou retirée : relire la page. */
   readonly onChanged: () => void;
   /** Fermeture (bouton ou Échap). */
@@ -173,6 +183,7 @@ export function DayEditor({
   sending,
   disabled,
   thumbnails,
+  reactions,
   onChanged,
   onClose,
 }: DayEditorProps): ReactNode {
@@ -556,6 +567,7 @@ export function DayEditor({
                 ownerId={sending.ownerId}
                 calendarId={sending.calendarId}
                 thumbnails={thumbnails}
+                reactions={reactions?.get(item.id) ?? NO_REACTIONS}
                 disabled={busy}
                 onReplace={(file) => {
                   setError(null);
@@ -674,6 +686,8 @@ interface DayPhotoRowProps {
   readonly calendarId: string;
   /** Miniatures de la page. */
   readonly thumbnails: OwnerThumbnails;
+  /** Réactions reçues sur cette photo (ADR 0036). */
+  readonly reactions: readonly OpenedReaction[];
   /** Une opération est en cours. */
   readonly disabled: boolean;
   /** Remplacement par un nouveau fichier (photo prête et non figée). */
@@ -694,6 +708,7 @@ function DayPhotoRow({
   ownerId,
   calendarId,
   thumbnails,
+  reactions,
   disabled,
   onReplace,
   onDelete,
@@ -716,10 +731,13 @@ function DayPhotoRow({
         )}
         {item.frozen ? <span className="photo-lock" /> : null}
       </span>
-      <span className="day-photo__text">
+      {/* div et non span : la liste des réactions (ul) ne peut pas être
+          dans un élément en ligne. */}
+      <div className="day-photo__text">
         <strong>{formatRevealLocal(item.revealLocal)}</strong>{' '}
         <span className="contact-list__status">({status})</span>
-      </span>
+        <ReactionList reactions={reactions} photoName={photoName} />
+      </div>
       <div className="item-list__actions">
         {item.status === 'ready' && item.ownerGrant !== null ? (
           <OwnerPreview
