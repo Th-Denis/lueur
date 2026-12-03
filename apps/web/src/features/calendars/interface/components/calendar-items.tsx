@@ -14,7 +14,9 @@
  *   sinon le mois courant (jour de l'appareil : affichage seulement) ;
  * - un tap sur une case ouvre l'édition du jour (`DayEditor`) : ajout de
  *   jusqu'à 5 photos par jour, envoyées l'une après l'autre ; remplacement
- *   et retrait selon les règles de l'étape 5c-2 (gel, confirmation).
+ *   et retrait selon les règles de l'étape 5c-2 (gel, confirmation) ;
+ * - une case dont une photo a reçu une réaction porte une pastille, et
+ *   l'édition du jour liste les réactions (ADR 0036, D4).
  *
  * Chaque photo suit le parcours de l'étape 5c-2 (`owner-month/photo-sending`) :
  * préparation sans EXIF, chiffrement dans le navigateur, dépôt par notre
@@ -25,6 +27,8 @@
 import { useRouter } from 'next/navigation';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 
+import { useOwnerReactions } from '../../../reactions/interface/components/use-owner-reactions';
+import type { ReactionAuthor } from '../../../reactions/interface/owner-reactions';
 import type { OwnedItem } from '../../application/item-ports';
 import type { TitleRecipient } from '../title-copies';
 import type { DayKey } from './month-grid/month-calendar';
@@ -52,6 +56,11 @@ export interface CalendarItemsProps {
    * recevoir de copie (clé changée, clés illisibles, état en cours de calcul).
    */
   readonly sealRecipients: () => readonly TitleRecipient[] | null;
+  /**
+   * Destinataires qui peuvent avoir réagi, avec leur clé de signature
+   * retenue, ou `null` pendant le contrôle local (ADR 0036).
+   */
+  readonly reactionAuthors: ReadonlyMap<string, ReactionAuthor> | null;
   /** Une autre opération de la page est en cours. */
   readonly disabled: boolean;
 }
@@ -73,7 +82,7 @@ const NO_ITEMS: readonly OwnedItem[] = [];
  *   est ouvert, son édition.
  * @example
  * ```tsx
- * <CalendarItems ownerId={ownerId} calendarId={id} items={items} sealRecipients={seal} disabled={pending} />
+ * <CalendarItems ownerId={ownerId} calendarId={id} items={items} sealRecipients={seal} reactionAuthors={authors} disabled={pending} />
  * ```
  */
 export function CalendarItems({
@@ -81,6 +90,7 @@ export function CalendarItems({
   calendarId,
   items,
   sealRecipients,
+  reactionAuthors,
   disabled,
 }: CalendarItemsProps): ReactNode {
   const router = useRouter();
@@ -88,6 +98,9 @@ export function CalendarItems({
   const days = useMemo(() => groupItemsByDay(items), [items]);
   const thumbnails = useOwnerThumbnails(ownerId, calendarId, items);
   const initialMonth = useCallback((today: DayKey) => pickInitialMonth(items, today), [items]);
+  // Réactions reçues (ADR 0036) : seulement sur des photos prêtes.
+  const readyItems = useMemo(() => items.filter((item) => item.status === 'ready'), [items]);
+  const reactions = useOwnerReactions(ownerId, calendarId, readyItems, reactionAuthors);
 
   return (
     <section aria-labelledby="calendar-items-heading" className="owner-month">
@@ -104,13 +117,16 @@ export function CalendarItems({
         renderDay={(day) => {
           const dayItems = days.get(day) ?? NO_ITEMS;
           const summary = summarizeDay(dayItems);
+          const reacted = dayItems.some((item) => reactions.byItem.has(item.id));
           return {
-            label: dayCellLabel(day, summary),
+            label: reacted
+              ? `${dayCellLabel(day, summary)}, avec des réactions`
+              : dayCellLabel(day, summary),
             className:
               summary.count === 0
                 ? 'month-grid__day--empty owner-day'
                 : 'month-grid__day--filled month-grid__day--photos owner-day',
-            content: <OwnerDayCell items={dayItems} thumbnails={thumbnails} />,
+            content: <OwnerDayCell items={dayItems} thumbnails={thumbnails} reacted={reacted} />,
           };
         }}
         onDayTap={(day, trigger) => {
@@ -124,6 +140,7 @@ export function CalendarItems({
           sending={{ ownerId, calendarId, sealRecipients }}
           disabled={disabled}
           thumbnails={thumbnails}
+          reactions={reactions.byItem}
           onChanged={() => {
             router.refresh();
           }}

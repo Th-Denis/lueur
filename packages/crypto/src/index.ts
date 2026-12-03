@@ -62,6 +62,21 @@ export type {
   SealItemInput,
 } from './item';
 export type { ExtendItemGrantInput } from './item-grant';
+// Réaction sur une photo (ADR 0036) : limites et taille du scellé, reprises
+// par les schémas Zod et par les `CHECK` de la base.
+export {
+  MAX_REACTION_COMMENT_CHARACTERS,
+  MAX_REACTION_EMOJI_BYTES,
+  MAX_REACTION_EMOJI_CHARACTERS,
+  SEALED_ITEM_REACTION_BYTES,
+  type ItemReactionContent,
+  type ItemReactionContext,
+  type OpenItemReactionInput,
+  type SealedItemReaction,
+  type SealItemReactionInput,
+  type SignItemReactionRemovalInput,
+  type VerifyItemReactionRemovalInput,
+} from './item-reaction';
 export { WRAPPED_KEY_BYTES } from './key-wrapping';
 export type { UserKeyPairs, UserPublicKeys } from './keys';
 export type { MediaPart } from './media';

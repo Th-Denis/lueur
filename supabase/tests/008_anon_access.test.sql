@@ -3,7 +3,8 @@
 -- écriture, aux tables de l'étape 3 (profiles, user_keys, user_key_backups,
 -- devices) et de l'étape 4a (contact_invitations, contacts, vue
 -- contact_profiles ; vérification des contacts en 4c) et de l'étape 5b
--- (calendars, calendar_recipients, items, item_keys), aucune fonction
+-- (calendars, calendar_recipients, items, item_keys) et des réactions
+-- (item_reactions, ADR 0036), aucune fonction
 -- service_role exécutable (ni calendar_item_slots), et aucune
 -- fonction des schémas private et audit exécutable par anon (CLAUDE.md,
 -- règles 4 et 14).
@@ -18,7 +19,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(68);
+select plan(75);
 
 -- Arrange : un compte complet (profil, clés, sauvegarde, appareil), pour que
 -- chaque refus porte sur des lignes existantes et pas sur une table vide.
@@ -73,6 +74,10 @@ insert into public.item_keys (item_id, item_revision, recipient_id, wrapped_key,
   ('0190a000-0000-7000-8000-0000000017e1', 1, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
    decode(repeat('19', 80), 'hex'), decode(repeat('1a', 64), 'hex'));
 update public.items set status = 'ready' where id = '0190a000-0000-7000-8000-0000000017e1';
+-- ADR 0036 : réaction de B sur cet item.
+insert into public.item_reactions (item_id, author_id, sealed_for_sender, sealed_for_author, author_signature) values
+  ('0190a000-0000-7000-8000-0000000017e1', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+   decode(repeat('1b', 2096), 'hex'), decode(repeat('1c', 2096), 'hex'), decode(repeat('1d', 64), 'hex'));
 
 -- Un jeton anonyme (clé anon) porte le rôle anon et aucun sub.
 set local role anon;
@@ -308,7 +313,36 @@ select throws_ok(
        array[decode(repeat('29', 64), 'hex')]) $$,
   '42501', null, 'anon ne peut pas appeler add_item_keys');
 
+-- -----------------------------------------------------------------------------
+-- ADR 0036 : réactions sur les photos
+-- -----------------------------------------------------------------------------
+
+select throws_ok('select * from public.item_reactions', '42501', null, 'anon ne lit pas les réactions');
+select throws_ok(
+  $$ insert into public.item_reactions (item_id, author_id, sealed_for_sender, sealed_for_author, author_signature)
+     values ('0190a000-0000-7000-8000-0000000017e1', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+             decode(repeat('2b', 2096), 'hex'), decode(repeat('2c', 2096), 'hex'), decode(repeat('2d', 64), 'hex')) $$,
+  '42501', null, 'anon ne crée pas de réaction');
+select throws_ok($$ update public.item_reactions set revision = revision + 1 $$, '42501', null,
+  'anon ne modifie pas les réactions');
+select throws_ok('delete from public.item_reactions', '42501', null, 'anon ne supprime pas les réactions');
+select throws_ok(
+  $$ select public.set_item_reaction('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1',
+       '0190a000-0000-7000-8000-0000000017e1', 2, decode(repeat('2b', 2096), 'hex'),
+       decode(repeat('2c', 2096), 'hex'), decode(repeat('2d', 64), 'hex')) $$,
+  '42501', null, 'anon ne peut pas appeler set_item_reaction');
+select throws_ok(
+  $$ select public.delete_item_reaction('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1',
+       '0190a000-0000-7000-8000-0000000017e1', 2, decode(repeat('2d', 64), 'hex')) $$,
+  '42501', null, 'anon ne peut pas appeler delete_item_reaction');
+
 reset role;
+
+select is(
+  (select count(*) from public.item_reactions where revision = 1 and author_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
+  1::bigint,
+  'aucune réaction n''a été lue, créée, modifiée ou supprimée par anon'
+);
 
 select results_eq(
   $$ select (select count(*) from public.calendars where deleted_at is null),

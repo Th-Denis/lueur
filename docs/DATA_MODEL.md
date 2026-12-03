@@ -576,9 +576,10 @@ Destinataires d'un calendrier, **forcément des contacts du propriétaire** (imp
   deux clés étrangères composites (même raisonnement que `contacts` en 4c). Retirer un contact
   (dans un sens ou dans l'autre) le retire des calendriers de l'autre, en cascade.
 - **Trigger** `apply_rules` : dates du serveur ; `calendar_id`, `owner_id`, `recipient_id`
-  immuables. **Trigger** `remove_item_keys` (`AFTER DELETE`) : les clés du destinataire pour les
-  items du calendrier disparaissent avec lui (retrait direct, retrait du contact, suppression du
-  compte) ; celles de l'expéditeur restent.
+  immuables. **Trigger** `remove_item_keys` (`AFTER DELETE`) : les clés **et les réactions**
+  (ADR 0036, migration `20261212090000`) du destinataire pour les items du calendrier
+  disparaissent avec lui (retrait direct, retrait du contact, suppression du compte) ; celles de
+  l'expéditeur et des autres destinataires restent.
 - **Droits** : `SELECT` pour `authenticated`. **RLS** : `calendar_recipients_select_owner`
   (propriétaire, toutes les lignes) ; `calendar_recipients_select_self` (le destinataire, **sa
   seule ligne**, calendrier non supprimé) : les destinataires ne se voient pas entre eux.
@@ -624,6 +625,11 @@ empreintes et des tailles.
   `WHEN (old.first_delivered_at IS NOT DISTINCT FROM new.first_delivered_at)` (étape 6) : la pose
   du gel n'est pas une modification du contenu, et un `updated_at` changé dirait à un autre
   destinataire quand l'item a été reçu.
+- **Trigger** `remove_reactions_on_replace` (`private.items_remove_reactions_on_replace`,
+  `AFTER UPDATE OF revision`, `WHEN (new.revision <> old.revision)`, ADR 0036) : un remplacement de
+  la photo supprime ses réactions, tombes comprises (une réaction commente la photo qu'elle a vue,
+  et signe sa révision ; la nouvelle photo repart sans réaction). La confirmation d'un envoi et la pose de `first_delivered_at` (même
+  révision) ne les touchent pas.
 - **Contraintes** : `items_first_delivered_at_check` (`first_delivered_at >= created_at`),
   `items_first_delivered_at_status_check` (livré ⇒ `ready` : un item livré ne repasse jamais en
   `pending`).
@@ -679,6 +685,83 @@ pour l'expéditeur**, pour la révision actuelle de l'item (ADR 0007).
   seulement si `can_access_item`, appareil vérifié) : jamais les clés des autres destinataires.
 - **Index** : clé primaire (clé d'un destinataire pour un item, clés d'un item) ;
   `item_keys_recipient_id_idx` (clés d'un compte, clé étrangère, retrait d'un destinataire).
+
+### `public.item_reactions`
+
+Réaction d'un destinataire sur une photo reçue ([ADR 0036](adr/0036-reactions-sur-les-photos.md)) :
+un emoji et un mot, **chiffrés deux fois** (pour l'expéditeur de l'item, pour l'auteur) et signés
+par l'auteur. **Au plus une ligne par (item, auteur)** : une réaction, ou une **tombe** (scellés
+NULL, signée par l'auteur) quand il l'a retirée. Aucun contenu en clair côté serveur.
+
+| Colonne             | Type                          | Contraintes                                                 | Rôle                                                                                                                                     |
+| ------------------- | ----------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `item_id`           | `uuid`                        | PK (1/2) ; FK `items(id)` `ON DELETE CASCADE`               | Item auquel l'auteur réagit                                                                                                              |
+| `author_id`         | `uuid`                        | PK (2/2) ; FK `profiles(user_id)` `ON DELETE CASCADE`       | Auteur : destinataire actuel, jamais l'expéditeur                                                                                        |
+| `revision`          | `integer`                     | `NOT NULL DEFAULT 1`, ≥ 1 ; 1 à l'insertion, + 1 exactement | Révision de la ligne (réaction ou tombe), signée, ne décroît jamais                                                                      |
+| `sealed_for_sender` | `public.sealed_item_reaction` | 2 096 octets ; NULL pour une tombe (avec l'autre scellé)    | Scellé pour la clé X25519 de l'expéditeur de l'item                                                                                      |
+| `sealed_for_author` | `public.sealed_item_reaction` | 2 096 octets ; NULL pour une tombe (avec l'autre scellé)    | Scellé pour l'auteur (relecture sur tous ses appareils)                                                                                  |
+| `author_signature`  | `public.ed25519_signature`    | `NOT NULL` (64 octets)                                      | Signature de l'auteur, sur la réaction ou sur la tombe (domaines distincts) ; couvre aussi la révision de la photo vue (non stockée ici) |
+| `created_at`        | `timestamptz`                 | `NOT NULL`, imposé à `now()` par trigger                    | Première réaction                                                                                                                        |
+| `updated_at`        | `timestamptz`                 | `NOT NULL DEFAULT now()`, trigger `set_updated_at`          | Dernière modification                                                                                                                    |
+
+- **3NF** : ni calendrier ni expéditeur recopiés (ils se déduisent de l'item). « L'auteur est un
+  destinataire actuel » ne s'écrit pas en clé étrangère sans recopier `calendar_id` : la règle
+  est imposée par `public.set_item_reaction` (`private.can_access_item`, sous verrou de la ligne
+  du destinataire), et le retrait d'un destinataire supprime ses réactions (trigger
+  `remove_item_keys` de `calendar_recipients`).
+- **Clé primaire composite** (table d'association) : un fil de discussion futur ajoutera un
+  identifiant propre par migration additive (ADR 0036, alternatives).
+- **Contrainte** `item_reactions_sealed_check` :
+  `(sealed_for_sender IS NULL) = (sealed_for_author IS NULL)` : une réaction (deux scellés) ou une
+  tombe (aucun), jamais un seul.
+- **Message signé** (ADR 0036, D2) : item, **révision de la photo** (`items.revision` de la photo
+  vue, non recopiée dans cette table), expéditeur, auteur, révision de la réaction et, pour une
+  réaction, empreintes BLAKE2b-256 des deux scellés. Le client retient la plus haute révision vue
+  sous la clé `item@itemRevision/author` (`localStorage`) ; la base ne vérifie aucune signature.
+- **Tombe** (relecture de sécurité ADR 0036, B1) : retirer une réaction ne supprime pas la ligne,
+  elle devient une tombe à la révision suivante, signée par l'auteur (domaine de signature
+  distinct dans `packages/crypto`). Pourquoi : les clients retiennent la plus haute révision vue
+  (plancher anti-rejeu) ; avec un `DELETE`, une réaction recréée repartirait en révision 1 et
+  serait rejetée par ce plancher, et le serveur pourrait resservir une ancienne réaction signée en
+  révision 1. Avec la tombe, la révision ne fait que croître (réagir 1 → modifier 2 → retirer 3 →
+  réagir 4). Les tombes se lisent comme les réactions (RLS inchangée) ; les clients vérifient
+  leur signature et n'affichent rien.
+- **Trigger** `apply_rules` (`private.item_reactions_apply_rules`, tous rôles) : insertion d'une
+  réaction en révision 1 seulement (refusée sinon, pas corrigée : la révision est signée) et
+  **jamais d'une tombe** (une tombe ne naît que d'un retrait, par modification), dates du
+  serveur ; ensuite `item_id` et `author_id` immuables et révision + 1 exactement, pour une
+  modification, une tombe ou une nouvelle réaction après une tombe (42501). `created_at` est
+  conservé par `set_updated_at`.
+- **Cycle de vie** : supprimée avec l'item (cascade, y compris la purge d'un calendrier), avec le
+  compte de l'auteur (cascade), au **remplacement de la photo** (trigger
+  `remove_reactions_on_replace` de `items`, tombes comprises : le cas se produit quand une case
+  jamais livrée se referme pour tous, par exemple après un changement de fuseau, puis est
+  remplacée ; la signature couvre déjà la révision de la photo, donc le client refuserait
+  l'ancienne réaction, mais la ligne n'a plus d'objet), au retrait de l'auteur des destinataires
+  (trigger `remove_item_keys` de `calendar_recipients`). Ces suppressions **physiques** remettent
+  la révision à zéro pour ce couple (item, auteur) : l'histoire de la réaction n'a plus d'objet
+  (photo remplacée, auteur qui n'a plus accès). Après un remplacement, la révision de la photo
+  change, donc aussi la clé de la mémoire locale : la nouvelle réaction en révision 1 n'est pas
+  refusée. Après un retrait puis une nouvelle invitation, la clé est la même : limite assumée
+  (ADR 0036, Conséquences). Le retrait par l'auteur, lui, pose une tombe (`delete_item_reaction`).
+- **Droits** : `SELECT` pour `authenticated` seulement ; aucune écriture pour `anon`,
+  `authenticated` ni `service_role` (fonctions seulement). **RLS** :
+  `item_reactions_select_author` (`author_id = auth.uid()` et
+  `private.current_user_can_access_item(item_id)` : l'auteur relit **sa** réaction tant qu'il a
+  accès à l'item) ; `item_reactions_select_sender` (l'expéditeur de l'item, par une sous-requête
+  sur `items` : il lit toutes les réactions de ses items, calendrier supprimé compris, comme ses
+  items). Appareil vérifié exigé. **Un destinataire ne lit jamais les réactions des autres.**
+  L'expéditeur voit aussi `sealed_for_author` (la RLS filtre des lignes, pas des colonnes) : un
+  scellé pour la clé de l'auteur, illisible pour lui.
+- **Pas de journal** : une réaction ne change aucun droit ni aucune clé ; la journaliser laisserait
+  dans `audit.audit_log` (en ajout seul) une trace comportementale que le retrait de la réaction ne
+  pourrait pas effacer (minimisation).
+- **Index** : clé primaire (réaction d'un auteur sur un item, réactions d'un ou plusieurs items lues
+  par l'expéditeur, clé étrangère `item_id` par le préfixe) ; `item_reactions_author_id_idx`
+  (réactions d'un auteur pour la RLS, clé étrangère `author_id`, retrait d'un destinataire). Pas
+  d'index par calendrier (il faudrait recopier `calendar_id`) : la vue du mois part des items du
+  calendrier (`items_calendar_id_reveal_local_idx`, 200 au plus) puis lit leurs réactions par la
+  clé primaire.
 
 ### Bucket `item-media` (`storage.buckets`)
 
@@ -1182,6 +1265,7 @@ enregistrée), au plus 10 par compte. Jamais exposée ; aucun droit pour les rô
 | `public.blake2b_256_digest`        | Domaine `bytea` : 32 octets exactement                                                                                                                                                                                                                                                                                                                                                         |
 | `public.wrapped_item_key`          | Domaine `bytea` : 80 octets exactement (clé de 32 octets en sealed box)                                                                                                                                                                                                                                                                                                                        |
 | `public.media_envelope_size`       | Domaine `bigint` : 41 (contenu vide) à 26 214 441 (25 Mio + 41), comme `MAX_MEDIA_ENVELOPE_BYTES` de `@lueur/crypto`                                                                                                                                                                                                                                                                           |
+| `public.sealed_item_reaction`      | Domaine `bytea` (ADR 0036) : 2 096 octets exactement (réaction remplie à 2 048 octets + 48 de scellé), comme `SEALED_ITEM_REACTION_BYTES` de `@lueur/crypto`                                                                                                                                                                                                                                   |
 | `public.reveal_local_timestamp`    | Domaine `timestamp without time zone` : seconde entière, de 2020-01-01 inclus à 2101-01-01 exclu                                                                                                                                                                                                                                                                                               |
 | `private.auth_attempt_subject`     | Enum `identifier`, `ip`                                                                                                                                                                                                                                                                                                                                                                        |
 
@@ -2157,6 +2241,37 @@ uuid, envelope bytea)` : **mêmes conditions que `deliver_key_backup`**, dans le
 | `list_passkey_backups`    | NULL                                                                                       | mêmes cas                                                                     | —                                                                                                                                                                                     | —                                                                                                            | —                                                                                       |
 | `deliver_passkey_backup`  | NULL                                                                                       | (rôle sans `EXECUTE`)                                                         | « appareil introuvable » (session inconnue, d'un autre compte, appareil révoqué ou détaché) ; « sauvegarde introuvable » (passkey inconnue, d'un autre compte, mal formée ou périmée) | « trop de remises de sauvegarde » : `key_backup_delivery` verrouillé (même pour une passkey inconnue)        | —                                                                                       |
 
+### Réactions sur les photos (ADR 0036)
+
+Migration `20261212090000`, [ADR 0036](adr/0036-reactions-sur-les-photos.md), D3. Deux fonctions
+`SECURITY DEFINER` de `public`, `VOLATILE`, `returns void`, `EXECUTE` pour `service_role`
+seulement, appelées en RPC par les actions serveur avec `p_user_id` et `p_session_id` tirés du JWT
+vérifié, après le compteur par IP `calendar_change` (une réaction est une écriture sur un item ;
+aucun nouveau compteur). Sans journal (voir `public.item_reactions`).
+
+- `set_item_reaction(p_user_id, p_session_id, p_item_id, p_revision, p_sealed_for_sender, p_sealed_for_author, p_author_signature)` :
+  crée ou modifie la réaction de l'auteur. Ordre : paramètres, appareil vérifié, puis verrou
+  **`FOR KEY SHARE`** de la ligne de l'auteur dans `calendar_recipients` et de l'item (un retrait
+  concurrent du destinataire ou de son contact attend la fin de l'écriture, puis son trigger
+  supprime la réaction : même raisonnement que N4 en 5b), puis
+  `private.can_access_item(p_user_id, p_item_id)` et auteur ≠ expéditeur, puis verrou
+  **`FOR UPDATE`** de la ligne existante et contrôle de la révision (1 sans ligne, sinon la
+  révision actuelle plus 1, que la ligne soit une réaction ou une tombe ; comparée en `bigint`).
+  Deux premières réactions simultanées : la seconde n'insère rien (`on conflict do nothing`) et
+  reçoit `40001`.
+- `delete_item_reaction(p_user_id, p_session_id, p_item_id, p_revision, p_author_signature)` :
+  retire la réaction de l'auteur en posant une **tombe** (scellés NULL, révision `p_revision`,
+  signature `p_author_signature`). Ordre : paramètres, appareil vérifié, verrou **`FOR UPDATE`** de
+  la ligne de l'auteur ; aucune ligne ou déjà une tombe : rien, sans erreur (idempotente, aucun
+  oracle : l'auteur n'interroge que sa propre ligne) ; sinon `p_revision` = actuelle + 1 exigée.
+  Aucun contrôle d'accès à l'item, pour que l'auteur puisse retirer sa réaction même si la case
+  s'est refermée ; ne touche jamais la ligne d'un autre compte ; aucune suppression physique.
+
+| Fonction               | `22023` « paramètres invalides »                                              | `42501` « opération non autorisée »                                           | `P0002` « item introuvable »                                                                                                                                         | `40001` « données périmées »                                                                      |
+| ---------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `set_item_reaction`    | NULL ; révision < 1 ; scellé de taille ≠ 2 096 octets ; signature ≠ 64 octets | session inconnue, d'un autre compte, expirée, appareil non vérifié ou révoqué | tout refus d'accès, sans distinction : item inconnu ou en attente, case encore fermée pour l'auteur, calendrier supprimé, auteur non destinataire, auteur expéditeur | révision qui n'est pas la suivante (rejouée, sautée, première réaction ≠ 1, écriture concurrente) |
+| `delete_item_reaction` | NULL ; révision < 2 ; signature ≠ 64 octets                                   | mêmes cas                                                                     | —                                                                                                                                                                    | révision qui n'est pas la suivante d'une réaction (rejouée, sautée, écriture concurrente)         |
+
 ## Conventions (vérifiées automatiquement)
 
 Les règles ci-dessous sont contrôlées sur **toute** table ou fonction, présente ou future, des
@@ -2235,6 +2350,7 @@ RLS : un utilisateur anonyme pourrait vider une table. La migration de base rév
 | `20261209090000` | `email_fallback_push`             | `claim_due_notifications` remplacée : l'email du jour de révélation n'est envoyé qu'aux comptes sans abonnement web push (secours), signature, droits et réservation par jour et par canal inchangés ; commentaire de `push_subscriptions_user_id_idx` ; retour arrière aux définitions d'avant (ADR 0030)                                                                                                                                                                                                                                                                                                                                                |
 | `20261210090000` | `passkey_backups`                 | Table `public.user_key_passkey_backups` (sauvegardes par passkey, au plus 5 par compte, clé étrangère composite vers `user_keys`, RLS sans politique ni droit), domaines `passkey_credential_id` et `passkey_backup_envelope`, fonctions `register_passkey_backup`, `remove_passkey_backup`, `list_passkey_backups` et `deliver_passkey_backup` (service_role), valeurs `passkey_backup_registered`, `passkey_backup_removed`, `passkey_backup_delivered` et `passkey_backup_change` (10 par 24 h par compte en base, 30 par IP) ; retour arrière avec reconstruction des enums, refusé s'il reste un événement, un compteur ou une sauvegarde (ADR 0032) |
 | `20261211090000` | `passkey_remove_returns_found`    | `public.remove_passkey_backup` renvoie `boolean` (vrai si une sauvegarde a été supprimée par l'appel) au lieu de `void`, gardes, droits, comptage et journal inchangés (`DROP` puis `CREATE`) ; l'email d'alerte suit ce résultat (relecture de sécurité N1, ADR 0032, D5) ; retour arrière : version `void` à l'identique                                                                                                                                                                                                                                                                                                                                |
+| `20261212090000` | `item_reactions`                  | Domaine `public.sealed_item_reaction` (2 096 octets), table `public.item_reactions` (une ligne par item et par auteur, deux scellés ou une tombe signée au retrait, signature de l'auteur, révision + 1 par trigger, cascades vers `items` et `profiles`), RLS en lecture (auteur, expéditeur), fonctions `set_item_reaction` et `delete_item_reaction` (service_role), trigger `remove_item_keys` des destinataires étendu aux réactions, trigger `remove_reactions_on_replace` des items (réactions supprimées au remplacement de la photo) ; aucune valeur d'enum ; retour arrière refusé s'il reste une réaction ou une tombe (ADR 0036)              |
 
 ## Contraintes du format cryptographique
 
@@ -2257,18 +2373,20 @@ La RLS de `item_keys` limite ainsi chaque destinataire à sa propre ligne (`item
 Contraintes traduites en domaines (5b, voir « Types et domaines ») ou en `CHECK`, pour que la
 base refuse ce que `@lueur/crypto` refuserait de toute façon :
 
-| Colonne                                                    | Contrainte imposée par le format v1                                                                                                                                                                                     |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `items.revision` (fait, 5b)                                | Entier de 1 à 4 294 967 295 (encodé sur 4 octets dans le message signé) ; en base `integer` ≥ 1 (jusqu'à 2 147 483 647, largement suffisant)                                                                            |
-| `items.photo_hash`, `thumbnail_hash` (fait, 5b)            | `bytea` de 32 octets exactement                                                                                                                                                                                         |
-| `items.reveal_local` (fait, 5b)                            | Signé sous la forme canonique `AAAA-MM-JJTHH:MM:SS` (seconde entière, sans fuseau ni fraction) : la colonne doit refuser les fractions de seconde, et le client doit reconstruire exactement cette chaîne pour vérifier |
-| `item_keys.wrapped_key` (fait, 5b)                         | `bytea` de 80 octets exactement                                                                                                                                                                                         |
-| `item_keys.signature` (fait, 5b)                           | `bytea` de 64 octets exactement                                                                                                                                                                                         |
-| `user_key_backups.encrypted_private_key_backup` (fait, 3a) | `bytea` de 169 octets exactement (version, nonce de 24 octets, 128 octets de clés, étiquette de 16 octets)                                                                                                              |
-| `user_key_passkey_backups.envelope` (fait, ADR 0032)       | `bytea` de 169 octets exactement, premier octet = 1 (`PASSKEY_BACKUP_ENVELOPE_BYTES`)                                                                                                                                   |
-| `user_key_passkey_backups.credential_id` (fait, ADR 0032)  | Base64url de 22 à 1364 caractères (`CREDENTIAL_ID_PATTERN`), lié à l'enveloppe par les données associées                                                                                                                |
-| `user_key_backups.kdf_params` (fait, 3a)                   | Algorithme `argon2id13`, passes de 3 à 10, mémoire de 64 à 256 Mio, sel de 16 octets                                                                                                                                    |
-| `items.media_type` (fait, 5b)                              | V1 : `photo` uniquement (valeur signée)                                                                                                                                                                                 |
+| Colonne                                                                  | Contrainte imposée par le format v1                                                                                                                                                                                     |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `items.revision` (fait, 5b)                                              | Entier de 1 à 4 294 967 295 (encodé sur 4 octets dans le message signé) ; en base `integer` ≥ 1 (jusqu'à 2 147 483 647, largement suffisant)                                                                            |
+| `items.photo_hash`, `thumbnail_hash` (fait, 5b)                          | `bytea` de 32 octets exactement                                                                                                                                                                                         |
+| `items.reveal_local` (fait, 5b)                                          | Signé sous la forme canonique `AAAA-MM-JJTHH:MM:SS` (seconde entière, sans fuseau ni fraction) : la colonne doit refuser les fractions de seconde, et le client doit reconstruire exactement cette chaîne pour vérifier |
+| `item_keys.wrapped_key` (fait, 5b)                                       | `bytea` de 80 octets exactement                                                                                                                                                                                         |
+| `item_keys.signature` (fait, 5b)                                         | `bytea` de 64 octets exactement                                                                                                                                                                                         |
+| `user_key_backups.encrypted_private_key_backup` (fait, 3a)               | `bytea` de 169 octets exactement (version, nonce de 24 octets, 128 octets de clés, étiquette de 16 octets)                                                                                                              |
+| `user_key_passkey_backups.envelope` (fait, ADR 0032)                     | `bytea` de 169 octets exactement, premier octet = 1 (`PASSKEY_BACKUP_ENVELOPE_BYTES`)                                                                                                                                   |
+| `user_key_passkey_backups.credential_id` (fait, ADR 0032)                | Base64url de 22 à 1364 caractères (`CREDENTIAL_ID_PATTERN`), lié à l'enveloppe par les données associées                                                                                                                |
+| `user_key_backups.kdf_params` (fait, 3a)                                 | Algorithme `argon2id13`, passes de 3 à 10, mémoire de 64 à 256 Mio, sel de 16 octets                                                                                                                                    |
+| `item_reactions.sealed_for_sender`, `sealed_for_author` (fait, ADR 0036) | `bytea` de 2 096 octets exactement (`SEALED_ITEM_REACTION_BYTES`) : contenu rempli à 2 048 octets fixes, la longueur du mot ne fuit pas ; tous deux NULL pour une tombe                                                 |
+| `item_reactions.revision` (fait, ADR 0036)                               | Entier de 1 à 4 294 967 295 signé sur 4 octets ; en base `integer` ≥ 1, + 1 exactement à chaque modification, tombe comprise                                                                                            |
+| `items.media_type` (fait, 5b)                                            | V1 : `photo` uniquement (valeur signée)                                                                                                                                                                                 |
 
 Les identifiants (`item_id`, `calendar_id`, `sender_id`, `recipient_id`, `user_id`) entrent dans
 les données signées et authentifiées sous leur forme canonique (UUID en minuscules, avec tirets),

@@ -178,11 +178,12 @@ flowchart TD
   Grant --> Wrap
   Grant --> Sig
   API --> Title["calendar-title.ts<br/>sealCalendarTitle · openCalendarTitle"]
+  API --> Reaction["item-reaction.ts<br/>sealItemReaction · openItemReaction<br/>signItemReactionRemoval · verifyItemReactionRemoval"]
   API --> Keys["keys.ts · fingerprint.ts · recovery.ts"]
   Item --> Media["media.ts<br/>XChaCha20-Poly1305"]
   Item --> Wrap["key-wrapping.ts<br/>crypto_box_seal"]
   Item --> Sig["signature.ts<br/>Ed25519"]
-  Media & Wrap & Sig & Keys & Title --> Backend["SodiumBackend<br/>(intersection web / mobile)"]
+  Media & Wrap & Sig & Keys & Title & Reaction --> Backend["SodiumBackend<br/>(intersection web / mobile)"]
   Backend --> WebLib["backend.ts<br/>libsodium-wrappers-sumo (WebAssembly)"]
   Backend --> NativeLib["backend.native.ts<br/>react-native-libsodium (JSI)"]
 ```
@@ -213,6 +214,14 @@ Points d'entrée du paquet, chacun réservé à son environnement :
   calendrier, propriétaire, révision du titre, membre, empreinte du scellé) ; à l'ouverture,
   signature et révision sont vérifiées avant le scellé
   ([ADR 0015](docs/adr/0015-calendriers-items-stockage.md)).
+- `item-reaction.ts` ([ADR 0036](docs/adr/0036-reactions-sur-les-photos.md)) remplit la réaction
+  d'un destinataire (emoji et mot) à 2 048 octets, la scelle (`crypto_box_seal`) pour
+  l'expéditeur et pour l'auteur, et la signe par l'auteur (`lueur/item-reaction/v1` : item,
+  révision de la photo, expéditeur, auteur, révision de la réaction, empreintes des deux
+  scellés) ; le retrait est une tombe signée (`lueur/item-reaction-removal/v1`, sans scellé). À
+  l'ouverture, signature et révision sont vérifiées avant le scellé. `text.ts` regroupe le
+  comptage des points de code et le décodage UTF-8 strict, partagés avec `calendar-title.ts`.
+  Aucune primitive nouvelle.
 - `randomBytes` (5c-1) expose l'aléa de libsodium (`randombytes_buf`, borné à 1 024 octets,
   panne convertie en `CryptoError` `RANDOM_SOURCE_UNAVAILABLE` par `guardRandom`) pour les
   parties aléatoires des UUID v7 tirés par le client (`generateUuidV7` de `@lueur/core`, qui
@@ -468,12 +477,27 @@ comparaison à temps constant, 404 vide identique) est sorti de la route des not
   navigation), le manifeste dans `app/manifest.ts`, et les composants d'interface partagés
   (navigation, icônes, logo, en-tête de page) dans `ui/`, qui ne dépend d'aucune fonctionnalité
   (voir [Interface « application mobile »](#interface--application-mobile--adr-0028)).
+- Depuis l'[ADR 0036](docs/adr/0036-reactions-sur-les-photos.md), les réactions forment leur
+  propre fonctionnalité `features/reactions` : `application/` (cas d'usage `reactions.ts` :
+  session, étape MFA, Zod, compteur `calendar_change` avant chaque écriture ; ports `ports.ts` ;
+  doublures `test-doubles.ts`), `infrastructure/` (`supabase-reactions.ts` : lecture sous RLS de
+  `item_reactions`, lignes revalidées ; `set_item_reaction` et `delete_item_reaction` en
+  `service_role`, SQLSTATE traduits en liste fermée) et `interface/` (actions serveur,
+  composition, scellement, tombe, ouverture et mémoire des révisions dans `reaction-copies.ts`,
+  ouverture en lot côté expéditeur dans `owner-reactions.ts`, fonctions pures ; composants
+  `ReactionBar`, `ReactionList` et hook `useOwnerReactions`). Elle dépend de `features/auth`
+  (session, contexte de requête) et de `features/calendars` (`requireCalendarSession`,
+  `consumeCalendarAttempt`, `owner-keys.ts`, mémoire des révisions de `title-copies.ts`,
+  conversion des `bytea`) ; `features/calendars` n'en importe que des composants et des types
+  d'interface (`DayViewer`, `DayEditor`, `CalendarItems`, `CalendarEditor`). Schémas Zod dans
+  `packages/core/src/reactions/schemas.ts`.
 - Les cas d'usage ne dépendent que des ports (`features/auth/application/ports.ts`,
   `features/keys/application/ports.ts`, `features/devices/application/ports.ts`,
   `features/contacts/application/ports.ts`, `features/calendars/application/ports.ts`,
   `features/calendars/application/item-ports.ts`,
   `features/calendars/application/received-ports.ts`,
-  `features/notifications/application/ports.ts`, `features/maintenance/application/ports.ts`) :
+  `features/notifications/application/ports.ts`, `features/maintenance/application/ports.ts`,
+  `features/reactions/application/ports.ts`) :
   ils se testent en unitaire avec des doublures,
   l'infrastructure en e2e contre la pile locale.
 - Les modules qui lisent la configuration du serveur, manipulent un secret ou créent un client
@@ -1274,6 +1298,32 @@ prête dans l'édition d'un jour, `owner-month/day-editor.tsx`) : même route et
 (`ownerGrant`) et sa propre clé de signature lue dans le coffre (`'self'`). L'Edge Function ne
 pose aucun gel pour l'expéditeur (ADR 0018, D1) : l'aperçu ne fige rien.
 
+### Réactions sur une photo reçue (ADR 0036)
+
+Décisions : [ADR 0036](docs/adr/0036-reactions-sur-les-photos.md) ; table et fonctions :
+[DATA_MODEL.md](docs/DATA_MODEL.md#publicitem_reactions) ; sécurité :
+[SECURITY.md](SECURITY.md#réactions-sur-une-photo-reçue-adr-0036).
+
+1. **Réagir** (destinataire, `ReactionBar` sous une photo déchiffrée de `DayViewer`, seulement si
+   la clé de l'expéditeur est crue) : validation Zod du contenu (`reactionContentSchema`),
+   scellement pour l'expéditeur et pour l'auteur et signature dans le navigateur
+   (`sealReaction`), avec la révision de la photo affichée ; puis `reactToItemAction` → session,
+   Zod, compteur `calendar_change` → `public.set_item_reaction` (appareil vérifié,
+   `can_access_item`, révision suivante exacte). Un retrait signe une tombe
+   (`signReactionRemoval` → `removeItemReactionAction` → `public.delete_item_reaction`).
+2. **Relire la sienne** : `readMyReactionAction` (RLS) puis `openReaction` avec la copie de
+   l'auteur et sa propre clé de signature ; une ligne illisible peut encore être retirée.
+3. **Lire les réactions reçues** (expéditeur, `useOwnerReactions` dans `CalendarItems`) :
+   `listCalendarReactionsAction` (RLS, 6 000 lignes au plus) puis `openOwnerReactions` : auteur
+   connu et cru (`canOpenFrom`), photo prête à la révision attendue, signature, plancher de
+   révision, scellé ; toute réaction refusée est écartée sans détail. Pastille sur la case
+   (`OwnerDayCell`), liste dans l'édition du jour (`ReactionList`).
+
+Anti-rejeu : plus haute révision vue (réaction ou tombe) dans `localStorage`, préfixe
+`lueur:item-reaction-revision:v1`, clé `item@itemRevision/author` par compte. La base supprime
+physiquement les réactions et les tombes au remplacement de la photo et au retrait du
+destinataire. Pas de notification en V1.
+
 ### Notifications du jour de révélation (étape 7b-1)
 
 Le jour où une case s'ouvre pour lui, un destinataire reçoit au plus **un** email par jour local,
@@ -1543,6 +1593,13 @@ l'heure suivante ; aucune restauration n'existe.
   appel (`item_download`, par compte) et pose `items.first_delivered_at` à la première livraison
   à un destinataire. Le gel d'une photo ouverte passe par `private.item_is_open_for_any_recipient`,
   vraie pour de bon dès cette première livraison (gel définitif, ADR 0018, D1).
+- Réactions ([ADR 0036](docs/adr/0036-reactions-sur-les-photos.md)) : `item_reactions`, une
+  ligne par (item, auteur), deux scellés de 2 096 octets (expéditeur, auteur) ou une tombe signée,
+  révision + 1 exactement par trigger ; lecture sous RLS (l'auteur, l'expéditeur, jamais un autre
+  destinataire) ; écritures par `set_item_reaction` (dont `can_access_item`) et
+  `delete_item_reaction`, réservées à `service_role` ; suppression physique au remplacement de la
+  photo (trigger `remove_reactions_on_replace`) et au retrait du destinataire (trigger
+  `remove_item_keys`).
 - Notifications (étape 7b-1, [ADR 0020](docs/adr/0020-notifications-email.md)) : colonne
   `profiles.notify_by_email` (vrai par défaut, lisible par son titulaire, écrite seulement par
   `public.set_notification_preferences`, `service_role`), type `public.notification_channel`

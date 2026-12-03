@@ -16,7 +16,7 @@
 -- vers B ; D (dddd…), contact de B, dont B a vérifié les clés (étape 4c).
 -- Étape 5b : B a un calendrier dont D est destinataire, avec un item ouvert
 -- (date passée) ; A a un calendrier dont C est destinataire (contrôle
--- positif). A agit depuis un
+-- positif). Réactions (ADR 0036) : D a réagi à l'item de B. A agit depuis un
 -- appareil actif et vient de s'authentifier (claim amr récent) : chaque refus
 -- ci-dessous vient donc de l'isolation entre comptes (RLS, droits), et non de
 -- la règle d'appareil actif ou d'authentification récente. Transaction
@@ -26,7 +26,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(51);
+select plan(57);
 
 -- -----------------------------------------------------------------------------
 -- Arrange (propriétaire de la base)
@@ -103,6 +103,10 @@ insert into public.item_keys (item_id, item_revision, recipient_id, wrapped_key,
   ('0190b000-0000-7000-8000-0000000017b1', 1, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
    decode(repeat('bb', 80), 'hex'), decode(repeat('bc', 64), 'hex'));
 update public.items set status = 'ready' where id = '0190b000-0000-7000-8000-0000000017b1';
+-- Réaction de D sur l'item de B (ADR 0036, migration 20261212090000).
+insert into public.item_reactions (item_id, author_id, sealed_for_sender, sealed_for_author, author_signature) values
+  ('0190b000-0000-7000-8000-0000000017b1', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+   decode(repeat('d1', 2096), 'hex'), decode(repeat('d2', 2096), 'hex'), decode(repeat('d3', 64), 'hex'));
 
 select set_config('request.jwt.claims', '{"session_id":"a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1"}', true);
 insert into public.devices (id, user_id, name, platform, session_id) values
@@ -395,6 +399,38 @@ select throws_ok(
   'items : A ne retire pas l''item de B'
 );
 
+-- Réactions (ADR 0036) : lecture filtrée par la RLS, aucune écriture directe,
+-- fonctions réservées à service_role.
+select is_empty(
+  $$ select 1 from public.item_reactions $$,
+  'item_reactions : A ne lit pas la réaction de D sur l''item de B, même sans filtre'
+);
+select throws_ok(
+  $$ insert into public.item_reactions (item_id, author_id, sealed_for_sender, sealed_for_author, author_signature)
+     values ('0190b000-0000-7000-8000-0000000017b1', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+             decode(repeat('a1', 2096), 'hex'), decode(repeat('a2', 2096), 'hex'), decode(repeat('a3', 64), 'hex')) $$,
+  '42501', null,
+  'item_reactions : A ne réagit pas directement à l''item de B'
+);
+select throws_ok(
+  $$ update public.item_reactions set revision = revision + 1
+     where item_id = '0190b000-0000-7000-8000-0000000017b1' $$,
+  '42501', null,
+  'item_reactions : A ne modifie pas la réaction de D'
+);
+select throws_ok(
+  $$ delete from public.item_reactions where item_id = '0190b000-0000-7000-8000-0000000017b1' $$,
+  '42501', null,
+  'item_reactions : A ne supprime pas la réaction de D'
+);
+select throws_ok(
+  $$ select public.delete_item_reaction('dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+       'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', '0190b000-0000-7000-8000-0000000017b1', 2,
+       decode(repeat('a4', 64), 'hex')) $$,
+  '42501', null,
+  'item_reactions : A ne peut pas appeler delete_item_reaction (service_role seulement)'
+);
+
 reset role;
 
 select results_eq(
@@ -405,6 +441,13 @@ select results_eq(
             (select count(*) from public.item_keys where item_id = '0190b000-0000-7000-8000-0000000017b1') $$,
   $$ values (1::bigint, 1::bigint, 1::bigint, 2::bigint) $$,
   'calendrier, destinataire, item et clés de B intacts'
+);
+select is(
+  (select count(*) from public.item_reactions
+   where item_id = '0190b000-0000-7000-8000-0000000017b1' and author_id = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+     and revision = 1),
+  1::bigint,
+  'item_reactions : la réaction de D est intacte (révision 1)'
 );
 
 select results_eq(

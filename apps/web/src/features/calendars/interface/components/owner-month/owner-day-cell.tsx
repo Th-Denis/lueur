@@ -9,7 +9,9 @@
  * - une photo : sa miniature, déchiffrée dans le navigateur ;
  * - plusieurs photos : des cartes miniatures empilées (2 ou 3, décalées et
  *   légèrement pivotées), la photo du dessus visible, et un badge « ×N » ;
- * - photo figée : petit cadenas ; envoi inachevé : carte en pointillés.
+ * - photo figée : petit cadenas ; envoi inachevé : carte en pointillés ;
+ * - photo qui a reçu une réaction : pastille (ADR 0036, D4), décorative ; le
+ *   nom accessible de la case le dit (« avec des réactions »).
  *
  * La miniature du dessus est demandée D'OFFICE (`auto`), dans le plafond de
  * 25 par affichage ; au-delà, la carte reste vide jusqu'au tap.
@@ -26,6 +28,8 @@ export interface OwnerDayCellProps {
   readonly items: readonly OwnedItem[];
   /** Miniatures de la page. */
   readonly thumbnails: OwnerThumbnails;
+  /** Une photo du jour a reçu une réaction (ADR 0036) : pastille. */
+  readonly reacted?: boolean;
 }
 
 /**
@@ -52,7 +56,7 @@ function topItemOf(items: readonly OwnedItem[]): OwnedItem | undefined {
  * <OwnerDayCell items={dayItems} thumbnails={thumbnails} />
  * ```
  */
-export function OwnerDayCell({ items, thumbnails }: OwnerDayCellProps): ReactNode {
+export function OwnerDayCell({ items, thumbnails, reacted = false }: OwnerDayCellProps): ReactNode {
   const top = topItemOf(items);
   const { request } = thumbnails;
   useEffect(() => {
@@ -86,6 +90,7 @@ export function OwnerDayCell({ items, thumbnails }: OwnerDayCellProps): ReactNod
       <span className="owner-cell owner-cell--single">
         {topCard}
         {anyFrozen ? <span className="photo-lock owner-cell__lock" /> : null}
+        {reacted ? <span className="owner-cell__reaction" aria-hidden="true" /> : null}
       </span>
     );
   }
@@ -103,6 +108,7 @@ export function OwnerDayCell({ items, thumbnails }: OwnerDayCellProps): ReactNod
       {topCard}
       <span className="photo-stack__badge">×{items.length}</span>
       {anyFrozen ? <span className="photo-lock owner-cell__lock" /> : null}
+      {reacted ? <span className="owner-cell__reaction" aria-hidden="true" /> : null}
     </span>
   );
 }

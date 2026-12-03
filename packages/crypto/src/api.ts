@@ -38,6 +38,12 @@
  * signature avant d'ouvrir la clé de contenu, puis l'enveloppe et signe.
  * Comme `sealItem`, c'est une fonction composite : l'enveloppement et la
  * vérification élémentaires ne sont toujours pas exposés.
+ *
+ * ADR 0036 : `sealItemReaction` et `openItemReaction` (réaction d'un
+ * destinataire sur une photo, scellée pour l'expéditeur et pour l'auteur,
+ * signée par l'auteur), puis `signItemReactionRemoval` et
+ * `verifyItemReactionRemoval` (retrait signé, ou « tombe »). L'ouverture
+ * impose l'ordre des vérifications.
  */
 import { openCalendarTitle, sealCalendarTitle } from './calendar-title';
 import { signContactVerification, verifyContactVerification } from './contact-verification';
@@ -46,6 +52,12 @@ import { guardRandom } from './errors';
 import { computeKeyFingerprint, computeSafetyNumber } from './fingerprint';
 import { openItemMedia, sealItem } from './item';
 import { extendItemGrant } from './item-grant';
+import {
+  openItemReaction,
+  sealItemReaction,
+  signItemReactionRemoval,
+  verifyItemReactionRemoval,
+} from './item-reaction';
 import { generateUserKeyPairs, getPublicKeys } from './keys';
 import { createPasskeyKeyBackup, restorePasskeyKeyBackup } from './passkey-backup';
 import {
@@ -118,6 +130,14 @@ export interface LueurCrypto {
   readonly sealCalendarTitle: Bound<typeof sealCalendarTitle>;
   /** Vérifie puis ouvre ma copie du titre d'un calendrier (étape 5b). */
   readonly openCalendarTitle: Bound<typeof openCalendarTitle>;
+  /** Scelle et signe une réaction sur une photo (ADR 0036). */
+  readonly sealItemReaction: Bound<typeof sealItemReaction>;
+  /** Vérifie puis ouvre une réaction sur une photo (ADR 0036). */
+  readonly openItemReaction: Bound<typeof openItemReaction>;
+  /** Signe le retrait d'une réaction (tombe, ADR 0036). */
+  readonly signItemReactionRemoval: Bound<typeof signItemReactionRemoval>;
+  /** Vérifie le retrait signé d'une réaction (tombe, ADR 0036). */
+  readonly verifyItemReactionRemoval: Bound<typeof verifyItemReactionRemoval>;
   /**
    * Octets aléatoires de libsodium (`randombytes_buf`,
    * https://doc.libsodium.org/generating_random_data), pour les parties
@@ -175,6 +195,12 @@ export function createLueurCrypto(sodium: SodiumBackend): LueurCrypto {
     verifyContactVerification: (...args) => verifyContactVerification(sodium, ...args),
     sealCalendarTitle: (...args) => sealCalendarTitle(sodium, ...args),
     openCalendarTitle: (...args) => openCalendarTitle(sodium, ...args),
+    sealItemReaction: (...args) => sealItemReaction(sodium, ...args),
+    openItemReaction: (...args) => openItemReaction(sodium, ...args),
+    signItemReactionRemoval: (...args) => signItemReactionRemoval(sodium, ...args),
+    verifyItemReactionRemoval: (...args) => {
+      verifyItemReactionRemoval(sodium, ...args);
+    },
     randomBytes: (length) => {
       // Borne défensive : un identifiant n'a besoin que de 16 octets ; une
       // longueur absurde est une erreur de programmation.
