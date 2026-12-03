@@ -6,8 +6,14 @@
  * Ce qui est signé pour chaque destinataire (message canonique, format v1) :
  *   « lueur/item-signature/v1 », puis, chaque champ préfixé de sa longueur :
  *   itemId, révision (4 octets), calendarId, senderId, revealLocal,
- *   mediaType, BLAKE2b-256(photo chiffrée), BLAKE2b-256(miniature chiffrée),
- *   recipientId, BLAKE2b-256(clé enveloppée pour ce destinataire).
+ *   mediaType, BLAKE2b-256(fichier principal chiffré, photo ou vidéo),
+ *   BLAKE2b-256(miniature chiffrée), recipientId, BLAKE2b-256(clé enveloppée
+ *   pour ce destinataire).
+ *
+ * Pourquoi signer `mediaType` (ADR 0037) : le destinataire choisit le rôle de
+ * déchiffrement (`photo` ou `video`) et le plafond de taille d'après ce type
+ * signé ; un serveur ne peut donc pas faire passer une vidéo pour une photo,
+ * ni l'inverse.
  *
  * Pourquoi une signature par destinataire (N1) : chacun vérifie l'item avec
  * sa seule clé enveloppée, sans jamais voir les autres destinataires ni leurs
@@ -43,8 +49,11 @@ import {
 import { CryptoError, guardSodium } from './errors';
 import type { SodiumBackend } from './sodium/sodium-backend';
 
-/** Types de média signables. V1 : photos uniquement (colonne `media_type`). */
-export type SignedMediaType = 'photo';
+/**
+ * Types de média signables (colonne `media_type`) : photo, et vidéo courte
+ * depuis l'ADR 0037.
+ */
+export type SignedMediaType = 'photo' | 'video';
 
 /** Champs d'un item communs à tous ses destinataires (stockés dans `items`). */
 export interface ItemSignatureFields {
@@ -63,7 +72,10 @@ export interface ItemSignatureFields {
   readonly revealLocal: string;
   /** Type de média. */
   readonly mediaType: SignedMediaType;
-  /** Empreinte BLAKE2b-256 de la photo chiffrée (32 octets). */
+  /**
+   * Empreinte BLAKE2b-256 du fichier principal chiffré, photo ou vidéo
+   * (32 octets ; nom historique, ADR 0037).
+   */
   readonly photoHash: Uint8Array;
   /** Empreinte BLAKE2b-256 de la miniature chiffrée (32 octets). */
   readonly thumbnailHash: Uint8Array;
@@ -82,7 +94,7 @@ const REVEAL_LOCAL_FORMAT =
   /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
 
 /** Types de média acceptés, vérifiés à l'exécution. */
-const SIGNED_MEDIA_TYPES: readonly SignedMediaType[] = ['photo'];
+const SIGNED_MEDIA_TYPES: readonly SignedMediaType[] = ['photo', 'video'];
 
 /**
  * Vérifie qu'une date de révélation a le format canonique ET existe au

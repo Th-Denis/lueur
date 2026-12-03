@@ -218,7 +218,7 @@ describe('encodeItemForSignature : validation des champs', () => {
     ['une date avec espace au lieu de T', { revealLocal: '2026-12-01 00:00:00' }],
     ['un mois impossible', { revealLocal: '2026-13-01T00:00:00' }],
     ['une date qui n’est pas une chaîne', { revealLocal: 20261201 as unknown as string }],
-    ['un type de média inconnu', { mediaType: 'video' as 'photo' }],
+    ['un type de média inconnu', { mediaType: 'audio' as 'photo' }],
     ['une empreinte de photo trop courte', { photoHash: new Uint8Array(31) }],
     ['une empreinte de photo absente', { photoHash: undefined as unknown as Uint8Array }],
     ['une empreinte de miniature trop longue', { thumbnailHash: new Uint8Array(33) }],

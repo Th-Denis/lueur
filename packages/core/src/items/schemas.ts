@@ -1,5 +1,6 @@
 /**
- * Schémas Zod des photos d'un calendrier (étape 5c-2, ADR 0017).
+ * Schémas Zod des items d'un calendrier, photos et vidéos courtes (étape
+ * 5c-2, ADR 0017 ; vidéos : ADR 0037).
  *
  * Appliqués côté client ET côté serveur (règle 13). Ils ne bornent que la
  * FORME des entrées : la photo n'arrive jamais ici en clair (règle 1), seuls
@@ -12,7 +13,10 @@
  * (même choix que `keys/schemas.ts`). L'accord avec le format est garanti par
  * les domaines SQL (`public.wrapped_item_key`, `public.blake2b_256_digest`,
  * `public.media_envelope_size`) et par les tests e2e, qui envoient de vraies
- * photos chiffrées.
+ * photos chiffrées. Les plafonds en clair égalent `MAX_MEDIA_BYTES` et
+ * `MAX_VIDEO_BYTES` de `@lueur/crypto` ; les enveloppes (26 214 441 et
+ * 52 428 841 octets) égalent les bornes de `private.item_media_sizes_are_valid`
+ * et du domaine `public.media_envelope_size`.
  */
 import { z } from 'zod';
 
@@ -24,15 +28,22 @@ import { base64UrlBytes, SIGNATURE_BYTES } from '../keys/schemas';
 export const WRAPPED_ITEM_KEY_BYTES = 80;
 /** Taille d'une empreinte BLAKE2b-256 d'un fichier chiffré. */
 export const MEDIA_HASH_BYTES = 32;
-/** Taille maximale d'une image avant chiffrement (25 Mio, format v1). */
+/**
+ * Taille maximale d'une image avant chiffrement (25 Mio, format v1) : photo,
+ * ou miniature de tout item (vidéo comprise).
+ */
 export const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
 /**
  * En-tête (1 octet de version, 24 octets de nonce) et étiquette (16 octets)
  * d'un fichier chiffré : 41 octets.
  */
 export const MEDIA_ENVELOPE_OVERHEAD_BYTES = 41;
-/** Taille maximale d'un fichier chiffré (25 Mio + 41 octets). */
+/** Taille maximale d'une photo ou d'une miniature chiffrée (25 Mio + 41 octets). */
 export const MAX_MEDIA_ENVELOPE_BYTES = MAX_MEDIA_BYTES + MEDIA_ENVELOPE_OVERHEAD_BYTES;
+/** Taille maximale d'une vidéo avant chiffrement (50 Mio, ADR 0037). */
+export const MAX_VIDEO_MEDIA_BYTES = 50 * 1024 * 1024;
+/** Taille maximale d'une vidéo chiffrée (50 Mio + 41 octets, ADR 0037). */
+export const MAX_VIDEO_ENVELOPE_BYTES = MAX_VIDEO_MEDIA_BYTES + MEDIA_ENVELOPE_OVERHEAD_BYTES;
 /** Nombre maximal d'items d'un calendrier (`private.max_calendar_items`). */
 export const CALENDAR_MAX_ITEMS = 200;
 /** Accès d'un item : l'expéditeur et au plus 30 destinataires. */
@@ -94,12 +105,55 @@ export const itemRevisionSchema = z
   .min(1, { error: 'Entrée invalide.' })
   .max(2_147_483_647, { error: 'Entrée invalide.' });
 
-/** Taille d'un fichier chiffré : au moins l'en-tête, l'étiquette et 1 octet. */
+/**
+ * Taille d'un fichier chiffré : au moins l'en-tête, l'étiquette et 1 octet,
+ * au plus la taille d'une vidéo chiffrée. La borne propre au type (photo et
+ * miniature : 25 Mio + 41 octets) est appliquée par `mediaSizesMatchType`.
+ */
 export const mediaEnvelopeSizeSchema = z
   .number({ error: 'Entrée invalide.' })
   .int({ error: 'Entrée invalide.' })
   .min(MEDIA_ENVELOPE_OVERHEAD_BYTES + 1, { error: 'Entrée invalide.' })
-  .max(MAX_MEDIA_ENVELOPE_BYTES, { error: 'Entrée invalide.' });
+  .max(MAX_VIDEO_ENVELOPE_BYTES, { error: 'Entrée invalide.' });
+
+/** Type de média d'un item, signé (`public.media_type`, ADR 0037). */
+export const mediaTypeSchema = z.enum(['photo', 'video'], { error: 'Entrée invalide.' });
+
+/** Type de média d'un item. */
+export type MediaType = z.infer<typeof mediaTypeSchema>;
+
+/**
+ * Taille maximale du fichier principal chiffré selon le type.
+ *
+ * @param mediaType - Type de média.
+ * @returns 50 Mio + 41 octets pour une vidéo, 25 Mio + 41 octets pour une photo.
+ * @example
+ * ```ts
+ * maxMainEnvelopeBytes('video'); // 52 428 841
+ * ```
+ */
+export function maxMainEnvelopeBytes(mediaType: MediaType): number {
+  return mediaType === 'video' ? MAX_VIDEO_ENVELOPE_BYTES : MAX_MEDIA_ENVELOPE_BYTES;
+}
+
+/**
+ * Vérifie les tailles annoncées selon le type : seul le fichier principal
+ * d'une vidéo peut dépasser 25 Mio + 41 octets ; une miniature reste toujours
+ * sous cette borne (même règle que `private.item_media_sizes_are_valid`).
+ *
+ * @param input - Type et tailles déjà validés.
+ * @returns `true` si les tailles respectent le type.
+ */
+function mediaSizesMatchType(input: {
+  readonly mediaType: MediaType;
+  readonly photoSize: number;
+  readonly thumbnailSize: number;
+}): boolean {
+  return (
+    input.photoSize <= maxMainEnvelopeBytes(input.mediaType) &&
+    input.thumbnailSize <= MAX_MEDIA_ENVELOPE_BYTES
+  );
+}
 
 /** Accès d'un membre : clé enveloppée et signature de l'expéditeur. */
 export const itemGrantSchema = z
@@ -136,21 +190,27 @@ export const itemCreationInputSchema = z
     calendarId: calendarIdSchema,
     itemId: itemIdSchema,
     revealLocal: revealLocalSchema,
-    mediaType: z.literal('photo', { error: 'Entrée invalide.' }),
+    mediaType: mediaTypeSchema,
     ...mediaFields,
     grants: itemGrantsSchema,
   })
-  .strict();
+  .strict()
+  .refine(mediaSizesMatchType, { error: 'Entrée invalide.' });
 
-/** Remplacement de la photo : révision suivante, nouveaux fichiers et accès. */
+/**
+ * Remplacement du média : révision suivante, type (une photo peut devenir
+ * une vidéo et inversement, ADR 0037, D3), nouveaux fichiers et accès.
+ */
 export const itemReplacementInputSchema = z
   .object({
     itemId: itemIdSchema,
     revision: itemRevisionSchema.min(2, { error: 'Entrée invalide.' }),
+    mediaType: mediaTypeSchema,
     ...mediaFields,
     grants: itemGrantsSchema,
   })
-  .strict();
+  .strict()
+  .refine(mediaSizesMatchType, { error: 'Entrée invalide.' });
 
 /** Confirmation de l'envoi des deux fichiers d'une révision (temps 3). */
 export const itemConfirmationInputSchema = z
@@ -195,8 +255,29 @@ export const itemKeysAdditionInputSchema = z
   })
   .strict();
 
-/** Rôle d'un fichier chiffré dans le stockage. */
+/**
+ * Rôle d'un fichier chiffré dans le stockage : `photo` est le fichier
+ * principal de l'item, photo ou vidéo (nom historique, ADR 0037).
+ */
 export const mediaPartSchema = z.enum(['photo', 'thumbnail'], { error: 'Entrée invalide.' });
+
+/**
+ * Plafond d'un fichier chiffré selon son rôle, quand le type de l'item n'est
+ * pas (encore) vérifié : le fichier principal peut être une vidéo. La borne
+ * exacte du type signé est appliquée ensuite par la base (envoi) ou par
+ * `openItemMedia` (ouverture).
+ *
+ * @param part - `photo` (fichier principal) ou `thumbnail`.
+ * @returns 50 Mio + 41 octets pour le fichier principal, 25 Mio + 41 octets
+ *   pour une miniature.
+ * @example
+ * ```ts
+ * maxPartEnvelopeBytes('thumbnail'); // 26 214 441
+ * ```
+ */
+export function maxPartEnvelopeBytes(part: 'photo' | 'thumbnail'): number {
+  return part === 'photo' ? MAX_VIDEO_ENVELOPE_BYTES : MAX_MEDIA_ENVELOPE_BYTES;
+}
 
 /**
  * Adresse d'un dépôt de fichier : item, révision et rôle (route d'envoi). La

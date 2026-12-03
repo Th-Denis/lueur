@@ -152,7 +152,7 @@ export function createSupabaseItemDirectory(userClient: LueurSupabaseClient): It
           id: row.id,
           revision: row.revision,
           revealLocal: row.reveal_local,
-          mediaType: 'photo',
+          mediaType: row.media_type,
           status: row.status,
           photoHash,
           thumbnailHash,
@@ -174,7 +174,7 @@ export function createSupabaseItemDirectory(userClient: LueurSupabaseClient): It
       const { data, error } = await userClient
         .from('items')
         .select(
-          'calendar_id, revision, status, photo_size, thumbnail_size, calendars!inner(deleted_at)',
+          'calendar_id, revision, status, media_type, photo_size, thumbnail_size, calendars!inner(deleted_at)',
         )
         .eq('id', itemId)
         .eq('sender_id', session.userId)
@@ -193,6 +193,7 @@ export function createSupabaseItemDirectory(userClient: LueurSupabaseClient): It
         calendarId: data.calendar_id,
         revision: data.revision,
         status: data.status,
+        mediaType: data.media_type,
         photoSize: data.photo_size,
         thumbnailSize: data.thumbnail_size,
       };
@@ -305,7 +306,7 @@ export function createSupabaseItemWriter(serviceClient: LueurSupabaseClient): It
         p_calendar_id: calendarId,
         p_item_id: itemId,
         p_reveal_local: revealLocal,
-        p_media_type: 'photo',
+        p_media_type: media.mediaType,
         p_photo_hash: toPostgresBytea(media.photoHash),
         p_thumbnail_hash: toPostgresBytea(media.thumbnailHash),
         p_photo_size: media.photoSize,
@@ -321,6 +322,7 @@ export function createSupabaseItemWriter(serviceClient: LueurSupabaseClient): It
         p_session_id: session.sessionId,
         p_item_id: itemId,
         p_revision: revision,
+        p_media_type: media.mediaType,
         p_photo_hash: toPostgresBytea(media.photoHash),
         p_thumbnail_hash: toPostgresBytea(media.thumbnailHash),
         p_photo_size: media.photoSize,

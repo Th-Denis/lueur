@@ -156,6 +156,8 @@ export async function sendPhoto(
           revision,
           ownerId,
           revealLocal,
+          // Photos seulement jusqu'à l'interface vidéo (ADR 0037, D4).
+          mediaType: 'photo',
           photo: prepared.photo,
           thumbnail: prepared.thumbnail,
           ownerKeys: keys,
@@ -177,7 +179,6 @@ export async function sendPhoto(
           calendarId,
           itemId,
           revealLocal,
-          mediaType: 'photo',
           ...sealed.media,
         })
       : await replaceItemAction({ itemId, revision, ...sealed.media });

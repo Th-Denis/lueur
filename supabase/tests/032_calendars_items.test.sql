@@ -165,7 +165,7 @@ returns integer
 language sql
 as $$
   select public.replace_item_media(pg_temp.u(p_owner), pg_temp.s(p_session), pg_temp.v7(p_item), p_revision,
-                                   pg_temp.b(9, 32), pg_temp.b(10, 32), 2000, 200,
+                                   'photo', pg_temp.b(9, 32), pg_temp.b(10, 32), 2000, 200,
                                    pg_temp.members(p_members), pg_temp.repeat_bytes(11, 80, cardinality(p_members)),
                                    pg_temp.repeat_bytes(12, 64, cardinality(p_members)));
 $$;
@@ -265,8 +265,9 @@ select has_index('public', 'calendars', 'calendars_owner_id_idx', array['owner_i
 select results_eq(
   $$ select enum_range(null::public.media_type)::text, enum_range(null::public.audience_type)::text,
             enum_range(null::public.calendar_visibility)::text, enum_range(null::public.item_status)::text $$,
-  $$ values ('{photo}', '{direct}', '{private}', '{pending,ready}') $$,
-  'enums : une seule valeur pour media_type, audience_type et calendar_visibility ; item_status pending, ready'
+  $$ values ('{photo,video}', '{direct}', '{private}', '{pending,ready}') $$,
+  'enums : media_type photo et video (ADR 0037) ; une seule valeur pour audience_type et calendar_visibility ; '
+  'item_status pending, ready'
 );
 
 select ok(
@@ -738,10 +739,10 @@ select throws_ok(
   '22023', 'paramètres invalides', 'create_item : reveal_local hors plage → 22023');
 select throws_ok(
   $$ select public.create_item(pg_temp.u('alice'), pg_temp.s('alice1'), pg_temp.v7('cal-1'), pg_temp.v7('item-1'),
-       '2026-12-01', 'video', pg_temp.b(5, 32), pg_temp.b(6, 32), 1000, 100,
+       '2026-12-01', 'audio', pg_temp.b(5, 32), pg_temp.b(6, 32), 1000, 100,
        pg_temp.members(array['alice', 'bea', 'chloe']), pg_temp.repeat_bytes(7, 80, 3),
        pg_temp.repeat_bytes(8, 64, 3)) $$,
-  '22023', 'paramètres invalides', 'create_item : type de média inconnu → 22023');
+  '22023', 'paramètres invalides', 'create_item : type de média inconnu (audio) → 22023');
 select throws_ok(
   $$ select public.create_item(pg_temp.u('alice'), pg_temp.s('alice1'), pg_temp.v7('cal-1'), pg_temp.v7('item-1'),
        '2026-12-01', 'photo', pg_temp.b(5, 32), pg_temp.b(6, 32), 40, 100,

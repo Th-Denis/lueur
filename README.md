@@ -86,7 +86,10 @@ partager avec un destinataire ajouté, en voir l'aperçu) et `/recus` (tous les 
 dans une grille du mois, avec un filtre par calendrier et une visionneuse du jour ;
 `/recus/<identifiant>` y renvoie, filtré sur ce calendrier). La photo est préparée
 (sans EXIF) et chiffrée dans le navigateur ; les fichiers chiffrés partent par la route
-`PUT /api/item-media/…` du site. Le HEIC n'est lu que par Safari. Depuis l'étape 6, les fichiers
+`PUT /api/item-media/…` du site. Le HEIC n'est lu que par Safari. Les vidéos courtes
+([ADR 0037](docs/adr/0037-videos-courtes.md) : MP4 ou MOV, 30 s et 50 Mio au plus, chiffrées en
+un bloc comme les photos) sont prises en charge par le format, la base et la route d'envoi ;
+leur choix et leur lecture dans l'interface arrivent ensuite. Depuis l'étape 6, les fichiers
 chiffrés se téléchargent par la route `GET /api/item-reveal/<item>/<photo|thumbnail>` du site,
 qui passe par l'Edge Function `reveal-item` (servie en local par la pile Supabase,
 `edge-runtime`).
@@ -408,10 +411,11 @@ Points d'entrée de `packages/crypto` : `@lueur/crypto` (partout), `@lueur/crypt
 l'authentification (`auth/schemas.ts`), des échanges de clés (`keys/schemas.ts`), de la
 gestion des appareils (`devices/schemas.ts`), des contacts (`contacts/schemas.ts`) et des
 calendriers (`calendars/schemas.ts`, dont la validation du titre) et des photos
-(`items/schemas.ts`, dont la date d'ouverture), des réactions (`reactions/schemas.ts`, dont la
-palette d'emojis, ADR 0036), des notifications (`notifications/schemas.ts`,
-dont la liste fermée des services de push depuis 7b-2), format réel d'une image
-(`media/image-format.ts`), encodage base64url et hexadécimal strict (`encoding/bytes.ts`),
+(`items/schemas.ts`, dont la date d'ouverture et les tailles par type de média), des réactions
+(`reactions/schemas.ts`, dont la palette d'emojis, ADR 0036), des notifications
+(`notifications/schemas.ts`, dont la liste fermée des services de push depuis 7b-2), format réel
+d'une image (`media/image-format.ts`), préparation d'une vidéo courte (`media/video-format.ts` :
+MP4 ou MOV, 30 s et 50 Mio au plus, métadonnées neutralisées, ADR 0037), encodage base64url et hexadécimal strict (`encoding/bytes.ts`),
 identifiants UUID v7 générés par le client (`ids/uuid-v7.ts`, avec l'aléa de `@lueur/crypto`).
 
 ## Documentation

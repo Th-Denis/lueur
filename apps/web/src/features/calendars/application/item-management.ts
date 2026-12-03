@@ -33,6 +33,7 @@ import {
   itemKeysAdditionInputSchema,
   itemReplacementInputSchema,
   MAX_MEDIA_ENVELOPE_BYTES,
+  maxMainEnvelopeBytes,
   mediaUploadTargetSchema,
 } from '@lueur/core';
 
@@ -395,7 +396,9 @@ export interface ReceivedMedia {
  * Dépose un fichier chiffré (temps 2) : vérifie que l'item appartient au
  * compte, qu'il attend des fichiers à CETTE révision, et que la taille reçue
  * est exactement celle annoncée ; puis l'écrit sans jamais remplacer un
- * fichier existant.
+ * fichier existant. Le plafond du fichier principal dépend du type de l'item
+ * (photo 26 214 441 octets, vidéo 52 428 841, ADR 0037) ; la miniature reste
+ * à 26 214 441 octets.
  *
  * Pourquoi par notre origine et pas par une URL signée remise au navigateur :
  * le navigateur ne parle jamais à Supabase (ADR 0009, CSP `connect-src
@@ -447,18 +450,24 @@ export async function uploadItemMedia(
   if (item === 'not_found' || item.status !== 'pending' || item.revision !== revision) {
     return { outcome: 'rejected' };
   }
-  // Une place AVANT de lire le corps : au plus 2 envois simultanés par
-  // compte et 8 en tout par processus (relecture 5c-2, N2).
-  const release = dependencies.uploadSlots.acquire(authorization.session.userId);
+  const expectedSize = part === 'photo' ? item.photoSize : item.thumbnailSize;
+  // Lecture bornée à la taille annoncée (et au plafond du type de l'item
+  // pour le fichier principal, de 25 Mio pour la miniature, par défense en
+  // profondeur : la base borne déjà ces tailles) : un corps plus long est
+  // refusé sans être gardé en mémoire au-delà.
+  const ceiling =
+    part === 'photo' ? maxMainEnvelopeBytes(item.mediaType) : MAX_MEDIA_ENVELOPE_BYTES;
+  const readLimit = Math.min(expectedSize, ceiling);
+  // Une place AVANT de lire le corps, avec la taille réservée dans le budget
+  // mémoire du processus : au plus 2 envois et 64 Mio simultanés par compte,
+  // 160 Mio de corps en tout (relecture 5c-2, N2 ; relecture vidéos, B1 et
+  // 2e passe N1).
+  const release = dependencies.uploadSlots.acquire(authorization.session.userId, readLimit);
   if (release === null) {
     return { outcome: 'throttled' };
   }
   try {
-    const expectedSize = part === 'photo' ? item.photoSize : item.thumbnailSize;
-    // Lecture bornée à la taille annoncée (et au plafond du format, par
-    // défense en profondeur) : un corps plus long est refusé sans être gardé
-    // en mémoire au-delà de cette taille.
-    const bytes = await media.read(Math.min(expectedSize, MAX_MEDIA_ENVELOPE_BYTES));
+    const bytes = await media.read(readLimit);
     if (bytes?.length !== expectedSize) {
       return { outcome: 'rejected' };
     }

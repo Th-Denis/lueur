@@ -8,6 +8,8 @@
  * et empreintes (base64url), que le navigateur vérifie avant d'ouvrir quoi que
  * ce soit (règle 1).
  */
+import type { MediaType } from '@lueur/core';
+
 import type { VerifiedSession } from '../../auth/application/ports';
 import type { EncodedItemGrant } from './item-ports';
 
@@ -53,8 +55,8 @@ export interface OpenedItem {
   readonly senderId: string;
   /** Date d'ouverture flottante (signée). */
   readonly revealLocal: string;
-  /** Type de média (photo seulement en V1). */
-  readonly mediaType: 'photo';
+  /** Type de média, signé : photo ou vidéo (ADR 0037). */
+  readonly mediaType: MediaType;
   /** Empreinte de la photo chiffrée (32 octets, base64url). */
   readonly photoHash: string;
   /** Empreinte de la miniature chiffrée (32 octets, base64url). */

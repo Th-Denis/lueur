@@ -222,6 +222,12 @@ Points d'entrée du paquet, chacun réservé à son environnement :
   l'ouverture, signature et révision sont vérifiées avant le scellé. `text.ts` regroupe le
   comptage des points de code et le décodage UTF-8 strict, partagés avec `calendar-title.ts`.
   Aucune primitive nouvelle.
+- `media.ts` chiffre aussi les vidéos courtes
+  ([ADR 0037](docs/adr/0037-videos-courtes.md)) : même enveloppe v1 en un seul bloc, rôle `video`
+  dans les données associées pour le fichier principal d'un item vidéo (rôle tiré du type signé
+  par `item.ts`), plafond en clair de 50 Mio (`MAX_VIDEO_BYTES`) au lieu de 25 Mio
+  (`MAX_MEDIA_BYTES`, photo et toute miniature). Pas de `secretstream`, absent du mobile. Aucune
+  primitive nouvelle.
 - `randomBytes` (5c-1) expose l'aléa de libsodium (`randombytes_buf`, borné à 1 024 octets,
   panne convertie en `CryptoError` `RANDOM_SOURCE_UNAVAILABLE` par `guardRandom`) pour les
   parties aléatoires des UUID v7 tirés par le client (`generateUuidV7` de `@lueur/core`, qui
@@ -369,7 +375,9 @@ mobile ; le décodage et le redimensionnement restent propres à chaque platefor
 l'[ADR 0033](docs/adr/0033-photo-plein-ecran-et-editeur.md), les retouches avant chiffrement
 (rotation, recadrage, filtre, et leur schéma Zod) sont décrites dans
 `packages/core/src/media/photo-edits.ts`, selon le même partage : `@lueur/core` dit quoi dessiner,
-le canevas reste dans l'interface. Le contrôle
+le canevas reste dans l'interface. Depuis l'[ADR 0037](docs/adr/0037-videos-courtes.md), la
+préparation d'une vidéo courte (format, durée, neutralisation des métadonnées) est dans
+`packages/core/src/media/video-format.ts`, fonctions pures elles aussi. Le contrôle
 d'origine des routes serveur est dans `server/http/same-origin.ts`. En 6, la livraison des
 fichiers chiffrés s'ajoute à `features/calendars` (`application/item-reveal.ts`,
 `application/download-limit.ts`, `infrastructure/edge-revealer.ts`) ; la décision d'accès reste
@@ -999,9 +1007,11 @@ sequenceDiagram
    `application/octet-stream`, puis `uploadItemMedia` (`item-management.ts`) : session et étape
    MFA, Zod, compteur `calendar_change` par IP puis, depuis 8a, compteur `media_upload` par compte
    (800 par 24 h, refus compris), item lu sous RLS (du compte, calendrier non supprimé,
-   `pending`, cette révision), place d'envoi (`server/security/upload-slots.ts` : 2 par compte,
-   8 par processus), corps lu jusqu'à la taille annoncée et refusé s'il ne l'a pas exactement,
-   écriture `service_role` avec `upsert: false`. Réponses vides : 204, 400, 401, 403, 409, 429, 503. Le navigateur traite 409 comme « déjà en place ».
+   `pending`, cette révision), place d'envoi (`server/security/upload-slots.ts` : 2 envois et
+   64 Mio par compte, budget de 160 Mio de corps par processus depuis les vidéos, ADR 0037),
+   corps lu dans un seul tampon jusqu'à la taille annoncée, en 20 s plus 1 s par 256 Kio au plus,
+   et refusé s'il ne l'a pas exactement, écriture `service_role` avec `upsert: false`. Réponses
+   vides : 204, 400, 401, 403, 409, 429, 503. Le navigateur traite 409 comme « déjà en place ».
 5. **Confirmation** (`confirmItemUploadAction`) : `mark_item_uploaded` vérifie présence et taille
    des deux fichiers, l'item passe `ready` ; la révision est retenue comme plancher local.
 6. **Purge** (après la réponse, `after()`) : si l'item est encore à la révision confirmée, les
@@ -1015,7 +1025,7 @@ il apparaît « envoi inachevé » et peut être retiré.
 
 **Pourquoi la route est exclue du proxy** (`proxy.ts`, `matcher`) : le proxy ne garde en mémoire
 que les 10 premiers Mo d'un corps (`proxyClientMaxBodySize`) et tronquerait une photo chiffrée
-(jusqu'à 25 Mio + 41 octets) ; relever cette limite pour tout le site exposerait chaque page à des
+(jusqu'à 25 Mio + 41 octets) ou une vidéo chiffrée (jusqu'à 50 Mio + 41 octets) ; relever cette limite pour tout le site exposerait chaque page à des
 corps démesurés. La route lit elle-même la session et ne renvoie aucun contenu à protéger par la
 CSP.
 
@@ -1131,7 +1141,9 @@ sequenceDiagram
    (`/storage/v1/object/sign/item-media/…?token=…`).
 5. **Téléchargement par le serveur web** : le chemin, revérifié, est préfixé par l'adresse de
    Supabase de la configuration (jamais un hôte reçu), redirections refusées, taille annoncée
-   bornée à 25 Mio + 41 octets ; le fichier est relayé tel quel. L'URL signée ne quitte jamais le
+   bornée selon le rôle (`maxPartEnvelopeBytes` : 25 Mio + 41 octets pour la miniature, 50 Mio +
+   41 pour le fichier principal, qui peut être une vidéo depuis l'ADR 0037 ; le navigateur
+   applique ensuite la borne du type signé) ; le fichier est relayé tel quel. L'URL signée ne quitte jamais le
    serveur.
 
 Le navigateur vérifie signature, révision et empreinte avant de déchiffrer (`openItemMedia`,
@@ -1323,6 +1335,34 @@ Anti-rejeu : plus haute révision vue (réaction ou tombe) dans `localStorage`, 
 `lueur:item-reaction-revision:v1`, clé `item@itemRevision/author` par compte. La base supprime
 physiquement les réactions et les tombes au remplacement de la photo et au retrait du
 destinataire. Pas de notification en V1.
+
+### Vidéos courtes (ADR 0037)
+
+Décisions : [ADR 0037](docs/adr/0037-videos-courtes.md) ; base :
+[DATA_MODEL.md](docs/DATA_MODEL.md) (migrations `20261213090000` à `20261213092000`) ; sécurité :
+[SECURITY.md](SECURITY.md#vidéos-courtes-adr-0037). Première partie (format, base, route
+d'envoi) ; l'interface (choix d'une vidéo, lecture) vient dans la PR suivante : en attendant,
+l'envoi depuis le web ne produit que des photos.
+
+1. **Préparation sur l'appareil** (`@lueur/core`, `media/video-format.ts`, fonctions pures
+   partagées avec le futur mobile) : `prepareVideo` reconnaît MP4 ou MOV à leur signature
+   (`detectVideoFormat`), refuse au-delà de 50 Mio ou de 30 s, puis neutralise les métadonnées
+   par liste blanche de boîtes, sans réencodage ni changement de taille.
+2. **Scellement** (`sealPhoto` avec `mediaType: 'video'`, puis `sealItem` de `@lueur/crypto`) :
+   enveloppe v1 en un bloc, rôle `video`, type signé.
+3. **Envoi** : même parcours que les photos ; la route d'envoi borne le fichier principal selon
+   le type de l'item (`maxMainEnvelopeBytes` : 52 428 841 octets pour une vidéo, 26 214 441 pour
+   une photo ; miniature toujours 26 214 441), réserve sa taille dans le budget du processus
+   (`upload-slots.ts` : 160 Mio, 64 Mio et 2 envois par compte) et borne la durée de lecture
+   (20 s plus 1 s par 256 Kio). Caddy limite les corps à 55 Mo
+   (`infra/alpha/Caddyfile.lueur`).
+4. **Base** : enum `media_type` avec `video`, borne par type
+   (`private.item_media_sizes_are_valid`, contrainte `items_media_sizes_check`), type changeable
+   par un remplacement (`replace_item_media`, `p_media_type`), type masqué (NULL) pour une case
+   fermée dans `calendar_item_slots`.
+5. **Ouverture** : la route de révélation et `envelope-fetch.ts` bornent le fichier principal au
+   plafond vidéo (`maxPartEnvelopeBytes`), `openItemMedia` applique ensuite la borne du type
+   signé et déchiffre avec le rôle qui en découle.
 
 ### Notifications du jour de révélation (étape 7b-1)
 

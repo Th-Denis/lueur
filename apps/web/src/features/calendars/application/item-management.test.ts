@@ -26,7 +26,9 @@
  *   pour une case figée ;
  * - dépôt d'un fichier (N6) : item absent, d'un autre compte, déjà prêt ou à
  *   une autre révision → même `rejected`, SANS lire le corps ; corps lu avec
- *   la taille annoncée pour plafond ; taille reçue différente → `rejected`
+ *   la taille annoncée pour plafond, jamais plus que le plafond du type
+ *   (ADR 0037) : fichier principal à 25 Mio + 41 pour une photo et à 50 Mio
+ *   + 41 pour une vidéo, miniature toujours à 25 Mio + 41 ; taille reçue différente → `rejected`
  *   sans dépôt ; fichier déjà présent → `conflict` (jamais remplacé) ; panne
  *   → `unavailable` ;
  * - compteur `media_upload` PAR COMPTE (étape 8a, ADR 0022, D4), sujet
@@ -35,10 +37,14 @@
  *   lecture ni dépôt ; IP verrouillée → compteur du compte NON consommé ;
  *   `AttemptLimiterError` → `unavailable` et `attempt_limiter_unavailable` ;
  *   autre erreur propagée ;
+ * - type de média (ADR 0037) : `photo` ou `video` transmis tel quel au
+ *   writer, à la création comme au remplacement ; type absent au
+ *   remplacement, photo ou miniature au-delà de 25 Mio + 41 → `invalid_input`
+ *   sans compteur ni écriture ;
  * - lecture : identifiant non UUID v7 → `not_found` sans lecture ; items
  *   triés par date d'ouverture puis par identifiant.
  */
-import { bytesToBase64Url, MAX_MEDIA_ENVELOPE_BYTES } from '@lueur/core';
+import { bytesToBase64Url, MAX_MEDIA_ENVELOPE_BYTES, MAX_VIDEO_ENVELOPE_BYTES } from '@lueur/core';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import {
@@ -119,7 +125,13 @@ const CREATE_INPUT = {
   ...MEDIA,
   grants: GRANTS,
 };
-const REPLACE_INPUT = { itemId: ITEM_ID, revision: 2, ...MEDIA, grants: GRANTS };
+const REPLACE_INPUT = {
+  itemId: ITEM_ID,
+  revision: 2,
+  mediaType: 'photo',
+  ...MEDIA,
+  grants: GRANTS,
+};
 const CONFIRM_INPUT = { itemId: ITEM_ID, revision: 1 };
 const DELETE_INPUT = { itemId: ITEM_ID };
 const ADD_KEYS_INPUT = {
@@ -495,6 +507,7 @@ describe('écritures : identité tirée de la session, octets décodés', () => 
       ITEM_ID,
       2,
       {
+        mediaType: 'photo',
         photoHash: bytes(32, 1),
         thumbnailHash: bytes(32, 2),
         photoSize: 1_041,
@@ -505,6 +518,64 @@ describe('écritures : identité tirée de la session, octets décodés', () => 
         { recipientId: RECIPIENT_ID, wrappedKey: bytes(80, 5), signature: bytes(64, 6) },
       ],
     );
+  });
+
+  it.each([
+    ['createItem', 'writer.createItem', CREATE_INPUT],
+    ['replaceItem', 'writer.replaceItem', REPLACE_INPUT],
+  ] as const)(
+    '%s transmet le type video et accepte une vidéo de 50 Mio + 41 octets',
+    async (name, _call, valid) => {
+      // Arrange
+      const input = { ...valid, mediaType: 'video', photoSize: MAX_VIDEO_ENVELOPE_BYTES };
+      const run = name === 'createItem' ? createItem : replaceItem;
+
+      // Act
+      const result = await run(doubles.dependencies, TEST_CONTEXT, input);
+
+      // Assert
+      expect(result).toEqual({ outcome: 'done' });
+      const writer = name === 'createItem' ? doubles.writer.createItem : doubles.writer.replaceItem;
+      const media: unknown = writer.mock.calls[0]?.at(-2);
+      expect(media).toMatchObject({ mediaType: 'video', photoSize: MAX_VIDEO_ENVELOPE_BYTES });
+    },
+  );
+
+  it.each([
+    ['createItem', CREATE_INPUT],
+    ['replaceItem', REPLACE_INPUT],
+  ] as const)(
+    '%s refuse une photo de 25 Mio + 42 octets et une miniature de vidéo de 25 Mio + 42 octets, sans compter ni écrire',
+    async (name, valid) => {
+      // Arrange
+      const run = name === 'createItem' ? createItem : replaceItem;
+      const oversized = [
+        { ...valid, mediaType: 'photo', photoSize: MAX_MEDIA_ENVELOPE_BYTES + 1 },
+        { ...valid, mediaType: 'video', thumbnailSize: MAX_MEDIA_ENVELOPE_BYTES + 1 },
+      ];
+
+      // Act + Assert
+      for (const input of oversized) {
+        await expect(run(doubles.dependencies, TEST_CONTEXT, input)).resolves.toEqual({
+          outcome: 'invalid_input',
+        });
+      }
+      expect(doubles.calls.filter((call) => ITEM_PORT_CALLS.test(call))).toEqual([]);
+    },
+  );
+
+  it('replaceItem refuse un remplacement sans type de média, sans compter ni écrire', async () => {
+    // Arrange
+    const withoutType = Object.fromEntries(
+      Object.entries(REPLACE_INPUT).filter(([key]) => key !== 'mediaType'),
+    );
+
+    // Act
+    const result = await replaceItem(doubles.dependencies, TEST_CONTEXT, withoutType);
+
+    // Assert
+    expect(result).toEqual({ outcome: 'invalid_input' });
+    expect(doubles.calls.filter((call) => ITEM_PORT_CALLS.test(call))).toEqual([]);
   });
 
   it('addItemKeys transmet le calendrier, le destinataire et les accès décodés', async () => {
@@ -761,13 +832,75 @@ describe('uploadItemMedia : dépôt d’un fichier chiffré (N6)', () => {
     });
   });
 
-  it('ne lit jamais plus que la taille maximale d’un fichier chiffré', async () => {
-    // Arrange : taille annoncée incohérente (la base l'interdit déjà).
-    doubles.settings.item = { ...PENDING_ITEM, photoSize: MAX_MEDIA_ENVELOPE_BYTES + 10 };
+  it('photo : fichier principal borné à 25 Mio + 41 octets, même annoncé plus grand', async () => {
+    // Arrange : photo annoncée entre 25 et 50 Mio (la base l'interdit déjà).
+    doubles.settings.item = {
+      ...PENDING_ITEM,
+      mediaType: 'photo',
+      photoSize: MAX_MEDIA_ENVELOPE_BYTES + 10,
+    };
     const body = receivedMedia(null);
 
     // Act
     const result = await uploadItemMedia(doubles.dependencies, TEST_CONTEXT, PHOTO_TARGET, body);
+
+    // Assert
+    expect(result).toEqual({ outcome: 'rejected' });
+    expect(body.read).toHaveBeenCalledExactlyOnceWith(MAX_MEDIA_ENVELOPE_BYTES);
+    expect(doubles.media.upload).not.toHaveBeenCalled();
+  });
+
+  it('vidéo : ne lit jamais plus que le plafond vidéo pour le fichier principal', async () => {
+    // Arrange : taille annoncée incohérente (la base l'interdit déjà).
+    doubles.settings.item = {
+      ...PENDING_ITEM,
+      mediaType: 'video',
+      photoSize: MAX_VIDEO_ENVELOPE_BYTES + 10,
+    };
+    const body = receivedMedia(null);
+
+    // Act
+    const result = await uploadItemMedia(doubles.dependencies, TEST_CONTEXT, PHOTO_TARGET, body);
+
+    // Assert
+    expect(result).toEqual({ outcome: 'rejected' });
+    expect(body.read).toHaveBeenCalledExactlyOnceWith(MAX_VIDEO_ENVELOPE_BYTES);
+    expect(doubles.media.upload).not.toHaveBeenCalled();
+  });
+
+  it('vidéo : lit en entier un fichier principal de 50 Mio + 41 octets', async () => {
+    // Arrange
+    doubles.settings.item = {
+      ...PENDING_ITEM,
+      mediaType: 'video',
+      photoSize: MAX_VIDEO_ENVELOPE_BYTES,
+    };
+    const body = receivedMedia(new Uint8Array(MAX_VIDEO_ENVELOPE_BYTES));
+
+    // Act
+    const result = await uploadItemMedia(doubles.dependencies, TEST_CONTEXT, PHOTO_TARGET, body);
+
+    // Assert
+    expect(result).toEqual({ outcome: 'stored' });
+    expect(body.read).toHaveBeenCalledExactlyOnceWith(MAX_VIDEO_ENVELOPE_BYTES);
+  });
+
+  it('ne lit jamais plus de 25 Mio + 41 octets pour une miniature, même annoncée plus grande', async () => {
+    // Arrange : miniature de vidéo annoncée incohérente (la base l'interdit déjà).
+    doubles.settings.item = {
+      ...PENDING_ITEM,
+      mediaType: 'video',
+      thumbnailSize: MAX_VIDEO_ENVELOPE_BYTES,
+    };
+    const body = receivedMedia(null);
+
+    // Act
+    const result = await uploadItemMedia(
+      doubles.dependencies,
+      TEST_CONTEXT,
+      { ...PHOTO_TARGET, part: 'thumbnail' },
+      body,
+    );
 
     // Assert
     expect(result).toEqual({ outcome: 'rejected' });
@@ -1003,7 +1136,10 @@ describe('uploadItemMedia : places d’envoi simultanées (N2)', () => {
 
     // Assert
     expect(result).toEqual({ outcome: 'throttled' });
-    expect(doubles.uploadSlots.acquire).toHaveBeenCalledExactlyOnceWith(TEST_SESSION.userId);
+    expect(doubles.uploadSlots.acquire).toHaveBeenCalledExactlyOnceWith(
+      TEST_SESSION.userId,
+      PENDING_ITEM.photoSize,
+    );
     expect(body.read).not.toHaveBeenCalled();
     expect(doubles.media.upload).not.toHaveBeenCalled();
   });
@@ -1074,6 +1210,68 @@ describe('uploadItemMedia : places d’envoi simultanées (N2)', () => {
     ).rejects.toThrow('stockage');
     expect(doubles.heldSlots()).toBe(0);
   });
+
+  it.each([
+    ['photo, fichier principal annoncé petit', 'photo', 'photo', 1_041, 1_041],
+    [
+      'photo, fichier principal annoncé au-delà de 25 Mio + 41',
+      'photo',
+      'photo',
+      MAX_MEDIA_ENVELOPE_BYTES + 10,
+      MAX_MEDIA_ENVELOPE_BYTES,
+    ],
+    [
+      'vidéo, fichier principal de 50 Mio + 41',
+      'video',
+      'photo',
+      MAX_VIDEO_ENVELOPE_BYTES,
+      MAX_VIDEO_ENVELOPE_BYTES,
+    ],
+    [
+      'vidéo, fichier principal annoncé au-delà de 50 Mio + 41',
+      'video',
+      'photo',
+      MAX_VIDEO_ENVELOPE_BYTES + 10,
+      MAX_VIDEO_ENVELOPE_BYTES,
+    ],
+    ['vidéo, miniature annoncée petite', 'video', 'thumbnail', 141, 141],
+    [
+      'vidéo, miniature annoncée au-delà de 25 Mio + 41',
+      'video',
+      'thumbnail',
+      MAX_VIDEO_ENVELOPE_BYTES,
+      MAX_MEDIA_ENVELOPE_BYTES,
+    ],
+    [
+      'photo, miniature annoncée au-delà de 25 Mio + 41',
+      'photo',
+      'thumbnail',
+      MAX_MEDIA_ENVELOPE_BYTES + 1,
+      MAX_MEDIA_ENVELOPE_BYTES,
+    ],
+  ] as const)(
+    'réserve dans le budget mémoire la même borne que la lecture (%s)',
+    async (_label, mediaType, part, announced, expectedLimit) => {
+      // Arrange : taille annoncée pour le fichier visé ; corps absent.
+      doubles.settings.item = {
+        ...PENDING_ITEM,
+        mediaType,
+        ...(part === 'photo' ? { photoSize: announced } : { thumbnailSize: announced }),
+      };
+      const body = receivedMedia(null);
+
+      // Act
+      await uploadItemMedia(doubles.dependencies, TEST_CONTEXT, { ...PHOTO_TARGET, part }, body);
+
+      // Assert : acquire(compte, min(taille annoncée, plafond du type ou du rôle)).
+      expect(doubles.uploadSlots.acquire).toHaveBeenCalledExactlyOnceWith(
+        TEST_SESSION.userId,
+        expectedLimit,
+      );
+      expect(body.read).toHaveBeenCalledExactlyOnceWith(expectedLimit);
+      expect(doubles.heldSlots()).toBe(0);
+    },
+  );
 });
 
 describe('listItems', () => {

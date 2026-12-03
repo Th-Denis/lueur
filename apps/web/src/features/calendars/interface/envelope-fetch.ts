@@ -5,13 +5,13 @@
  * Le navigateur ne parle qu'à sa propre origine : `GET
  * /api/item-reveal/{item}/{part}` (ADR 0018, D4), qui ne livre le fichier
  * qu'après la décision de la base. La réponse est lue en flux et refusée
- * au-delà de `MAX_MEDIA_ENVELOPE_BYTES` : `Content-Length` peut être retiré
+ * au-delà de `maxPartEnvelopeBytes(part)` : `Content-Length` peut être retiré
  * par Next.js, il ne sert jamais de borne (ADR 0018, test-writer, point 4).
  *
  * Appelé uniquement sur une action de l'utilisateur ou pour une case déjà
  * découverte : jamais pour une case fermée (« aucun préchargement »).
  */
-import { itemIdSchema, MAX_MEDIA_ENVELOPE_BYTES } from '@lueur/core';
+import { itemIdSchema, maxPartEnvelopeBytes } from '@lueur/core';
 
 /** Issue d'un téléchargement. */
 export type EnvelopeFetchResult =
@@ -93,7 +93,7 @@ export async function fetchEnvelope(
       }
       return { status: response.status === 401 ? 'signed_out' : 'failed' };
     }
-    const envelope = await readBounded(response.body, MAX_MEDIA_ENVELOPE_BYTES);
+    const envelope = await readBounded(response.body, maxPartEnvelopeBytes(part));
     return envelope === null || envelope.byteLength === 0
       ? { status: 'failed' }
       : { status: 'ok', envelope };

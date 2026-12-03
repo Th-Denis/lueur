@@ -1,15 +1,30 @@
 /**
- * Tests du chiffrement des photos et miniatures (media.ts).
+ * Tests du chiffrement des photos, vidéos et miniatures (media.ts).
+ *
+ * Vidéos courtes (ADR 0037, D1) : rôle `video` lié au chiffré par les
+ * données associées (séparation de domaine avec `photo` et `thumbnail`),
+ * plafond en clair de 50 Mio pour `video` et de 25 Mio sinon, appliqué au
+ * chiffrement ET au déchiffrement (avant toute opération AEAD).
  */
 import { describe, expect, it } from 'vitest';
 
-import { AEAD_NONCE_BYTES, MAX_MEDIA_BYTES, MEDIA_FORMAT_VERSION } from './constants';
+import {
+  AEAD_NONCE_BYTES,
+  DOMAIN,
+  MAX_MEDIA_BYTES,
+  MAX_VIDEO_BYTES,
+  MEDIA_FORMAT_VERSION,
+} from './constants';
 import {
   decryptMedia,
   encryptMedia,
   generateContentKey,
   hashMediaEnvelope,
+  MAX_MEDIA_ENVELOPE_BYTES,
+  MAX_VIDEO_ENVELOPE_BYTES,
+  maxEnvelopeBytes,
   type MediaContext,
+  type MediaRole,
 } from './media';
 import type { SodiumBackend } from './sodium/sodium-backend';
 import { flipBit, loadTestBackend } from './test-support';
@@ -182,7 +197,7 @@ describe('encryptMedia et decryptMedia', () => {
 
   it.each([
     ['un identifiant non canonique', { itemId: ITEM_ID.toUpperCase() }],
-    ['un rôle inconnu', { part: 'video' }],
+    ['un rôle inconnu', { part: 'audio' }],
     ['une clé trop courte', { contentKey: new Uint8Array(16) }],
   ])('refuse %s', async (_label, override) => {
     const { sodium, context } = await setup();
@@ -265,5 +280,155 @@ describe('hashMediaEnvelope', () => {
     expect(() => hashMediaEnvelope(sodium, 'fichier' as unknown as Uint8Array)).toThrow(
       expect.objectContaining({ code: 'INVALID_INPUT' }),
     );
+  });
+});
+
+describe('vidéos courtes (ADR 0037) : rôle video et plafonds', () => {
+  /**
+   * Espion sur le déchiffrement AEAD, pour prouver qu'un refus de taille
+   * intervient avant toute opération cryptographique.
+   *
+   * @param sodium - Implémentation réelle.
+   * @returns L'espion et son compteur.
+   */
+  function countingDecrypt(sodium: SodiumBackend): { spying: SodiumBackend; calls: () => number } {
+    let count = 0;
+    const spying: SodiumBackend = {
+      ...sodium,
+      aeadDecrypt: (...args) => {
+        count += 1;
+        return sodium.aeadDecrypt(...args);
+      },
+    };
+    return { spying, calls: () => count };
+  }
+
+  it('fixe les plafonds : 50 Mio pour une vidéo, 25 Mio pour une photo ou une miniature', () => {
+    expect(MAX_VIDEO_BYTES).toBe(50 * 1024 * 1024);
+    expect(MAX_VIDEO_ENVELOPE_BYTES).toBe(50 * 1024 * 1024 + 41);
+    expect(maxEnvelopeBytes('video')).toBe(MAX_VIDEO_ENVELOPE_BYTES);
+    expect(maxEnvelopeBytes('photo')).toBe(MAX_MEDIA_ENVELOPE_BYTES);
+    expect(maxEnvelopeBytes('thumbnail')).toBe(MAX_MEDIA_ENVELOPE_BYTES);
+  });
+
+  it('fait l’aller-retour d’une vidéo', async () => {
+    // Arrange
+    const { sodium, context } = await setup();
+    const video = { ...context, part: 'video' as const };
+
+    // Act
+    const envelope = encryptMedia(sodium, PHOTO, video);
+
+    // Assert
+    expect(envelope[0]).toBe(MEDIA_FORMAT_VERSION);
+    expect(decryptMedia(sodium, envelope, video)).toEqual(PHOTO);
+  });
+
+  it('lie le rôle video aux données associées « lueur/media/v1|<item>|<révision>|video »', async () => {
+    // Arrange : vecteur de format, partagé par le web et le mobile.
+    const { sodium, context } = await setup();
+    const envelope = encryptMedia(sodium, PHOTO, { ...context, revision: 7, part: 'video' });
+
+    // Act : déchiffrement brut avec la chaîne attendue, écrite en dur.
+    const plaintext = sodium.aeadDecrypt(
+      envelope.subarray(1 + AEAD_NONCE_BYTES),
+      `lueur/media/v1|${ITEM_ID}|7|video`,
+      envelope.subarray(1, 1 + AEAD_NONCE_BYTES),
+      context.contentKey,
+    );
+
+    // Assert
+    expect(DOMAIN.media).toBe('lueur/media/v1');
+    expect(plaintext).toEqual(PHOTO);
+  });
+
+  it.each<[MediaRole, MediaRole]>([
+    ['video', 'photo'],
+    ['video', 'thumbnail'],
+    ['photo', 'video'],
+    ['thumbnail', 'video'],
+  ])('refuse un chiffré de rôle %s déchiffré comme %s', async (sealedAs, openedAs) => {
+    // Arrange : même clé, même item, même révision : seul le rôle change.
+    const { sodium, context } = await setup();
+    const envelope = encryptMedia(sodium, PHOTO, { ...context, part: sealedAs });
+
+    // Act + Assert
+    expect(() => decryptMedia(sodium, envelope, { ...context, part: openedAs })).toThrow(
+      expect.objectContaining({ code: 'DECRYPTION_FAILED' }),
+    );
+  });
+
+  it('chiffre puis déchiffre une vidéo de 50 Mio exactement', async () => {
+    // Arrange
+    const { sodium, context } = await setup();
+    const video = { ...context, part: 'video' as const };
+    const plaintext = new Uint8Array(MAX_VIDEO_BYTES).fill(0x5a);
+
+    // Act
+    const envelope = encryptMedia(sodium, plaintext, video);
+
+    // Assert
+    expect(envelope).toHaveLength(MAX_VIDEO_ENVELOPE_BYTES);
+    expect(decryptMedia(sodium, envelope, video)).toEqual(plaintext);
+  });
+
+  it('refuse au chiffrement une vidéo de 50 Mio + 1 octet', async () => {
+    const { sodium, context } = await setup();
+    expect(() =>
+      encryptMedia(sodium, new Uint8Array(MAX_VIDEO_BYTES + 1), { ...context, part: 'video' }),
+    ).toThrow(expect.objectContaining({ code: 'INVALID_INPUT' }));
+  });
+
+  it.each<MediaRole>(['photo', 'thumbnail'])(
+    'refuse toujours au chiffrement plus de 25 Mio pour le rôle %s',
+    async (part) => {
+      const { sodium, context } = await setup();
+      expect(() =>
+        encryptMedia(sodium, new Uint8Array(MAX_MEDIA_BYTES + 1), { ...context, part }),
+      ).toThrow(expect.objectContaining({ code: 'INVALID_INPUT' }));
+    },
+  );
+
+  it.each<MediaRole>(['photo', 'thumbnail'])(
+    'refuse sans le déchiffrer un chiffré de 25 Mio + 1 octet valide pour le rôle %s',
+    async (part) => {
+      // Arrange : enveloppe authentique au bon rôle, mais au-delà du plafond
+      // (expéditeur malveillant qui contourne encryptMedia) : sans la borne,
+      // elle se déchiffrerait.
+      const { sodium, context } = await setup();
+      const nonce = sodium.randomBytes(AEAD_NONCE_BYTES);
+      const ciphertext = sodium.aeadEncrypt(
+        new Uint8Array(MAX_MEDIA_BYTES + 1),
+        `lueur/media/v1|${ITEM_ID}|1|${part}`,
+        nonce,
+        context.contentKey,
+      );
+      const envelope = new Uint8Array(1 + nonce.length + ciphertext.length);
+      envelope.set([MEDIA_FORMAT_VERSION]);
+      envelope.set(nonce, 1);
+      envelope.set(ciphertext, 1 + nonce.length);
+      const { spying, calls } = countingDecrypt(sodium);
+
+      // Act + Assert
+      expect(envelope).toHaveLength(MAX_MEDIA_ENVELOPE_BYTES + 1);
+      expect(() => decryptMedia(spying, envelope, { ...context, part })).toThrow(
+        expect.objectContaining({ code: 'DECRYPTION_FAILED' }),
+      );
+      expect(calls()).toBe(0);
+    },
+  );
+
+  it('refuse sans la déchiffrer une enveloppe vidéo de 50 Mio + 42 octets', async () => {
+    // Arrange
+    const { sodium, context } = await setup();
+    const envelope = new Uint8Array(MAX_VIDEO_ENVELOPE_BYTES + 1);
+    envelope[0] = MEDIA_FORMAT_VERSION;
+    const { spying, calls } = countingDecrypt(sodium);
+
+    // Act + Assert
+    expect(() => decryptMedia(spying, envelope, { ...context, part: 'video' })).toThrow(
+      expect.objectContaining({ code: 'DECRYPTION_FAILED' }),
+    );
+    expect(calls()).toBe(0);
   });
 });

@@ -158,7 +158,7 @@ returns integer
 language sql
 as $$
   select public.replace_item_media(pg_temp.u('alice'), pg_temp.s('alice1'), pg_temp.v7(p_item), p_revision,
-                                   pg_temp.b(9, 32), pg_temp.b(10, 32), 2000, 200,
+                                   'photo', pg_temp.b(9, 32), pg_temp.b(10, 32), 2000, 200,
                                    (select array_agg(pg_temp.u(m)) from unnest(p_members) as m),
                                    (select array_agg(pg_temp.b(11, 80)) from unnest(p_members) as m),
                                    (select array_agg(pg_temp.b(12, 64)) from unnest(p_members) as m));

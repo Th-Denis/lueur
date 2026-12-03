@@ -132,7 +132,7 @@ returns integer
 language sql
 as $$
   select public.replace_item_media(pg_temp.u('alice'), pg_temp.s('alice1'), pg_temp.v7(p_item), p_revision,
-                                   pg_temp.b(9, 32), pg_temp.b(10, 32), 2000, 200,
+                                   'photo', pg_temp.b(9, 32), pg_temp.b(10, 32), 2000, 200,
                                    pg_temp.members(), pg_temp.repeat_bytes(11, 80), pg_temp.repeat_bytes(12, 64));
 $$;
 grant execute on function pg_temp.replace_item(text, integer) to service_role;

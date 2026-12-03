@@ -90,8 +90,10 @@ vérifier.
 **Décisions validées**
 
 1. **AEAD en un seul bloc** au lieu de `secretstream` pour la V1 : une photo redimensionnée
-   (2 048 px) pèse quelques Mo et tient en mémoire. `secretstream` arrivera avec la vidéo (format
-   v2), quand le mobile le prendra en charge. Le découpage maison en morceaux est exclu.
+   (2 048 px) pèse quelques Mo et tient en mémoire. Le découpage maison en morceaux est exclu.
+   Mise à jour ([ADR 0037](0037-videos-courtes.md)) : les vidéos courtes (50 Mio au plus) restent elles aussi en un bloc ;
+   `secretstream` (format v2) n'arrivera que si de longs fichiers le justifient et que le mobile
+   le prend en charge.
 2. **Phrase de récupération générée par l'application**, et non choisie par l'utilisateur (écart
    assumé avec les specs) : 12 mots tirés uniformément dans la liste française BIP39 de 2 048 mots,
    soit 132 bits. Pas de somme de contrôle (elle exigerait SHA-256, absent du mobile) : un mot

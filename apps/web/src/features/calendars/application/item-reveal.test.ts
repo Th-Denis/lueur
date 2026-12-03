@@ -17,11 +17,13 @@
  *   `forbidden`, `throttled`, `rejected` relayés ; `unauthorized` →
  *   `not_signed_in` ; `failed` → `unavailable` ; aucun téléchargement après
  *   un refus ;
- * - téléchargement : chemin signé reçu transmis tel quel, plafond
- *   `MAX_MEDIA_ENVELOPE_BYTES` ; fichier absent → `unavailable` ; fichier
+ * - téléchargement : chemin signé reçu transmis tel quel, plafond selon le
+ *   rôle (ADR 0037) : 50 Mio + 41 pour le fichier principal (photo OU
+ *   vidéo, le type signé est revérifié par le navigateur), 25 Mio + 41 pour
+ *   une miniature ; fichier absent → `unavailable` ; fichier
  *   livré tel quel (flux et taille).
  */
-import { MAX_MEDIA_ENVELOPE_BYTES } from '@lueur/core';
+import { MAX_MEDIA_ENVELOPE_BYTES, MAX_VIDEO_ENVELOPE_BYTES } from '@lueur/core';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import {
@@ -173,6 +175,17 @@ describe('revealItemMedia : compteur par IP item_download (D6)', () => {
       CONSUME_DOWNLOAD_IP,
       `revealer.requestSignedPath ${ITEM_ID} thumbnail`,
       `revealer.download ${SIGNED_PATH} ${String(MAX_MEDIA_ENVELOPE_BYTES)}`,
+    ]);
+  });
+
+  it('télécharge le fichier principal avec le plafond vidéo (50 Mio + 41 octets)', async () => {
+    const result = await revealItemMedia(dependencies, TEST_CONTEXT, PHOTO_TARGET);
+
+    expect(result.outcome).toBe('delivered');
+    expect(revealCalls()).toEqual([
+      CONSUME_DOWNLOAD_IP,
+      `revealer.requestSignedPath ${ITEM_ID} photo`,
+      `revealer.download ${SIGNED_PATH} ${String(MAX_VIDEO_ENVELOPE_BYTES)}`,
     ]);
   });
 

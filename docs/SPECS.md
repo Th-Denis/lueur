@@ -12,7 +12,7 @@ Le projet est entièrement développé avec Claude Code, mais doit atteindre une
 
 - Comptes utilisateurs (inscription, connexion, gestion des appareils).
 - Création d'un « calendrier » : titre, destinataires, liste de cases datées.
-- Ajout d'une photo par case (une ou plusieurs photos par date possibles).
+- Ajout d'une photo par case (une ou plusieurs photos par date possibles) ; vidéos courtes ensuite ([ADR 0037](adr/0037-videos-courtes.md)).
 - Invitation de destinataires ayant un compte (par email ou pseudo).
 - Révélation : la photo n'est téléchargeable qu'à partir de sa date.
 - Vue destinataire : calendrier avec cases verrouillées / ouvertes, animation d'ouverture.
@@ -94,7 +94,7 @@ libsodium (`libsodium-wrappers-sumo` sur le web, `react-native-libsodium` sur mo
 
 1. L'appareil supprime les métadonnées EXIF (localisation notamment) et redimensionne l'image.
 2. Une clé symétrique aléatoire unique est générée pour chaque révision de la photo (1 à la création, +1 à chaque remplacement).
-3. La photo et sa miniature sont chiffrées chacune en un seul bloc avec XChaCha20-Poly1305 (25 Mio au plus), liées à l'item, à sa révision et à leur rôle (photo ou miniature). Le mode secretstream viendra avec la vidéo, dans un nouveau format versionné : il est absent de `react-native-libsodium`.
+3. La photo et sa miniature sont chiffrées chacune en un seul bloc avec XChaCha20-Poly1305 (25 Mio au plus), liées à l'item, à sa révision et à leur rôle (photo ou miniature). Une vidéo courte (50 Mio au plus) est chiffrée de la même façon, en un bloc, liée au rôle `video` ; le mode secretstream, absent de `react-native-libsodium`, n'est pas utilisé ([ADR 0037](adr/0037-videos-courtes.md)).
 4. La clé de la photo est « enveloppée » pour chaque destinataire avec sa clé publique (sealed box), ainsi que pour l'expéditeur.
 5. L'expéditeur signe, **pour chaque destinataire**, l'item, sa révision, sa date de révélation, les empreintes des deux fichiers chiffrés et la clé enveloppée de ce destinataire (Ed25519). Un destinataire n'a ainsi besoin que de sa propre ligne d'`item_keys`.
 6. Les fichiers chiffrés sont envoyés dans le Storage ; les clés enveloppées et leurs signatures sont stockées en base.
@@ -140,10 +140,11 @@ L'utilisateur ne gère jamais de fuseau : une case s'ouvre à l'heure locale du 
 
 ### Formats de médias (règle retenue)
 
-- V1 : photos uniquement, en JPEG, PNG et HEIC.
+- V1 : photos en JPEG, PNG et HEIC ; vidéos courtes ajoutées ensuite (voir plus bas).
 - Traitement sur l'appareil avant chiffrement : conversion en JPEG (ou WebP), suppression des métadonnées EXIF, redimensionnement (2 048 px sur le plus grand côté) et miniature chiffrée séparément.
 - Le type réel du fichier est vérifié (signature binaire), pas seulement son extension. Taille maximale avant traitement : 25 Mo.
-- Anticipation : colonne `media_type` (enum, valeur unique `photo` en V1) pour ajouter vidéo et message vocal plus tard sans migration lourde. Les gros fichiers passeront par le chiffrement en flux (secretstream) dans un format v2 (ADR 0007).
+- Vidéos courtes ([ADR 0037](adr/0037-videos-courtes.md)) : MP4 et MOV, 30 s et 50 Mio au plus, sans réencodage ; métadonnées (lieu, appareil, dates) neutralisées sur l'appareil ; miniature tirée de la vidéo ; chiffrées en un bloc comme les photos.
+- Colonne `media_type` (enum `photo`, `video`) ; le message vocal viendra plus tard sans migration lourde.
 
 ## 6. Modèle de données (Postgres)
 
@@ -156,7 +157,7 @@ L'utilisateur ne gère jamais de fuseau : une case s'ouvre à l'heure locale du 
 | contacts | Relations entre utilisateurs | owner_id, contact_id, status, verified_fingerprint |
 | calendars | Un calendrier offert | id, owner_id, titre_chiffré, visibility (private / public, public réservé à plus tard) |
 | calendar_recipients | Destinataires d'un calendrier | calendar_id, recipient_id |
-| items | Une photo programmée | id, calendar_id, sender_id, revision, reveal_local, media_type, audience_type, storage_path, photo_hash, thumbnail_hash, created_at |
+| items | Une photo ou une vidéo courte programmée (ADR 0037) | id, calendar_id, sender_id, revision, reveal_local, media_type, audience_type, storage_path, photo_hash, thumbnail_hash, created_at |
 | item_keys | Clé de photo enveloppée et signée par destinataire | item_id, recipient_id, wrapped_key, signature |
 | audit_log | Journal de sécurité | actor_id, action, target_id (UUID, ADR 0008), ip_hash, created_at |
 | released_pseudos | Pseudos libérés, gelés 30 jours au profit de leur ancien titulaire (schéma `private`, ADR 0008) | pseudo, released_by, released_at |

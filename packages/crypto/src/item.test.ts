@@ -7,11 +7,15 @@
  *   empreinte) AVANT toute ouverture de clé ou tout déchiffrement ;
  * - l'impossibilité, pour un serveur malveillant, de substituer un accès, une
  *   clé enveloppée, un fichier ou une ancienne révision ;
- * - l'effacement de la clé de contenu après usage.
+ * - l'effacement de la clé de contenu après usage ;
+ * - les vidéos courtes (ADR 0037) : fichier principal chiffré avec le rôle
+ *   `video`, rôle tiré du type SIGNÉ à l'ouverture (un serveur ne peut faire
+ *   passer ni une photo pour une vidéo, ni l'inverse), plafond de 50 Mio pour
+ *   une vidéo et de 25 Mio pour une photo ou toute miniature.
  */
 import { describe, expect, it } from 'vitest';
 
-import { hashMediaEnvelope, MAX_MEDIA_ENVELOPE_BYTES } from './media';
+import { hashMediaEnvelope, MAX_MEDIA_ENVELOPE_BYTES, MAX_VIDEO_ENVELOPE_BYTES } from './media';
 import {
   openItemMedia,
   sealItem,
@@ -22,10 +26,16 @@ import {
 } from './item';
 import { unwrapContentKey, wrapContentKey } from './key-wrapping';
 import { generateUserKeyPairs, type UserKeyPairs } from './keys';
-import { encryptMedia, generateContentKey } from './media';
+import { decryptMedia, encryptMedia, generateContentKey } from './media';
 import { signItemForRecipient, type ItemSignatureFields } from './signature';
 import type { SodiumBackend } from './sodium/sodium-backend';
 import { flipBit, loadTestBackend } from './test-support';
+import {
+  AEAD_NONCE_BYTES,
+  MAX_MEDIA_BYTES,
+  MAX_VIDEO_BYTES,
+  MEDIA_FORMAT_VERSION,
+} from './constants';
 
 const ITEM_ID = '0190f8f6-2c3a-7b1e-9a2b-3c4d5e6f7a8b';
 const ALICE_ID = '0190f8f6-0000-7000-8000-0000000000aa';
@@ -622,7 +632,7 @@ describe('sealItem : validation avant tout chiffrement', () => {
     ['une révision nulle', { revision: 0 }],
     ['un calendrier non canonique', { calendarId: 'calendrier' }],
     ['un expéditeur non canonique', { senderId: 'alice' }],
-    ['un type de média inconnu', { mediaType: 'video' as 'photo' }],
+    ['un type de média inconnu', { mediaType: 'audio' as 'photo' }],
   ])('refuse %s sans tirage aléatoire ni chiffrement', async (_label, change) => {
     const { sodium, input } = await setup();
     let randomCalls = 0;
@@ -750,13 +760,13 @@ describe('openItemMedia : paramètres contrôlés avant tout calcul (N3, N4)', (
     const scenario = await setup();
     expectRefusedBeforeDecryption(
       scenario,
-      { ...bobOpensPhoto(scenario), part: 'video' as 'photo' },
+      { ...bobOpensPhoto(scenario), part: 'audio' as 'photo' },
       'INVALID_INPUT',
     );
   });
 
   it.each([
-    ['démesuré', new Uint8Array(MAX_MEDIA_ENVELOPE_BYTES + 1)],
+    ['démesuré (au-delà du plafond vidéo)', new Uint8Array(MAX_VIDEO_ENVELOPE_BYTES + 1)],
     ['qui n’est pas un tableau d’octets', 'chiffré' as unknown as Uint8Array],
   ])('refuse un fichier %s sans le hacher', async (_label, envelope) => {
     const scenario = await setup();
@@ -783,3 +793,244 @@ describe('openItemMedia : paramètres contrôlés avant tout calcul (N3, N4)', (
     );
   });
 });
+
+describe('items vidéo (ADR 0037)', () => {
+  /** Contenu tenant lieu de vidéo préparée. */
+  const VIDEO = Uint8Array.from({ length: 4096 }, (_, index) => (index * 13) % 256);
+
+  it('permettent l’aller-retour d’une vidéo et de sa miniature', async () => {
+    // Arrange
+    const scenario = await setup({ mediaType: 'video', photo: VIDEO });
+    const input = bobOpensPhoto(scenario);
+
+    // Act
+    const video = openItemMedia(scenario.sodium, input);
+    const thumbnail = openItemMedia(scenario.sodium, {
+      ...input,
+      part: 'thumbnail',
+      envelope: scenario.sealed.thumbnailEnvelope,
+    });
+
+    // Assert
+    expect(scenario.sealed.fields.mediaType).toBe('video');
+    expect(video).toEqual(VIDEO);
+    expect(thumbnail).toEqual(THUMBNAIL);
+  });
+
+  it('chiffre le fichier principal d’une vidéo avec le rôle video, et sa miniature avec le rôle thumbnail', async () => {
+    // Arrange : Bob ouvre lui-même la clé de contenu.
+    const scenario = await setup({ mediaType: 'video', photo: VIDEO });
+    const contentKey = unwrapContentKey(
+      scenario.sodium,
+      grantOf(scenario.sealed, BOB_ID).wrappedKey,
+      scenario.bob.encryption,
+    );
+    const base = { itemId: ITEM_ID, revision: 1, contentKey };
+
+    // Act + Assert : seul le rôle video ouvre le fichier principal.
+    expect(
+      decryptMedia(scenario.sodium, scenario.sealed.photoEnvelope, { ...base, part: 'video' }),
+    ).toEqual(VIDEO);
+    expect(() =>
+      decryptMedia(scenario.sodium, scenario.sealed.photoEnvelope, { ...base, part: 'photo' }),
+    ).toThrow(expect.objectContaining({ code: 'DECRYPTION_FAILED' }));
+    expect(
+      decryptMedia(scenario.sodium, scenario.sealed.thumbnailEnvelope, {
+        ...base,
+        part: 'thumbnail',
+      }),
+    ).toEqual(THUMBNAIL);
+  });
+
+  it.each([
+    ['une photo annoncée comme vidéo', 'photo', 'video'],
+    ['une vidéo annoncée comme photo', 'video', 'photo'],
+  ] as const)(
+    'refuse %s par le serveur, avant tout déchiffrement',
+    async (_label, sealedAs, announcedAs) => {
+      // Arrange : item authentique, type changé dans les champs servis.
+      const scenario = await setup({ mediaType: sealedAs, photo: VIDEO });
+      const input = bobOpensPhoto(scenario);
+
+      // Act + Assert
+      expectRefusedBeforeDecryption(
+        scenario,
+        { ...input, fields: { ...input.fields, mediaType: announcedAs } },
+        'INVALID_SIGNATURE',
+      );
+    },
+  );
+
+  it('refuse le fichier principal d’une vidéo signée comme photo par un expéditeur fautif', async () => {
+    // Arrange : chiffré de rôle video, mais champs signés en photo avec son
+    // empreinte. Seules les données associées de l'AEAD peuvent l'arrêter.
+    const sodium = await loadTestBackend();
+    const alice = generateUserKeyPairs(sodium);
+    const bob = generateUserKeyPairs(sodium);
+    const contentKey = generateContentKey(sodium);
+    const videoEnvelope = encryptMedia(sodium, VIDEO, {
+      itemId: ITEM_ID,
+      revision: 1,
+      part: 'video',
+      contentKey,
+    });
+    const opened = signedForBob(sodium, alice, bob, contentKey, videoEnvelope, 'photo');
+
+    // Act + Assert
+    expect(() => openItemMedia(sodium, opened)).toThrow(
+      expect.objectContaining({ code: 'DECRYPTION_FAILED' }),
+    );
+  });
+
+  it('refuse sans le déchiffrer un fichier de photo entre 25 et 50 Mio, pourtant signé comme photo', async () => {
+    // Arrange : expéditeur malveillant qui contourne encryptMedia : chiffré
+    // authentique au rôle photo, de 25 Mio + 1 octet, signé avec son empreinte.
+    const sodium = await loadTestBackend();
+    const alice = generateUserKeyPairs(sodium);
+    const bob = generateUserKeyPairs(sodium);
+    const contentKey = generateContentKey(sodium);
+    const nonce = sodium.randomBytes(AEAD_NONCE_BYTES);
+    const ciphertext = sodium.aeadEncrypt(
+      new Uint8Array(MAX_MEDIA_BYTES + 1),
+      `lueur/media/v1|${ITEM_ID}|1|photo`,
+      nonce,
+      contentKey,
+    );
+    const envelope = new Uint8Array(1 + nonce.length + ciphertext.length);
+    envelope.set([MEDIA_FORMAT_VERSION]);
+    envelope.set(nonce, 1);
+    envelope.set(ciphertext, 1 + nonce.length);
+    const opened = signedForBob(sodium, alice, bob, contentKey, envelope, 'photo');
+    let aeadCalls = 0;
+    const spying: SodiumBackend = {
+      ...sodium,
+      aeadDecrypt: (...args) => {
+        aeadCalls += 1;
+        return sodium.aeadDecrypt(...args);
+      },
+    };
+
+    // Act + Assert : refus par la borne du type signé, sans tentative AEAD.
+    expect(envelope.length).toBeGreaterThan(MAX_MEDIA_ENVELOPE_BYTES);
+    expect(envelope.length).toBeLessThan(MAX_VIDEO_ENVELOPE_BYTES);
+    expect(() => openItemMedia(spying, opened)).toThrow(
+      expect.objectContaining({ code: 'DECRYPTION_FAILED' }),
+    );
+    expect(aeadCalls).toBe(0);
+  });
+
+  it('scelle et ouvre une vidéo de 50 Mio exactement', async () => {
+    // Arrange
+    const big = new Uint8Array(MAX_VIDEO_BYTES).fill(0x3c);
+    const scenario = await setup({ mediaType: 'video', photo: big });
+
+    // Act
+    const opened = openItemMedia(scenario.sodium, bobOpensPhoto(scenario));
+
+    // Assert
+    expect(scenario.sealed.photoEnvelope).toHaveLength(MAX_VIDEO_ENVELOPE_BYTES);
+    expect(opened).toEqual(big);
+  });
+
+  it.each([
+    [
+      'une vidéo de 50 Mio + 1 octet',
+      { mediaType: 'video', photo: new Uint8Array(MAX_VIDEO_BYTES + 1) },
+    ],
+    [
+      'une photo de 25 Mio + 1 octet',
+      { mediaType: 'photo', photo: new Uint8Array(MAX_MEDIA_BYTES + 1) },
+    ],
+    [
+      'la miniature de 25 Mio + 1 octet d’une vidéo',
+      { mediaType: 'video', photo: VIDEO, thumbnail: new Uint8Array(MAX_MEDIA_BYTES + 1) },
+    ],
+  ] as const)('refuse au scellement %s', async (_label, change) => {
+    // Arrange
+    const sodium = await loadTestBackend();
+    const { input } = await setup();
+
+    // Act + Assert
+    expect(() => sealItem(sodium, { ...input, ...change })).toThrow(
+      expect.objectContaining({ code: 'INVALID_INPUT' }),
+    );
+  });
+
+  it('laisse arriver jusqu’au contrôle d’empreinte un fichier principal au-delà de 25 Mio (vidéo possible)', async () => {
+    const scenario = await setup();
+    expectRefusedBeforeDecryption(
+      scenario,
+      { ...bobOpensPhoto(scenario), envelope: new Uint8Array(MAX_MEDIA_ENVELOPE_BYTES + 1) },
+      'INVALID_SIGNATURE',
+    );
+  });
+
+  it('refuse une miniature au-delà de 25 Mio sans la hacher, même pour une vidéo', async () => {
+    // Arrange
+    const scenario = await setup({ mediaType: 'video', photo: VIDEO });
+    let hashCalls = 0;
+    const counting: SodiumBackend = {
+      ...scenario.sodium,
+      genericHash: (...args) => {
+        hashCalls += 1;
+        return scenario.sodium.genericHash(...args);
+      },
+    };
+
+    // Act + Assert
+    expect(() =>
+      openItemMedia(counting, {
+        ...bobOpensPhoto(scenario),
+        part: 'thumbnail',
+        envelope: new Uint8Array(MAX_MEDIA_ENVELOPE_BYTES + 1),
+      }),
+    ).toThrow(expect.objectContaining({ code: 'DECRYPTION_FAILED' }));
+    expect(hashCalls).toBe(0);
+  });
+});
+
+/**
+ * Signe pour Bob un item dont le fichier principal est donné, puis renvoie
+ * les paramètres d'ouverture de Bob (scénario d'expéditeur fautif).
+ *
+ * @param sodium - Implémentation libsodium.
+ * @param alice - Expéditrice.
+ * @param bob - Destinataire.
+ * @param contentKey - Clé de contenu.
+ * @param envelope - Fichier principal chiffré.
+ * @param mediaType - Type signé.
+ * @returns Les paramètres d'ouverture.
+ */
+function signedForBob(
+  sodium: SodiumBackend,
+  alice: UserKeyPairs,
+  bob: UserKeyPairs,
+  contentKey: Uint8Array,
+  envelope: Uint8Array,
+  mediaType: ItemSignatureFields['mediaType'],
+): OpenItemMediaInput {
+  const fields: ItemSignatureFields = {
+    itemId: ITEM_ID,
+    revision: 1,
+    calendarId: '0190f8f6-0000-7000-8000-000000000001',
+    senderId: ALICE_ID,
+    revealLocal: '2026-12-01T00:00:00',
+    mediaType,
+    photoHash: hashMediaEnvelope(sodium, envelope),
+    thumbnailHash: new Uint8Array(32),
+  };
+  const wrappedKey = wrapContentKey(sodium, contentKey, bob.encryption.publicKey);
+  const grant = { recipientId: BOB_ID, wrappedKey };
+  const signature = signItemForRecipient(sodium, fields, grant, alice.signing.privateKey);
+  return {
+    fields,
+    grant: { ...grant, signature },
+    part: 'photo',
+    envelope,
+    recipientId: BOB_ID,
+    recipientEncryptionKeyPair: bob.encryption,
+    senderSigningPublicKey: alice.signing.publicKey,
+    expected: { itemId: ITEM_ID, calendarId: fields.calendarId, senderId: ALICE_ID },
+    minimumRevision: 1,
+  };
+}

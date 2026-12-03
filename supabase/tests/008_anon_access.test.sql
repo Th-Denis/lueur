@@ -298,7 +298,7 @@ select throws_ok(
   '42501', null, 'anon ne peut pas appeler mark_item_uploaded');
 select throws_ok(
   $$ select public.replace_item_media('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1',
-       '0190a000-0000-7000-8000-0000000017e1', 2, decode(repeat('26', 32), 'hex'), decode(repeat('27', 32), 'hex'),
+       '0190a000-0000-7000-8000-0000000017e1', 2, 'photo', decode(repeat('26', 32), 'hex'), decode(repeat('27', 32), 'hex'),
        1000, 100, array['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid], array[decode(repeat('28', 80), 'hex')],
        array[decode(repeat('29', 64), 'hex')]) $$,
   '42501', null, 'anon ne peut pas appeler replace_item_media');
