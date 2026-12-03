@@ -31,12 +31,14 @@ vi.mock('@lueur/core', async (importOriginal) => ({
 
 /** Faux contexte global du Worker. */
 const fakeSelf: {
-  onmessage: ((event: { data: unknown }) => void) | null;
+  onmessage: ((event: { data: unknown; origin: string }) => void) | null;
+  location: { readonly origin: string };
   postMessage: ReturnType<
     typeof vi.fn<(message: VideoWorkerResponse, transfer: unknown[]) => void>
   >;
 } = {
   onmessage: null,
+  location: { origin: 'https://lueur.test' },
   postMessage: vi.fn(),
 };
 
@@ -50,10 +52,16 @@ beforeEach(() => {
   mocks.prepareVideo.mockReset();
 });
 
-/** Envoie un message au Worker et rend la réponse unique qu'il poste. */
-function send(data: unknown): { response: VideoWorkerResponse; transfer: unknown[] } {
+/**
+ * Envoie un message au Worker et rend la réponse unique qu'il poste.
+ *
+ * @param data - Contenu du message.
+ * @param origin - Origine de l'événement (vide pour un Worker dédié).
+ * @returns La réponse et sa liste de transfert.
+ */
+function send(data: unknown, origin = ''): { response: VideoWorkerResponse; transfer: unknown[] } {
   expect(fakeSelf.onmessage).toBeTypeOf('function');
-  fakeSelf.onmessage?.({ data });
+  fakeSelf.onmessage?.({ data, origin });
   expect(fakeSelf.postMessage).toHaveBeenCalledOnce();
   const call = fakeSelf.postMessage.mock.calls[0];
   if (call === undefined) {
@@ -197,5 +205,27 @@ describe('video-preparation.worker, préparation', () => {
 
     // Assert
     expect(response).toEqual({ status: 'rejected', reason: 'unsupported_format' });
+  });
+});
+
+describe('video-preparation.worker, origine du message (CodeQL js/missing-origin-check)', () => {
+  it('ignore, sans réponse ni préparation, un message d’une autre origine', () => {
+    // Act
+    fakeSelf.onmessage?.({ data: { bytes: new Uint8Array(16) }, origin: 'https://evil.test' });
+
+    // Assert
+    expect(fakeSelf.postMessage).not.toHaveBeenCalled();
+    expect(mocks.prepareVideo).not.toHaveBeenCalled();
+  });
+
+  it('traite un message de sa propre origine', () => {
+    // Arrange
+    mocks.prepareVideo.mockReturnValue({ ok: false, reason: 'too_long' });
+
+    // Act
+    const { response } = send({ bytes: new Uint8Array(16) }, 'https://lueur.test');
+
+    // Assert
+    expect(response).toEqual({ status: 'rejected', reason: 'too_long' });
   });
 });

@@ -47,10 +47,29 @@ function reply(response: VideoWorkerResponse): void {
   (self as unknown as Worker).postMessage(response, transfer as Transferable[]);
 }
 
+/**
+ * Vrai si le message vient de la page qui a créé ce Worker.
+ *
+ * Pourquoi : un Worker dédié ne reçoit que les messages de sa page, dont
+ * l'événement porte une origine vide (canal implicite) ; on refuse tout de même
+ * explicitement toute autre origine que la nôtre, par défense en profondeur
+ * (alerte CodeQL `js/missing-origin-check`, comme `key-generation.worker.ts`).
+ *
+ * @param event - Message reçu.
+ * @returns `true` si l'origine est acceptable.
+ */
+function isFromOwnerPage(event: MessageEvent<unknown>): boolean {
+  return event.origin === '' || event.origin === self.location.origin;
+}
+
 // Une seule demande par Worker : la page en crée un par vidéo et l'arrête
 // après la réponse. Le message est traité comme `unknown` jusqu'à sa
 // validation par `requestSchema`.
 self.onmessage = (event: MessageEvent<unknown>) => {
+  // Message d'une autre origine : ignoré, sans réponse.
+  if (!isFromOwnerPage(event)) {
+    return;
+  }
   const request = requestSchema.safeParse(event.data);
   if (!request.success) {
     reply({ status: 'failed' });
