@@ -5,6 +5,9 @@
  * de l'éditeur du jour) : dessinée avec ses retouches, par le même code que
  * la photo envoyée (`renderEdited`).
  *
+ * Une vidéo (ADR 0037) n'est pas décodée ici : elle est lue en entier à
+ * l'envoi seulement ; sa vignette est un pictogramme « vidéo ».
+ *
  * Le fichier est décodé sur l'appareil ; rien ne part au serveur. Un fichier
  * illisible laisse une vignette vide : l'erreur claire vient de l'envoi
  * (mêmes contrôles que `preparePhoto`).
@@ -17,7 +20,9 @@
 import type { PhotoEdits } from '@lueur/core';
 import { useEffect, useRef, type ReactNode } from 'react';
 
+import { VideoIcon } from '../../../../../ui/icons';
 import { decodeReducedPhoto, drawEditedInto } from '../image-processing';
+import { looksLikeVideo } from '../video-processing';
 
 import { createThumbSourceCache } from './thumb-source-cache';
 
@@ -52,12 +57,38 @@ export interface PendingPhotoThumbProps {
 }
 
 /**
- * Vignette d'une photo choisie.
+ * Vignette d'un fichier choisi : photo dessinée avec ses retouches, ou
+ * pictogramme pour une vidéo.
  *
- * @param props - Fichier et retouches.
- * @returns Le canevas (décoratif : le nom du fichier est à côté).
+ * Pourquoi `looksLikeVideo` (type annoncé ou extension) suffit ici : c'est
+ * un choix d'affichage seulement ; le type réel est vérifié à l'envoi.
+ *
+ * @param props - Fichier et retouches (ignorées pour une vidéo).
+ * @returns Le canevas ou le pictogramme (décoratifs : le nom du fichier est
+ *   à côté).
+ * @example
+ * ```tsx
+ * <PendingPhotoThumb file={entry.file} edits={entry.edits} />
+ * ```
  */
 export function PendingPhotoThumb({ file, edits }: PendingPhotoThumbProps): ReactNode {
+  if (looksLikeVideo(file)) {
+    return (
+      <span className="pending-photos__thumb pending-photos__thumb--video" aria-hidden="true">
+        <VideoIcon />
+      </span>
+    );
+  }
+  return <PendingImageThumb file={file} edits={edits} />;
+}
+
+/**
+ * Vignette d'une photo choisie, dessinée avec ses retouches.
+ *
+ * @param props - Fichier et retouches.
+ * @returns Le canevas (décoratif).
+ */
+function PendingImageThumb({ file, edits }: PendingPhotoThumbProps): ReactNode {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     let cancelled = false;

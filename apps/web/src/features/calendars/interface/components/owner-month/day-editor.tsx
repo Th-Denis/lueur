@@ -33,6 +33,12 @@
  *   (`sendInOrder`), avec la progression ; la première erreur arrête l'envoi
  *   et le bilan dit lesquelles sont passées. Jour plein : bouton désactivé,
  *   « 5 photos au plus par jour ».
+ * - Vidéos courtes (ADR 0037, D4) : le même sélecteur propose MP4 et MOV
+ *   (`ACCEPTED_TYPES`), le type réel est reconnu à l'envoi. Une vidéo de la
+ *   sélection porte la mention « Vidéo » au lieu de « Retoucher » (jamais
+ *   réencodée, donc pas de retouche) ; dans la liste du jour, son état se lit
+ *   « vidéo, prête » et l'aperçu est un lecteur. Les vidéos comptent dans la
+ *   même limite de 5 par jour.
  * - L'éditeur est une seconde `<dialog>`, rendue DANS celle du jour : ses
  *   événements `close` et `cancel` ne doivent pas remonter jusqu'ici (voir
  *   `PhotoEditor`).
@@ -71,6 +77,7 @@ import {
 } from './photo-sending';
 import { CameraCapture, cameraLikelyAvailable } from '../camera/camera-capture';
 import { PendingPhotoThumb } from './pending-photo-thumb';
+import { looksLikeVideo } from '../video-processing';
 import { PhotoEditor } from './photo-editor';
 import type { OwnerThumbnails } from './use-owner-thumbnails';
 import { CloseIcon, LockIcon, TrashIcon } from '../../../../../ui/icons';
@@ -95,8 +102,14 @@ type PendingSelection =
       readonly entries: readonly PendingEntry[];
     };
 
-/** Types proposés par le sélecteur de fichier (le contrôle réel est binaire). */
-export const ACCEPTED_TYPES = 'image/jpeg,image/png,image/heic,image/heif,.heic,.heif';
+/**
+ * Types proposés par le sélecteur de fichier : photos JPEG, PNG, HEIC et
+ * vidéos MP4, MOV (ADR 0037). Simple filtre de confort : le contrôle réel,
+ * à la signature binaire, a lieu à l'envoi. Les extensions doublent les
+ * types MIME parce que certains navigateurs n'annoncent ni HEIC ni MOV.
+ */
+export const ACCEPTED_TYPES =
+  'image/jpeg,image/png,image/heic,image/heif,.heic,.heif,video/mp4,video/quicktime,video/x-m4v,.mp4,.mov,.m4v';
 
 /**
  * Plancher de révision posé sur un item retiré : la plus grande révision
@@ -463,17 +476,22 @@ export function DayEditor({
                       <span className="contact-list__status"> (retouchée)</span>
                     )}
                   </span>
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    aria-label={`Retoucher ${entry.file.name}`}
-                    disabled={busy}
-                    onClick={() => {
-                      setEditing(index);
-                    }}
-                  >
-                    Retoucher
-                  </button>
+                  {/* Une vidéo n'est jamais réencodée (ADR 0037) : pas de retouche. */}
+                  {looksLikeVideo(entry.file) ? (
+                    <span className="contact-list__status">Vidéo</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      aria-label={`Retoucher ${entry.file.name}`}
+                      disabled={busy}
+                      onClick={() => {
+                        setEditing(index);
+                      }}
+                    >
+                      Retoucher
+                    </button>
+                  )}
                   {pending.kind === 'add' ? (
                     <button
                       type="button"
@@ -735,7 +753,9 @@ function DayPhotoRow({
           dans un élément en ligne. */}
       <div className="day-photo__text">
         <strong>{formatRevealLocal(item.revealLocal)}</strong>{' '}
-        <span className="contact-list__status">({status})</span>
+        <span className="contact-list__status">
+          ({item.mediaType === 'video' ? `vidéo, ${status}` : status})
+        </span>
         <ReactionList reactions={reactions} photoName={photoName} />
       </div>
       <div className="item-list__actions">

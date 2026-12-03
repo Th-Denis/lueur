@@ -10,7 +10,10 @@
  * - Case ouverte, pas encore découverte sur cet appareil : bouton « Ouvrir ».
  *   Au clic, la photo est téléchargée, vérifiée et déchiffrée
  *   (`loadMedia`), puis la porte pivote et la photo est confiée à l'appelant
- *   (`onShow`), qui l'affiche en Polaroid et révoque son URL.
+ *   (`onShow`), qui l'affiche en Polaroid et révoque son URL. Une vidéo
+ *   courte (ADR 0037, D4) suit le même parcours : `onShow` reçoit aussi le
+ *   type de média de l'item signé, pour que l'appelant choisisse entre image
+ *   et lecteur. La porte elle-même ne montre que la miniature (un JPEG).
  * - Case déjà découverte sur cet appareil (`seen-items.ts`, jamais en base) :
  *   sa miniature, et la photo au clic. Le nombre de miniatures chargées
  *   d'office est plafonné par l'appelant (`useThumbnailBudget`,
@@ -22,6 +25,7 @@
  * Les URL `blob:` sont révoquées dès qu'elles ne sont plus affichées, ou
  * aussitôt si elles arrivent après le départ de la porte (relecture 7a, N2).
  */
+import type { MediaType } from '@lueur/core';
 import {
   useCallback,
   useEffect,
@@ -172,8 +176,13 @@ export interface SlotDoorProps {
   readonly takeThumbnailSlot: () => boolean;
   /** Rend une place réservée mais pas utilisée. */
   readonly releaseThumbnailSlot: () => void;
-  /** Affiche une photo en grand ; l'URL est alors révoquée par la vue. */
-  readonly onShow: (url: string) => void;
+  /**
+   * Affiche une photo ou une vidéo en grand ; l'URL est alors révoquée par la
+   * vue. Le type est celui de l'item SIGNÉ qui a servi au déchiffrement
+   * (ADR 0037) : la vue choisit image ou lecteur d'après lui, même si la
+   * liste a changé entre-temps (relecture de l'interface vidéo, N3).
+   */
+  readonly onShow: (url: string, mediaType: MediaType) => void;
 }
 
 /** État d'une case ouverte. */
@@ -331,12 +340,12 @@ export function SlotDoor({
         openingTimer.current = null;
         pendingUrl.current = null;
         setDoor({ phase: 'open' });
-        onShow(result.url);
+        onShow(result.url, item.mediaType);
       }, DOOR_OPENING_MS);
       return;
     }
     setDoor({ phase: 'open' });
-    onShow(result.url);
+    onShow(result.url, item.mediaType);
   };
 
   const label =

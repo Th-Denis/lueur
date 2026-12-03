@@ -1,13 +1,19 @@
 'use client';
 
 /**
- * Envoi d'UNE photo par son propriétaire (étape 5c-2, ADR 0017), extrait de
- * l'ancienne liste des photos pour l'édition d'un jour (ADR 0026, D4) : le
- * parcours est EXACTEMENT le même, photo par photo.
+ * Envoi d'UNE photo, ou d'une vidéo courte (ADR 0037, D4), par son
+ * propriétaire (étape 5c-2, ADR 0017), extrait de l'ancienne liste des
+ * photos pour l'édition d'un jour (ADR 0026, D4) : le parcours est
+ * EXACTEMENT le même, fichier par fichier. Les noms (`sendPhoto`,
+ * `PhotoOutcome`…) datent d'avant les vidéos et valent pour les deux.
  *
  * Entièrement dans le navigateur jusqu'au chiffrement :
- * 1. préparation (`preparePhoto`) : format réel, retouches de l'éditeur
- *    revalidées puis appliquées (ADR 0033), 2 048 px, JPEG sans EXIF ;
+ * 1. préparation : pour une photo (`preparePhoto`), format réel, retouches
+ *    de l'éditeur revalidées puis appliquées (ADR 0033), 2 048 px, JPEG sans
+ *    EXIF ; pour une vidéo courte (`prepareVideoFile`, ADR 0037), format
+ *    réel, 30 s et 50 Mio au plus, métadonnées neutralisées sans réencodage,
+ *    miniature tirée de la vidéo. Le type est reconnu à la signature du
+ *    fichier, jamais à son extension ;
  * 2. chiffrement et accès de chaque membre (`sealPhoto`), avec les clés du
  *    coffre local, effacées aussitôt ; refus si la clé d'un destinataire a
  *    changé (ADR 0016, D4) ;
@@ -21,7 +27,7 @@
  * (`sendInOrder`) : chacune reste un item, avec ses propres clés et
  * signatures (ADR 0026, D4).
  */
-import { generateUuidV7, NO_EDITS, type PhotoEdits } from '@lueur/core';
+import { generateUuidV7, NO_EDITS, type MediaType, type PhotoEdits } from '@lueur/core';
 
 import type { OwnedItem } from '../../../application/item-ports';
 import {
@@ -32,16 +38,18 @@ import {
 } from '../../item-actions';
 import { sealPhoto, type SealedPhoto } from '../../item-sealing';
 import type { TitleRecipient } from '../../title-copies';
-import { PhotoPreparationError, preparePhoto } from '../image-processing';
+import { PhotoPreparationError, preparePhoto, type PreparedPhoto } from '../image-processing';
 import {
   GENERIC_ERROR,
   itemErrorMessage,
   KEYS_UNAVAILABLE,
   PHOTO_REJECTION_MESSAGES,
+  VIDEO_REJECTION_MESSAGES,
 } from '../messages';
 import { OwnerKeysUnavailableError, sharedItemRevisionMemory, withOwnerKeys } from '../owner-keys';
+import { isVideoFile, prepareVideoFile, VideoPreparationError } from '../video-processing';
 
-/** Issue de l'envoi d'une photo. */
+/** Issue de l'envoi d'une photo ou d'une vidéo. */
 export type PhotoOutcome = ItemActionResult | 'blocked' | 'upload_failed';
 
 /** Message d'un envoi bloqué par la clé d'un destinataire. */
@@ -106,15 +114,42 @@ async function uploadEnvelope(
 }
 
 /**
- * Chiffre puis envoie une photo : création (révision 1) ou remplacement.
+ * Prépare le fichier choisi selon son type réel.
+ *
+ * Pourquoi la signature binaire et non `looksLikeVideo` : le type annoncé et
+ * l'extension se falsifient ; seul ce contrôle décide du parcours, et donc du
+ * type de média qui sera signé.
+ *
+ * @param file - Fichier choisi.
+ * @param edits - Retouches de l'éditeur (photos seulement : une vidéo n'est
+ *   jamais réencodée, ADR 0037).
+ * @returns Le type de média, le fichier principal et la miniature.
+ * @throws {PhotoPreparationError} si une photo est refusée.
+ * @throws {VideoPreparationError} si une vidéo est refusée.
+ */
+async function prepareMedia(
+  file: File,
+  edits: PhotoEdits,
+): Promise<{ readonly mediaType: MediaType; readonly prepared: PreparedPhoto }> {
+  if (await isVideoFile(file)) {
+    return { mediaType: 'video', prepared: await prepareVideoFile(file) };
+  }
+  return { mediaType: 'photo', prepared: await preparePhoto(file, edits) };
+}
+
+/**
+ * Chiffre puis envoie une photo ou une vidéo courte : création (révision 1)
+ * ou remplacement.
  *
  * @param context - Compte, calendrier, destinataires, suivi des étapes.
  * @param file - Fichier choisi.
  * @param target - Nouvel item (avec sa date) ou item remplacé.
- * @param edits - Retouches de l'éditeur, appliquées avant chiffrement.
+ * @param edits - Retouches de l'éditeur, appliquées avant chiffrement à une
+ *   photo ; ignorées pour une vidéo, jamais réencodée (ADR 0037).
  * @returns L'issue (`ok`, un refus fermé du serveur, `blocked` ou
  *   `upload_failed`).
  * @throws {PhotoPreparationError} si la photo est refusée avant tout envoi.
+ * @throws {VideoPreparationError} si la vidéo est refusée avant tout envoi.
  * @throws {OwnerKeysUnavailableError} si le coffre n'a pas de clés actives.
  * @example
  * ```ts
@@ -133,7 +168,7 @@ export async function sendPhoto(
     return 'blocked';
   }
   onStep?.('preparing');
-  const prepared = await preparePhoto(file, edits);
+  const { mediaType, prepared } = await prepareMedia(file, edits);
   onStep?.('sealing');
   const revision = target.kind === 'create' ? 1 : target.item.revision + 1;
   // Au remplacement, la date reprise est celle de la liste du serveur, sans
@@ -156,8 +191,9 @@ export async function sendPhoto(
           revision,
           ownerId,
           revealLocal,
-          // Photos seulement jusqu'à l'interface vidéo (ADR 0037, D4).
-          mediaType: 'photo',
+          // Signé avec l'item : le destinataire choisit image ou lecteur
+          // vidéo d'après ce type authentifié (ADR 0037, relecture N7).
+          mediaType,
           photo: prepared.photo,
           thumbnail: prepared.thumbnail,
           ownerKeys: keys,
@@ -225,6 +261,9 @@ export function photoOutcomeMessage(outcome: Exclude<PhotoOutcome, { status: 'ok
 export function photoErrorMessage(caught: unknown): string {
   if (caught instanceof PhotoPreparationError) {
     return PHOTO_REJECTION_MESSAGES[caught.reason];
+  }
+  if (caught instanceof VideoPreparationError) {
+    return VIDEO_REJECTION_MESSAGES[caught.reason];
   }
   if (caught instanceof OwnerKeysUnavailableError) {
     return KEYS_UNAVAILABLE;

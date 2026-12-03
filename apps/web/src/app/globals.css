@@ -329,6 +329,40 @@
     height: auto;
   }
 
+  /* Vidéo courte (ADR 0037) : même cadre, sans rotation, pour ne pas pencher
+     les contrôles du lecteur ; hauteur bornée pour une vidéo verticale. */
+  .polaroid video {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 70vh;
+    background: #000;
+  }
+
+  /* Pictogramme « vidéo » sur une miniature du propriétaire. */
+  .photo-card__video {
+    position: absolute;
+    right: 0.15rem;
+    bottom: 0.15rem;
+    display: inline-flex;
+    padding: 0.1rem;
+    color: #f6efe3;
+    background: rgb(30 22 17 / 60%);
+    border-radius: var(--radius-sm);
+  }
+
+  .photo-card__video svg {
+    width: 0.85rem;
+    height: 0.85rem;
+  }
+
+  /* Spécificité renforcée : l'animation d'apparition et la visionneuse
+     reposent la rotation. */
+  .polaroid.polaroid--video {
+    transform: none;
+    animation: none;
+  }
+
   .polaroid figcaption {
     margin: 0.75rem 0 0.5rem;
     font-family: var(--font-display);
@@ -2690,6 +2724,13 @@
     object-fit: cover;
     background: var(--color-surface-muted);
     border-radius: var(--radius-sm);
+  }
+
+  /* Vidéo choisie (ADR 0037) : pictogramme centré à la place de la vignette. */
+  .pending-photos__thumb--video {
+    display: grid;
+    place-items: center;
+    color: var(--color-text-muted);
   }
 
   .pending-photos__name {

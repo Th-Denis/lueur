@@ -1339,6 +1339,18 @@ l'expéditeur de la photo les lit.
   du corps bornée à 20 s plus 1 s par 256 Kio, soit 220 s pour 50 Mio (sinon 400, place rendue) ;
   travail de préparation borné par la taille du fichier, toutes pistes confondues. Limite de corps
   de Caddy : 55 Mo.
+- **Interface** : préparation dans un Web Worker (rien ne quitte l'appareil avant le chiffrement,
+  la page ne se fige pas) ; miniature tirée de la vidéo nettoyée et ré-encodée en JPEG ; lecture
+  par `<video>` natif depuis une URL `blob:` révoquée (CSP `media-src 'self' blob:` ; la page ne
+  peut pas relire cette URL par `fetch`, `connect-src 'self'`) ; lecteur ou image choisi d'après
+  le type signé ; aucun lecteur tiers ; lecteur sans son au départ, `playsinline`, sans
+  téléchargement proposé (`controlsList="nodownload"` : confort, pas une protection, le
+  destinataire peut toujours enregistrer ce qu'il voit) ; type réel reconnu à la signature à
+  l'envoi, le sélecteur ne proposant MP4 et MOV que par confort ; pas de retouche, donc aucun
+  réencodage d'une vidéo. Préparation bornée à 30 s dans le Worker et 15 s par étape
+  de lecture de la miniature ; la vidéo en clair est effacée après un échec. Limite assumée, comme
+  pour les photos : une `Blob` (lecture, miniature) ne peut pas être effacée, seulement révoquée
+  puis rendue au ramasse-miettes, jusqu'à 50 Mio pour une vidéo.
 - **Limites assumées** : les métadonnées internes au flux vidéo (SEI H.264/HEVC) ne sont pas
   réécrites ; les descriptions d'échantillons (`stsd`) sont gardées telles quelles (indice faible
   sur le modèle d'appareil, ni lieu ni date) ; une vidéo se télécharge en entier avant de jouer ;

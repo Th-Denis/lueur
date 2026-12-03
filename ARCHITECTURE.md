@@ -1340,14 +1340,22 @@ destinataire. Pas de notification en V1.
 
 Décisions : [ADR 0037](docs/adr/0037-videos-courtes.md) ; base :
 [DATA_MODEL.md](docs/DATA_MODEL.md) (migrations `20261213090000` à `20261213092000`) ; sécurité :
-[SECURITY.md](SECURITY.md#vidéos-courtes-adr-0037). Première partie (format, base, route
-d'envoi) ; l'interface (choix d'une vidéo, lecture) vient dans la PR suivante : en attendant,
-l'envoi depuis le web ne produit que des photos.
+[SECURITY.md](SECURITY.md#vidéos-courtes-adr-0037). Livré en deux parties : format, base et
+route d'envoi, puis interface web (choix d'une vidéo, miniature, lecture ; ADR 0037, D4).
 
 1. **Préparation sur l'appareil** (`@lueur/core`, `media/video-format.ts`, fonctions pures
    partagées avec le futur mobile) : `prepareVideo` reconnaît MP4 ou MOV à leur signature
    (`detectVideoFormat`), refuse au-delà de 50 Mio ou de 30 s, puis neutralise les métadonnées
-   par liste blanche de boîtes, sans réencodage ni changement de taille.
+   par liste blanche de boîtes, sans réencodage ni changement de taille. Sur le web,
+   `features/calendars/interface/components/video-processing.ts` (`prepareVideoFile`) contrôle
+   la taille et la signature avant toute lecture, puis exécute `prepareVideo` dans un **Web
+   Worker** (`features/calendars/interface/video-preparation.worker.ts`) : octets transférés
+   sans copie, demande validée par Zod, source effacée, Worker arrêté après sa réponse ou au
+   bout de 30 s. La **miniature** est tirée de la vidéo nettoyée : `<video>` hors du document,
+   recherche vers 0,5 s, image dessinée dans un canevas réduit à 480 px et ré-encodée en JPEG
+   (`encodeJpeg` de `image-processing.ts`), chaque étape de lecture bornée à 15 s.
+   `owner-month/photo-sending.ts` choisit photo ou vidéo d'après la signature
+   (`isVideoFile`) et passe le `mediaType` à `sealPhoto`.
 2. **Scellement** (`sealPhoto` avec `mediaType: 'video'`, puis `sealItem` de `@lueur/crypto`) :
    enveloppe v1 en un bloc, rôle `video`, type signé.
 3. **Envoi** : même parcours que les photos ; la route d'envoi borne le fichier principal selon
@@ -1363,6 +1371,18 @@ l'envoi depuis le web ne produit que des photos.
 5. **Ouverture** : la route de révélation et `envelope-fetch.ts` bornent le fichier principal au
    plafond vidéo (`maxPartEnvelopeBytes`), `openItemMedia` applique ensuite la borne du type
    signé et déchiffre avec le rôle qui en découle.
+6. **Interface** : `media-loader.ts` annonce la vidéo déchiffrée en `video/mp4`
+   (`VIDEO_BLOB_TYPE`, que Chrome et Firefox exigent aussi pour les MOV des téléphones) et la
+   miniature en `image/jpeg`, d'après le type signé. `SlotDoor` transmet ce type avec l'URL
+   (`onShow(url, mediaType)`) ; la visionneuse du jour (`received-month/day-viewer.tsx`) et
+   l'aperçu du propriétaire (`owner-preview.tsx`) affichent alors le **lecteur**
+   `video-player.tsx` : `<video>` natif avec contrôles, `muted`, `playsInline`,
+   `controlsList="nodownload"`, message « format non lu » (HEVC) sans détail du fichier ; pas
+   de `PhotoZoom` pour une vidéo. Côté propriétaire, le sélecteur accepte MP4 et MOV
+   (`ACCEPTED_TYPES`), une vidéo choisie n'a pas de retouche (pictogramme `VideoIcon` à la place
+   de la vignette dans « Avant l'envoi »), et la grille et la liste du jour la signalent
+   (pictogramme sur la miniature, mention « vidéo »). Les refus avant envoi ont leurs messages
+   dans `messages.ts` (`VIDEO_REJECTION_MESSAGES`).
 
 ### Notifications du jour de révélation (étape 7b-1)
 

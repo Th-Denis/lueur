@@ -9,6 +9,8 @@
  * - une photo : sa miniature, déchiffrée dans le navigateur ;
  * - plusieurs photos : des cartes miniatures empilées (2 ou 3, décalées et
  *   légèrement pivotées), la photo du dessus visible, et un badge « ×N » ;
+ * - vidéo courte sur le dessus (ADR 0037, D4) : pictogramme « vidéo » sur
+ *   sa miniature (décoratif) ; la miniature est un JPEG comme pour une photo ;
  * - photo figée : petit cadenas ; envoi inachevé : carte en pointillés ;
  * - photo qui a reçu une réaction : pastille (ADR 0036, D4), décorative ; le
  *   nom accessible de la case le dit (« avec des réactions »).
@@ -17,6 +19,8 @@
  * 25 par affichage ; au-delà, la carte reste vide jusqu'au tap.
  */
 import { useEffect, type ReactNode } from 'react';
+
+import { VideoIcon } from '../../../../../ui/icons';
 
 import type { OwnedItem } from '../../../application/item-ports';
 import { stackDepth } from './owner-days';
@@ -83,6 +87,12 @@ export function OwnerDayCell({ items, thumbnails, reacted = false }: OwnerDayCel
         // eslint-disable-next-line @next/next/no-img-element -- URL blob: d'une image déchiffrée
         <img src={url} alt="" />
       )}
+      {/* Vidéo courte (ADR 0037) : pictogramme sur la miniature. */}
+      {top.mediaType === 'video' ? (
+        <span className="photo-card__video" aria-hidden="true">
+          <VideoIcon />
+        </span>
+      ) : null}
     </span>
   );
   if (items.length === 1) {

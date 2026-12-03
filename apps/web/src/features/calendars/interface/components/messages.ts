@@ -1,6 +1,8 @@
 /**
- * Messages affichés pour les refus des actions des calendriers (étape 5c-1)
- * et des photos (étape 5c-2).
+ * Messages affichés pour les refus des actions des calendriers (étape 5c-1),
+ * des photos (étape 5c-2) et des vidéos courtes refusées avant l'envoi
+ * (ADR 0037, D4). Les refus du serveur sur un item vidéo reprennent les
+ * messages des photos (`itemErrorMessage`).
  *
  * Messages neutres : ils ne citent ni la base ni une valeur reçue (règle 5).
  */
@@ -94,4 +96,17 @@ export const PHOTO_REJECTION_MESSAGES = {
   unsupported: 'Choisissez une photo JPEG, PNG ou HEIC.',
   undecodable:
     'Ce navigateur ne sait pas lire cette photo (le format HEIC n’est lu que par Safari) : convertissez-la en JPEG.',
+} as const;
+
+/**
+ * Messages d'une vidéo refusée avant tout envoi (ADR 0037, D4). Aucun ne
+ * reprend le nom ni le contenu du fichier (règle 5).
+ */
+export const VIDEO_REJECTION_MESSAGES = {
+  too_large: 'Cette vidéo dépasse 50 Mo : filmez-la en 1080p, ou raccourcissez-la.',
+  too_long: 'Cette vidéo dure plus de 30 secondes : raccourcissez-la avant de l’envoyer.',
+  unsupported: 'Choisissez une vidéo MP4 ou MOV (celles de l’appareil photo du téléphone).',
+  malformed: 'Cette vidéo est abîmée ou d’un format particulier : elle ne peut pas être envoyée.',
+  undecodable:
+    'Ce navigateur ne sait pas lire cette vidéo (le format HEVC de l’iPhone n’est pas lu partout) : réessayez depuis Safari, ou filmez en « Le plus compatible ».',
 } as const;
