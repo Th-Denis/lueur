@@ -87,7 +87,7 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
       'Content-Type': 'application/octet-stream',
       // Indicatif seulement : Next.js transmet un flux par morceaux et peut
       // retirer cet en-tête. Le navigateur (étape 7) borne donc lui-même sa
-      // lecture à MAX_MEDIA_ENVELOPE_BYTES ; il ne s'y fie jamais.
+      // lecture à maxPartEnvelopeBytes(part) ; il ne s'y fie jamais.
       'Content-Length': String(result.envelope.size),
       // Jamais affiché ni enregistré tel quel par le navigateur.
       'Content-Disposition': 'attachment',

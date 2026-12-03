@@ -18,10 +18,13 @@
  * description de la PR (règle 6 du CLAUDE.md).
  */
 export { createLueurCrypto, loadLueurCrypto, type LueurCrypto } from './api';
+// Plafonds en clair d'un média (25 Mio photo et miniature, 50 Mio vidéo,
+// ADR 0037), repris par les schémas Zod de `@lueur/core` et par la base.
 export {
   ARGON2ID_MEM_LIMIT_BYTES,
   ARGON2ID_OPS_LIMIT,
   MAX_MEDIA_BYTES,
+  MAX_VIDEO_BYTES,
   RECOVERY_PHRASE_WORD_COUNT,
 } from './constants';
 // Titre chiffré d'un calendrier (5b) : limites et taille du scellé, reprises

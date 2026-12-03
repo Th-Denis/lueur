@@ -61,8 +61,8 @@ const crypto = await loadLueurCrypto();
 | ----------------------------------- | --------------------------------------------------------------------------- |
 | `generateUserKeyPairs()`            | Paires X25519 (chiffrement) et Ed25519 (signature) d'un nouvel utilisateur  |
 | `getPublicKeys(keys)`               | Clés publiques à publier dans `user_keys`                                   |
-| `sealItem(input)`                   | Chiffre la photo et la miniature, enveloppe la clé, signe par destinataire  |
-| `openItemMedia(input)`              | Vérifie puis déchiffre la photo ou la miniature                             |
+| `sealItem(input)`                   | Chiffre la photo ou vidéo et la miniature, enveloppe la clé, signe          |
+| `openItemMedia(input)`              | Vérifie puis déchiffre la photo ou vidéo, ou la miniature                   |
 | `extendItemGrant(input)`            | Donne l'accès à un item existant à un destinataire ajouté (5c-2)            |
 | `computeKeyFingerprint(identity)`   | Empreinte de sécurité : 6 groupes de 5 chiffres                             |
 | `computeSafetyNumber(mine, theirs)` | Numéro de sécurité d'un couple, identique sur les deux appareils            |
@@ -184,6 +184,14 @@ renvoie :
 - `grants` : une ligne `item_keys` par destinataire (`wrappedKey`, `signature`).
 
 Une clé de contenu neuve est tirée à chaque appel ; elle est effacée avant le retour.
+
+Vidéos courtes ([ADR 0037](../../docs/adr/0037-videos-courtes.md)) : avec `mediaType: 'video'`,
+le fichier principal (champ `photo`, nom historique) est une vidéo déjà préparée par
+`prepareVideo` de `@lueur/core` (métadonnées neutralisées). Il est chiffré dans la même enveloppe
+v1 en un seul bloc (pas de `secretstream`, absent du mobile), avec le rôle `video` dans les
+données associées, et 50 Mio au plus en clair (`MAX_VIDEO_BYTES`) ; photo et toute miniature
+restent à 25 Mio (`MAX_MEDIA_BYTES`). À l'ouverture, le rôle et le plafond découlent du type
+**signé**, jamais d'une valeur du serveur ou de l'application.
 
 `openItemMedia` impose l'ordre des vérifications :
 

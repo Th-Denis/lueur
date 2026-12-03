@@ -17,9 +17,13 @@
  *   (rejeu, ou item retiré dont le plancher vaut 2^31 − 1, relecture 5c-2,
  *   N3) → item compté `refused`, aucun accès produit, sans lever ; le
  *   nouveau destinataire ouvre la photo avec l'accès produit ; une panne de
- *   libsodium (`OPERATION_FAILED`) ou une erreur inattendue est propagée.
+ *   libsodium (`OPERATION_FAILED`) ou une erreur inattendue est propagée ;
+ * - vidéo (ADR 0037) : le type choisi est signé et annoncé tel quel
+ *   (`media.mediaType`) ; une vidéo scellée ne s'ouvre qu'annoncée comme
+ *   vidéo ; `extendGrants` signe le type de l'item, et refuse un item dont
+ *   le type annoncé par le serveur diffère du type signé.
  */
-import { base64UrlToBytes, bytesToBase64Url } from '@lueur/core';
+import { base64UrlToBytes, bytesToBase64Url, type MediaType } from '@lueur/core';
 import { CryptoError, loadLueurCrypto, type LueurCrypto, type UserKeyPairs } from '@lueur/crypto';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -82,6 +86,7 @@ function sealInput(overrides: Partial<SealPhotoInput> = {}): SealPhotoInput {
     revision: 1,
     ownerId: OWNER_ID,
     revealLocal: REVEAL_LOCAL,
+    mediaType: 'photo',
     photo: PHOTO,
     thumbnail: THUMBNAIL,
     ownerKeys: owner,
@@ -153,6 +158,7 @@ function ownedItemOf(sealed: SealedPhoto, overrides: Partial<OwnedItem> = {}): O
  * @param keys - Paire du destinataire.
  * @param part - Fichier à ouvrir.
  * @param revision - Révision signée.
+ * @param mediaType - Type annoncé.
  * @returns Les octets en clair.
  */
 function openAs(
@@ -162,6 +168,7 @@ function openAs(
   keys: UserKeyPairs,
   part: 'photo' | 'thumbnail' = 'photo',
   revision = 1,
+  mediaType: MediaType = 'photo',
 ): Uint8Array {
   return crypto.openItemMedia({
     expected: { itemId: ITEM_ID, calendarId: CALENDAR_ID, senderId: OWNER_ID },
@@ -171,7 +178,7 @@ function openAs(
       calendarId: CALENDAR_ID,
       senderId: OWNER_ID,
       revealLocal: REVEAL_LOCAL,
-      mediaType: 'photo',
+      mediaType,
       photoHash: decode(sealed.media.photoHash),
       thumbnailHash: decode(sealed.media.thumbnailHash),
     },
@@ -280,6 +287,26 @@ describe('sealPhoto', () => {
   });
 });
 
+describe('sealPhoto : vidéo (ADR 0037)', () => {
+  it('annonce le type photo choisi', () => {
+    expect(sealPhoto(crypto, sealInput()).media.mediaType).toBe('photo');
+  });
+
+  it('annonce le type video, et la vidéo ne s’ouvre qu’annoncée comme vidéo', () => {
+    // Arrange
+    const sealed = sealPhoto(crypto, sealInput({ mediaType: 'video' }));
+    const grant = grantOf(sealed, BEA_ID);
+
+    // Act + Assert
+    expect(sealed.media.mediaType).toBe('video');
+    expect(openAs(sealed, grant, BEA_ID, bea, 'photo', 1, 'video')).toEqual(PHOTO);
+    expect(openAs(sealed, grant, BEA_ID, bea, 'thumbnail', 1, 'video')).toEqual(THUMBNAIL);
+    expect(() => openAs(sealed, grant, BEA_ID, bea, 'photo', 1, 'photo')).toThrow(
+      expect.objectContaining({ code: 'INVALID_SIGNATURE' }),
+    );
+  });
+});
+
 describe('extendGrants', () => {
   /**
    * Entrée par défaut : Zoé ajoutée, plancher 1.
@@ -316,6 +343,42 @@ describe('extendGrants', () => {
     expect(openAs(sealed, key, ZOE_ID, zoe)).toEqual(PHOTO);
     expect(openAs(sealed, key, ZOE_ID, zoe, 'thumbnail')).toEqual(THUMBNAIL);
   });
+
+  it('donne au destinataire ajouté un accès qui ouvre une vidéo, type signé compris', () => {
+    // Arrange
+    const sealed = sealPhoto(crypto, sealInput({ mediaType: 'video' }));
+
+    // Act
+    const result = extendGrants(crypto, extendInput([ownedItemOf(sealed, { mediaType: 'video' })]));
+
+    // Assert
+    expect(result.refused).toBe(0);
+    const [key] = result.keys;
+    if (key === undefined) {
+      throw new Error('accès absent');
+    }
+    expect(openAs(sealed, key, ZOE_ID, zoe, 'photo', 1, 'video')).toEqual(PHOTO);
+  });
+
+  it.each([
+    ['une vidéo annoncée comme photo', 'video', 'photo'],
+    ['une photo annoncée comme vidéo', 'photo', 'video'],
+  ] as const)(
+    'refuse %s par le serveur, sans lever ni produire d’accès',
+    (_label, sealedAs, announcedAs) => {
+      // Arrange
+      const sealed = sealPhoto(crypto, sealInput({ mediaType: sealedAs }));
+
+      // Act
+      const result = extendGrants(
+        crypto,
+        extendInput([ownedItemOf(sealed, { mediaType: announcedAs })]),
+      );
+
+      // Assert
+      expect(result).toEqual({ keys: [], refused: 1 });
+    },
+  );
 
   it('ignore les items en attente, sans les compter comme refusés', () => {
     // Arrange

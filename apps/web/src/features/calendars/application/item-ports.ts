@@ -13,7 +13,7 @@
  * La photo n'existe ici que chiffrée (règle 1) : empreintes, tailles, clés
  * enveloppées, signatures et fichiers chiffrés opaques.
  */
-import type { MediaPartName } from '@lueur/core';
+import type { MediaPartName, MediaType } from '@lueur/core';
 
 import type { UploadSlots } from '../../../server/security/upload-slots';
 import type { AuthDependencies, VerifiedSession } from '../../auth/application/ports';
@@ -50,8 +50,8 @@ export interface OwnedItem {
   readonly revision: number;
   /** Date d'ouverture flottante, forme signée AAAA-MM-JJTHH:MM:SS. */
   readonly revealLocal: string;
-  /** Type de média (photo seulement en V1). */
-  readonly mediaType: 'photo';
+  /** Type de média, signé : photo ou vidéo (ADR 0037). */
+  readonly mediaType: MediaType;
   /** `pending` tant que les deux fichiers ne sont pas confirmés. */
   readonly status: 'pending' | 'ready';
   /** Empreinte du fichier chiffré de la photo (32 octets, base64url). */
@@ -81,6 +81,8 @@ export interface UploadableItem {
   readonly revision: number;
   /** Seul un item `pending` accepte un dépôt. */
   readonly status: 'pending' | 'ready';
+  /** Type de la révision en attente : borne le fichier principal (ADR 0037). */
+  readonly mediaType: MediaType;
   /** Taille exacte annoncée pour la photo chiffrée (création ou remplacement). */
   readonly photoSize: number;
   /** Taille exacte annoncée pour la miniature chiffrée. */
@@ -121,6 +123,8 @@ export interface ItemGrantBytes {
 
 /** Empreintes et tailles des deux fichiers chiffrés d'une révision. */
 export interface ItemMediaFields {
+  /** Type signé du fichier principal (ADR 0037). */
+  readonly mediaType: MediaType;
   /** BLAKE2b-256 de la photo chiffrée (32 octets). */
   readonly photoHash: Uint8Array;
   /** BLAKE2b-256 de la miniature chiffrée (32 octets). */

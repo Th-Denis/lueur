@@ -119,6 +119,12 @@ export {
   itemRevisionSchema,
   MAX_MEDIA_BYTES,
   MAX_MEDIA_ENVELOPE_BYTES,
+  MAX_VIDEO_ENVELOPE_BYTES,
+  MAX_VIDEO_MEDIA_BYTES,
+  maxMainEnvelopeBytes,
+  maxPartEnvelopeBytes,
+  mediaTypeSchema,
+  type MediaType,
   MEDIA_ENVELOPE_OVERHEAD_BYTES,
   MEDIA_HASH_BYTES,
   mediaEnvelopeSizeSchema,
@@ -142,6 +148,15 @@ export {
   type ImageFormat,
   type ImageSize,
 } from './media/image-format';
+export {
+  detectVideoFormat,
+  MAX_VIDEO_DURATION_SECONDS,
+  prepareVideo,
+  VIDEO_SIGNATURE_BYTES,
+  type PreparedVideo,
+  type VideoFormat,
+  type VideoRejection,
+} from './media/video-format';
 export {
   applyColorMatrix,
   clampCrop,

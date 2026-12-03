@@ -1,7 +1,12 @@
 /**
  * Scellement et ouverture d'un item : les deux seules voies offertes aux
- * applications pour chiffrer et déchiffrer une photo (relecture de sécurité,
- * N2 ; ADR 0007).
+ * applications pour chiffrer et déchiffrer une photo ou une vidéo courte
+ * (relecture de sécurité, N2 ; ADR 0007 ; vidéos : ADR 0037).
+ *
+ * Le rôle cryptographique du fichier principal (`photo` ou `video`) découle
+ * toujours du type de média SIGNÉ, jamais d'une valeur fournie par
+ * l'application ou le serveur : un serveur ne peut pas faire passer une vidéo
+ * pour une photo, ni l'inverse.
  *
  * Pourquoi des fonctions composites : l'ordre des opérations est une règle de
  * sécurité. À l'ouverture, on vérifie la signature, puis la révision, puis
@@ -22,7 +27,9 @@ import {
   hashMediaEnvelope,
   isMediaPart,
   MAX_MEDIA_ENVELOPE_BYTES,
+  MAX_VIDEO_ENVELOPE_BYTES,
   type MediaPart,
+  type MediaRole,
 } from './media';
 import {
   assertItemSignatureFields,
@@ -32,6 +39,16 @@ import {
   type SignedMediaType,
 } from './signature';
 import type { SodiumBackend, SodiumKeyPair } from './sodium/sodium-backend';
+
+/**
+ * Rôle cryptographique du fichier principal d'un item.
+ *
+ * @param mediaType - Type de média validé ou signé.
+ * @returns `video` pour une vidéo, `photo` sinon.
+ */
+function mainMediaRole(mediaType: SignedMediaType): MediaRole {
+  return mediaType === 'video' ? 'video' : 'photo';
+}
 
 /** Destinataire d'un item, tel que connu de l'expéditeur. */
 export interface ItemRecipient {
@@ -63,9 +80,13 @@ export interface SealItemInput {
   readonly senderId: string;
   /** Date de révélation flottante, `AAAA-MM-JJTHH:MM:SS`. */
   readonly revealLocal: string;
-  /** Type de média (V1 : `photo`). */
+  /** Type de média : `photo` ou `video` (ADR 0037). */
   readonly mediaType: SignedMediaType;
-  /** Photo traitée (EXIF retirées, redimensionnée), 25 Mio au plus. */
+  /**
+   * Fichier principal traité : photo (EXIF retirées, redimensionnée,
+   * 25 Mio au plus) ou vidéo (métadonnées neutralisées, 50 Mio au plus).
+   * Nom historique `photo`, gardé pour l'API et le stockage (ADR 0037).
+   */
   readonly photo: Uint8Array;
   /** Miniature traitée, 25 Mio au plus. */
   readonly thumbnail: Uint8Array;
@@ -79,7 +100,7 @@ export interface SealItemInput {
 export interface SealedItem {
   /** Champs communs, à stocker dans `items` (sans aucun contenu en clair). */
   readonly fields: ItemSignatureFields;
-  /** Photo chiffrée, à déposer dans le Storage. */
+  /** Fichier principal chiffré (photo ou vidéo), à déposer dans le Storage. */
   readonly photoEnvelope: Uint8Array;
   /** Miniature chiffrée, à déposer dans le Storage. */
   readonly thumbnailEnvelope: Uint8Array;
@@ -88,15 +109,17 @@ export interface SealedItem {
 }
 
 /**
- * Chiffre la photo et sa miniature, enveloppe la clé pour chaque destinataire
- * et signe l'item pour chacun d'eux.
+ * Chiffre le fichier principal (photo ou vidéo, rôle tiré de `mediaType`) et
+ * sa miniature, enveloppe la clé pour chaque destinataire et signe l'item pour
+ * chacun d'eux.
  *
  * @param sodium - Implémentation libsodium de la plateforme.
  * @param input - Item, contenus, destinataires et clé de l'expéditeur.
  * @returns L'item scellé.
  * @throws {CryptoError} `INVALID_INPUT` si un champ est invalide, si la liste
- *   des destinataires est vide ou contient un doublon, ou si la photo ou la
- *   miniature dépasse 25 Mio ; `OPERATION_FAILED` en cas d'échec inattendu de
+ *   des destinataires est vide ou contient un doublon, ou si le fichier
+ *   principal dépasse son plafond (25 Mio pour une photo, 50 Mio pour une
+ *   vidéo) ou la miniature 25 Mio ; `OPERATION_FAILED` en cas d'échec inattendu de
  *   libsodium.
  * @example
  * ```ts
@@ -153,7 +176,12 @@ export function sealItem(sodium: SodiumBackend, input: SealItemInput): SealedIte
   const contentKey = generateContentKey(sodium);
   try {
     const base = { itemId: input.itemId, revision: input.revision, contentKey };
-    const photoEnvelope = encryptMedia(sodium, input.photo, { ...base, part: 'photo' });
+    // Rôle lié au chiffré selon le type validé ci-dessus : `video` pour le
+    // fichier principal d'un item vidéo (séparation de domaine, ADR 0037).
+    const photoEnvelope = encryptMedia(sodium, input.photo, {
+      ...base,
+      part: mainMediaRole(input.mediaType),
+    });
     const thumbnailEnvelope = encryptMedia(sodium, input.thumbnail, { ...base, part: 'thumbnail' });
     const fields: ItemSignatureFields = {
       itemId: input.itemId,
@@ -208,7 +236,7 @@ export interface OpenItemMediaInput {
   readonly fields: ItemSignatureFields;
   /** Mon accès scellé, reçu du serveur. */
   readonly grant: SealedGrant;
-  /** Fichier à ouvrir : photo ou miniature. */
+  /** Fichier à ouvrir : principal (`photo`, photo ou vidéo) ou miniature. */
   readonly part: MediaPart;
   /** Fichier chiffré téléchargé (via l'URL signée de l'étape 6). */
   readonly envelope: Uint8Array;
@@ -232,7 +260,8 @@ export interface OpenItemMediaInput {
 }
 
 /**
- * Vérifie puis déchiffre la photo ou la miniature d'un item.
+ * Vérifie puis déchiffre le fichier principal (photo ou vidéo) ou la
+ * miniature d'un item.
  *
  * Ordre imposé : (0) paramètres bien formés, taille du fichier bornée,
  * (1) l'accès est bien le mien, (2) la signature de l'expéditeur est valide,
@@ -243,7 +272,7 @@ export interface OpenItemMediaInput {
  *
  * @param sodium - Implémentation libsodium de la plateforme.
  * @param input - Item, accès, fichier et clés.
- * @returns Les octets de l'image.
+ * @returns Les octets du fichier (image ou vidéo selon le type signé).
  * @throws {CryptoError} `INVALID_SIGNATURE` si l'accès n'est pas le mien, si la
  *   signature est invalide, si l'item signé n'est pas celui attendu ou si le
  *   fichier ne correspond pas à l'empreinte signée ; `STALE_REVISION` si la révision est plus ancienne qu'une révision
@@ -285,8 +314,11 @@ export function openItemMedia(sodium: SodiumBackend, input: OpenItemMediaInput):
     throw new CryptoError('INVALID_INPUT', 'Fichier d’item inconnu.');
   }
   // Un fichier démesuré est refusé avant d'être haché (déni de service).
-  // Même code que decryptMedia : aucun oracle.
-  if (!(input.envelope instanceof Uint8Array) || input.envelope.length > MAX_MEDIA_ENVELOPE_BYTES) {
+  // Même code que decryptMedia : aucun oracle. Le type n'est pas encore
+  // vérifié ici : le fichier principal est donc borné par le plus grand
+  // plafond (vidéo), puis decryptMedia applique la borne du type signé.
+  const maxEnvelope = input.part === 'photo' ? MAX_VIDEO_ENVELOPE_BYTES : MAX_MEDIA_ENVELOPE_BYTES;
+  if (!(input.envelope instanceof Uint8Array) || input.envelope.length > maxEnvelope) {
     throw new CryptoError('DECRYPTION_FAILED', 'Média chiffré invalide.');
   }
   // (1) Un serveur ne peut pas me servir l'accès d'un autre destinataire.
@@ -328,7 +360,9 @@ export function openItemMedia(sodium: SodiumBackend, input: OpenItemMediaInput):
     return decryptMedia(sodium, input.envelope, {
       itemId: fields.itemId,
       revision: fields.revision,
-      part: input.part,
+      // Rôle tiré du type SIGNÉ (vérifié en (2)) : jamais d'une valeur de
+      // l'application ni du serveur.
+      part: input.part === 'photo' ? mainMediaRole(fields.mediaType) : 'thumbnail',
       contentKey,
     });
   } finally {

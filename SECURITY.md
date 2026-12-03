@@ -830,10 +830,12 @@ gel définitif en place à l'étape 6 ; vue destinataire et ouverture des photos
   - item lu **sous RLS** : du compte, dans un calendrier non supprimé (relecture 5c-2, N6), en
     `pending`, à **cette** révision ; tout autre cas donne le même 400, sans distinction ;
   - **place d'envoi** (`server/security/upload-slots.ts`, relecture 5c-2, N2) prise **avant** de
-    lire le corps : 2 envois simultanés par compte, 8 en tout par processus (au plus 200 Mio de
-    corps en mémoire), 429 sinon ; rendue à la fin, même en cas d'erreur ;
-  - corps lu par morceaux, jamais au-delà de la taille annoncée à la création, et refusé s'il
-    n'a pas **exactement** cette taille ;
+    lire le corps : 2 envois simultanés par compte et un budget en octets (64 Mio par compte,
+    160 Mio par processus, depuis les vidéos, ADR 0037), 429 sinon ; rendue à la fin, même en
+    cas d'erreur ;
+  - corps lu dans un seul tampon, jamais au-delà de la taille annoncée à la création, dans un
+    délai borné (20 s plus 1 s par 256 Kio, 400 sinon), et refusé s'il n'a pas **exactement**
+    cette taille ;
   - écriture avec le client `service_role` et **`upsert: false`** : un fichier existant n'est
     jamais remplacé (409 ; relecture 5b, N6, test e2e à l'appui). Le navigateur traite 409 comme
     « déjà en place » après une reprise : la confirmation revérifie la taille et le destinataire
@@ -841,8 +843,8 @@ gel définitif en place à l'étape 6 ; vue destinataire et ouverture des photos
 
   Réponses sans corps ni détail, `Cache-Control: no-store` ; seuls les événements techniques
   anonymes `item_store_unavailable` et `media_upload_failed` sont signalés. La route est exclue
-  du proxy (qui ne garde que les 10 premiers Mo d'un corps et tronquerait une photo) ; elle lit
-  elle-même la session.
+  du proxy (qui ne garde que les 10 premiers Mo d'un corps et tronquerait une photo ou une
+  vidéo) ; elle lit elle-même la session.
 
 - **Purge après confirmation** : après `mark_item_uploaded`, et seulement si l'item est encore à
   la révision confirmée, les fichiers des révisions **strictement plus anciennes** sont supprimés
@@ -885,8 +887,9 @@ gel définitif en place à l'étape 6 ; vue destinataire et ouverture des photos
   `public.authorize_item_delivery`, réservée à `service_role` ;
 - toute lecture exige une session liée à un appareil **actif et vérifié** ; un destinataire ne lit
   que sa propre ligne de destinataire et ses propres clés (les destinataires ne se voient pas
-  entre eux) ; avant l'ouverture, il ne voit d'une case que son identifiant, sa date, son type et
-  « fermée » (`calendar_item_slots`), jamais les empreintes, les tailles ni la révision ;
+  entre eux) ; avant l'ouverture, il ne voit d'une case que son identifiant, sa date et
+  « fermée » (`calendar_item_slots`), jamais son type (photo ou vidéo, NULL tant que la case est
+  fermée depuis l'ADR 0037), les empreintes, les tailles ni la révision ;
 - un destinataire retiré, ou dont le lien de contact est retiré, perd **immédiatement** l'accès,
   y compris aux photos déjà ouvertes : ses clés sont supprimées, et la règle exige un destinataire
   actuel. Une écriture concurrente ne peut pas lui laisser une clé (verrou des liens de contact,
@@ -907,7 +910,9 @@ par compte ; journal des créations, renommages, suppressions, ajouts et retrait
   `authenticated` : seul le serveur y accède (écriture par la route d'envoi avec le client
   `service_role` depuis 5c-2 ; lecture par une URL signée de 60 s délivrée par l'Edge Function de
   révélation depuis l'étape 6) ; taille maximale d'un fichier égale
-  à l'enveloppe chiffrée maximale (25 Mio + 41 octets), type `application/octet-stream` seul ;
+  à l'enveloppe chiffrée maximale (25 Mio + 41 octets ; 50 Mio + 41 octets depuis les vidéos,
+  ADR 0037, la base imposant 25 Mio + 41 à une photo et à toute miniature), type
+  `application/octet-stream` seul ;
 - chemins déterministes sans nom lisible (`{calendar_id}/{item_id}/{revision}/photo` et
   `/thumbnail`) ; une nouvelle révision n'écrase jamais l'ancien fichier, et un fichier déposé
   n'est jamais réécrit (`upsert: false`, 5c-2) ;
@@ -973,8 +978,9 @@ parcours : [ARCHITECTURE.md](ARCHITECTURE.md#révélation-des-fichiers-chiffrés
   le chemin d'objet renvoyé par la base est revérifié avant tout appel portant la clé
   service_role (un segment `..` viserait une autre route de l'API de stockage). Tous les appels
   refusent les redirections (`redirect: 'error'`) et ont un délai maximal.
-- **Taille bornée** : le téléchargement exige une taille annoncée d'au plus 25 Mio + 41 octets et
-  coupe le flux s'il la dépasse.
+- **Taille bornée** : le téléchargement exige une taille annoncée d'au plus 25 Mio + 41 octets
+  (50 Mio + 41 pour le fichier principal depuis les vidéos, ADR 0037) et coupe le flux s'il la
+  dépasse.
 - **Contrôle d'origine de la route** : une simple lecture peut poser le gel, d'où
   `Sec-Fetch-Site: same-origin` exigé quand l'en-tête est présent (une adresse saisie, `none`, est
   refusée), en plus des cookies `SameSite=Lax`. Limite : voir N4 dans
@@ -1310,6 +1316,33 @@ l'expéditeur de la photo les lit.
   `remove_reactions_on_replace`) ou quand le destinataire est retiré du calendrier (trigger
   `remove_item_keys`), et disparaissent en cascade avec l'item ou le compte.
 - **Pas de notification** en V1 ; une future notification sera sans contenu (règle 10).
+
+### Vidéos courtes (ADR 0037)
+
+- **Format** (règle 6) : même enveloppe XChaCha20-Poly1305 v1 en un bloc que les photos ; le
+  fichier principal est lié au rôle `video` dans les données associées, et le type de média est
+  signé : le serveur ne peut faire passer une vidéo pour une photo, ni l'inverse. Plafonds :
+  50 Mio en clair pour une vidéo, 25 Mio pour une photo et toute miniature, vérifiés au
+  chiffrement et, selon le type signé, au déchiffrement.
+- **Métadonnées neutralisées sur l'appareil** (`packages/core/src/media/video-format.ts`), sans
+  réencodage : MP4/MOV reconnus par leur signature, 30 s au plus ; liste blanche de boîtes (tout
+  le reste renommé `free` à taille égale et mis à zéro), pistes vidéo et son seules (GPS, code
+  temporel, texte neutralisés et leurs échantillons effacés de `mdat`), dates et nom des `hdlr`
+  mis à zéro, références `dref` réduites au fichier même, vidéos fragmentées refusées.
+- **Base** : enveloppes de 26 214 441 octets au plus pour une photo et toute miniature,
+  52 428 841 pour une vidéo (CHECK `items_media_sizes_check`, domaine `media_envelope_size`,
+  limite du compartiment `item-media`) ; type modifiable seulement par un remplacement signé
+  (`replace_item_media`) ; `calendar_item_slots` renvoie un type NULL pour une case fermée, pour
+  tout appelant (relecture vidéos, N4) : la nature du contenu ne fuit pas avant `reveal_local`.
+- **Mémoire de la route d'envoi** : corps lu dans un seul tampon de la taille annoncée, budget de
+  160 Mio de corps réservés par processus (64 Mio et 2 envois par compte), 429 au-delà ; lecture
+  du corps bornée à 20 s plus 1 s par 256 Kio, soit 220 s pour 50 Mio (sinon 400, place rendue) ;
+  travail de préparation borné par la taille du fichier, toutes pistes confondues. Limite de corps
+  de Caddy : 55 Mo.
+- **Limites assumées** : les métadonnées internes au flux vidéo (SEI H.264/HEVC) ne sont pas
+  réécrites ; les descriptions d'échantillons (`stsd`) sont gardées telles quelles (indice faible
+  sur le modèle d'appareil, ni lieu ni date) ; une vidéo se télécharge en entier avant de jouer ;
+  une vidéo HEVC ne se lit que sur les navigateurs qui décodent ce format.
 
 ## Hygiène des données et maintenance planifiée (étape 8a)
 

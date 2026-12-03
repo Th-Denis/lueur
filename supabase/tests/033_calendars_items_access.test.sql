@@ -34,7 +34,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(67);
+select plan(69);
 
 -- -----------------------------------------------------------------------------
 -- Arrange (propriétaire de la base)
@@ -136,7 +136,7 @@ returns integer
 language sql
 as $$
   select public.replace_item_media(pg_temp.u('alice'), pg_temp.s('alice1'), pg_temp.v7(p_item), p_revision,
-                                   pg_temp.b(9, 32), pg_temp.b(10, 32), 2000, 200,
+                                   'photo', pg_temp.b(9, 32), pg_temp.b(10, 32), 2000, 200,
                                    (select array_agg(pg_temp.u(m)) from unnest(p_members) as m),
                                    (select array_agg(pg_temp.b(11, 80)) from unnest(p_members) as m),
                                    (select array_agg(pg_temp.b(12, 64)) from unnest(p_members) as m));
@@ -319,8 +319,13 @@ select results_eq(
 select results_eq(
   $$ select reveal_local, media_type::text from public.calendar_item_slots(pg_temp.v7('cal'))
      where item_id = pg_temp.v7('future') $$,
-  $$ values ('2100-12-01 00:00:00'::timestamp, 'photo') $$,
-  'calendar_item_slots : date et type d''une case fermée');
+  $$ values ('2100-12-01 00:00:00'::timestamp, null::text) $$,
+  'calendar_item_slots : date d''une case fermée, type NULL (ADR 0037, N4)');
+select results_eq(
+  $$ select media_type::text from public.calendar_item_slots(pg_temp.v7('cal'))
+     where item_id = pg_temp.v7('past') $$,
+  $$ values ('photo') $$,
+  'calendar_item_slots : type d''une case ouverte');
 
 -- -----------------------------------------------------------------------------
 -- 4. RLS : destinataire baker, autres comptes, sessions
@@ -393,6 +398,10 @@ select results_eq(
   $$ select item_id, is_open from public.calendar_item_slots(pg_temp.v7('cal')) $$,
   $$ values (pg_temp.v7('past'), true), (pg_temp.v7('k13'), true), (pg_temp.v7('future'), false) $$,
   'calendar_item_slots (alice) : ouverte si elle l''est pour au moins un destinataire');
+select results_eq(
+  $$ select item_id, media_type::text from public.calendar_item_slots(pg_temp.v7('cal')) $$,
+  $$ values (pg_temp.v7('past'), 'photo'), (pg_temp.v7('k13'), 'photo'), (pg_temp.v7('future'), null::text) $$,
+  'calendar_item_slots (alice) : type des cases ouvertes seulement, NULL pour la case fermée (N4)');
 select results_eq(
   $$ select item_id, is_open from public.calendar_item_slots(pg_temp.v7('cal2'))
      where item_id <> pg_temp.v7('k1') $$,

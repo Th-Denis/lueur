@@ -42,7 +42,8 @@ export const HASH_BYTES = 32;
 /**
  * Version du format des fichiers chiffrés (photo, miniature).
  * Format v1 : [version (1 octet)] [nonce (24 octets)] [chiffré + étiquette].
- * Une évolution (`secretstream` pour la vidéo) prendra la version 2.
+ * Les vidéos courtes l'utilisent aussi (ADR 0037) ; un futur format en flux
+ * (`secretstream`) prendrait la version 2.
  */
 export const MEDIA_FORMAT_VERSION = 1;
 
@@ -53,12 +54,22 @@ export const MEDIA_FORMAT_VERSION = 1;
 export const KEY_BACKUP_FORMAT_VERSION = 1;
 
 /**
- * Taille maximale d'un média chiffré en un bloc : 25 Mio.
+ * Taille maximale en clair d'une photo ou d'une miniature (y compris celle
+ * d'une vidéo) chiffrée en un bloc : 25 Mio.
  * Pourquoi : limite des specs (section 5) avant traitement ; après
  * redimensionnement, une photo est bien plus petite. Borne aussi la mémoire
- * utilisée par un chiffrement en un seul bloc.
+ * utilisée par un chiffrement en un seul bloc. Le fichier principal d'une
+ * vidéo a son propre plafond, `MAX_VIDEO_BYTES`.
  */
 export const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Taille maximale d'une vidéo chiffrée en un bloc : 50 Mio (ADR 0037, D1).
+ * Pourquoi un bloc plutôt que `secretstream` : absent de
+ * `react-native-libsodium` ; 50 Mio tiennent en mémoire sur un téléphone ou
+ * un navigateur. Une miniature de vidéo reste bornée par `MAX_MEDIA_BYTES`.
+ */
+export const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 
 /**
  * Contextes de séparation de domaine.

@@ -46,6 +46,7 @@ export const PENDING_ITEM: UploadableItem = {
   calendarId: CALENDAR_ID,
   revision: 1,
   status: 'pending',
+  mediaType: 'photo',
   photoSize: 1_041,
   thumbnailSize: 141,
 };

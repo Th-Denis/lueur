@@ -12,14 +12,25 @@
  *   octets 25–…  : chiffré suivi de l'étiquette Poly1305 (16 octets)
  *
  * Données associées (authentifiées, non chiffrées) :
- *   « lueur/media/v1|<itemId>|<revision>|<part> »
+ *   « lueur/media/v1|<itemId>|<revision>|<rôle> »
+ * avec le rôle `photo`, `video` (fichier principal d'un item vidéo, ADR 0037)
+ * ou `thumbnail`.
  * Pourquoi : le chiffré est lié à son item, à sa révision et à son rôle. Un
  * serveur ne peut ni échanger les fichiers de deux cases, ni présenter la
  * miniature à la place de la photo, ni l'ancienne version d'une photo
  * remplacée à la place de la nouvelle : le déchiffrement échouerait.
  *
  * Pourquoi pas `secretstream` : absent de la version mobile de libsodium ; une
- * photo redimensionnée tient largement en mémoire (décision validée, ADR 0007).
+ * photo redimensionnée tient largement en mémoire (décision validée, ADR 0007),
+ * une vidéo courte de 50 Mio aussi (ADR 0037, D1). Un découpage maison en
+ * blocs AEAD serait une construction cryptographique maison (règle 2) : il est
+ * exclu ; un futur format v2 en flux utiliserait `secretstream`.
+ *
+ * Documentation libsodium :
+ * - XChaCha20-Poly1305 :
+ *   https://doc.libsodium.org/secret-key_cryptography/aead/chacha20-poly1305/xchacha20-poly1305_construction
+ * - aléa (clé, nonce) : https://doc.libsodium.org/generating_random_data
+ * - BLAKE2b : https://doc.libsodium.org/hashing/generic_hashing
  */
 import { assertCanonicalUuid, assertLength, assertRevision, concatBytes } from './bytes';
 import {
@@ -29,22 +40,85 @@ import {
   DOMAIN,
   HASH_BYTES,
   MAX_MEDIA_BYTES,
+  MAX_VIDEO_BYTES,
   MEDIA_FORMAT_VERSION,
 } from './constants';
 import { CryptoError, guardRandom, guardSodium } from './errors';
 import type { SodiumBackend } from './sodium/sodium-backend';
 
-/** Rôle d'un fichier chiffré au sein d'un item. */
+/**
+ * Fichier d'un item, tel que l'application le désigne (chemin de stockage,
+ * route d'envoi) : `photo` est le fichier principal, photo OU vidéo (nom
+ * historique, gardé pour ne changer ni les chemins ni les routes, ADR 0037),
+ * `thumbnail` sa miniature.
+ */
 export type MediaPart = 'photo' | 'thumbnail';
 
-/** Rôles acceptés, vérifiés à l'exécution (l'appelant peut être du JavaScript). */
+/** Fichiers acceptés, vérifiés à l'exécution (l'appelant peut être du JavaScript). */
 const MEDIA_PARTS: readonly MediaPart[] = ['photo', 'thumbnail'];
+
+/**
+ * Rôle cryptographique d'un fichier, lié au chiffré par les données
+ * associées : le fichier principal d'un item vidéo a le rôle `video`.
+ * Pourquoi un rôle distinct : séparation de domaine, un chiffré de vidéo ne
+ * se déchiffre jamais comme une photo, et inversement.
+ */
+export type MediaRole = 'photo' | 'video' | 'thumbnail';
+
+/** Rôles acceptés, vérifiés à l'exécution. */
+const MEDIA_ROLES: readonly MediaRole[] = ['photo', 'video', 'thumbnail'];
 
 /** Taille de l'en-tête d'une enveloppe : version + nonce. */
 const ENVELOPE_HEADER_BYTES = 1 + AEAD_NONCE_BYTES;
 
-/** Taille maximale d'une enveloppe : en-tête + 25 Mio + étiquette. */
+/**
+ * Taille maximale d'une enveloppe de photo ou de miniature (y compris la
+ * miniature d'une vidéo) : en-tête + 25 Mio + étiquette = 26 214 441 octets.
+ * Même valeur que la borne par type de la base
+ * (`private.item_media_sizes_are_valid`).
+ */
 export const MAX_MEDIA_ENVELOPE_BYTES = ENVELOPE_HEADER_BYTES + MAX_MEDIA_BYTES + AEAD_TAG_BYTES;
+
+/**
+ * Taille maximale d'une enveloppe de vidéo : en-tête + 50 Mio + étiquette =
+ * 52 428 841 octets (ADR 0037). Même valeur que le domaine
+ * `public.media_envelope_size` et la limite du compartiment `item-media`.
+ */
+export const MAX_VIDEO_ENVELOPE_BYTES = ENVELOPE_HEADER_BYTES + MAX_VIDEO_BYTES + AEAD_TAG_BYTES;
+
+/**
+ * Taille maximale d'un fichier en clair selon son rôle.
+ *
+ * @param role - Rôle validé.
+ * @returns 50 Mio pour une vidéo, 25 Mio sinon.
+ */
+function maxPlaintextBytes(role: MediaRole): number {
+  return role === 'video' ? MAX_VIDEO_BYTES : MAX_MEDIA_BYTES;
+}
+
+/**
+ * Taille maximale d'une enveloppe selon son rôle.
+ *
+ * @param role - Rôle du fichier.
+ * @returns La borne en octets.
+ * @example
+ * ```ts
+ * maxEnvelopeBytes('video'); // 52 428 841
+ * ```
+ */
+export function maxEnvelopeBytes(role: MediaRole): number {
+  return role === 'video' ? MAX_VIDEO_ENVELOPE_BYTES : MAX_MEDIA_ENVELOPE_BYTES;
+}
+
+/**
+ * Indique si une valeur désigne un rôle cryptographique connu.
+ *
+ * @param value - Valeur à tester.
+ * @returns `true` pour `photo`, `video` ou `thumbnail`.
+ */
+function isMediaRole(value: unknown): value is MediaRole {
+  return MEDIA_ROLES.includes(value as MediaRole);
+}
 
 /**
  * Indique si une valeur reçue désigne un fichier connu d'un item.
@@ -65,8 +139,8 @@ export interface MediaContext {
    * remplacement de la photo (relecture de sécurité, N3).
    */
   readonly revision: number;
-  /** Rôle du fichier : photo complète ou miniature. */
-  readonly part: MediaPart;
+  /** Rôle du fichier : photo, vidéo ou miniature (lié au chiffré). */
+  readonly part: MediaRole;
   /** Clé de contenu de l'item (32 octets), issue de `generateContentKey`. */
   readonly contentKey: Uint8Array;
 }
@@ -97,7 +171,7 @@ export function generateContentKey(sodium: SodiumBackend): Uint8Array {
 function mediaAdditionalData(context: MediaContext): string {
   assertCanonicalUuid(context.itemId, 'Identifiant d’item');
   assertRevision(context.revision);
-  if (!isMediaPart(context.part)) {
+  if (!isMediaRole(context.part)) {
     throw new CryptoError('INVALID_INPUT', 'Rôle de média inconnu.');
   }
   assertLength(context.contentKey, AEAD_KEY_BYTES, 'Clé de contenu');
@@ -106,13 +180,14 @@ function mediaAdditionalData(context: MediaContext): string {
 }
 
 /**
- * Chiffre une photo ou une miniature.
+ * Chiffre une photo, une vidéo ou une miniature.
  *
- * L'appelant a déjà retiré les métadonnées EXIF et redimensionné l'image
- * (étape 5) : cette fonction chiffre des octets, sans les interpréter.
+ * L'appelant a déjà retiré les métadonnées (EXIF d'une image, boîtes d'une
+ * vidéo, ADR 0037) : cette fonction chiffre des octets, sans les interpréter.
  *
  * @param sodium - Implémentation libsodium de la plateforme.
- * @param plaintext - Octets de l'image, 25 Mio au plus.
+ * @param plaintext - Octets du fichier : 50 Mio au plus pour une vidéo,
+ *   25 Mio sinon.
  * @param context - Item, rôle et clé de contenu.
  * @returns L'enveloppe chiffrée (format v1), à envoyer dans le Storage.
  * @throws {CryptoError} `INVALID_INPUT` si une entrée est invalide ou trop grande ;
@@ -124,10 +199,11 @@ export function encryptMedia(
   plaintext: Uint8Array,
   context: MediaContext,
 ): Uint8Array {
-  if (!(plaintext instanceof Uint8Array) || plaintext.length > MAX_MEDIA_BYTES) {
-    throw new CryptoError('INVALID_INPUT', 'Média absent ou supérieur à 25 Mio.');
-  }
+  // Le rôle est validé (données associées) avant de servir à choisir la borne.
   const additionalData = mediaAdditionalData(context);
+  if (!(plaintext instanceof Uint8Array) || plaintext.length > maxPlaintextBytes(context.part)) {
+    throw new CryptoError('INVALID_INPUT', 'Média absent ou trop volumineux.');
+  }
   // Nonce aléatoire de 24 octets : avec XChaCha20, le tirage aléatoire est sûr
   // sans compteur (probabilité de collision négligeable).
   const nonce = guardRandom(() => sodium.randomBytes(AEAD_NONCE_BYTES));
@@ -143,12 +219,12 @@ export function encryptMedia(
 }
 
 /**
- * Déchiffre et authentifie une photo ou une miniature.
+ * Déchiffre et authentifie une photo, une vidéo ou une miniature.
  *
  * @param sodium - Implémentation libsodium de la plateforme.
  * @param envelope - Enveloppe chiffrée (format v1).
  * @param context - Item, rôle et clé de contenu attendus.
- * @returns Les octets de l'image.
+ * @returns Les octets du média en clair (image ou vidéo).
  * @throws {CryptoError} `UNSUPPORTED_FORMAT_VERSION` si le format est inconnu ;
  *   `DECRYPTION_FAILED` si le fichier est altéré, tronqué, ou appartient à un
  *   autre item ou à un autre rôle ; `INVALID_INPUT` si le contexte est invalide.
@@ -164,7 +240,7 @@ export function decryptMedia(
   if (
     !(envelope instanceof Uint8Array) ||
     envelope.length < ENVELOPE_HEADER_BYTES + AEAD_TAG_BYTES ||
-    envelope.length > MAX_MEDIA_ENVELOPE_BYTES
+    envelope.length > maxEnvelopeBytes(context.part)
   ) {
     throw new CryptoError('DECRYPTION_FAILED', 'Média chiffré invalide.');
   }

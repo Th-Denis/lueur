@@ -199,10 +199,9 @@ export function createSupabaseReceivedDirectory(
           revision: row.revision,
           senderId: row.sender_id,
           revealLocal: row.reveal_local,
-          // L'enum `public.media_type` ne contient que `photo` en V1 : un autre
-          // type futur exigera ici une lecture de `row.media_type`. La valeur
-          // est de toute façon signée et revérifiée par `openItemMedia`.
-          mediaType: 'photo',
+          // Valeur de l'enum `public.media_type` (photo ou vidéo) : signée et
+          // revérifiée par `openItemMedia`, qui en tire le rôle du chiffré.
+          mediaType: row.media_type,
           photoHash,
           thumbnailHash,
           grant: { wrappedKey: grant.wrappedKey, signature: grant.signature },

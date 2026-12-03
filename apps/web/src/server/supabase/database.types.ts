@@ -830,6 +830,7 @@ export type Database = {
           p_item_id: string;
           p_key_recipient_ids: string[];
           p_key_signatures: string[];
+          p_media_type: string;
           p_photo_hash: string;
           p_photo_size: number;
           p_revision: number;
@@ -919,7 +920,7 @@ export type Database = {
       contact_invitation_status: 'pending' | 'accepted' | 'declined' | 'cancelled';
       device_platform: 'web' | 'ios' | 'android';
       item_status: 'pending' | 'ready';
-      media_type: 'photo';
+      media_type: 'photo' | 'video';
       notification_channel: 'email' | 'push';
     };
     CompositeTypes: {
@@ -1038,7 +1039,7 @@ export const Constants = {
       contact_invitation_status: ['pending', 'accepted', 'declined', 'cancelled'],
       device_platform: ['web', 'ios', 'android'],
       item_status: ['pending', 'ready'],
-      media_type: ['photo'],
+      media_type: ['photo', 'video'],
       notification_channel: ['email', 'push'],
     },
   },

@@ -2,7 +2,8 @@
 -- Tests du stockage des fichiers chiffrés (pgTAP), migration
 -- 20261130130000_calendars_items (étape 5b, ADR 0015) — partie 3 :
 --   - bucket item-media : privé, taille maximale = enveloppe maximale
---     (25 Mio + 41 octets, domaine public.media_envelope_size),
+--     (celle d'une vidéo, 50 Mio + 41 octets, domaine
+--     public.media_envelope_size, migration 20261213091000),
 --     application/octet-stream seul ;
 --   - aucune politique sur storage.objects : anon et authenticated (même
 --     depuis un appareil vérifié) ne lisent ni n'écrivent aucun fichier ;
@@ -144,11 +145,11 @@ reset role;
 
 select results_eq(
   $$ select public, file_size_limit, allowed_mime_types from storage.buckets where id = 'item-media' $$,
-  $$ values (false, 26214441::bigint, array['application/octet-stream']) $$,
-  'bucket item-media : privé, 25 Mio + 41 octets, application/octet-stream seul');
+  $$ values (false, 52428841::bigint, array['application/octet-stream']) $$,
+  'bucket item-media : privé, 50 Mio + 41 octets (vidéo, ADR 0037), application/octet-stream seul');
 select is(
   (select file_size_limit from storage.buckets where id = 'item-media'),
-  (select max(n)::bigint from generate_series(26214430::bigint, 26214450::bigint) as n
+  (select max(n)::bigint from generate_series(52428830::bigint, 52428850::bigint) as n
    where pg_input_is_valid(n::text, 'public.media_envelope_size')),
   'taille maximale du bucket = plus grande enveloppe acceptée par public.media_envelope_size');
 select is(private.item_media_bucket(), 'item-media', 'private.item_media_bucket() désigne le bucket créé');
@@ -240,7 +241,7 @@ select is(pg_temp.status('item'), 'ready@1', 'l''item est prêt (révision 1)');
 set local role service_role;
 select is(
   public.replace_item_media(pg_temp.u('alice'), pg_temp.s('alice1'), pg_temp.v7('item'), 2,
-    pg_temp.b(9, 32), pg_temp.b(10, 32), 2000, 200,
+    'photo', pg_temp.b(9, 32), pg_temp.b(10, 32), 2000, 200,
     array[pg_temp.u('alice'), pg_temp.u('bea')], array[pg_temp.b(11, 80), pg_temp.b(11, 80)],
     array[pg_temp.b(12, 64), pg_temp.b(12, 64)]),
   1, 'replace_item_media : ancienne révision 1 renvoyée (fichiers à purger)');
@@ -264,7 +265,7 @@ select is(
 -- Calendrier supprimé : la confirmation est refusée.
 set local role service_role;
 select is(public.replace_item_media(pg_temp.u('alice'), pg_temp.s('alice1'), pg_temp.v7('item'), 3,
-    pg_temp.b(9, 32), pg_temp.b(10, 32), 2000, 200,
+    'photo', pg_temp.b(9, 32), pg_temp.b(10, 32), 2000, 200,
     array[pg_temp.u('alice'), pg_temp.u('bea')], array[pg_temp.b(11, 80), pg_temp.b(11, 80)],
     array[pg_temp.b(12, 64), pg_temp.b(12, 64)]),
   2, 'replace_item_media : révision 3 en attente');

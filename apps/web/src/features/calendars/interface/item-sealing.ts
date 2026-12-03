@@ -1,6 +1,6 @@
 /**
- * Photos d'un calendrier dans le navigateur (étape 5c-2, ADR 0017) :
- * scellement d'une photo pour tous les membres, et accès donné après coup à
+ * Photos et vidéos courtes d'un calendrier dans le navigateur (étape 5c-2,
+ * ADR 0017 ; vidéos : ADR 0037) : scellement d'un item pour tous les membres, et accès donné après coup à
  * un destinataire ajouté. La plus haute révision vue de chaque item est
  * retenue ailleurs (`title-copies.ts`, `ITEM_REVISION_PREFIX`) et reçue ici
  * en paramètre (`minimumRevision`).
@@ -14,7 +14,7 @@
  * chiffrés (opaques), leurs empreintes et tailles, et pour chaque membre la
  * clé enveloppée et la signature de l'expéditeur, en base64url.
  */
-import { base64UrlToBytes, bytesToBase64Url } from '@lueur/core';
+import { base64UrlToBytes, bytesToBase64Url, type MediaType } from '@lueur/core';
 import { CryptoError, type LueurCrypto, type UserKeyPairs } from '@lueur/crypto';
 
 import type { OwnedItem } from '../application/item-ports';
@@ -38,6 +38,8 @@ export interface SealedPhoto {
   readonly thumbnailEnvelope: Uint8Array;
   /** Champs communs aux actions de création et de remplacement. */
   readonly media: {
+    /** Type signé : photo ou vidéo (ADR 0037). */
+    readonly mediaType: MediaType;
     /** Empreinte BLAKE2b-256 de la photo chiffrée (base64url). */
     readonly photoHash: string;
     /** Empreinte BLAKE2b-256 de la miniature chiffrée (base64url). */
@@ -63,7 +65,15 @@ export interface SealPhotoInput {
   readonly ownerId: string;
   /** Date d'ouverture validée par `revealLocalSchema`. */
   readonly revealLocal: string;
-  /** Photo déjà traitée (JPEG ré-encodé, sans EXIF, 2 048 px au plus). */
+  /**
+   * Type du fichier principal : `photo`, ou `video` (ADR 0037). Signé, et
+   * lié au chiffré par son rôle.
+   */
+  readonly mediaType: MediaType;
+  /**
+   * Fichier principal déjà traité : photo (JPEG ré-encodé, sans EXIF,
+   * 2 048 px au plus) ou vidéo (`prepareVideo`, métadonnées neutralisées).
+   */
   readonly photo: Uint8Array;
   /** Miniature déjà traitée. */
   readonly thumbnail: Uint8Array;
@@ -77,8 +87,10 @@ export interface SealPhotoInput {
 }
 
 /**
- * Chiffre la photo et sa miniature, enveloppe la clé pour le propriétaire et
- * chaque destinataire, et signe chaque accès (`sealItem`).
+ * Chiffre le fichier principal (photo ou vidéo, selon `mediaType`) et sa
+ * miniature, enveloppe la clé pour le propriétaire et chaque destinataire, et
+ * signe chaque accès (`sealItem`). Nom historique `sealPhoto`, gardé depuis
+ * les vidéos (ADR 0037).
  *
  * Pourquoi le propriétaire a son propre accès : la base l'exige (ensemble
  * exact = expéditeur et destinataires), et c'est lui qui permet de donner
@@ -88,11 +100,12 @@ export interface SealPhotoInput {
  * @param input - Item, photo, clés et destinataires.
  * @returns Les fichiers chiffrés et les champs à envoyer.
  * @throws {CryptoError} `INVALID_INPUT` si un champ est refusé par le format
- *   (photo de plus de 25 Mio, date mal formée…), `OPERATION_FAILED` si
+ *   (photo ou miniature de plus de 25 Mio, vidéo de plus de 50 Mio, date
+ *   mal formée…), `OPERATION_FAILED` si
  *   libsodium échoue.
  * @example
  * ```ts
- * const sealed = sealPhoto(crypto, { calendarId, itemId, revision: 1, ownerId, revealLocal, photo, thumbnail, ownerKeys, recipients });
+ * const sealed = sealPhoto(crypto, { calendarId, itemId, revision: 1, ownerId, revealLocal, mediaType: 'photo', photo, thumbnail, ownerKeys, recipients });
  * ```
  */
 export function sealPhoto(crypto: LueurCrypto, input: SealPhotoInput): SealedPhoto {
@@ -102,7 +115,7 @@ export function sealPhoto(crypto: LueurCrypto, input: SealPhotoInput): SealedPho
     calendarId: input.calendarId,
     senderId: input.ownerId,
     revealLocal: input.revealLocal,
-    mediaType: 'photo',
+    mediaType: input.mediaType,
     photo: input.photo,
     thumbnail: input.thumbnail,
     recipients: [
@@ -118,6 +131,7 @@ export function sealPhoto(crypto: LueurCrypto, input: SealPhotoInput): SealedPho
     photoEnvelope: sealed.photoEnvelope,
     thumbnailEnvelope: sealed.thumbnailEnvelope,
     media: {
+      mediaType: sealed.fields.mediaType,
       photoHash: bytesToBase64Url(sealed.fields.photoHash),
       thumbnailHash: bytesToBase64Url(sealed.fields.thumbnailHash),
       photoSize: sealed.photoEnvelope.length,

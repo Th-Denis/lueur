@@ -11,12 +11,14 @@
  * - codes : 401 → `signed_out`, 429 → `throttled`, tout le reste (404, 500,
  *   403, 200 sans corps, corps vide) → `failed`, sans distinction entre
  *   « pas encore ouverte », « absente » et une panne ;
- * - lecture bornée EN FLUX : au-delà de `MAX_MEDIA_ENVELOPE_BYTES`, le flux
+ * - lecture bornée EN FLUX, selon le rôle (ADR 0037) : au-delà de 50 Mio +
+ *   41 octets pour le fichier principal (photo ou vidéo) et de 25 Mio + 41
+ *   pour une miniature (`maxPartEnvelopeBytes`), le flux
  *   est annulé et le résultat est `failed`, même sans `Content-Length` (ou
  *   avec un `Content-Length` mensonger) ; exactement la borne passe ;
  * - erreur réseau ou redirection refusée (rejet de `fetch`) → `failed`.
  */
-import { MAX_MEDIA_ENVELOPE_BYTES } from '@lueur/core';
+import { MAX_MEDIA_ENVELOPE_BYTES, MAX_VIDEO_ENVELOPE_BYTES } from '@lueur/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { fetchEnvelope } from './envelope-fetch';
@@ -163,61 +165,85 @@ describe('fetchEnvelope : codes de réponse', () => {
   });
 });
 
+/**
+ * Borne de lecture selon le rôle (ADR 0037) : le fichier principal peut être
+ * une vidéo (50 Mio + 41), la miniature reste à 25 Mio + 41. Le type signé
+ * est ensuite revérifié par `openItemMedia`.
+ */
+const BOUNDS = [
+  ['photo', MAX_VIDEO_ENVELOPE_BYTES],
+  ['thumbnail', MAX_MEDIA_ENVELOPE_BYTES],
+] as const;
+
 describe('fetchEnvelope : lecture bornée en flux', () => {
-  it('accepte un fichier de exactement MAX_MEDIA_ENVELOPE_BYTES', async () => {
-    // Arrange
-    const { stream } = countingStream(MAX_MEDIA_ENVELOPE_BYTES);
-    const fetchImpl = fakeFetch(() => new Response(stream));
-
-    // Act
-    const result = await fetchEnvelope(ITEM_ID, 'photo', fetchImpl);
-
-    // Assert
-    expect(result.status).toBe('ok');
-    expect(result.status === 'ok' ? result.envelope.byteLength : 0).toBe(MAX_MEDIA_ENVELOPE_BYTES);
+  it('borne le fichier principal au plafond vidéo et la miniature à 25 Mio + 41 octets', () => {
+    expect(MAX_VIDEO_ENVELOPE_BYTES).toBe(50 * 1024 * 1024 + 41);
+    expect(MAX_MEDIA_ENVELOPE_BYTES).toBe(25 * 1024 * 1024 + 41);
   });
 
-  it('refuse un octet de trop', async () => {
+  it.each(BOUNDS)(
+    'accepte pour %s un fichier de exactement la borne (%i octets)',
+    async (part, bound) => {
+      // Arrange
+      const { stream } = countingStream(bound);
+      const fetchImpl = fakeFetch(() => new Response(stream));
+
+      // Act
+      const result = await fetchEnvelope(ITEM_ID, part, fetchImpl);
+
+      // Assert
+      expect(result.status).toBe('ok');
+      expect(result.status === 'ok' ? result.envelope.byteLength : 0).toBe(bound);
+    },
+  );
+
+  it.each(BOUNDS)('refuse pour %s un octet de trop (borne %i)', async (part, bound) => {
     // Arrange : le flux est déjà terminé quand le dernier octet est lu, son
     // annulation n'est donc pas observable ici (voir le flux sans fin).
-    const { stream } = countingStream(MAX_MEDIA_ENVELOPE_BYTES + 1);
+    const { stream } = countingStream(bound + 1);
     const fetchImpl = fakeFetch(() => new Response(stream));
 
     // Act
-    const result = await fetchEnvelope(ITEM_ID, 'photo', fetchImpl);
+    const result = await fetchEnvelope(ITEM_ID, part, fetchImpl);
 
     // Assert
     expect(result).toEqual({ status: 'failed' });
   });
 
-  it('coupe un flux sans fin sans en lire beaucoup plus que la borne', async () => {
-    // Arrange : aucun Content-Length, flux infini.
-    const { stream, state } = countingStream(Number.POSITIVE_INFINITY);
-    const fetchImpl = fakeFetch(() => new Response(stream));
+  it.each(BOUNDS)(
+    'coupe pour %s un flux sans fin sans en lire beaucoup plus que la borne (%i)',
+    async (part, bound) => {
+      // Arrange : aucun Content-Length, flux infini.
+      const { stream, state } = countingStream(Number.POSITIVE_INFINITY);
+      const fetchImpl = fakeFetch(() => new Response(stream));
 
-    // Act
-    const result = await fetchEnvelope(ITEM_ID, 'photo', fetchImpl);
+      // Act
+      const result = await fetchEnvelope(ITEM_ID, part, fetchImpl);
 
-    // Assert : arrêté dans le morceau qui dépasse (plus un morceau d'avance au plus).
-    expect(result).toEqual({ status: 'failed' });
-    expect(state.cancelled).toBe(true);
-    expect(state.delivered).toBeLessThanOrEqual(MAX_MEDIA_ENVELOPE_BYTES + 2 * CHUNK_BYTES);
-  });
+      // Assert : arrêté dans le morceau qui dépasse (plus un morceau d'avance au plus).
+      expect(result).toEqual({ status: 'failed' });
+      expect(state.cancelled).toBe(true);
+      expect(state.delivered).toBeLessThanOrEqual(bound + 2 * CHUNK_BYTES);
+    },
+  );
 
-  it('ignore un Content-Length mensonger : la borne est celle des octets lus', async () => {
-    // Arrange : l'en-tête annonce 10 octets, le flux en livre trop.
-    const { stream, state } = countingStream(MAX_MEDIA_ENVELOPE_BYTES + CHUNK_BYTES);
-    const fetchImpl = fakeFetch(
-      () => new Response(stream, { headers: { 'content-length': '10' } }),
-    );
+  it.each(BOUNDS)(
+    'ignore pour %s un Content-Length mensonger : la borne est celle des octets lus',
+    async (part, bound) => {
+      // Arrange : l'en-tête annonce 10 octets, le flux en livre trop.
+      const { stream, state } = countingStream(bound + CHUNK_BYTES);
+      const fetchImpl = fakeFetch(
+        () => new Response(stream, { headers: { 'content-length': '10' } }),
+      );
 
-    // Act
-    const result = await fetchEnvelope(ITEM_ID, 'photo', fetchImpl);
+      // Act
+      const result = await fetchEnvelope(ITEM_ID, part, fetchImpl);
 
-    // Assert
-    expect(result).toEqual({ status: 'failed' });
-    expect(state.cancelled).toBe(true);
-  });
+      // Assert
+      expect(result).toEqual({ status: 'failed' });
+      expect(state.cancelled).toBe(true);
+    },
+  );
 });
 
 describe('fetchEnvelope : erreurs', () => {

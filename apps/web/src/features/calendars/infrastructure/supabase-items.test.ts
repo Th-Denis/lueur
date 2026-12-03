@@ -348,6 +348,27 @@ describe('createSupabaseItemDirectory.listOwned', () => {
     expect(technicalOutput()).toBe('');
   });
 
+  it('lit le type de média de chaque ligne (photo ou vidéo)', async () => {
+    // Arrange
+    const { client } = fakeUserClient({
+      items: {
+        data: [itemRow(ITEM_ID), { ...itemRow(OTHER_ITEM_ID), media_type: 'video' }],
+        error: null,
+      },
+      item_keys: { data: [], error: null },
+      ...NO_SLOTS,
+    });
+
+    // Act
+    const items = await createSupabaseItemDirectory(client).listOwned(SESSION, CALENDAR_ID);
+
+    // Assert
+    expect(items).toEqual([
+      expectedItem(ITEM_ID, false),
+      { ...expectedItem(OTHER_ITEM_ID, false), mediaType: 'video' },
+    ]);
+  });
+
   it('ignore une clé d’une autre révision que l’item', async () => {
     // Arrange : item en révision 2, clé restée en révision 1.
     const { client } = fakeUserClient({
@@ -473,6 +494,7 @@ describe('createSupabaseItemDirectory.readOwned', () => {
           calendar_id: CALENDAR_ID,
           revision: 2,
           status: 'pending',
+          media_type: 'video',
           photo_size: 1_041,
           thumbnail_size: 141,
           calendars: { deleted_at: null },
@@ -489,6 +511,7 @@ describe('createSupabaseItemDirectory.readOwned', () => {
       calendarId: CALENDAR_ID,
       revision: 2,
       status: 'pending',
+      mediaType: 'video',
       photoSize: 1_041,
       thumbnailSize: 141,
     });
@@ -496,7 +519,7 @@ describe('createSupabaseItemDirectory.readOwned', () => {
       {
         table: 'items',
         columns:
-          'calendar_id, revision, status, photo_size, thumbnail_size, calendars!inner(deleted_at)',
+          'calendar_id, revision, status, media_type, photo_size, thumbnail_size, calendars!inner(deleted_at)',
         filters: [
           `id=${ITEM_ID}`,
           `sender_id=${SESSION.userId}`,
@@ -533,6 +556,7 @@ describe('createSupabaseItemDirectory.readOwned', () => {
 
 /** Champs d'une révision, décodés. */
 const MEDIA: ItemMediaFields = {
+  mediaType: 'photo',
   photoHash: bytes(32, 1),
   thumbnailHash: bytes(32, 2),
   photoSize: 1_041,
@@ -628,6 +652,26 @@ describe('createSupabaseItemWriter : paramètres RPC exacts', () => {
     ]);
   });
 
+  it.each([
+    ['createItem', 'create_item'],
+    ['replaceItem', 'replace_item_media'],
+  ] as const)('%s transmet le type video dans p_media_type (%s)', async (name, rpc) => {
+    // Arrange
+    const { client, calls } = fakeServiceClient({ error: null });
+    const writer = createSupabaseItemWriter(client);
+    const video: ItemMediaFields = { ...MEDIA, mediaType: 'video' };
+
+    // Act
+    await (name === 'createItem'
+      ? writer.createItem(SESSION, CALENDAR_ID, ITEM_ID, '2026-12-01T08:00:00', video, GRANTS)
+      : writer.replaceItem(SESSION, ITEM_ID, 2, video, GRANTS));
+
+    // Assert
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.name).toBe(rpc);
+    expect(calls[0]?.args).toMatchObject({ p_media_type: 'video' });
+  });
+
   it('replaceItem envoie la révision, les octets et les accès parallèles', async () => {
     // Arrange
     const { client, calls } = fakeServiceClient({ error: null });
@@ -644,6 +688,7 @@ describe('createSupabaseItemWriter : paramètres RPC exacts', () => {
           p_session_id: SESSION.sessionId,
           p_item_id: ITEM_ID,
           p_revision: 2,
+          p_media_type: 'photo',
           p_photo_hash: bytea(bytes(32, 1)),
           p_thumbnail_hash: bytea(bytes(32, 2)),
           p_photo_size: 1_041,

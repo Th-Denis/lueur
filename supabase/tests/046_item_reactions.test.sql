@@ -747,7 +747,7 @@ select throws_ok($$ select pg_temp.react('kiri', 'kiri1', 'tz', 2, 81) $$, 'P000
   'case refermée : set_item_reaction répond P0002 à kiri');
 select is(
   public.replace_item_media(pg_temp.u('alice'), pg_temp.s('alice1'), pg_temp.v7('tz'), 2,
-                            pg_temp.b(9, 32), pg_temp.b(10, 32), 2000, 200,
+                            'photo', pg_temp.b(9, 32), pg_temp.b(10, 32), 2000, 200,
                             array[pg_temp.u('alice'), pg_temp.u('kiri')],
                             array[pg_temp.b(11, 80), pg_temp.b(11, 80)],
                             array[pg_temp.b(12, 64), pg_temp.b(12, 64)]),

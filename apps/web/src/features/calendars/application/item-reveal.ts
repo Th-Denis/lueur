@@ -13,7 +13,7 @@
  * base, derrière l'Edge Function (règle 3). Ce cas d'usage ajoute : session
  * et étape MFA, validation Zod (règle 13) et compteur par IP `item_download`.
  */
-import { MAX_MEDIA_ENVELOPE_BYTES, mediaPartSchema, itemIdSchema } from '@lueur/core';
+import { maxPartEnvelopeBytes, mediaPartSchema, itemIdSchema } from '@lueur/core';
 import { z } from 'zod';
 
 import type { RequestContext } from '../../auth/application/ports';
@@ -33,7 +33,7 @@ const revealTargetSchema = z
 export interface DeliveredEnvelope {
   /** Octets chiffrés, relayés sans être lus ni gardés en mémoire. */
   readonly body: ReadableStream<Uint8Array>;
-  /** Taille annoncée par le stockage, bornée par `MAX_MEDIA_ENVELOPE_BYTES`. */
+  /** Taille annoncée par le stockage, bornée par `maxPartEnvelopeBytes(part)`. */
   readonly size: number;
 }
 
@@ -133,6 +133,11 @@ export async function revealItemMedia(
     default:
       return { outcome: grant.outcome };
   }
-  const envelope = await dependencies.revealer.download(grant.signedPath, MAX_MEDIA_ENVELOPE_BYTES);
+  // Plafond du rôle : le fichier principal peut être une vidéo (ADR 0037) ;
+  // le navigateur vérifie ensuite la borne du type signé.
+  const envelope = await dependencies.revealer.download(
+    grant.signedPath,
+    maxPartEnvelopeBytes(parsed.data.part),
+  );
   return envelope === null ? { outcome: 'unavailable' } : { outcome: 'delivered', envelope };
 }

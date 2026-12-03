@@ -414,6 +414,23 @@ describe('createSupabaseReceivedDirectory.readReceived : lectures', () => {
     expect(technicalOutput()).toBe('');
   });
 
+  it('lit le type de média de l’item ouvert (vidéo)', async () => {
+    // Arrange
+    const { client } = fakeUserClient(
+      detailResults({
+        items: { data: [{ ...itemRow(OPEN_ITEM), media_type: 'video' }], error: null },
+      }),
+    );
+
+    // Act
+    const detail = await createSupabaseReceivedDirectory(client).readReceived(SESSION, CALENDAR_ID);
+
+    // Assert
+    expect(detail === null || detail === 'not_found' ? null : detail.openedItems).toEqual([
+      { ...expectedItem(OPEN_ITEM), mediaType: 'video' },
+    ]);
+  });
+
   it('renvoie not_found si la base ne rend aucune copie (pas destinataire, absent ou supprimé)', async () => {
     // Arrange
     const { client } = fakeUserClient(

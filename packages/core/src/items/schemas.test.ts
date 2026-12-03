@@ -11,9 +11,11 @@
  * - schémas des actions (appliqués des deux côtés, règle 13) : clé
  *   enveloppée de EXACTEMENT 80 octets, signature de 64, empreinte de 32 ;
  *   taille d'un fichier chiffré de 42 octets (en-tête, étiquette et 1 octet)
- *   à 25 Mio + 41 ; 1 à 31 accès DISTINCTS ; 1 à 200 accès ajoutés pour des
- *   items DISTINCTS ; révision ≥ 2 pour un remplacement ; type `photo`
- *   seulement ; objets stricts : aucune identité (`senderId`, `ownerId`,
+ *   à 25 Mio + 41 pour une photo et pour TOUTE miniature, 50 Mio + 41 pour
+ *   le fichier principal d'une vidéo (ADR 0037) ; 1 à 31 accès DISTINCTS ;
+ *   1 à 200 accès ajoutés pour des items DISTINCTS ; révision ≥ 2 pour un
+ *   remplacement ; type `photo` ou `video`, obligatoire à la création comme
+ *   au remplacement (le type est signé à chaque révision) ; objets stricts : aucune identité (`senderId`, `ownerId`,
  *   `userId`) ni état (`status`) accepté du corps ;
  * - `mediaUploadTargetSchema` (chemin de la route d'envoi) : révision en
  *   texte décimal canonique (`^[1-9]\d{0,9}$`, jamais `01`, `1.0`, `1e3`),
@@ -31,7 +33,12 @@ import {
   itemReplacementInputSchema,
   MAX_MEDIA_BYTES,
   MAX_MEDIA_ENVELOPE_BYTES,
+  MAX_VIDEO_ENVELOPE_BYTES,
+  MAX_VIDEO_MEDIA_BYTES,
+  maxMainEnvelopeBytes,
+  maxPartEnvelopeBytes,
   mediaEnvelopeSizeSchema,
+  mediaTypeSchema,
   mediaUploadTargetSchema,
   revealLocalSchema,
 } from './schemas';
@@ -107,6 +114,7 @@ const CREATION = {
 const REPLACEMENT = {
   itemId: ITEM_ID,
   revision: 2,
+  mediaType: 'photo',
   ...MEDIA,
   grants: [grant(OWNER_ID)],
 };
@@ -196,20 +204,28 @@ describe('revealLocalSchema', () => {
 });
 
 describe('mediaEnvelopeSizeSchema', () => {
-  it.each([42, 1_000, MAX_MEDIA_ENVELOPE_BYTES])('accepte une taille de %i octets', (size) => {
+  it.each([
+    42,
+    1_000,
+    MAX_MEDIA_ENVELOPE_BYTES,
+    MAX_MEDIA_ENVELOPE_BYTES + 1,
+    MAX_VIDEO_ENVELOPE_BYTES,
+  ])('accepte une taille de %i octets', (size) => {
     expect(mediaEnvelopeSizeSchema.parse(size)).toBe(size);
   });
 
-  it('borne à 25 Mio + 41 octets d’en-tête et d’étiquette', () => {
+  it('borne la photo à 25 Mio + 41 et la vidéo à 50 Mio + 41 octets d’en-tête et d’étiquette', () => {
     expect(MAX_MEDIA_BYTES).toBe(25 * 1024 * 1024);
     expect(MAX_MEDIA_ENVELOPE_BYTES).toBe(25 * 1024 * 1024 + 41);
+    expect(MAX_VIDEO_MEDIA_BYTES).toBe(50 * 1024 * 1024);
+    expect(MAX_VIDEO_ENVELOPE_BYTES).toBe(50 * 1024 * 1024 + 41);
   });
 
   it.each([
     ['41 (en-tête et étiquette sans contenu)', 41],
     ['0', 0],
     ['négative', -1],
-    ['25 Mio + 42', MAX_MEDIA_ENVELOPE_BYTES + 1],
+    ['50 Mio + 42 (au-delà de la borne vidéo)', MAX_VIDEO_ENVELOPE_BYTES + 1],
     ['fractionnaire', 1_000.5],
     ['texte', '1000'],
     ['NaN', Number.NaN],
@@ -247,7 +263,17 @@ describe('itemCreationInputSchema', () => {
     ['empreinte en base64 standard (+ et /)', { photoHash: `${'+/'.repeat(21)}AA` }],
     ['taille de photo de 41 octets', { photoSize: 41 }],
     ['taille de miniature au-delà de 25 Mio + 41', { thumbnailSize: MAX_MEDIA_ENVELOPE_BYTES + 1 }],
-    ['type vidéo', { mediaType: 'video' }],
+    ['type audio', { mediaType: 'audio' }],
+    ['type en majuscules', { mediaType: 'Video' }],
+    ['photo au-delà de 25 Mio + 41', { photoSize: MAX_MEDIA_ENVELOPE_BYTES + 1 }],
+    [
+      'miniature de vidéo au-delà de 25 Mio + 41',
+      { mediaType: 'video', thumbnailSize: MAX_MEDIA_ENVELOPE_BYTES + 1 },
+    ],
+    [
+      'vidéo au-delà de 50 Mio + 41',
+      { mediaType: 'video', photoSize: MAX_VIDEO_ENVELOPE_BYTES + 1 },
+    ],
     ['date avec fuseau', { revealLocal: '2026-12-01T08:00:00Z' }],
     ['date du 31 février', { revealLocal: '2026-02-31T08:00:00' }],
     ['item en UUID v4', { itemId: OWNER_ID }],
@@ -266,16 +292,33 @@ describe('itemCreationInputSchema', () => {
     expect(itemCreationInputSchema.safeParse({ ...CREATION, ...change }).success).toBe(false);
   });
 
-  it.each(['photoHash', 'thumbnailHash', 'photoSize', 'thumbnailSize', 'grants', 'revealLocal'])(
-    'refuse une création sans %s',
-    (field) => {
-      // Arrange
-      const input = Object.fromEntries(Object.entries(CREATION).filter(([key]) => key !== field));
+  it.each([
+    ['une photo de 25 Mio + 41', { mediaType: 'photo', photoSize: MAX_MEDIA_ENVELOPE_BYTES }],
+    ['une vidéo de 50 Mio + 41', { mediaType: 'video', photoSize: MAX_VIDEO_ENVELOPE_BYTES }],
+    ['une vidéo de 25 Mio + 42', { mediaType: 'video', photoSize: MAX_MEDIA_ENVELOPE_BYTES + 1 }],
+    [
+      'une miniature de vidéo de 25 Mio + 41',
+      { mediaType: 'video', thumbnailSize: MAX_MEDIA_ENVELOPE_BYTES },
+    ],
+  ])('accepte %s', (_label, change) => {
+    expect(itemCreationInputSchema.safeParse({ ...CREATION, ...change }).success).toBe(true);
+  });
 
-      // Act + Assert
-      expect(itemCreationInputSchema.safeParse(input).success).toBe(false);
-    },
-  );
+  it.each([
+    'photoHash',
+    'thumbnailHash',
+    'photoSize',
+    'thumbnailSize',
+    'grants',
+    'revealLocal',
+    'mediaType',
+  ])('refuse une création sans %s', (field) => {
+    // Arrange
+    const input = Object.fromEntries(Object.entries(CREATION).filter(([key]) => key !== field));
+
+    // Act + Assert
+    expect(itemCreationInputSchema.safeParse(input).success).toBe(false);
+  });
 
   it('accepte 31 accès distincts (expéditeur et 30 destinataires) et refuse le 32e', () => {
     // Arrange
@@ -303,6 +346,26 @@ describe('itemReplacementInputSchema', () => {
     expect(itemReplacementInputSchema.parse(REPLACEMENT).revision).toBe(2);
   });
 
+  it.each([
+    [
+      'une photo devenue vidéo de 50 Mio + 41',
+      { mediaType: 'video', photoSize: MAX_VIDEO_ENVELOPE_BYTES },
+    ],
+    ['une vidéo redevenue photo', { mediaType: 'photo' }],
+  ])('accepte %s (le type est signé à chaque révision)', (_label, change) => {
+    expect(itemReplacementInputSchema.safeParse({ ...REPLACEMENT, ...change }).success).toBe(true);
+  });
+
+  it('refuse un remplacement sans type de média', () => {
+    // Arrange : le type change le rôle du chiffré, il n'est jamais déduit.
+    const withoutType = Object.fromEntries(
+      Object.entries(REPLACEMENT).filter(([key]) => key !== 'mediaType'),
+    );
+
+    // Act + Assert
+    expect(itemReplacementInputSchema.safeParse(withoutType).success).toBe(false);
+  });
+
   it('accepte la plus grande révision possible (2^31 − 1)', () => {
     expect(
       itemReplacementInputSchema.safeParse({ ...REPLACEMENT, revision: 2_147_483_647 }).success,
@@ -320,6 +383,19 @@ describe('itemReplacementInputSchema', () => {
     ['expéditeur glissé', { senderId: OWNER_ID }],
     ['aucun accès', { grants: [] }],
     ['accès en double', { grants: [grant(OWNER_ID), grant(OWNER_ID)] }],
+    ['type inconnu', { mediaType: 'audio' }],
+    [
+      'photo au-delà de 25 Mio + 41',
+      { mediaType: 'photo', photoSize: MAX_MEDIA_ENVELOPE_BYTES + 1 },
+    ],
+    [
+      'miniature au-delà de 25 Mio + 41',
+      { mediaType: 'video', thumbnailSize: MAX_MEDIA_ENVELOPE_BYTES + 1 },
+    ],
+    [
+      'vidéo au-delà de 50 Mio + 41',
+      { mediaType: 'video', photoSize: MAX_VIDEO_ENVELOPE_BYTES + 1 },
+    ],
   ])('refuse %s', (_label, change) => {
     expect(itemReplacementInputSchema.safeParse({ ...REPLACEMENT, ...change }).success).toBe(false);
   });
@@ -396,6 +472,26 @@ describe('itemKeysAdditionInputSchema', () => {
     expect(itemKeysAdditionInputSchema.safeParse({ ...KEY_ADDITION, ...change }).success).toBe(
       false,
     );
+  });
+});
+
+describe('mediaTypeSchema et bornes selon le type ou le rôle', () => {
+  it.each(['photo', 'video'])('accepte le type %s', (type) => {
+    expect(mediaTypeSchema.safeParse(type).success).toBe(true);
+  });
+
+  it.each(['audio', 'Photo', '', 'video ', null])('refuse le type « %s »', (type) => {
+    expect(mediaTypeSchema.safeParse(type).success).toBe(false);
+  });
+
+  it('borne le fichier principal selon le type : 25 Mio + 41 pour une photo, 50 Mio + 41 pour une vidéo', () => {
+    expect(maxMainEnvelopeBytes('photo')).toBe(MAX_MEDIA_ENVELOPE_BYTES);
+    expect(maxMainEnvelopeBytes('video')).toBe(MAX_VIDEO_ENVELOPE_BYTES);
+  });
+
+  it('borne le fichier principal au plafond vidéo et la miniature à 25 Mio + 41 quand le type n’est pas encore vérifié', () => {
+    expect(maxPartEnvelopeBytes('photo')).toBe(MAX_VIDEO_ENVELOPE_BYTES);
+    expect(maxPartEnvelopeBytes('thumbnail')).toBe(MAX_MEDIA_ENVELOPE_BYTES);
   });
 });
 

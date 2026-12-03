@@ -13,7 +13,9 @@
  *   ou un autre expéditeur, une révision inférieure au plancher local
  *   (anti-rejeu), une enveloppe ou un accès altérés d'un seul bit, une
  *   enveloppe de l'autre fichier (empreinte), un base64url invalide venu du
- *   serveur, la mauvaise clé de signature, ou l'accès d'un autre membre.
+ *   serveur, la mauvaise clé de signature, ou l'accès d'un autre membre ;
+ * - vidéo (ADR 0037) : une vidéo s'ouvre annoncée comme vidéo ; un type
+ *   annoncé différent du type signé (photo ↔ vidéo) donne `null`.
  */
 import { base64UrlToBytes, bytesToBase64Url } from '@lueur/core';
 import { loadLueurCrypto, type LueurCrypto, type UserKeyPairs } from '@lueur/crypto';
@@ -56,6 +58,7 @@ beforeAll(async () => {
     revision: 2,
     ownerId: OWNER_ID,
     revealLocal: REVEAL_LOCAL,
+    mediaType: 'photo',
     photo: PHOTO,
     thumbnail: THUMBNAIL,
     ownerKeys: owner,
@@ -175,6 +178,47 @@ describe('openMedia : ouverture réussie', () => {
 
     // Assert
     expect(image).toEqual(PHOTO);
+  });
+});
+
+describe('openMedia : vidéo (ADR 0037)', () => {
+  it('ouvre une vidéo annoncée comme vidéo, et refuse (null) la même annoncée comme photo', () => {
+    // Arrange
+    const video = sealPhoto(crypto, {
+      calendarId: CALENDAR_ID,
+      itemId: ITEM_ID,
+      revision: 2,
+      ownerId: OWNER_ID,
+      revealLocal: REVEAL_LOCAL,
+      mediaType: 'video',
+      photo: PHOTO,
+      thumbnail: THUMBNAIL,
+      ownerKeys: owner,
+      recipients: [{ userId: BEA_ID, publicKeys: crypto.getPublicKeys(bea) }],
+    });
+    const grant = video.media.grants.find((candidate) => candidate.recipientId === BEA_ID);
+    if (grant === undefined) {
+      throw new Error('accès absent');
+    }
+    const item = beaItem({
+      mediaType: 'video',
+      photoHash: video.media.photoHash,
+      thumbnailHash: video.media.thumbnailHash,
+      grant: { wrappedKey: grant.wrappedKey, signature: grant.signature },
+    });
+
+    // Act + Assert
+    expect(openMedia(crypto, beaOpens({ item, envelope: video.photoEnvelope }))).toEqual(PHOTO);
+    expect(
+      openMedia(
+        crypto,
+        beaOpens({ item: { ...item, mediaType: 'photo' }, envelope: video.photoEnvelope }),
+      ),
+    ).toBeNull();
+  });
+
+  it('refuse (null) une photo annoncée comme vidéo', () => {
+    expect(openMedia(crypto, beaOpens({ item: beaItem({ mediaType: 'video' }) }))).toBeNull();
   });
 });
 

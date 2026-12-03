@@ -105,7 +105,8 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
  *
  * Pourquoi exclure la route d'envoi : le proxy met en mémoire le corps de la
  * requête, mais seulement ses 10 premiers Mo (`proxyClientMaxBodySize`) ; une
- * photo chiffrée (jusqu'à 25 Mio) serait tronquée sans erreur. Relever cette
+ * photo chiffrée (jusqu'à 25 Mio) ou une vidéo chiffrée (jusqu'à 50 Mio,
+ * ADR 0037) serait tronquée sans erreur. Relever cette
  * limite pour tout le site exposerait chaque page à des corps démesurés. La
  * route lit elle-même la session (cookies), refuse une origine étrangère et
  * ne renvoie aucun contenu à protéger par la CSP.

@@ -13,7 +13,7 @@
  * propre clé de signature). Tout refus donne `null` : l'interface affiche
  * « photo illisible », sans détail.
  */
-import { base64UrlToBytes } from '@lueur/core';
+import { base64UrlToBytes, type MediaType } from '@lueur/core';
 import type { LueurCrypto, UserKeyPairs } from '@lueur/crypto';
 
 import type { EncodedItemGrant } from '../application/item-ports';
@@ -30,8 +30,8 @@ export interface OpenableItem {
   readonly revision: number;
   /** Date d'ouverture flottante (signée). */
   readonly revealLocal: string;
-  /** Type de média. */
-  readonly mediaType: 'photo';
+  /** Type de média, signé : photo ou vidéo (ADR 0037). */
+  readonly mediaType: MediaType;
   /** Empreinte de la photo chiffrée (base64url). */
   readonly photoHash: string;
   /** Empreinte de la miniature chiffrée (base64url). */
