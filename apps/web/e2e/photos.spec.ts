@@ -663,9 +663,18 @@ test.describe('saisies refusées dans le navigateur', () => {
     );
     await expect(editorAlert(page)).toHaveText(INVALID_DATE_MESSAGE);
 
-    // Assert : aucune action serveur, aucun dépôt, aucun item.
+    // Assert : aucune action serveur d'envoi, aucun dépôt, aucun item. La
+    // lecture des réactions du calendrier (ADR 0036, `[calendarId]` pour seul
+    // argument) part d'elle-même au chargement, une fois les clés des
+    // destinataires vérifiées, parfois après le début du relevé : elle ne
+    // touche aucune photo et n'est pas comptée.
+    const reactionsRead = JSON.stringify([calendarId]);
     expect(
-      observed.filter((request) => request.actionId !== undefined || request.method === 'PUT'),
+      observed.filter(
+        (request) =>
+          (request.actionId !== undefined || request.method === 'PUT') &&
+          request.body.toString('utf8') !== reactionsRead,
+      ),
     ).toEqual([]);
     expect(itemRows(calendarId)).toEqual([]);
   });

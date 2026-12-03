@@ -28,6 +28,10 @@
  * Limite assumée : le HEIC n'est décodé que par les navigateurs qui le
  * savent (Safari) ; ailleurs, l'utilisateur est invité à convertir la photo.
  * Aucune dépendance n'est ajoutée pour cela (règle 9).
+ *
+ * La préparation des vidéos courtes (`video-processing.ts`, ADR 0037) réutilise
+ * `encodeJpeg`, `THUMBNAIL_MAX_SIDE` et `PreparedPhoto` pour leur miniature :
+ * même taille, même ré-encodage sans métadonnées.
  */
 import {
   applyColorMatrix,
@@ -46,16 +50,22 @@ import {
 
 /** Plus grand côté de la photo envoyée (specs). */
 export const PHOTO_MAX_SIDE = 2048;
-/** Plus grand côté de la miniature. */
+/** Plus grand côté de la miniature, d'une photo comme d'une vidéo. */
 export const THUMBNAIL_MAX_SIDE = 480;
 /** Qualité JPEG de la photo : bon compromis taille / fidélité. */
 const PHOTO_QUALITY = 0.86;
 /** Qualité JPEG de la miniature. */
 const THUMBNAIL_QUALITY = 0.8;
 
-/** Photo prête à être chiffrée. */
+/**
+ * Média prêt à être chiffré. Le nom date d'avant les vidéos : pour une vidéo
+ * courte (`prepareVideoFile`), `photo` porte la vidéo nettoyée.
+ */
 export interface PreparedPhoto {
-  /** JPEG ré-encodé, sans métadonnées. */
+  /**
+   * Fichier principal : JPEG ré-encodé, sans métadonnées ; ou, pour une
+   * vidéo, MP4/MOV aux métadonnées neutralisées (ADR 0037, D2).
+   */
   readonly photo: Uint8Array;
   /** Miniature JPEG, sans métadonnées. */
   readonly thumbnail: Uint8Array;
@@ -241,12 +251,22 @@ export function drawEditedInto(
 /**
  * Encode un canevas en JPEG, puis le vide.
  *
- * @param canvas - Canevas dessiné.
- * @param quality - Qualité JPEG.
+ * Exportée pour la miniature d'une vidéo (`video-processing.ts`) : un seul
+ * chemin d'encodage, donc une seule garantie « aucune métadonnée » (le
+ * canevas ne porte que des pixels).
+ *
+ * @param canvas - Canevas dessiné ; vidé (0 × 0) une fois l'encodage
+ *   terminé, réussi ou non.
+ * @param quality - Qualité JPEG, entre 0 et 1.
  * @returns Les octets du JPEG.
- * @throws {PhotoPreparationError} `undecodable` si l'encodage échoue.
+ * @throws {PhotoPreparationError} `undecodable` si l'encodage échoue (un
+ *   appelant vidéo la traduit en `VideoPreparationError`).
+ * @example
+ * ```ts
+ * const thumbnail = await encodeJpeg(canvas, 0.8);
+ * ```
  */
-async function encodeJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Uint8Array> {
+export async function encodeJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Uint8Array> {
   const blob = await new Promise<Blob | null>((resolve) => {
     canvas.toBlob(resolve, 'image/jpeg', quality);
   });

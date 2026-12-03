@@ -88,8 +88,11 @@ dans une grille du mois, avec un filtre par calendrier et une visionneuse du jou
 (sans EXIF) et chiffrée dans le navigateur ; les fichiers chiffrés partent par la route
 `PUT /api/item-media/…` du site. Le HEIC n'est lu que par Safari. Les vidéos courtes
 ([ADR 0037](docs/adr/0037-videos-courtes.md) : MP4 ou MOV, 30 s et 50 Mio au plus, chiffrées en
-un bloc comme les photos) sont prises en charge par le format, la base et la route d'envoi ;
-leur choix et leur lecture dans l'interface arrivent ensuite. Depuis l'étape 6, les fichiers
+un bloc comme les photos) se choisissent depuis l'édition d'un jour, par le même bouton que les
+photos, sans retouche possible ; leurs métadonnées sont neutralisées et leur miniature tirée
+dans le navigateur, avant le chiffrement. Elles se lisent dans la visionneuse et dans l'aperçu
+par le lecteur vidéo du navigateur, sans son au départ ; une vidéo HEVC (iPhone) ne se lit que
+sur les navigateurs qui décodent ce format, comme Safari. Depuis l'étape 6, les fichiers
 chiffrés se téléchargent par la route `GET /api/item-reveal/<item>/<photo|thumbnail>` du site,
 qui passe par l'Edge Function `reveal-item` (servie en local par la pile Supabase,
 `edge-runtime`).

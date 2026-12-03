@@ -27,10 +27,16 @@
  *   (pincer, double-toucher, molette). Le mode reste actif d'une photo à
  *   l'autre jusqu'à « Quitter le plein écran » ou Échap (qui ne ferme alors
  *   que le plein écran, pas la visionneuse).
- * - Réaction (ADR 0036) : sous une photo affichée, `ReactionBar` (emoji et
+ * - Vidéo courte (ADR 0037) : lecteur `<video>` natif (contrôles, sans son
+ *   au départ, `playsInline`), choisi d'après le type signé de l'item ; pas
+ *   de `PhotoZoom`, le lecteur a son propre plein écran. Le lecteur est
+ *   remonté à chaque URL (`key`) : un message « format non lu » ne survit pas
+ *   d'une vidéo à l'autre.
+ * - Réaction (ADR 0036) : sous une photo ou une vidéo affichée, `ReactionBar` (emoji et
  *   mot, scellés pour l'expéditeur et pour l'auteur seulement ; aucun autre
  *   destinataire ne les lit).
  */
+import type { MediaType } from '@lueur/core';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 import { ReactionBar } from '../../../../reactions/interface/components/reaction-bar';
@@ -43,6 +49,7 @@ import { useHorizontalSwipe } from '../month-grid/use-horizontal-swipe';
 import { SlotDoor, useRevokedOnChange, type ThumbnailBudget } from '../slot-door';
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, ExpandIcon } from '../../../../../ui/icons';
 import { PhotoZoom } from '../photo-zoom/photo-zoom';
+import { VideoPlayer } from '../video-player';
 import { nextStep, previousStep, skipCalendar, type ViewerStep } from './viewer-sequence';
 
 /** Alerte affichée quand la clé de l'expéditeur ne peut pas être crue. */
@@ -96,8 +103,10 @@ export interface DayViewerProps {
 interface ShownPhoto {
   /** Item de la photo : elle n'est montrée que sur l'étape de sa case. */
   readonly itemId: string;
-  /** URL `blob:` de l'image déchiffrée, révoquée au changement d'étape. */
+  /** URL `blob:` de l'image ou de la vidéo déchiffrée, révoquée au changement d'étape. */
   readonly url: string;
+  /** Type signé de l'item déchiffré : image ou lecteur vidéo (ADR 0037). */
+  readonly mediaType: MediaType;
 }
 
 /**
@@ -260,7 +269,18 @@ export function DayViewer({
             {calendar.blocked ? (
               <p className="auth-form__message auth-form__message--error">{BLOCKED_SENDER_KEY}</p>
             ) : null}
-            {shownHere !== null ? (
+            {shownHere?.mediaType === 'video' ? (
+              // Vidéo (ADR 0037) : lecteur natif, avec son propre plein écran ;
+              // choisi d'après le type SIGNÉ, vérifié à l'ouverture (N7).
+              <figure className="polaroid polaroid--video">
+                <VideoPlayer
+                  key={shownHere.url}
+                  url={shownHere.url}
+                  label={`Vidéo du ${formatRevealLocal(step.slot.revealLocal)}`}
+                />
+                <figcaption>{formatRevealLocal(step.slot.revealLocal)}</figcaption>
+              </figure>
+            ) : shownHere !== null ? (
               <figure className="polaroid">
                 <button
                   ref={expandButton}
@@ -295,8 +315,8 @@ export function DayViewer({
                   seen={seen}
                   takeThumbnailSlot={thumbnails.take}
                   releaseThumbnailSlot={thumbnails.release}
-                  onShow={(url) => {
-                    setShown({ itemId: step.slot.itemId, url });
+                  onShow={(url, mediaType) => {
+                    setShown({ itemId: step.slot.itemId, url, mediaType });
                   }}
                 />
               </div>
@@ -351,7 +371,10 @@ export function DayViewer({
           <ChevronRightIcon />
         </button>
       </div>
-      {immersive && shownHere !== null && step?.kind === 'photo' ? (
+      {immersive &&
+      shownHere !== null &&
+      shownHere.mediaType !== 'video' &&
+      step?.kind === 'photo' ? (
         <PhotoZoom
           key={shownHere.url}
           url={shownHere.url}

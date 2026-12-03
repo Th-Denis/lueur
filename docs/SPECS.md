@@ -12,7 +12,7 @@ Le projet est entièrement développé avec Claude Code, mais doit atteindre une
 
 - Comptes utilisateurs (inscription, connexion, gestion des appareils).
 - Création d'un « calendrier » : titre, destinataires, liste de cases datées.
-- Ajout d'une photo par case (une ou plusieurs photos par date possibles) ; vidéos courtes ensuite ([ADR 0037](adr/0037-videos-courtes.md)).
+- Ajout d'une photo par case (une ou plusieurs photos par date possibles), ou d'une vidéo courte ([ADR 0037](adr/0037-videos-courtes.md)).
 - Invitation de destinataires ayant un compte (par email ou pseudo).
 - Révélation : la photo n'est téléchargeable qu'à partir de sa date.
 - Vue destinataire : calendrier avec cases verrouillées / ouvertes, animation d'ouverture.
@@ -140,10 +140,10 @@ L'utilisateur ne gère jamais de fuseau : une case s'ouvre à l'heure locale du 
 
 ### Formats de médias (règle retenue)
 
-- V1 : photos en JPEG, PNG et HEIC ; vidéos courtes ajoutées ensuite (voir plus bas).
+- V1 : photos en JPEG, PNG et HEIC, puis vidéos courtes (voir plus bas).
 - Traitement sur l'appareil avant chiffrement : conversion en JPEG (ou WebP), suppression des métadonnées EXIF, redimensionnement (2 048 px sur le plus grand côté) et miniature chiffrée séparément.
 - Le type réel du fichier est vérifié (signature binaire), pas seulement son extension. Taille maximale avant traitement : 25 Mo.
-- Vidéos courtes ([ADR 0037](adr/0037-videos-courtes.md)) : MP4 et MOV, 30 s et 50 Mio au plus, sans réencodage ; métadonnées (lieu, appareil, dates) neutralisées sur l'appareil ; miniature tirée de la vidéo ; chiffrées en un bloc comme les photos.
+- Vidéos courtes ([ADR 0037](adr/0037-videos-courtes.md)) : MP4 et MOV, 30 s et 50 Mio au plus, sans réencodage ; métadonnées (lieu, appareil, dates) neutralisées sur l'appareil ; miniature tirée de la vidéo ; chiffrées en un bloc comme les photos ; pas de retouche ; lues par le lecteur natif du navigateur, sans son au départ et sans téléchargement proposé.
 - Colonne `media_type` (enum `photo`, `video`) ; le message vocal viendra plus tard sans migration lourde.
 
 ## 6. Modèle de données (Postgres)

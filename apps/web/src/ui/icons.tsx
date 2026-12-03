@@ -245,3 +245,13 @@ export function ExpandIcon(props: IconProps): ReactNode {
     </IconFrame>
   );
 }
+
+/** Caméra vidéo : signale une vidéo courte (ADR 0037). */
+export function VideoIcon(props: IconProps): ReactNode {
+  return (
+    <IconFrame {...props}>
+      <rect x="3" y="6" width="13" height="12" rx="2" />
+      <path d="M16 10.5 21 7v10l-5-3.5" />
+    </IconFrame>
+  );
+}

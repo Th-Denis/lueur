@@ -96,12 +96,30 @@ Module pur `packages/core/src/media/video-format.ts`, partagé avec le futur mob
   comptes vérifiés pour le saturer.
 - Infrastructure : la limite de corps de Caddy passe de 30 à 55 Mo.
 
-### D4. Interface (PR suivante)
+### D4. Interface
 
-- Choix d'une vidéo depuis la galerie ; refus clair au-delà de 30 s ou de 50 Mio (« filme en
-  1080p »), sans recompression dans le navigateur (dépendance de 30 Mo environ, refusée).
-- Lecture dans la visionneuse et le plein écran : `<video>` avec contrôles, sans son au départ,
-  `playsinline`, à partir d'une URL `blob:` libérée à la fermeture.
+- Choix d'une vidéo depuis la galerie, par le même sélecteur que les photos (MP4 et MOV
+  proposés) ; le type réel est reconnu à la signature binaire à l'envoi. Refus clair, avant tout
+  envoi, au-delà de 30 s ou de 50 Mio (« filmez en 1080p »), sans recompression dans le
+  navigateur (dépendance de 30 Mo environ, refusée). Pas de retouche pour une vidéo.
+- `prepareVideo` s'exécute dans un **Web Worker** (`video-preparation.worker.ts`) : la page ne se
+  fige jamais, même sur un fichier piégé (2e passe de la relecture, N2). Les octets sont
+  transférés, sans copie, et la source est effacée après usage. Le Worker est arrêté après sa
+  réponse ou au bout de **30 s** ; au-delà, l'envoi est refusé sans détail.
+- Miniature : une image vers 0,5 s, tirée de la vidéo **nettoyée** (`<video>` et canevas), réduite
+  à 480 px et ré-encodée en JPEG ; ce qui est montré est ce qui part. Chaque étape de lecture
+  (métadonnées, image) est bornée à **15 s** ; au-delà, ou si le navigateur ne sait pas lire la
+  vidéo, l'envoi est refusé et la vidéo en clair effacée.
+- Lecture dans la visionneuse et l'aperçu du propriétaire : `<video>` natif avec contrôles, sans
+  son au départ, `playsinline`, sans téléchargement proposé, à partir d'une URL `blob:` révoquée au
+  changement de case ou à la fermeture. Le choix entre `<img>` et `<video>` suit le type **signé**
+  de l'item, vérifié à l'ouverture (relecture, N7) ; le fichier déchiffré est annoncé
+  `video/mp4` (les MOV des téléphones ne sont lus par Chrome et Firefox que sous ce type). Pas de
+  zoom d'image : le lecteur a son propre plein écran. Un format non lu par le navigateur (HEVC)
+  donne un message, sans détail du fichier.
+- Repères : pictogramme « vidéo » sur la miniature du propriétaire, mention « vidéo » dans la
+  liste du jour. Chez le destinataire, rien avant l'ouverture (le type d'une case fermée est
+  masqué, D3).
 - Les réactions (ADR 0036) s'appliquent aux vidéos sans changement.
 - Hors périmètre : filmer avec l'appareil photo de Lueur, retoucher une vidéo.
 

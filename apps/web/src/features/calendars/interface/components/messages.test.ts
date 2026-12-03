@@ -10,11 +10,14 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import type { VideoPreparationRejection } from './video-processing';
+
 import {
   calendarErrorMessage,
   GENERIC_ERROR,
   itemErrorMessage,
   PHOTO_REJECTION_MESSAGES,
+  VIDEO_REJECTION_MESSAGES,
   type CalendarErrorReason,
   type ItemErrorReason,
 } from './messages';
@@ -171,5 +174,46 @@ describe('PHOTO_REJECTION_MESSAGES (étape 5c-2)', () => {
     expect(PHOTO_REJECTION_MESSAGES.too_large).toMatch(/25 Mo/);
     expect(PHOTO_REJECTION_MESSAGES.unsupported).toMatch(/JPEG, PNG ou HEIC/);
     expect(PHOTO_REJECTION_MESSAGES.undecodable).toMatch(/HEIC/);
+  });
+});
+
+describe('VIDEO_REJECTION_MESSAGES (ADR 0037, D4)', () => {
+  /** Tous les motifs de refus d'une vidéo, liste fermée. */
+  const VIDEO_REASONS: readonly VideoPreparationRejection[] = [
+    'too_large',
+    'too_long',
+    'unsupported',
+    'malformed',
+    'undecodable',
+  ];
+
+  it('a exactement un message par motif de refus d’une vidéo', () => {
+    // Assert : une clé par motif, ni plus ni moins, et des messages distincts.
+    expect(Object.keys(VIDEO_REJECTION_MESSAGES).sort()).toEqual([...VIDEO_REASONS].sort());
+    expect(new Set(Object.values(VIDEO_REJECTION_MESSAGES)).size).toBe(VIDEO_REASONS.length);
+  });
+
+  it('nomme les limites et les formats acceptés', () => {
+    expect(VIDEO_REJECTION_MESSAGES.too_large).toMatch(/50 Mo/u);
+    expect(VIDEO_REJECTION_MESSAGES.too_long).toMatch(/30 secondes/u);
+    expect(VIDEO_REJECTION_MESSAGES.unsupported).toMatch(/MP4 ou MOV/u);
+  });
+
+  it('se distingue des messages des photos', () => {
+    expect(VIDEO_REJECTION_MESSAGES.too_large).not.toBe(PHOTO_REJECTION_MESSAGES.too_large);
+    expect(VIDEO_REJECTION_MESSAGES.unsupported).not.toBe(PHOTO_REJECTION_MESSAGES.unsupported);
+    expect(VIDEO_REJECTION_MESSAGES.undecodable).not.toBe(PHOTO_REJECTION_MESSAGES.undecodable);
+  });
+
+  it('ne contient aucun détail technique (boîte, motif interne, code, identifiant)', () => {
+    // Act
+    const all = Object.values(VIDEO_REJECTION_MESSAGES).join(' | ');
+
+    // Assert
+    expect(all).not.toMatch(
+      /ftyp|moov|mdat|mvhd|udta|worker|unsupported_format|malformed|undecodable|too_long|exception|error|stack|0x/iu,
+    );
+    expect(all).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/iu);
+    expect(all).not.toMatch(/blob:|https?:/iu);
   });
 });
