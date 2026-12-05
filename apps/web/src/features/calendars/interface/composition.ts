@@ -4,7 +4,10 @@
  * et, depuis l'étape 5c-2 (ADR 0017), celles des photos (stockage, purges
  * après la réponse) ; depuis l'étape 6 (ADR 0018), celles de la livraison des
  * fichiers chiffrés (Edge Function de révélation) ; depuis l'étape 7a
- * (ADR 0019), celles de la vue destinataire.
+ * (ADR 0019), celles de la vue destinataire ; depuis l'ADR 0038, celles du
+ * marquage des cases vues (`createItemViewDependencies` : client
+ * `service_role` créé pour cette seule écriture, jamais pour les lectures de
+ * la vue destinataire).
  *
  * Pourquoi la lecture des contacts ici : la page d'un calendrier transmet au
  * navigateur les contacts du compte avec leur jeu de clés actif et leur
@@ -26,10 +29,12 @@ import { processUploadSlots } from '../../../server/security/upload-slots';
 import { createAuthDependencies } from '../../auth/interface/composition';
 import { createSupabaseContactDirectory } from '../../contacts/infrastructure/supabase-contacts';
 import type { ItemDependencies } from '../application/item-ports';
+import type { ItemViewDependencies } from '../application/item-views';
 import type { RevealDependencies } from '../application/item-reveal';
 import { createEdgeRevealer } from '../infrastructure/edge-revealer';
 import type { CalendarDependencies } from '../application/ports';
 import type { ReceivedDependencies } from '../application/received-calendars';
+import { createSupabaseItemViewWriter } from '../infrastructure/supabase-item-views';
 import { createSupabaseReceivedDirectory } from '../infrastructure/supabase-received';
 import {
   createSupabaseCalendarDirectory,
@@ -80,6 +85,26 @@ export async function createReceivedDependencies(): Promise<ReceivedDependencies
     auth: await createAuthDependencies(),
     received: createSupabaseReceivedDirectory(userClient),
     contacts: createSupabaseContactDirectory(userClient),
+  };
+}
+
+/**
+ * Crée les dépendances du marquage des cases vues (ADR 0038, D1), pour
+ * l'action serveur seulement : le client `service_role` n'appelle que
+ * `public.mark_items_seen` et n'est jamais créé pour les lectures des pages
+ * (relecture de sécurité ADR 0038, N3).
+ *
+ * @returns Les dépendances.
+ * @throws {ServerConfigurationError} si la configuration du serveur est invalide.
+ * @example
+ * ```ts
+ * await markItemsSeen(await createItemViewDependencies(), [itemId]);
+ * ```
+ */
+export async function createItemViewDependencies(): Promise<ItemViewDependencies> {
+  return {
+    auth: await createAuthDependencies(),
+    views: createSupabaseItemViewWriter(createServiceSupabaseClient()),
   };
 }
 

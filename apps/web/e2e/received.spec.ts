@@ -10,15 +10,17 @@
  * - page `/recus` (grille du mois, filtre, visionneuse) :
  *   - puce du calendrier filtré, titre déchiffré ;
  *   - navigation de mois en mois ; nom accessible de chaque jour
- *     (« … : 1 photo ouverte de <pseudo> ») ;
+ *     (« … : 1 photo à voir de <pseudo> » tant qu'elle n'a pas été affichée,
+ *     ADR 0038) ;
  *   - AUCUNE requête `/api/item-reveal` à l'arrivée ni en parcourant la
  *     grille (aucun préchargement) ; photo fermée dans la visionneuse :
  *     « S'ouvre le … », toujours aucune requête ;
  *   - visionneuse au clavier : intercalaire « Ouvrir », puis « Ouvrir la case
  *     du … » ; une seule requête (la photo de cette case), photo en Polaroid,
  *     image JPEG valide (`naturalWidth > 0`, URL `blob:`), gel posé en base
- *     pour cet item seulement ; traces locales `item-seen` et
- *     `item-revision` posées ; Échap ferme et rend le focus à la case ;
+ *     pour cet item seulement ; plancher local `item-revision` posé, mais
+ *     aucune trace `item-seen` (état « vu » en base, ADR 0038, N5) ;
+ *     Échap ferme et rend le focus à la case ;
  *   - plein écran de la photo : même URL `blob:`, double-clic → `scale(2.5)`
  *     et « Réduire » actif, molette, « Quitter le plein écran » puis Échap ne
  *     quittent que le plein écran (visionneuse ouverte, focus sur la photo),
@@ -42,7 +44,13 @@
  *   découverte), titre non affiché ;
  * - deux calendriers le même jour : intercalaires dans l'ordre des puces,
  *   « Passer », « Précédent », filtre par puce porté par l'adresse ; nom
- *   accessible d'une case déjà découverte (« Voir la photo du … »).
+ *   accessible d'une case déjà découverte (« Voir la photo du … ») ;
+ * - cases vues (ADR 0038) : une photo ouverte jamais affichée porte la
+ *   pastille « à voir » sur sa case, sur la puce de son calendrier et dans
+ *   « Mes calendriers » (nom accessible « … (photos à voir) ») ; l'afficher
+ *   éteint les pastilles aussitôt et l'enregistre en base ; sur un SECOND
+ *   appareil du même compte (vérifié par la phrase), la case est déjà vue ;
+ *   la page de l'expéditrice reste identique (aucun accusé de lecture).
  *
  * Dates : relatives au mois courant de la machine de test (celle du
  * navigateur) : photos du mois PRÉCÉDENT (au moins 26 jours passés : ouvertes
@@ -65,9 +73,15 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import {
   assignUniqueIp,
+  attemptSignIn,
+  newTestPseudo,
   openOtherDevice,
   readAccessToken,
+  RESTORE_PHRASE_LABEL,
   sessionIdentity,
+  setUpKeys,
+  signUpAndConfirm,
+  submitPseudo,
 } from './support/auth-flows';
 import {
   addRecipient,
@@ -79,6 +93,7 @@ import {
   sqlUuid,
 } from './support/photo-flows';
 import { dayPhotoRow, openDay, sendPhotoForDay } from './support/day-editor';
+import { newTestEmail, TEST_PASSWORD } from './support/local-stack';
 
 /** Titre du calendrier (accents compris). */
 const TITLE = 'Avent de Béa 2026';
@@ -367,7 +382,7 @@ test.describe('vue destinataire', () => {
     await monthGrid(beaPage).getByRole('button', { name: 'Mois précédent' }).click();
     for (const when of [day1, day2, day3]) {
       await expect(dayButton(beaPage, when)).toHaveAccessibleName(
-        `${when.shown} : 1 photo ouverte de ${alice}`,
+        `${when.shown} : 1 photo à voir de ${alice}`,
       );
     }
     await capture(beaPage, 'recus-grille-mois-passe');
@@ -429,7 +444,8 @@ test.describe('vue destinataire', () => {
     // Gel posé pour cet item seulement.
     expect(isFrozen(openedId)).toBe(true);
     expect([replayId, previewId, closedId].map(isFrozen)).toEqual([false, false, false]);
-    // Traces locales : case découverte et plancher de révision.
+    // Traces locales : plancher de révision seulement ; l'état « vu » n'est
+    // plus écrit sur l'appareil (ADR 0038, N5 : il est en base).
     const traces = await beaPage.evaluate(
       ({ account, item }) => ({
         seen: window.localStorage.getItem(`lueur:item-seen:v1:${account}:${item}`),
@@ -437,7 +453,7 @@ test.describe('vue destinataire', () => {
       }),
       { account: beaId, item: openedId },
     );
-    expect(traces).toEqual({ seen: '1', revision: '1' });
+    expect(traces).toEqual({ seen: null, revision: '1' });
     await capture(beaPage, 'recus-polaroid');
 
     // Arrange (c bis) : plein écran. Toute requête (quelle qu'elle soit) et
@@ -740,16 +756,17 @@ test.describe('deux calendriers le même jour', () => {
     // Act : vue « Tous ».
     await openMonth(beaPage, -1);
     const filters = beaPage.getByRole('group', { name: 'Filtrer par calendrier' });
-    // Puces : le plus récemment reçu d'abord ; titres isolés dans des <bdi>.
+    // Puces : le plus récemment reçu d'abord ; titres isolés dans des <bdi> ;
+    // chaque calendrier a une photo à voir (ADR 0038, D2).
     await expect(filters.getByRole('button')).toHaveText(
-      ['Tous', `${SECOND_TITLE} · ${alice}`, `${TITLE} · ${alice}`],
+      ['Tous', `${SECOND_TITLE} · ${alice} (photos à voir)`, `${TITLE} · ${alice} (photos à voir)`],
       { timeout: 30_000 },
     );
     await expect(filters.locator('bdi.calendar-title')).toHaveText([SECOND_TITLE, TITLE]);
     const button = dayButton(beaPage, day);
     // Deux calendriers du même expéditeur : le titre départage (isolé).
     await expect(button).toHaveAccessibleName(
-      `${day.shown} : 1 photo ouverte de ${alice} (\u2068${SECOND_TITLE}\u2069), 1 photo ouverte de ${alice} (\u2068${TITLE}\u2069)`,
+      `${day.shown} : 1 photo à voir de ${alice} (\u2068${SECOND_TITLE}\u2069), 1 photo à voir de ${alice} (\u2068${TITLE}\u2069)`,
     );
     await expect(button.locator('.day-dot')).toHaveCount(2);
     await button.click();
@@ -776,8 +793,9 @@ test.describe('deux calendriers le même jour', () => {
     // Act : filtre sur le premier calendrier reçu ; l'adresse le porte.
     await filters.getByRole('button', { name: `${TITLE} · ${alice}` }).click();
     await expect(beaPage).toHaveURL(new RegExp(`/recus\\?calendrier=${firstId}$`));
+    // L'intercalaire « Ouvrir » n'affiche pas la photo : toujours à voir.
     await expect(button).toHaveAccessibleName(
-      `${day.shown} : 1 photo ouverte de ${alice} (\u2068${TITLE}\u2069)`,
+      `${day.shown} : 1 photo à voir de ${alice} (\u2068${TITLE}\u2069)`,
     );
     await button.click();
     // Filtre sur un seul calendrier : pas d'intercalaire (ADR 0028, D5).
@@ -813,5 +831,210 @@ test.describe('deux calendriers le même jour', () => {
     );
 
     await second.context.close();
+  });
+});
+
+/**
+ * Inscrit un compte vérifié en gardant de quoi le connecter ailleurs.
+ *
+ * @param page - Page Playwright.
+ * @param label - Préfixe lisible.
+ * @returns Pseudo, email et phrase de récupération.
+ */
+async function createRestorableAccount(
+  page: Page,
+  label: string,
+): Promise<{ pseudo: string; email: string; phrase: string[] }> {
+  const pseudo = newTestPseudo(label);
+  const email = newTestEmail(label);
+  await signUpAndConfirm(page, email);
+  await submitPseudo(page, pseudo);
+  const phrase = await setUpKeys(page);
+  return { pseudo, email, phrase };
+}
+
+/**
+ * Connecte un second navigateur (coffre vide) et le vérifie par la phrase.
+ *
+ * @param page - Page du second navigateur.
+ * @param email - Adresse du compte.
+ * @param phrase - Phrase de récupération.
+ */
+async function signInAndRestore(
+  page: Page,
+  email: string,
+  phrase: readonly string[],
+): Promise<void> {
+  expect(await attemptSignIn(page, email, TEST_PASSWORD)).toBeNull();
+  await page.getByLabel(RESTORE_PHRASE_LABEL, { exact: true }).fill(phrase.join(' '));
+  await page.getByRole('button', { name: 'Retrouver mes clés avec ma phrase' }).click();
+  await expect(page).toHaveURL(/\/espace$/, { timeout: 30_000 });
+}
+
+/**
+ * Arbre accessible de la page d'un calendrier de l'expéditrice, une fois
+ * stable (titres et miniatures déchiffrés dans le navigateur).
+ *
+ * @param page - Page de l'expéditrice.
+ * @param calendarId - Calendrier.
+ * @returns L'arbre accessible de la zone principale.
+ */
+async function ownerSnapshot(page: Page, calendarId: string): Promise<string> {
+  await page.goto(`/calendriers/${calendarId}`);
+  await page.waitForLoadState('networkidle');
+  let previous = '';
+  await expect
+    .poll(
+      async () => {
+        const current = await page.locator('main').ariaSnapshot();
+        const stable = current === previous;
+        previous = current;
+        return stable;
+      },
+      { intervals: [500], timeout: 30_000 },
+    )
+    .toBe(true);
+  return previous;
+}
+
+/**
+ * Nombre de lignes `item_views` d'un compte pour un item.
+ *
+ * @param viewerId - Compte.
+ * @param itemId - Item.
+ * @returns Le nombre de lignes.
+ */
+function viewCount(viewerId: string, itemId: string): number {
+  return Number(
+    runSql(
+      `select count(*) from public.item_views
+         where viewer_id = '${sqlUuid(viewerId)}' and item_id = '${sqlUuid(itemId)}';`,
+    ),
+  );
+}
+
+test.describe('cases vues (ADR 0038)', () => {
+  test('pastilles « à voir » sur la case, la puce et la liste ; éteintes à l’affichage ; déjà vue sur un second appareil ; rien chez l’expéditrice', async ({
+    page,
+    context,
+    browser,
+    baseURL,
+  }) => {
+    // Deux comptes, une connexion avec restauration : délai élargi.
+    test.setTimeout(300_000);
+
+    // Arrange : A (expéditrice) offre à B une photo ouverte (mois précédent).
+    const alice = await createVerifiedAccount(page, 'rv-a');
+    const second = await openOtherDevice(browser, baseURL);
+    const bea = await createRestorableAccount(second.page, 'rv-b');
+    const aliceId = sessionIdentity(await readAccessToken(context)).userId;
+    const beaId = sessionIdentity(await readAccessToken(second.context)).userId;
+    await becomeContacts(second.page, page, alice, bea.pseudo);
+    const calendarId = await createCalendar(page, TITLE);
+    await addRecipient(page, bea.pseudo);
+    const day = relativeDate(-1, 5);
+    await sendPhoto(page, 45, day);
+    const [itemId = ''] = itemIds(calendarId);
+    const beaPage = second.page;
+    // Témoin : ce que voit l'expéditrice avant toute vue de B.
+    const ownerBefore = await ownerSnapshot(page, calendarId);
+    expect(await page.locator('main .new-badge').count()).toBe(0);
+
+    // Act + Assert (a) : « Mes calendriers » de B, pastille et texte lu.
+    await beaPage.goto('/calendriers');
+    const receivedItem = beaPage.locator('.calendar-list__item').filter({ hasText: `de ${alice}` });
+    await expect(receivedItem.getByRole('link', { name: `${TITLE} (photos à voir)` })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(receivedItem.locator('.new-badge')).toHaveCount(1);
+
+    // Act + Assert (b) : « Reçus », pastille sur la case et sur la puce.
+    await openMonth(beaPage, -1);
+    const filters = beaPage.getByRole('group', { name: 'Filtrer par calendrier' });
+    const chip = filters.getByRole('button', { name: `${TITLE} · ${alice} (photos à voir)` });
+    await expect(chip).toBeVisible({ timeout: 30_000 });
+    await expect(chip.locator('.new-badge')).toHaveCount(1);
+    const button = dayButton(beaPage, day);
+    await expect(button).toHaveAccessibleName(`${day.shown} : 1 photo à voir de ${alice}`);
+    await expect(button.locator('.day-badge')).toHaveCount(1);
+    await expect(button.locator('.day-dot--unseen')).toHaveCount(1);
+    expect(viewCount(beaId, itemId)).toBe(0);
+
+    // Act (c) : B affiche la photo.
+    await button.click();
+    const viewer = beaPage.getByRole('dialog', { name: day.shown });
+    const openButton = viewer.getByRole('button', {
+      name: new RegExp(`^Ouvrir la case du ${day.shown}`),
+    });
+    await expect(openButton).toBeEnabled({ timeout: 30_000 });
+    await openButton.click();
+    await expect(viewer.locator('figure.polaroid img')).toBeVisible({ timeout: 30_000 });
+    await beaPage.keyboard.press('Escape');
+    await expect(viewer).toHaveCount(0);
+
+    // Assert (c) : pastilles éteintes aussitôt, sans rechargement.
+    await expect(button).toHaveAccessibleName(`${day.shown} : 1 photo ouverte de ${alice}`);
+    await expect(button.locator('.day-badge')).toHaveCount(0);
+    await expect(button.locator('.day-dot--unseen')).toHaveCount(0);
+    await expect(
+      filters.getByRole('button', { name: `${TITLE} · ${alice}`, exact: true }),
+    ).toBeVisible();
+    await expect(filters.locator('.new-badge')).toHaveCount(0);
+    // Et la vue est enregistrée en base, une seule fois, pour B seulement.
+    await expect.poll(() => viewCount(beaId, itemId), { timeout: 15_000 }).toBe(1);
+    expect(viewCount(aliceId, itemId)).toBe(0);
+
+    // Assert (d) : après rechargement, l'état vient de la base.
+    await openMonth(beaPage, -1);
+    await expect(dayButton(beaPage, day)).toHaveAccessibleName(
+      `${day.shown} : 1 photo ouverte de ${alice}`,
+      { timeout: 30_000 },
+    );
+    await expect(beaPage.locator('.new-badge')).toHaveCount(0);
+    await beaPage.goto('/calendriers');
+    await expect(receivedItem.getByRole('link', { name: TITLE, exact: true })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(receivedItem.locator('.new-badge')).toHaveCount(0);
+
+    // Act (e) : second appareil du même compte (coffre vide, phrase).
+    const third = await openOtherDevice(browser, baseURL);
+    await signInAndRestore(third.page, bea.email, bea.phrase);
+    const otherPage = third.page;
+
+    // Assert (e) : la case y est déjà vue ; aucune pastille nulle part.
+    await openMonth(otherPage, -1);
+    await expect(dayButton(otherPage, day)).toHaveAccessibleName(
+      `${day.shown} : 1 photo ouverte de ${alice}`,
+      { timeout: 30_000 },
+    );
+    await expect(
+      otherPage
+        .getByRole('group', { name: 'Filtrer par calendrier' })
+        .getByRole('button', { name: `${TITLE} · ${alice}`, exact: true }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(otherPage.locator('.new-badge')).toHaveCount(0);
+    await otherPage.goto('/calendriers');
+    await expect(
+      otherPage
+        .locator('.calendar-list__item')
+        .filter({ hasText: `de ${alice}` })
+        .getByRole('link', { name: TITLE, exact: true }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(otherPage.locator('.new-badge')).toHaveCount(0);
+    // Aucune trace « vu » sur l'appareil (ADR 0038, N5).
+    expect(
+      await otherPage.evaluate(() =>
+        Object.keys(window.localStorage).filter((key) => key.startsWith('lueur:item-seen')),
+      ),
+    ).toEqual([]);
+
+    // Assert (f) : l'expéditrice ne voit rien de différent (aucun accusé de
+    // lecture).
+    expect(await ownerSnapshot(page, calendarId)).toBe(ownerBefore);
+    expect(await page.locator('main .new-badge').count()).toBe(0);
+
+    await second.context.close();
+    await third.context.close();
   });
 });

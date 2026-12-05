@@ -19,7 +19,11 @@
  *   `userId`) ni état (`status`) accepté du corps ;
  * - `mediaUploadTargetSchema` (chemin de la route d'envoi) : révision en
  *   texte décimal canonique (`^[1-9]\d{0,9}$`, jamais `01`, `1.0`, `1e3`),
- *   convertie en entier ≤ 2^31 − 1 ; rôle `photo` ou `thumbnail` seulement.
+ *   convertie en entier ≤ 2^31 − 1 ; rôle `photo` ou `thumbnail` seulement ;
+ * - `seenItemIdsSchema` (cases vues, ADR 0038, D1) : tableau de 1 à 250
+ *   (`MAX_SEEN_ITEMS_PER_CALL`, borne de `public.mark_items_seen`)
+ *   identifiants d'item en UUID v7 minuscules, sans doublon ; un seul
+ *   message pour tout refus.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -39,8 +43,10 @@ import {
   maxPartEnvelopeBytes,
   mediaEnvelopeSizeSchema,
   mediaTypeSchema,
+  MAX_SEEN_ITEMS_PER_CALL,
   mediaUploadTargetSchema,
   revealLocalSchema,
+  seenItemIdsSchema,
 } from './schemas';
 
 /** Message unique d'une date refusée. */
@@ -557,5 +563,46 @@ describe('mediaUploadTargetSchema', () => {
         ...change,
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('seenItemIdsSchema', () => {
+  it('accepte un seul item et le rend tel quel', () => {
+    expect(seenItemIdsSchema.parse([ITEM_ID])).toEqual([ITEM_ID]);
+  });
+
+  it('accepte 250 items distincts (borne de la base) et refuse le 251e', () => {
+    // Arrange
+    const ids = Array.from({ length: MAX_SEEN_ITEMS_PER_CALL + 1 }, (_value, index) =>
+      itemId(index),
+    );
+
+    // Act + Assert
+    expect(MAX_SEEN_ITEMS_PER_CALL).toBe(250);
+    expect(seenItemIdsSchema.safeParse(ids.slice(0, 250)).success).toBe(true);
+    expect(seenItemIdsSchema.safeParse(ids).success).toBe(false);
+  });
+
+  it.each([
+    ['un tableau vide', []],
+    ['un même item deux fois', [ITEM_ID, itemId(2), ITEM_ID]],
+    ['un UUID v4 (compte)', [OWNER_ID]],
+    ['un item en majuscules', [ITEM_ID.toUpperCase()]],
+    ['un filtre PostgREST glissé', [`${ITEM_ID},id.neq.x`]],
+    ['un item non textuel', [42]],
+    ['un item null', [null]],
+    ['un identifiant seul, hors tableau', ITEM_ID],
+    ['un objet', { itemIds: [ITEM_ID] }],
+    ['rien', undefined],
+  ])('refuse %s, avec un message unique et sans détail', (_label, input) => {
+    // Act
+    const result = seenItemIdsSchema.safeParse(input);
+
+    // Assert : refus, et aucun message ne dit quel identifiant pose problème.
+    expect(result.success).toBe(false);
+    const messages = new Set(result.error?.issues.map((issue) => issue.message));
+    expect(
+      [...messages].every((message) => /^(Entrée|Identifiant) invalide\.$/.test(message)),
+    ).toBe(true);
   });
 });

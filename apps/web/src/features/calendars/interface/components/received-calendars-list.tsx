@@ -9,6 +9,11 @@
  * (`useTrustedSenders`). Un propriétaire dont la clé a changé n'affiche
  * aucun titre (« à revérifier ») ; une copie refusée s'affiche « Titre
  * illisible », sans détail.
+ *
+ * Une pastille « à voir » (ADR 0038, D2) suit le titre d'un calendrier qui a
+ * au moins une photo ouverte et pas encore vue (état lu en base par la page,
+ * `received_unseen_calendars`), dite aussi en toutes lettres aux lecteurs
+ * d'écran.
  */
 import Link from 'next/link';
 import { useMemo, type ReactNode } from 'react';
@@ -20,9 +25,12 @@ import { useRecipientTitles, useTrustedSenders, type ReceivedOwner } from './rec
 
 /** Calendrier reçu tel que la page le transmet. */
 export interface ReceivedCalendarItem {
+  /** Copie scellée du titre du destinataire, ouverte dans le navigateur. */
   readonly copy: RecipientTitleCopy;
   /** Propriétaire, ou `null` s'il n'est plus un contact. */
   readonly owner: ReceivedOwner | null;
+  /** Au moins une photo ouverte et pas encore vue (ADR 0038, D2). */
+  readonly hasUnseen: boolean;
 }
 
 /** Propriétés du composant. */
@@ -84,7 +92,7 @@ export function ReceivedCalendarsList({
         <p>Aucun calendrier ne vous a encore été offert.</p>
       ) : (
         <ul className="calendar-list" aria-busy={titles.state === 'loading'}>
-          {calendars.map(({ copy, owner }) => {
+          {calendars.map(({ copy, owner, hasUnseen }) => {
             const title = titles.state === 'ready' ? titles.titles.get(copy.id) : undefined;
             const from = owner?.pseudo ?? 'un ancien contact';
             return (
@@ -97,6 +105,13 @@ export function ReceivedCalendarsList({
                   ) : (
                     <CalendarTitleText title={title.text} />
                   )}
+                  {hasUnseen ? (
+                    <>
+                      {' '}
+                      <span className="new-badge" aria-hidden="true" />
+                      <span className="sr-only"> (photos à voir)</span>
+                    </>
+                  ) : null}
                 </Link>{' '}
                 <span>de {from}</span>
               </li>

@@ -3,7 +3,7 @@
  *
  * - `listReceivedCalendars` : calendriers dont le compte est destinataire,
  *   avec le contact propriétaire de chacun (pseudo, jeu de clés actif,
- *   vérification enregistrée) ;
+ *   vérification enregistrée) et la présence d'une case à voir (ADR 0038) ;
  * - `readReceivedCalendar` : un calendrier reçu, ses cases et les items des
  *   cases déjà ouvertes, avec le contact propriétaire ;
  * - `readReceivedOverview` : la vue unifiée « Reçus » (ADR 0026, D3) : au plus
@@ -38,6 +38,8 @@ export interface ReceivedCalendarEntry {
   readonly calendar: ReceivedCalendar;
   /** Contact propriétaire (pseudo, jeu de clés actif, vérification enregistrée). */
   readonly owner: ContactSummary | null;
+  /** Au moins une case ouverte pour ce compte et pas encore vue (ADR 0038, D2). */
+  readonly hasUnseen: boolean;
 }
 
 /** Résultat de la liste des calendriers reçus. */
@@ -63,10 +65,14 @@ function findOwner(contacts: readonly ContactSummary[], ownerId: string): Contac
 /**
  * Liste les calendriers reçus, du plus récent au plus ancien.
  *
+ * Pourquoi une panne de `listUnseenCalendars` rend toute la liste
+ * indisponible : une liste sans pastilles laisserait croire qu'il n'y a rien
+ * à voir (refus fermé, comme pour la vue unifiée).
+ *
  * @param dependencies - Ports d'infrastructure.
- * @returns Les calendriers (copies scellées) et leurs propriétaires, ou un
- *   refus (`CalendarRefusal` : session absente, étape MFA, ou `unavailable`
- *   si la base ne répond pas).
+ * @returns Les calendriers (copies scellées), leurs propriétaires et la
+ *   présence d'une case à voir (`hasUnseen`), ou un refus (`CalendarRefusal` :
+ *   session absente, étape MFA, ou `unavailable` si la base ne répond pas).
  * @example
  * ```ts
  * const result = await listReceivedCalendars(await createReceivedDependencies());
@@ -80,19 +86,25 @@ export async function listReceivedCalendars(
     return authorization;
   }
   const { session } = authorization;
-  const [calendars, overview] = await Promise.all([
+  const [calendars, overview, unseen] = await Promise.all([
     dependencies.received.listReceived(session),
     dependencies.contacts.readOverview(session),
+    dependencies.received.listUnseenCalendars(session),
   ]);
-  if (calendars === null || overview === null) {
+  if (calendars === null || overview === null || unseen === null) {
     return { outcome: 'unavailable' };
   }
+  const unseenIds = new Set(unseen);
   return {
     outcome: 'listed',
     // Les dates ISO 8601 en UTC se comparent comme du texte.
     calendars: [...calendars]
       .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
-      .map((calendar) => ({ calendar, owner: findOwner(overview.contacts, calendar.ownerId) })),
+      .map((calendar) => ({
+        calendar,
+        owner: findOwner(overview.contacts, calendar.ownerId),
+        hasUnseen: unseenIds.has(calendar.id),
+      })),
   };
 }
 

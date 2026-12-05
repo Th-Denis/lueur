@@ -17,7 +17,13 @@
  * - `maybeSingle` vide → `not_found` (pas destinataire, absent ou supprimé :
  *   aucune distinction) ;
  * - toute erreur → `null` et code technique fermé, sans message de la base
- *   (règle 5).
+ *   (règle 5) ;
+ * - cases vues (ADR 0038) : `item_views` lue sous le JWT, colonnes nommées,
+ *   filtrée sur le compte de la session et le calendrier, bornée ; `isSeen`
+ *   vrai seulement pour une case OUVERTE (une ligne pour une case fermée est
+ *   ignorée) ; `received_unseen_calendars` lue sous le JWT, identifiants
+ *   revalidés (UUID), panne → `null`. Le marquage est testé dans
+ *   supabase-item-views.test.ts.
  */
 import { bytesToHex } from '@lueur/core';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
@@ -256,6 +262,7 @@ function detailResults(
     },
     items: { data: [itemRow(OPEN_ITEM)], error: null },
     item_keys: { data: [keyRow(OPEN_ITEM)], error: null },
+    item_views: { data: [], error: null },
     ...overrides,
   };
 }
@@ -389,6 +396,11 @@ describe('createSupabaseReceivedDirectory.readReceived : lectures', () => {
           'limit 250',
         ],
       },
+      {
+        table: 'item_views',
+        columns: 'item_id, items!inner(calendar_id)',
+        filters: [`viewer_id=${SESSION.userId}`, `items.calendar_id=${CALENDAR_ID}`, 'limit 250'],
+      },
     ]);
     expect(rpcCalls).toEqual([
       { name: 'calendar_item_slots', args: { p_calendar_id: CALENDAR_ID } },
@@ -406,8 +418,8 @@ describe('createSupabaseReceivedDirectory.readReceived : lectures', () => {
     expect(detail).toEqual({
       calendar: expectedCalendar(CALENDAR_ID),
       slots: [
-        { itemId: OPEN_ITEM, revealLocal: '2020-01-01T00:00:00', isOpen: true },
-        { itemId: CLOSED_ITEM, revealLocal: '2099-12-24T08:00:00', isOpen: false },
+        { itemId: OPEN_ITEM, revealLocal: '2020-01-01T00:00:00', isOpen: true, isSeen: false },
+        { itemId: CLOSED_ITEM, revealLocal: '2099-12-24T08:00:00', isOpen: false, isSeen: false },
       ],
       openedItems: [expectedItem(OPEN_ITEM)],
     });
@@ -444,7 +456,7 @@ describe('createSupabaseReceivedDirectory.readReceived : lectures', () => {
     expect(technicalOutput()).toBe('');
   });
 
-  it.each(['calendar_recipients', 'rpc:calendar_item_slots', 'items', 'item_keys'])(
+  it.each(['calendar_recipients', 'rpc:calendar_item_slots', 'items', 'item_keys', 'item_views'])(
     'renvoie null et un code technique fermé si la lecture %s échoue',
     async (failing) => {
       // Arrange
@@ -649,8 +661,160 @@ describe('createSupabaseReceivedDirectory.readReceived : lignes mal formées', (
     // Assert
     expect(detail === null || detail === 'not_found' ? null : detail).toEqual({
       calendar: expectedCalendar(CALENDAR_ID),
-      slots: [{ itemId: CLOSED_ITEM, revealLocal: '2020-01-01T00:00:00', isOpen: false }],
+      slots: [
+        { itemId: CLOSED_ITEM, revealLocal: '2020-01-01T00:00:00', isOpen: false, isSeen: false },
+      ],
       openedItems: [],
     });
+  });
+});
+
+describe('createSupabaseReceivedDirectory.readReceived : cases vues (ADR 0038)', () => {
+  it('marque vue une case ouverte que item_views désigne, pas les autres', async () => {
+    // Arrange : deux cases ouvertes, une seule vue.
+    const { client } = fakeUserClient(
+      detailResults({
+        'rpc:calendar_item_slots': {
+          data: [slotRow(OPEN_ITEM, true), slotRow(OTHER_OPEN_ITEM, true)],
+          error: null,
+        },
+        item_views: {
+          data: [{ item_id: OPEN_ITEM, items: { calendar_id: CALENDAR_ID } }],
+          error: null,
+        },
+      }),
+    );
+
+    // Act
+    const detail = await createSupabaseReceivedDirectory(client).readReceived(SESSION, CALENDAR_ID);
+
+    // Assert
+    expect(detail === null || detail === 'not_found' ? null : detail.slots).toEqual([
+      { itemId: OPEN_ITEM, revealLocal: '2020-01-01T00:00:00', isOpen: true, isSeen: true },
+      { itemId: OTHER_OPEN_ITEM, revealLocal: '2020-01-01T00:00:00', isOpen: true, isSeen: false },
+    ]);
+  });
+
+  it('ne déclare jamais vue une case fermée, même si item_views rend une ligne pour elle', async () => {
+    // Arrange : la base (fautive) rend une vue pour la case fermée.
+    const { client } = fakeUserClient(
+      detailResults({
+        item_views: {
+          data: [{ item_id: CLOSED_ITEM, items: { calendar_id: CALENDAR_ID } }],
+          error: null,
+        },
+      }),
+    );
+
+    // Act
+    const detail = await createSupabaseReceivedDirectory(client).readReceived(SESSION, CALENDAR_ID);
+
+    // Assert
+    const slots = detail === null || detail === 'not_found' ? [] : detail.slots;
+    expect(slots.find((slot) => slot.itemId === CLOSED_ITEM)).toEqual({
+      itemId: CLOSED_ITEM,
+      revealLocal: '2099-12-24T08:00:00',
+      isOpen: false,
+      isSeen: false,
+    });
+  });
+});
+
+describe('createSupabaseReceivedDirectory.listUnseenCalendars', () => {
+  it('appelle received_unseen_calendars sous le JWT, sans argument, et rend les identifiants', async () => {
+    // Arrange
+    const user = fakeUserClient({
+      'rpc:received_unseen_calendars': {
+        data: [{ calendar_id: CALENDAR_ID }, { calendar_id: OTHER_CALENDAR_ID }],
+        error: null,
+      },
+    });
+
+    // Act
+    const ids = await createSupabaseReceivedDirectory(user.client).listUnseenCalendars(SESSION);
+
+    // Assert
+    expect(ids).toEqual([CALENDAR_ID, OTHER_CALENDAR_ID]);
+    expect(user.rpcCalls).toEqual([{ name: 'received_unseen_calendars', args: undefined }]);
+    expect(user.reads).toEqual([]);
+  });
+
+  it('rend une liste vide telle quelle', async () => {
+    // Arrange
+    const { client } = fakeUserClient({
+      'rpc:received_unseen_calendars': { data: [], error: null },
+    });
+
+    // Act + Assert
+    await expect(
+      createSupabaseReceivedDirectory(client).listUnseenCalendars(SESSION),
+    ).resolves.toEqual([]);
+  });
+
+  it('ignore les lignes dont l’identifiant n’est pas un UUID canonique', async () => {
+    // Arrange
+    const { client } = fakeUserClient({
+      'rpc:received_unseen_calendars': {
+        data: [
+          { calendar_id: CALENDAR_ID },
+          { calendar_id: CALENDAR_ID.toUpperCase() },
+          { calendar_id: `${OTHER_CALENDAR_ID},id.neq.x` },
+          { calendar_id: 42 },
+          { calendar_id: null },
+          { autre: OTHER_CALENDAR_ID },
+        ],
+        error: null,
+      },
+    });
+
+    // Act + Assert
+    await expect(
+      createSupabaseReceivedDirectory(client).listUnseenCalendars(SESSION),
+    ).resolves.toEqual([CALENDAR_ID]);
+  });
+
+  it('renvoie null et un code technique fermé si la base échoue, sans son message', async () => {
+    // Arrange
+    const { client } = fakeUserClient({
+      'rpc:received_unseen_calendars': { data: null, error: dbError('XX000') },
+    });
+
+    // Act
+    const ids = await createSupabaseReceivedDirectory(client).listUnseenCalendars(SESSION);
+
+    // Assert
+    expect(ids).toBeNull();
+    expect(technicalEvents()).toEqual(['calendar_store_unavailable']);
+    expect(technicalOutput()).not.toContain('détail interne');
+  });
+
+  it('renvoie null et un code technique fermé si la base ne rend pas une liste, sans erreur', async () => {
+    // Arrange : PostgREST peut rendre `data: null` sans erreur ; une boucle
+    // sur `null` lèverait une TypeError au lieu d'un refus fermé.
+    const { client } = fakeUserClient({
+      'rpc:received_unseen_calendars': { data: null, error: null },
+    });
+
+    // Act
+    const ids = await createSupabaseReceivedDirectory(client).listUnseenCalendars(SESSION);
+
+    // Assert
+    expect(ids).toBeNull();
+    expect(technicalEvents()).toEqual(['calendar_store_unavailable']);
+  });
+
+  it('ignore les lignes nulles ou qui ne sont pas des objets', async () => {
+    // Arrange
+    const { client } = fakeUserClient({
+      'rpc:received_unseen_calendars': {
+        data: [null, 'texte', 42, { calendar_id: CALENDAR_ID }],
+        error: null,
+      },
+    });
+
+    // Act + Assert
+    await expect(
+      createSupabaseReceivedDirectory(client).listUnseenCalendars(SESSION),
+    ).resolves.toEqual([CALENDAR_ID]);
   });
 });

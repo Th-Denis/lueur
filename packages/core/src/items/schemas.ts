@@ -1,6 +1,6 @@
 /**
  * Schémas Zod des items d'un calendrier, photos et vidéos courtes (étape
- * 5c-2, ADR 0017 ; vidéos : ADR 0037).
+ * 5c-2, ADR 0017 ; vidéos : ADR 0037 ; marquage des cases vues : ADR 0038).
  *
  * Appliqués côté client ET côté serveur (règle 13). Ils ne bornent que la
  * FORME des entrées : la photo n'arrive jamais ici en clair (règle 1), seuls
@@ -298,6 +298,34 @@ export const mediaUploadTargetSchema = z
   })
   .strict();
 
+/**
+ * Nombre maximal d'items marqués « vus » en une fois (ADR 0038, D1) : la
+ * borne de `public.mark_items_seen`, plus que le plafond d'items d'un
+ * calendrier (200).
+ */
+export const MAX_SEEN_ITEMS_PER_CALL = 250;
+
+/**
+ * Items à marquer « vus » par le destinataire (ADR 0038, D1) : de 1 à
+ * `MAX_SEEN_ITEMS_PER_CALL` identifiants, sans doublon. La base n'accepte que
+ * des items déjà ouverts pour lui ; les autres sont ignorés en silence.
+ *
+ * Pourquoi refuser les doublons plutôt que les fusionner : l'interface n'en
+ * envoie jamais ; un tableau qui en contient n'est pas une entrée légitime
+ * (règle 13), et le message reste le même que pour toute entrée invalide.
+ *
+ * @example
+ * ```ts
+ * const parsed = seenItemIdsSchema.safeParse(itemIds);
+ * if (!parsed.success) return { outcome: 'invalid_input' };
+ * ```
+ */
+export const seenItemIdsSchema = z
+  .array(itemIdSchema, { error: 'Entrée invalide.' })
+  .min(1, { error: 'Entrée invalide.' })
+  .max(MAX_SEEN_ITEMS_PER_CALL, { error: 'Entrée invalide.' })
+  .refine((ids) => new Set(ids).size === ids.length, { error: 'Entrée invalide.' });
+
 /** Entrée validée d'une création d'item (octets décodés). */
 export type ItemCreationInput = z.infer<typeof itemCreationInputSchema>;
 /** Entrée validée d'un remplacement. */
@@ -314,3 +342,5 @@ export type ItemGrantInput = z.infer<typeof itemGrantSchema>;
 export type MediaPartName = z.infer<typeof mediaPartSchema>;
 /** Adresse validée d'un dépôt de fichier. */
 export type MediaUploadTarget = z.infer<typeof mediaUploadTargetSchema>;
+/** Items validés à marquer « vus ». */
+export type SeenItemIds = z.infer<typeof seenItemIdsSchema>;
