@@ -754,11 +754,12 @@ gel définitif en place à l'étape 6 ; vue destinataire et ouverture des photos
   données du site) : voir
   [Limites assumées](#limites-assumées).
 - **Traces locales** (relecture de sécurité 5c-1, N5) : épingles et révisions révèlent
-  l'identifiant du compte et de ses contacts ; depuis 7a, les cases découvertes
-  (`lueur:item-seen:v1`) disent en plus lesquelles ont été vues. La déconnexion avec l'option « appareil partagé »
-  les efface avec le coffre ; si l'effacement échoue, la déconnexion n'a pas lieu et un message le
-  signale. Sans l'option, elles restent, comme le coffre : elles sont la mémoire qui protège
-  l'appareil.
+  l'identifiant du compte et de ses contacts ; de 7a à l'ADR 0038, les cases découvertes
+  (`lueur:item-seen:v1`, plus écrites depuis : l'état « vu » est en base) disaient en plus
+  lesquelles avaient été vues. La déconnexion avec l'option « appareil partagé » les efface
+  (anciennes entrées comprises) avec le coffre ; si l'effacement échoue, la déconnexion n'a pas
+  lieu et un message le signale. Sans l'option, elles restent, comme le coffre : elles sont la
+  mémoire qui protège l'appareil.
 - **Actions serveur** : identité et session tirées du JWT vérifié (jamais du corps), étape MFA
   exigée, Zod, puis compteur **par IP** `calendar_change` (1 000 écritures par 24 h, verrou d'1 h
   doublé, plafond 24 h) consommé **avant** chaque appel d'une fonction d'écriture ; les plafonds
@@ -1023,7 +1024,9 @@ visionneuse du jour) ; `/recus/[identifiant]` lit le calendrier puis redirige ve
   le serveur ne peut pas en envoyer trop par erreur. L'adaptateur écarte en plus tout item que
   `calendar_item_slots` ne déclare pas ouvert. Un identifiant mal formé, un calendrier absent,
   supprimé ou dont le compte n'est pas destinataire donnent la même page 404 (pas d'IDOR ni
-  d'énumération).
+  d'énumération). Depuis l'ADR 0038 (migration `20261214090000`), la page lit aussi, toujours
+  sous le JWT, les lignes `item_views` du compte (ses seules cases vues) ; une case fermée n'est
+  jamais présentée comme vue, même si une ligne existait (défense en profondeur).
 - **Vérifications avant tout déchiffrement** (specs, section 4, point 7 ; règle 2) : une photo
   n'est ouverte que par `openItemMedia` (`packages/crypto`), appelée par `openMedia`
   (`features/calendars/interface/media-opening.ts`), qui vérifie dans l'ordre l'accès (bien celui
@@ -1050,10 +1053,10 @@ visionneuse du jour) ; `/recus/[identifiant]` lit le calendrier puis redirige ve
   pouvait être jugée, le temps d'une lecture du coffre, avec l'état calculé pour l'ancienne liste.
   La correction couvre aussi `/contacts` et l'éditeur de calendrier (5c-1).
 - **Aucun préchargement** (specs, section 5) : une case fermée n'est jamais demandée au serveur ;
-  une case ouverte mais pas encore découverte n'est téléchargée qu'au clic sur « Ouvrir ». Une case
-  déjà découverte sur cet appareil affiche sa miniature, au plus **25 miniatures chargées d'office
-  par affichage de la page** (relecture 7a, N4) : au-delà, la case montre son numéro et la photo
-  se charge au clic. Ce plafond évite qu'une suite de rechargements épuise vite le compteur
+  une case ouverte mais pas encore vue n'est téléchargée qu'au clic sur « Ouvrir ». Une case déjà
+  vue (état en base depuis l'ADR 0038) affiche sa miniature, au plus **25 miniatures chargées
+  d'office par affichage de la page** (relecture 7a, N4) : au-delà, la case montre son numéro et
+  la photo se charge au clic. Ce plafond évite qu'une suite de rechargements épuise vite le compteur
   quotidien `item_download` (2 000 par compte). Juste après une ouverture, la miniature n'est pas
   redemandée. Aucune heure de l'appareil n'entre dans le calcul : la date affichée est la date
   flottante signée, et l'état ouvert ou fermé vient de la base.
@@ -1063,11 +1066,32 @@ visionneuse du jour) ; `/recus/[identifiant]` lit le calendrier puis redirige ve
   flux et refusé au-delà de `MAX_MEDIA_ENVELOPE_BYTES` : `Content-Length` peut être retiré par
   Next.js et ne sert jamais de borne. `failed` ne distingue pas « pas encore ouverte », « absente »
   et une panne.
-- **« Découverte » sur l'appareil seulement** (`seen-items.ts`, `lueur:item-seen:v1:<compte>:<item>`)
-  : jamais écrite en base, pour ne donner **aucun accusé de lecture** à l'expéditeur (specs 7 bis,
-  métadonnées) ; le serveur n'apprend rien de plus que la livraison qu'il voit déjà. Ces entrées
-  révèlent ce que l'utilisateur a déjà vu : elles sont **effacées avec l'option « appareil
-  partagé »** de la déconnexion, avec le coffre, les épingles et les planchers.
+- **Cases vues en base, sans accusé de lecture pour l'expéditeur** (ADR 0038, D1, qui remplace
+  l'ADR 0019, D3, sur décision de Thibaut du 2026-12-05) : `public.item_views` garde la paire
+  (item, destinataire) d'une case dont la photo ou la vidéo a été affichée, **sans date**. Lecture
+  par RLS de **ses seules lignes** (`viewer_id = auth.uid()`, appareil vérifié) : ni l'expéditeur,
+  ni un autre destinataire, ni `anon` ne les lisent ni n'en déduisent rien (aucune politique
+  « expéditeur », aucun journal, aucun effet sur le gel ni sur `first_delivered_at`). Écriture
+  seulement par `public.mark_items_seen` (`service_role`, compte et session tirés du JWT vérifié),
+  qui ignore en silence tout item non ouvert pour le compte (`can_access_item`) ou dont il est
+  l'expéditeur ; action serveur limitée par le compteur `item_view` (par compte). **Ce que
+  l'opérateur sait désormais** : qui a affiché quel item (sans date) est lisible par quiconque
+  accède à la base elle-même (administrateur Lueur, sauvegardes, restauration, fuite de la base),
+  en plus de la livraison que `authorize_item_delivery` connaissait déjà. Lignes effacées avec le
+  compte, avec l'item, au retrait du destinataire et au remplacement du média (la case redevient
+  « à voir »). Les anciennes entrées `lueur:item-seen:v1` du `localStorage` ne sont plus lues ni
+  écrites ; elles restent effacées par l'option « appareil partagé » de la déconnexion. Pourquoi
+  aucun cache local : la base efface volontairement des vues (média remplacé, destinataire
+  retiré) ; un cache qui les réécrirait marquerait « vu » un média jamais affiché (relecture de
+  sécurité ADR 0038, N5). **Moindre privilège** (N3) : les pages lisent `item_views` et
+  `public.received_unseen_calendars()` sous le JWT de l'utilisateur, sans `service_role` ; le
+  client `service_role` n'est créé que par l'action `markItemsSeenAction`, qui n'appelle que
+  `mark_items_seen`. Entrée revalidée par Zod (`seenItemIdsSchema` : 1 à 250 identifiants sans
+  doublon), protection CSRF native des actions serveur, réponse fermée (`ok` ou `error`) qui ne
+  dit jamais quels identifiants ont été retenus. Compteur `item_view` : 600 par heure et par
+  compte (sujet : empreinte à clé du compte), verrou de 15 min doublé jusqu'à 1 h, refus fermé si
+  le compteur ne répond pas ; distinct de `calendar_change` (par IP) pour ne pas épuiser les
+  autres écritures d'un foyer.
 - **URL `blob:` et mémoire** (`components/media-loader.ts`) : l'image déchiffrée n'est affichée
   que par une URL `blob:` (déjà permise par la CSP), jamais écrite ailleurs (ni disque, ni cache,
   ni serveur). La copie de travail est effacée après la création de la `Blob` (relecture 7a, N3).
@@ -1596,11 +1620,11 @@ Supabase Cloud** (étape 9).
 - **HEIC hors Safari** : le HEIC n'est décodé que par les navigateurs qui le savent (Safari) ;
   ailleurs, l'utilisateur est invité à convertir la photo en JPEG. Aucune bibliothèque de décodage
   n'est ajoutée (poids, surface d'attaque).
-- **« Découverte » propre à chaque navigateur** (7a, ADR 0019, D3) : la mémoire des cases déjà
-  découvertes vit dans le `localStorage`. Un autre navigateur, ou celui-ci après effacement des
-  données du site ou l'option « appareil partagé », rejoue l'animation d'ouverture et ne charge
-  pas les miniatures d'office. Sans l'option, quiconque ouvre ce navigateur peut lire les
-  identifiants des cases vues (pas leur contenu). C'est le prix de l'absence d'accusé de lecture.
+- **Cases vues connues de l'opérateur** (ADR 0038, D1) : l'état « vu » est partagé entre les
+  appareils du destinataire, donc en base. L'expéditeur n'en apprend rien, mais l'opérateur de
+  Lueur (accès direct à la base, sauvegardes) peut reconstituer quel destinataire a affiché quel
+  item, sans date. Assumé par Thibaut le 2026-12-05 en échange de pastilles identiques sur tous
+  les appareils ; la livraison du fichier était déjà connue du serveur.
 - **Photo lisible tant que la clé de l'expéditeur ne change pas** (7a) : après un changement de
   clé (`changed`), le destinataire ne peut plus rien ouvrir, y compris les photos déjà vues,
   jusqu'à une nouvelle vérification en personne. Voulu : une clé substituée ne doit faire

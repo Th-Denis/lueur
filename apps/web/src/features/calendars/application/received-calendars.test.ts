@@ -16,6 +16,9 @@
  * - calendriers reçus du plus récent au plus ancien ; propriétaire associé
  *   par son identifiant parmi les contacts, `null` s'il n'en est plus un (le
  *   navigateur refuse alors d'ouvrir) : jamais le contact d'un autre ;
+ * - pastille « à voir » (ADR 0038, D2) : `hasUnseen` vrai pour les seuls
+ *   calendriers reçus désignés par `listUnseenCalendars` (lu avec la session
+ *   vérifiée) ; panne de cette lecture → `unavailable` ;
  * - vue unifiée (ADR 0026, D3) : mêmes gardes ; une lecture par calendrier
  *   reçu (au plus 50, ordre stable), avec la session vérifiée ; panne d'un
  *   seul calendrier → `unavailable` (refus fermé) ; calendrier retiré entre
@@ -91,11 +94,13 @@ const DETAIL: ReceivedCalendarDetail = {
       itemId: '0190f0f0-0000-7000-8000-0000000000e1',
       revealLocal: '2020-01-01T00:00:00',
       isOpen: true,
+      isSeen: false,
     },
     {
       itemId: '0190f0f0-0000-7000-8000-0000000000e2',
       revealLocal: '2099-12-24T08:00:00',
       isOpen: false,
+      isSeen: false,
     },
   ],
   openedItems: [],
@@ -119,6 +124,8 @@ interface Settings {
   /** Contenu des autres calendriers, par identifiant. */
   detailsById: Map<string, ReceivedCalendarDetail | 'not_found' | null>;
   overview: ContactOverview | null;
+  /** Calendriers qui ont une case à voir (ADR 0038). */
+  unseen: readonly string[] | null;
 }
 
 let auth: AuthDoubles;
@@ -139,6 +146,7 @@ beforeEach(() => {
       [RECEIVED[2]?.id ?? '', emptyDetail(RECEIVED[2] ?? DETAIL.calendar)],
     ]),
     overview: OVERVIEW,
+    unseen: [],
   };
   directory = {
     listReceived: vi.fn(() => {
@@ -152,6 +160,10 @@ beforeEach(() => {
           ? (settings.detailsById.get(calendarId) ?? null)
           : settings.detail,
       );
+    }),
+    listUnseenCalendars: vi.fn(() => {
+      calls.push('received.listUnseenCalendars');
+      return Promise.resolve(settings.unseen);
     }),
   };
   contacts = {
@@ -241,9 +253,9 @@ describe('listReceivedCalendars', () => {
     expect(result).toEqual({
       outcome: 'listed',
       calendars: [
-        { calendar: RECEIVED[1], owner: DAN },
-        { calendar: RECEIVED[2], owner: null },
-        { calendar: RECEIVED[0], owner: ALICE },
+        { calendar: RECEIVED[1], owner: DAN, hasUnseen: false },
+        { calendar: RECEIVED[2], owner: null, hasUnseen: false },
+        { calendar: RECEIVED[0], owner: ALICE, hasUnseen: false },
       ],
     });
     expect(directory.listReceived).toHaveBeenCalledExactlyOnceWith(TEST_SESSION);
@@ -272,9 +284,30 @@ describe('listReceivedCalendars', () => {
     expect(result.outcome === 'listed' ? result.calendars[0]?.owner : 'absent').toBeNull();
   });
 
+  it('pose hasUnseen sur les seuls calendriers que la base désigne comme ayant une case à voir', async () => {
+    // Arrange : la base désigne Dan (CALENDAR_ID) et un calendrier inconnu.
+    settings.unseen = [CALENDAR_ID, '0190f0f0-0000-7000-8000-0000000000ff'];
+
+    // Act
+    const result = await listReceivedCalendars(dependencies);
+
+    // Assert : seul le calendrier désigné ET reçu porte la pastille ; un
+    // identifiant inconnu n'ajoute aucune entrée.
+    expect(result).toEqual({
+      outcome: 'listed',
+      calendars: [
+        { calendar: RECEIVED[1], owner: DAN, hasUnseen: true },
+        { calendar: RECEIVED[2], owner: null, hasUnseen: false },
+        { calendar: RECEIVED[0], owner: ALICE, hasUnseen: false },
+      ],
+    });
+    expect(directory.listUnseenCalendars).toHaveBeenCalledExactlyOnceWith(TEST_SESSION);
+  });
+
   it.each([
     ['les calendriers reçus', 'list'],
     ['les contacts', 'overview'],
+    ['les calendriers à voir', 'unseen'],
   ] as const)('renvoie unavailable si %s ne peuvent pas être lus', async (_label, key) => {
     // Arrange
     settings[key] = null;

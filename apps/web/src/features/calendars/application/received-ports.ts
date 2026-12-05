@@ -7,6 +7,10 @@
  * transite ici n'est en clair : copies scellées, clés enveloppées, signatures
  * et empreintes (base64url), que le navigateur vérifie avant d'ouvrir quoi que
  * ce soit (règle 1).
+ *
+ * Depuis l'ADR 0038 : l'état « vu » des cases (`isSeen`, calendriers à voir)
+ * se lit par le même port, sous le JWT ; son écriture a un port à part
+ * (`ItemViewWriter`), seul à passer par le client `service_role`.
  */
 import type { MediaType } from '@lueur/core';
 
@@ -40,6 +44,12 @@ export interface CalendarSlot {
   readonly revealLocal: string;
   /** `true` si la base a décidé que la case est ouverte pour ce compte. */
   readonly isOpen: boolean;
+  /**
+   * `true` si ce compte a déjà vu la case (ADR 0038, D1 : ligne
+   * `item_views` à lui, lisible de lui seul). Toujours `false` pour une case
+   * fermée.
+   */
+  readonly isSeen: boolean;
 }
 
 /**
@@ -103,4 +113,33 @@ export interface ReceivedDirectory {
     session: VerifiedSession,
     calendarId: string,
   ): Promise<ReceivedCalendarDetail | 'not_found' | null>;
+  /**
+   * Calendriers reçus qui ont au moins une case ouverte pour ce compte et pas
+   * encore vue (ADR 0038, D2 : `public.received_unseen_calendars`).
+   *
+   * @param session - Session vérifiée.
+   * @returns Leurs identifiants, ou `null` si la base ne répond pas.
+   */
+  listUnseenCalendars(session: VerifiedSession): Promise<readonly string[] | null>;
+}
+
+/** Résultat fermé d'un marquage « vu ». */
+export type ItemViewWriteResult = 'done' | 'forbidden' | 'failed';
+
+/**
+ * Port : marquage des cases vues (ADR 0038, D1), par le client `service_role`
+ * seulement, réservé à l'action serveur (moindre privilège : les lectures de
+ * la page n'en ont pas besoin ; relecture de sécurité ADR 0038, N3).
+ */
+export interface ItemViewWriter {
+  /**
+   * Marque des cases comme vues par ce compte (`public.mark_items_seen`,
+   * compte et session tirés du JWT vérifié). La base ignore en silence tout
+   * item qui n'est pas ouvert pour lui.
+   *
+   * @param session - Session vérifiée.
+   * @param itemIds - Identifiants validés (1 à 250, sans doublon).
+   * @returns `done`, `forbidden` (session sans appareil vérifié) ou `failed`.
+   */
+  markSeen(session: VerifiedSession, itemIds: readonly string[]): Promise<ItemViewWriteResult>;
 }

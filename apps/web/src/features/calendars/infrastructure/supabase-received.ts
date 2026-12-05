@@ -9,7 +9,10 @@
  *   effectif) ;
  * - `items` et `item_keys` : visibles seulement pour une case DÉJÀ ouverte
  *   pour ce compte (`items_select_recipient`, `item_keys_select_own`). Le
- *   serveur ne peut donc pas transmettre par erreur l'item d'une case fermée.
+ *   serveur ne peut donc pas transmettre par erreur l'item d'une case fermée ;
+ * - `item_views` (ADR 0038) : les seules cases déjà vues par ce compte (RLS :
+ *   ses lignes) ; `public.received_unseen_calendars` : ses calendriers qui ont
+ *   une case à voir. Le marquage est à part (`supabase-item-views.ts`).
  *
  * Toute forme inattendue est ignorée (ligne) ou traitée comme une panne
  * (refus fermé), sans détail dans les journaux (règle 5).
@@ -38,6 +41,9 @@ import { byteaToBase64Url, REVEAL_LOCAL_FORM } from './supabase-items';
 const MAX_RECEIVED = 200;
 /** Plafond des items d'un calendrier : celui de la base (200), avec une marge. */
 const MAX_ITEMS = 250;
+
+/** UUID canonique (identifiants renvoyés par la base). */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Colonnes lues d'une copie reçue, avec la révision du titre du calendrier. */
 const RECEIVED_COLUMNS =
@@ -112,7 +118,7 @@ export function createSupabaseReceivedDirectory(
     },
 
     async readReceived(session, calendarId) {
-      const [copy, slots, items, keys] = await Promise.all([
+      const [copy, slots, items, keys, views] = await Promise.all([
         userClient
           .from('calendar_recipients')
           .select(RECEIVED_COLUMNS)
@@ -133,12 +139,20 @@ export function createSupabaseReceivedDirectory(
           .eq('recipient_id', session.userId)
           .eq('items.calendar_id', calendarId)
           .limit(MAX_ITEMS),
+        // Cases déjà vues par ce compte (RLS : ses lignes seulement, ADR 0038).
+        userClient
+          .from('item_views')
+          .select('item_id, items!inner(calendar_id)')
+          .eq('viewer_id', session.userId)
+          .eq('items.calendar_id', calendarId)
+          .limit(MAX_ITEMS),
       ]);
       if (
         copy.error !== null ||
         slots.error !== null ||
         items.error !== null ||
-        keys.error !== null
+        keys.error !== null ||
+        views.error !== null
       ) {
         reportTechnicalEvent('error', 'calendar_store_unavailable');
         return null;
@@ -153,6 +167,10 @@ export function createSupabaseReceivedDirectory(
         return null;
       }
 
+      const seenIds = new Set<string>();
+      for (const row of views.data) {
+        seenIds.add(row.item_id);
+      }
       const calendarSlots: CalendarSlot[] = [];
       for (const row of slots.data) {
         if (REVEAL_LOCAL_FORM.test(row.reveal_local)) {
@@ -160,6 +178,9 @@ export function createSupabaseReceivedDirectory(
             itemId: row.item_id,
             revealLocal: row.reveal_local,
             isOpen: row.is_open,
+            // Une case fermée n'est jamais « vue », même si une ligne existait
+            // (défense en profondeur : la base ne l'accepte pas).
+            isSeen: row.is_open && seenIds.has(row.item_id),
           });
         }
       }
@@ -208,6 +229,30 @@ export function createSupabaseReceivedDirectory(
         });
       }
       return { calendar, slots: calendarSlots, openedItems };
+    },
+
+    async listUnseenCalendars() {
+      // Pas de paramètre : la fonction ne répond que pour le compte du JWT
+      // (`auth.uid()`, appareil vérifié), jamais pour un compte passé en
+      // argument. La session du port n'a donc rien à transmettre.
+      const { data, error } = await userClient.rpc('received_unseen_calendars');
+      // Réponse qui n'est pas une liste : panne (refus fermé), comme une erreur.
+      if (error !== null || !Array.isArray(data)) {
+        reportTechnicalEvent('error', 'calendar_store_unavailable');
+        return null;
+      }
+      const ids: string[] = [];
+      for (const row of data as readonly unknown[]) {
+        // Ligne qui n'est pas un objet, ou identifiant mal formé : ignorée.
+        const calendarId =
+          typeof row === 'object' && row !== null
+            ? (row as { readonly calendar_id?: unknown }).calendar_id
+            : undefined;
+        if (typeof calendarId === 'string' && UUID_PATTERN.test(calendarId)) {
+          ids.push(calendarId);
+        }
+      }
+      return ids;
     },
   };
 }

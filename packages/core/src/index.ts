@@ -119,6 +119,7 @@ export {
   itemRevisionSchema,
   MAX_MEDIA_BYTES,
   MAX_MEDIA_ENVELOPE_BYTES,
+  MAX_SEEN_ITEMS_PER_CALL,
   MAX_VIDEO_ENVELOPE_BYTES,
   MAX_VIDEO_MEDIA_BYTES,
   maxMainEnvelopeBytes,
@@ -131,6 +132,7 @@ export {
   mediaPartSchema,
   mediaUploadTargetSchema,
   revealLocalSchema,
+  seenItemIdsSchema,
   WRAPPED_ITEM_KEY_BYTES,
   type ItemConfirmationInput,
   type ItemCreationInput,
@@ -140,6 +142,7 @@ export {
   type ItemReplacementInput,
   type MediaPartName,
   type MediaUploadTarget,
+  type SeenItemIds,
 } from './items/schemas';
 export {
   detectImageFormat,

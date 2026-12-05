@@ -12,7 +12,7 @@
  * - l'expéditeur attendu par les vérifications est toujours le propriétaire,
  *   jamais la valeur annoncée par le serveur ;
  * - la grille ne télécharge rien : seuls les états décidés par la base
- *   (`isOpen`) colorent les points ; les photos ne sont demandées que dans la
+ *   (`isOpen`, et `isSeen` pour les pastilles) colorent les points ; les photos ne sont demandées que dans la
  *   visionneuse (au plus `MAX_AUTO_THUMBNAILS` miniatures d'office par
  *   affichage de la page, les autres au tap) ;
  * - la date de l'appareil ne sert qu'à l'affichage (mois initial,
@@ -20,13 +20,25 @@
  *
  * Le filtre est porté par l'adresse (`/recus?calendrier={id}`) : il est mis à
  * jour par `history.replaceState`, sans nouvelle requête au serveur.
+ *
+ * Cases vues (ADR 0038, D1 et D2) : l'état « vu » vient de la base
+ * (`isSeen`, lisible du seul destinataire), complété par les photos affichées
+ * pendant cette visite. Une photo affichée éteint sa pastille aussitôt et est
+ * signalée à la base (`markItemsSeenAction`) ; si le signalement échoue, la
+ * case redevient « à voir » au prochain affichage de la page.
+ *
+ * Pourquoi plus de cache de l'appareil (`localStorage`, ADR 0019) : la base
+ * efface volontairement des vues (média remplacé, destinataire retiré) ; un
+ * cache local qui les réécrirait marquerait « vu » un média jamais affiché
+ * (relecture de sécurité ADR 0038, N5). La base est la seule source.
  */
 import Link from 'next/link';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 
 import type { CalendarSlot, OpenedItem } from '../../../application/received-ports';
+import { markItemsSeenAction } from '../../item-view-actions';
 import type { OpenableItem } from '../../media-opening';
-import { browserSeenItems } from '../../seen-items';
+import type { SeenItems } from '../../seen-items';
 import type { RecipientTitleCopy } from '../../title-copies';
 import { KEYS_UNAVAILABLE } from '../messages';
 import { MonthGrid, type DayCell } from '../month-grid/month-grid';
@@ -44,6 +56,8 @@ import {
   filterCalendars,
   FORMER_CONTACT,
   groupSlotsByDay,
+  hasUnseenSlot,
+  withLocalSeen,
 } from './received-days';
 import { buildViewerSequence } from './viewer-sequence';
 
@@ -73,6 +87,21 @@ export interface ReceivedMonthViewProps {
 interface OpenViewer {
   readonly day: DayKey;
   readonly trigger: HTMLButtonElement;
+}
+
+/**
+ * Signale une case vue à la base, sans attendre ni bloquer la page. Un échec
+ * est sans gravité : la case redevient « à voir » au prochain affichage, et
+ * sera signalée de nouveau à sa prochaine ouverture. C'est pourquoi la
+ * réponse fermée de l'action (`ok` ou `error`) n'est pas lue, et une
+ * exception (réseau coupé) est avalée.
+ *
+ * @param itemId - Item affiché.
+ */
+function reportSeen(itemId: string): void {
+  void markItemsSeenAction([itemId]).catch(() => {
+    // Réseau ou serveur indisponible : rien à faire, voir ci-dessus.
+  });
 }
 
 /**
@@ -120,7 +149,34 @@ export function ReceivedMonthView({
   const copies = useMemo(() => calendars.map((calendar) => calendar.copy), [calendars]);
   const senders = useTrustedSenders(userId, owners, ownerIds);
   const titles = useRecipientTitles(userId, copies, senders);
-  const seen = useMemo(() => browserSeenItems(userId), [userId]);
+  // Cases affichées pendant cette visite : la pastille s'éteint aussitôt,
+  // sans attendre que la page soit relue.
+  const [seenThisVisit, setSeenThisVisit] = useState<ReadonlySet<string>>(() => new Set());
+  const seenHere = useCallback((itemId: string) => seenThisVisit.has(itemId), [seenThisVisit]);
+  // Cases avec l'état « vu » de la base complété par celui de la visite.
+  const seenCalendars = useMemo(
+    () =>
+      calendars.map((calendar) => ({
+        ...calendar,
+        slots: withLocalSeen(calendar.slots, seenHere),
+      })),
+    [calendars, seenHere],
+  );
+  // Mémoire des cases vues confiée aux portes : la base, puis la visite.
+  const seen = useMemo<SeenItems>(() => {
+    const seenByServer = new Set(
+      calendars.flatMap((calendar) =>
+        calendar.slots.filter((slot) => slot.isSeen).map((slot) => slot.itemId),
+      ),
+    );
+    return {
+      has: (itemId) => seenByServer.has(itemId) || seenHere(itemId),
+      add: (itemId) => {
+        setSeenThisVisit((previous) => new Set(previous).add(itemId));
+        reportSeen(itemId);
+      },
+    };
+  }, [calendars, seenHere]);
   const thumbnails = useThumbnailBudget();
   const [filter, setFilter] = useState<string | null>(initialFilter);
   const [viewer, setViewer] = useState<OpenViewer | null>(null);
@@ -171,10 +227,10 @@ export function ReceivedMonthView({
   const visible = useMemo(
     () =>
       filterCalendars(
-        calendars.map((calendar) => ({ id: calendar.copy.id, slots: calendar.slots })),
+        seenCalendars.map((calendar) => ({ id: calendar.copy.id, slots: calendar.slots })),
         filter,
       ),
-    [calendars, filter],
+    [seenCalendars, filter],
   );
   const days = useMemo(() => groupSlotsByDay(visible), [visible]);
   const renderDay = useCallback(
@@ -218,10 +274,11 @@ export function ReceivedMonthView({
         </p>
       ))}
       <CalendarFilterChips
-        chips={calendars.map(({ copy, owner }) => ({
+        chips={seenCalendars.map(({ copy, owner, slots }) => ({
           id: copy.id,
           label: <CalendarLabel title={titleOf(copy.id)} pseudo={owner?.pseudo ?? null} />,
           color: colors.get(copy.id) ?? 0,
+          hasUnseen: hasUnseenSlot(slots),
         }))}
         selected={filter}
         onSelect={(calendarId) => {

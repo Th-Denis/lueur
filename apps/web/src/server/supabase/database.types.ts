@@ -350,6 +350,37 @@ export type Database = {
           },
         ];
       };
+      item_views: {
+        Row: {
+          item_id: string;
+          viewer_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          item_id: string;
+          viewer_id: string;
+        };
+        Update: {
+          item_id?: string;
+          viewer_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'item_views_item_id_fkey';
+            columns: ['item_id'];
+            isOneToOne: false;
+            referencedRelation: 'items';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'item_views_viewer_id_fkey';
+            columns: ['viewer_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['user_id'];
+          },
+        ];
+      };
       items: {
         Row: {
           audience_type: Database['public']['Enums']['audience_type'];
@@ -766,11 +797,21 @@ export type Database = {
         Args: { p_item_id: string; p_revision: number; p_session_id: string; p_user_id: string };
         Returns: boolean;
       };
+      mark_items_seen: {
+        Args: { p_item_ids: string[]; p_session_id: string; p_user_id: string };
+        Returns: undefined;
+      };
       push_endpoints_for: {
         Args: { p_user_ids: string[] };
         Returns: {
           endpoint: string;
           user_id: string;
+        }[];
+      };
+      received_unseen_calendars: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          calendar_id: string;
         }[];
       };
       record_auth_attempt: {

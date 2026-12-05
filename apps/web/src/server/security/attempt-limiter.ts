@@ -61,7 +61,10 @@ export type AttemptAction =
   | 'media_upload'
   // Alertes de sécurité par email, comptées par compte ET par type d'alerte
   // (étape 8b-1, ADR 0023, D1) : 5 par 24 h et par type.
-  | 'security_email';
+  | 'security_email'
+  // Marquage des cases vues, compté PAR COMPTE par l'action serveur
+  // (ADR 0038, relecture de sécurité N1) : 600 par heure (seuils en base).
+  | 'item_view';
 
 /** Nature du sujet compté. */
 export type AttemptSubjectKind = 'identifier' | 'ip';

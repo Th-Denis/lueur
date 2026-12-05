@@ -1,7 +1,8 @@
 # 0026. Vue unifiée des calendriers reçus : une grille du mois, des filtres, une visionneuse
 
 - Statut : accepté (choix de Thibaut du 2026-12-01 : « calendrier unique + filtres » ; détails
-  décidés par Claude, options recommandées)
+  décidés par Claude, options recommandées). D2 modifiée par l'ADR 0038 (D1) : « déjà vue » est
+  enregistré en base, plus en mémoire locale.
 - Date : 2026-12-01
 
 ## Contexte
