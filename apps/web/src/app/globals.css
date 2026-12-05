@@ -602,6 +602,7 @@
   }
 
   .month-grid__button {
+    position: relative;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -694,6 +695,39 @@
     border-bottom: 0;
     border-radius: 0.2rem 0.2rem 0 0;
     transform: translateX(-50%);
+  }
+
+  /* Pastille « à voir » (ADR 0038, D2) : point plein à la couleur d'accent,
+     cerclé du fond pour ressortir sur une miniature ou une autre couleur.
+     Toujours décorative : le nom accessible dit « à voir ». */
+  .new-badge {
+    display: inline-block;
+    flex: none;
+    width: 0.6rem;
+    height: 0.6rem;
+    background: var(--color-accent);
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px var(--color-surface);
+  }
+
+  /* Pastille d'une case du mois : dans son coin haut droit. Placée par
+     rapport au bouton de la case (`.month-grid__button`, en position
+     relative), pas par rapport aux points : elle reste au même endroit quel
+     que soit le nombre de calendriers du jour. */
+  .day-badge {
+    position: absolute;
+    top: 0.2rem;
+    right: 0.2rem;
+  }
+
+  /* Point d'un calendrier qui a une photo à voir ce jour-là : cerclé, à sa
+     propre couleur. Pourquoi un contour en plus de la pastille : la pastille
+     dit « quelque chose à voir ce jour-là », le contour dit de quel
+     calendrier, sans dépendre de la couleur seule. `outline` plutôt que
+     `border` : il ne change pas la taille du point. */
+  .day-dot--unseen {
+    outline: 2px solid currentcolor;
+    outline-offset: 1px;
   }
 
   /* Puces de filtre : une rangée qui défile horizontalement sur téléphone. */

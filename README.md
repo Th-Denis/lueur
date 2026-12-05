@@ -127,8 +127,12 @@ chacun est précédé d'un intercalaire « {titre} · {pseudo} — N photos » (
 d'ouverture (heure de chez vous) ; rien n'est téléchargé pour elle. Une photo ouverte montre
 « Ouvrir » : au clic, elle est téléchargée, vérifiée (signature de l'expéditeur, case, révision,
 empreinte) et déchiffrée dans le navigateur, puis la porte pivote et la photo apparaît en
-Polaroid (un simple fondu si le système demande moins d'animations). Une photo déjà découverte
-sur ce navigateur affiche sa miniature (25 au plus par affichage de la page). Si la clé de
+Polaroid (un simple fondu si le système demande moins d'animations). Une photo déjà vue, sur
+n'importe quel appareil du compte, affiche sa miniature (25 au plus par affichage de la page).
+Depuis l'[ADR 0038](docs/adr/0038-cases-vues-et-pastilles.md), une pastille « à voir » (un point,
+sans chiffre) marque les cases du mois qui ont une photo ouverte pas encore vue, la puce de filtre
+de son calendrier et ce calendrier dans la liste de `/calendriers` ; l'état « vu » est enregistré
+en base, lisible du seul destinataire (l'expéditeur n'en sait rien). Si la clé de
 l'expéditeur a changé, rien ne s'ouvre tant qu'il n'a pas été revérifié en personne sur
 `/contacts`. L'expéditeur, lui, voit un bouton « Aperçu » sur chaque photo prête dans l'édition
 d'un jour de `/calendriers/<identifiant>`, sans rien figer.

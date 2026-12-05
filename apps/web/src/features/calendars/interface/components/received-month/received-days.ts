@@ -1,7 +1,7 @@
 /**
  * Logique pure de la vue unifiée des calendriers reçus (ADR 0026, D1) :
  * filtre, regroupement des cases par jour et par calendrier, couleur stable
- * de chaque calendrier et nom accessible d'un jour.
+ * de chaque calendrier, nom accessible d'un jour et cases à voir (ADR 0038).
  *
  * Aucune donnée déchiffrée n'est nécessaire ici, sauf le titre, utilisé
  * seulement pour départager deux calendriers d'un même expéditeur dans un
@@ -29,6 +29,11 @@ export interface DayGroup {
   readonly slots: readonly CalendarSlot[];
   /** Nombre de cases déjà ouvertes (décidé par la base). */
   readonly openCount: number;
+  /**
+   * Nombre de cases ouvertes mais pas encore vues par ce compte (ADR 0038,
+   * D2) : ce sont elles qui portent la pastille « à voir ».
+   */
+  readonly unseenCount: number;
   /** Nombre de cases encore fermées. */
   readonly lockedCount: number;
 }
@@ -75,7 +80,7 @@ export function filterCalendars<T extends { readonly id: string }>(
  * @example
  * ```ts
  * const days = groupSlotsByDay(visible);
- * days.get('2026-12-03'); // [{ calendarId, slots, openCount, lockedCount }, …]
+ * days.get('2026-12-03'); // [{ calendarId, slots, openCount, unseenCount, lockedCount }, …]
  * ```
  */
 export function groupSlotsByDay(
@@ -96,11 +101,13 @@ export function groupSlotsByDay(
         (a, b) => a.revealLocal.localeCompare(b.revealLocal) || a.itemId.localeCompare(b.itemId),
       );
       const openCount = ordered.filter((slot) => slot.isOpen).length;
+      const unseenCount = ordered.filter((slot) => slot.isOpen && !slot.isSeen).length;
       const groups = days.get(day) ?? [];
       groups.push({
         calendarId: calendar.id,
         slots: ordered,
         openCount,
+        unseenCount,
         lockedCount: ordered.length - openCount,
       });
       days.set(day, groups);
@@ -193,8 +200,8 @@ function counted(count: number, singular: string, plural: string): string {
  * @param day - Jour.
  * @param groups - Groupes de ce jour, dans l'ordre des puces.
  * @param names - Nom court de chaque calendrier (`calendarNames`).
- * @returns Par exemple « 3 décembre 2026 : 2 photos ouvertes de Léa,
- *   1 photo à venir de Tom ».
+ * @returns Par exemple « 3 décembre 2026 : 2 photos ouvertes et 1 photo à
+ *   voir de Léa, 1 photo à venir de Tom ».
  */
 export function describeDay(
   day: DayKey,
@@ -205,13 +212,58 @@ export function describeDay(
   for (const group of groups) {
     const name = names.get(group.calendarId) ?? FORMER_CONTACT;
     const counts: string[] = [];
-    if (group.openCount > 0) {
-      counts.push(counted(group.openCount, 'photo ouverte', 'photos ouvertes'));
+    // Ouvertes et déjà vues, puis à voir (ADR 0038, D2) : la pastille de la
+    // case est dite en toutes lettres.
+    const seenCount = group.openCount - group.unseenCount;
+    if (seenCount > 0) {
+      counts.push(counted(seenCount, 'photo ouverte', 'photos ouvertes'));
+    }
+    if (group.unseenCount > 0) {
+      counts.push(counted(group.unseenCount, 'photo à voir', 'photos à voir'));
     }
     if (group.lockedCount > 0) {
       counts.push(counted(group.lockedCount, 'photo à venir', 'photos à venir'));
     }
-    parts.push(`${counts.join(' et ')} de ${name}`);
+    // « a, b et c » : virgules, puis « et » avant le dernier compte seulement.
+    const listed =
+      counts.length > 1
+        ? `${counts.slice(0, -1).join(', ')} et ${counts[counts.length - 1] ?? ''}`
+        : (counts[0] ?? '');
+    parts.push(`${listed} de ${name}`);
   }
   return `${formatDay(day)} : ${parts.join(', ')}`;
+}
+
+/**
+ * Ajoute aux cases l'état « vu » de la visite (ADR 0038, D1) : une case est
+ * vue si la base le dit OU si la page vient de l'afficher (pas encore relue).
+ * Une case fermée n'est jamais vue.
+ *
+ * @param slots - Cases rendues par la page.
+ * @param seenHere - Dit si la page a affiché un item pendant cette visite.
+ * @returns Les cases, avec `isSeen` à jour (même tableau si rien ne change).
+ * @example
+ * ```ts
+ * const slots = withLocalSeen(calendar.slots, (id) => seen.has(id));
+ * ```
+ */
+export function withLocalSeen(
+  slots: readonly CalendarSlot[],
+  seenHere: (itemId: string) => boolean,
+): readonly CalendarSlot[] {
+  const result = slots.map((slot) =>
+    !slot.isOpen || slot.isSeen || !seenHere(slot.itemId) ? slot : { ...slot, isSeen: true },
+  );
+  // Même tableau si rien n'a changé : les mémos des composants restent valides.
+  return result.every((slot, index) => slot === slots[index]) ? slots : result;
+}
+
+/**
+ * Dit si des cases comptent au moins une case à voir (ouverte, pas vue).
+ *
+ * @param slots - Cases, avec leur état « vu ».
+ * @returns `true` s'il y a au moins une case à voir.
+ */
+export function hasUnseenSlot(slots: readonly CalendarSlot[]): boolean {
+  return slots.some((slot) => slot.isOpen && !slot.isSeen);
 }

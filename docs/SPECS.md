@@ -15,7 +15,7 @@ Le projet est entièrement développé avec Claude Code, mais doit atteindre une
 - Ajout d'une photo par case (une ou plusieurs photos par date possibles), ou d'une vidéo courte ([ADR 0037](adr/0037-videos-courtes.md)).
 - Invitation de destinataires ayant un compte (par email ou pseudo).
 - Révélation : la photo n'est téléchargeable qu'à partir de sa date.
-- Vue destinataire : calendrier avec cases verrouillées / ouvertes, animation d'ouverture.
+- Vue destinataire : calendrier avec cases verrouillées / ouvertes, animation d'ouverture ; pastille « à voir » sur les cases ouvertes pas encore vues, état partagé entre les appareils du destinataire ([ADR 0038](adr/0038-cases-vues-et-pastilles.md)).
 - Notifications push et email le jour d'une révélation.
 
 ### Hors V1, mais architecture prévue dès maintenant
@@ -212,7 +212,7 @@ Un code généré par IA a les mêmes failles qu'un code humain, en plus nombreu
 - Notifications push et emails : jamais de contenu, de légende ni d'aperçu, seulement « Une nouvelle case est ouverte ».
 - URL signées : jamais loguées, jamais transmises à un service tiers.
 - Pas d'énumération de comptes : réponses identiques à l'inscription, la connexion et l'invitation, que le compte existe ou non.
-- Métadonnées : le serveur connaît les dates et qui envoie à qui. C'est assumé et documenté dans SECURITY.md.
+- Métadonnées : le serveur connaît les dates et qui envoie à qui ; depuis l'[ADR 0038](adr/0038-cases-vues-et-pastilles.md), aussi quelles cases un destinataire a déjà vues (sans date, jamais montré à l'expéditeur ni aux autres destinataires : aucun accusé de lecture). C'est assumé et documenté dans SECURITY.md.
 - Captures d'écran : option pour les bloquer sur Android (FLAG_SECURE), détection sur iOS.
 
 ### Comptes et récupération

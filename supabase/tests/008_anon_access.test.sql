@@ -4,8 +4,9 @@
 -- devices) et de l'étape 4a (contact_invitations, contacts, vue
 -- contact_profiles ; vérification des contacts en 4c) et de l'étape 5b
 -- (calendars, calendar_recipients, items, item_keys) et des réactions
--- (item_reactions, ADR 0036), aucune fonction
--- service_role exécutable (ni calendar_item_slots), et aucune
+-- (item_reactions, ADR 0036) et des vues (item_views, ADR 0038), aucune fonction
+-- service_role exécutable (ni calendar_item_slots, ni
+-- received_unseen_calendars), et aucune
 -- fonction des schémas private et audit exécutable par anon (CLAUDE.md,
 -- règles 4 et 14).
 --
@@ -19,7 +20,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(75);
+select plan(82);
 
 -- Arrange : un compte complet (profil, clés, sauvegarde, appareil), pour que
 -- chaque refus porte sur des lignes existantes et pas sur une table vide.
@@ -78,6 +79,9 @@ update public.items set status = 'ready' where id = '0190a000-0000-7000-8000-000
 insert into public.item_reactions (item_id, author_id, sealed_for_sender, sealed_for_author, author_signature) values
   ('0190a000-0000-7000-8000-0000000017e1', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
    decode(repeat('1b', 2096), 'hex'), decode(repeat('1c', 2096), 'hex'), decode(repeat('1d', 64), 'hex'));
+-- ADR 0038 : B a vu cet item.
+insert into public.item_views (item_id, viewer_id) values
+  ('0190a000-0000-7000-8000-0000000017e1', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
 
 -- Un jeton anonyme (clé anon) porte le rôle anon et aucun sub.
 set local role anon;
@@ -336,12 +340,36 @@ select throws_ok(
        '0190a000-0000-7000-8000-0000000017e1', 2, decode(repeat('2d', 64), 'hex')) $$,
   '42501', null, 'anon ne peut pas appeler delete_item_reaction');
 
+-- -----------------------------------------------------------------------------
+-- ADR 0038 : vues des cases (aucun accusé de lecture)
+-- -----------------------------------------------------------------------------
+
+select throws_ok('select * from public.item_views', '42501', null, 'anon ne lit pas les vues');
+select throws_ok(
+  $$ insert into public.item_views (item_id, viewer_id)
+     values ('0190a000-0000-7000-8000-0000000017e1', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc') $$,
+  '42501', null, 'anon ne crée pas de vue');
+select throws_ok($$ update public.item_views set viewer_id = viewer_id $$, '42501', null,
+  'anon ne modifie pas les vues');
+select throws_ok('delete from public.item_views', '42501', null, 'anon ne supprime pas les vues');
+select throws_ok(
+  $$ select public.mark_items_seen('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1',
+       array['0190a000-0000-7000-8000-0000000017e1'::uuid]) $$,
+  '42501', null, 'anon ne peut pas appeler mark_items_seen');
+select throws_ok($$ select * from public.received_unseen_calendars() $$, '42501', null,
+  'anon ne peut pas appeler received_unseen_calendars');
+
 reset role;
 
 select is(
   (select count(*) from public.item_reactions where revision = 1 and author_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
   1::bigint,
   'aucune réaction n''a été lue, créée, modifiée ou supprimée par anon'
+);
+select is(
+  (select count(*) from public.item_views where viewer_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
+  1::bigint,
+  'aucune vue n''a été créée ou supprimée par anon'
 );
 
 select results_eq(
@@ -476,6 +504,9 @@ select set_eq(
     'private.current_user_can_access_item(p_item_id uuid)',
     'private.current_user_is_calendar_recipient(p_calendar_id uuid)',
     'private.calendar_item_slots(p_calendar_id uuid)',
+    -- ADR 0038 : calendriers reçus à cases ouvertes non vues (enveloppe
+    -- public.received_unseen_calendars, compte de la requête seulement).
+    'private.received_unseen_calendars()',
     'private.effective_timezone(p_timezone text, p_timezone_pending text, p_timezone_effective_at timestamp with time zone)',
     'private.is_iana_timezone(p_name text)',
     'private.uuid_generate_v7()'

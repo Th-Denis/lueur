@@ -10,6 +10,11 @@
  * Le navigateur ne reçoit que les copies SCELLÉES du titre et leurs
  * signatures : il les ouvre lui-même avec la clé de son coffre local. Le
  * serveur ne voit jamais un titre en clair (règle 1).
+ *
+ * Depuis l'ADR 0038 (D2), chaque calendrier reçu porte aussi `hasUnseen`
+ * (au moins une case ouverte pas encore vue, `received_unseen_calendars`),
+ * qui affiche sa pastille « à voir » ; une panne de cette lecture rend la page
+ * indisponible comme les autres (refus fermé).
  */
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
@@ -93,7 +98,7 @@ export default async function CalendarsPage(): Promise<ReactNode> {
           jamais une ligne entière venue de la base. */}
       <ReceivedCalendarsList
         userId={session.userId}
-        calendars={received.calendars.map(({ calendar, owner }) => ({
+        calendars={received.calendars.map(({ calendar, owner, hasUnseen }) => ({
           copy: {
             id: calendar.id,
             ownerId: calendar.ownerId,
@@ -110,6 +115,7 @@ export default async function CalendarsPage(): Promise<ReactNode> {
                   keys: owner.keys,
                   verification: owner.verification,
                 },
+          hasUnseen,
         }))}
       />
     </main>

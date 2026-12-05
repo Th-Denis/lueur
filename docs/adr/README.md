@@ -23,14 +23,14 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0016](0016-ecrans-calendriers-web.md)                      | Écrans web des calendriers et des destinataires                                | Accepté                                   |
 | [0017](0017-envoi-des-photos-web.md)                        | Envoi des photos chiffrées depuis le web                                       | Accepté                                   |
 | [0018](0018-revelation-et-urls-signees.md)                  | Révélation des photos : Edge Function, URL signées et gel définitif            | Accepté                                   |
-| [0019](0019-vue-destinataire-web.md)                        | Vue destinataire, ouverture des photos et aperçu de l'expéditeur               | Accepté                                   |
+| [0019](0019-vue-destinataire-web.md)                        | Vue destinataire, ouverture des photos et aperçu de l'expéditeur               | Accepté (remplacé en partie par 0038, D1) |
 | [0020](0020-notifications-email.md)                         | Notifications du jour de révélation par email (étape 7b-1)                     | Accepté (complété par 0030)               |
 | [0021](0021-notifications-web-push.md)                      | Notifications web push sans contenu (étape 7b-2)                               | Accepté (complété par 0029 et 0030)       |
 | [0022](0022-hygiene-des-donnees.md)                         | Hygiène des données : purges planifiées et nettoyage du stockage (étape 8a)    | Accepté                                   |
 | [0023](0023-emails-plafond-et-invitations-differees.md)     | Emails : plafond commun des alertes et email d'invitation différé (étape 8b-1) | Accepté                                   |
 | [0024](0024-recuperation-preuve-email.md)                   | Récupération : la preuve par email passe les limites d'un tiers (étape 8b-2)   | Accepté                                   |
 | [0025](0025-hebergement-alpha.md)                           | Hébergement de l'alpha : l'instance existante et Supabase Cloud                | Accepté                                   |
-| [0026](0026-vue-recue-unifiee.md)                           | Vue unifiée des calendriers reçus et gestion en grille du mois                 | Accepté                                   |
+| [0026](0026-vue-recue-unifiee.md)                           | Vue unifiée des calendriers reçus et gestion en grille du mois                 | Accepté (modifié par 0038, D1)            |
 | [0027](0027-phrase-de-recuperation-plus-tard.md)            | Phrase de récupération : expliquée, et notable « plus tard »                   | Accepté                                   |
 | [0028](0028-interface-app-mobile.md)                        | Interface « application mobile » : navigation, boutons-icônes, logo            | Accepté (D6 modifiée par 0029)            |
 | [0029](0029-service-worker-installation-hors-ligne.md)      | Service worker : installation en un geste et page hors ligne                   | Accepté                                   |
@@ -40,6 +40,9 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0033](0033-photo-plein-ecran-et-editeur.md)                | Photo en plein écran avec zoom, et petit éditeur avant chiffrement             | Accepté                                   |
 | [0034](0034-moins-d-allers-retours-et-squelettes.md)        | Pages plus rapides : moins d’allers-retours vers Supabase, et squelettes       | Accepté                                   |
 | [0035](0035-appareil-photo-lueur.md)                        | Appareil photo intégré à Lueur (minuteur, proportions, caméra avant)           | Accepté                                   |
+| [0036](0036-reactions-sur-les-photos.md)                    | Réactions sur une photo reçue : emoji et mot, lisibles du seul expéditeur      | Accepté                                   |
+| [0037](0037-videos-courtes.md)                              | Vidéos courtes chiffrées en un bloc, métadonnées neutralisées sur l'appareil   | Accepté                                   |
+| [0038](0038-cases-vues-et-pastilles.md)                     | Cases déjà vues en base, pastilles « à voir » et actualisation en arrière-plan | Accepté                                   |
 
 ## Modèle
 

@@ -11,7 +11,13 @@
  *   des autres ;
  * - noms accessibles : pseudo, titre isolé seulement pour départager ;
  * - visionneuse : intercalaire puis photos, « Passer » saute au calendrier
- *   suivant, navigation bornée.
+ *   suivant, navigation bornée ;
+ * - cases vues (ADR 0038) : `unseenCount` ne compte que les cases ouvertes et
+ *   pas vues ; le nom accessible dit « photo ouverte » pour une case vue,
+ *   « photo à voir » sinon ; `withLocalSeen` complète l'état de la base par
+ *   les photos affichées pendant la visite sans jamais rendre vue une case fermée, et rend le
+ *   MÊME tableau si rien ne change ; `hasUnseenSlot` dit s'il reste une case
+ *   à voir.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -23,7 +29,9 @@ import {
   describeDay,
   filterCalendars,
   groupSlotsByDay,
+  hasUnseenSlot,
   resolveCalendarFilter,
+  withLocalSeen,
 } from './received-days';
 import { buildViewerSequence, nextStep, previousStep, skipCalendar } from './viewer-sequence';
 
@@ -40,7 +48,7 @@ const NEW = '0190f0f0-0000-7000-8000-0000000000a3';
  * @returns La case.
  */
 function slot(suffix: string, revealLocal: string, isOpen: boolean): CalendarSlot {
-  return { itemId: `0190f0f0-0000-7000-8000-0000000${suffix}`, revealLocal, isOpen };
+  return { itemId: `0190f0f0-0000-7000-8000-0000000${suffix}`, revealLocal, isOpen, isSeen: false };
 }
 
 const LEA_SLOTS = [
@@ -84,11 +92,17 @@ describe('groupSlotsByDay', () => {
     // Assert : 23 h 59 reste le 3, aucune conversion.
     expect([...days.keys()].sort()).toEqual(['2026-12-03', '2026-12-24']);
     expect(days.get('2026-12-03')).toEqual([
-      { calendarId: TOM, slots: TOM_SLOTS, openCount: 0, lockedCount: 1 },
-      { calendarId: LEA, slots: LEA_SLOTS.slice(0, 2), openCount: 2, lockedCount: 0 },
+      { calendarId: TOM, slots: TOM_SLOTS, openCount: 0, unseenCount: 0, lockedCount: 1 },
+      {
+        calendarId: LEA,
+        slots: LEA_SLOTS.slice(0, 2),
+        openCount: 2,
+        unseenCount: 2,
+        lockedCount: 0,
+      },
     ]);
     expect(days.get('2026-12-24')).toEqual([
-      { calendarId: LEA, slots: [LEA_SLOTS[2]], openCount: 0, lockedCount: 1 },
+      { calendarId: LEA, slots: [LEA_SLOTS[2]], openCount: 0, unseenCount: 0, lockedCount: 1 },
     ]);
   });
 
@@ -163,8 +177,9 @@ describe('calendarNames et describeDay', () => {
     ]);
 
     // Act + Assert
+    // Ouvertes mais pas encore vues : « à voir » (ADR 0038, D2).
     expect(describeDay('2026-12-03', days.get('2026-12-03') ?? [], names)).toBe(
-      '3 décembre 2026 : 2 photos ouvertes de Léa, 1 photo à venir de Tom',
+      '3 décembre 2026 : 2 photos à voir de Léa, 1 photo à venir de Tom',
     );
   });
 
@@ -173,7 +188,7 @@ describe('calendarNames et describeDay', () => {
       { id: LEA, slots: [slot('00e1', '2026-12-03T00:00:00', true), ...TOM_SLOTS] },
     ]);
     expect(describeDay('2026-12-03', days.get('2026-12-03') ?? [], new Map([[LEA, 'Léa']]))).toBe(
-      '3 décembre 2026 : 1 photo ouverte et 1 photo à venir de Léa',
+      '3 décembre 2026 : 1 photo à voir et 1 photo à venir de Léa',
     );
   });
 });
@@ -231,7 +246,7 @@ describe('séquence de la visionneuse', () => {
     // Arrange : Tom présent dans les groupes, mais sans case ce jour-là.
     const groups = [
       ...(groupSlotsByDay([{ id: LEA, slots: LEA_SLOTS }]).get('2026-12-03') ?? []),
-      { calendarId: TOM, slots: [], openCount: 0, lockedCount: 0 },
+      { calendarId: TOM, slots: [], openCount: 0, unseenCount: 0, lockedCount: 0 },
     ];
 
     // Act + Assert
@@ -241,7 +256,177 @@ describe('séquence de la visionneuse', () => {
   it('ne fabrique rien pour un jour vide', () => {
     expect(buildViewerSequence([])).toEqual([]);
     expect(
-      buildViewerSequence([{ calendarId: LEA, slots: [], openCount: 0, lockedCount: 0 }]),
+      buildViewerSequence([
+        { calendarId: LEA, slots: [], openCount: 0, unseenCount: 0, lockedCount: 0 },
+      ]),
     ).toEqual([]);
+  });
+});
+
+/**
+ * Case vue de test (ouverte, déjà vue par la base).
+ *
+ * @param suffix - Fin de l'identifiant de l'item.
+ * @param revealLocal - Date flottante.
+ * @returns La case.
+ */
+function seenSlot(suffix: string, revealLocal: string): CalendarSlot {
+  return { ...slot(suffix, revealLocal, true), isSeen: true };
+}
+
+describe('cases vues : comptes et nom accessible (ADR 0038, D2)', () => {
+  it('ne compte comme « à voir » que les cases ouvertes et pas encore vues', () => {
+    // Arrange : une vue, une à voir, une fermée le même jour.
+    const days = groupSlotsByDay([
+      {
+        id: LEA,
+        slots: [
+          seenSlot('00e1', '2026-12-03T00:00:00'),
+          slot('00e2', '2026-12-03T08:00:00', true),
+          slot('00e3', '2026-12-03T20:00:00', false),
+        ],
+      },
+    ]);
+
+    // Act
+    const group = days.get('2026-12-03')?.[0];
+
+    // Assert
+    expect(group).toMatchObject({ openCount: 2, unseenCount: 1, lockedCount: 1 });
+  });
+
+  it('ne compte jamais « à voir » une case fermée marquée vue par erreur', () => {
+    // Arrange : état incohérent (fermée et vue), qui ne doit rien allumer.
+    const days = groupSlotsByDay([
+      { id: LEA, slots: [{ ...slot('00e1', '2026-12-03T00:00:00', false), isSeen: true }] },
+    ]);
+
+    // Act + Assert
+    expect(days.get('2026-12-03')?.[0]).toMatchObject({
+      openCount: 0,
+      unseenCount: 0,
+      lockedCount: 1,
+    });
+  });
+
+  it('dit « photo ouverte » pour une case déjà vue, jamais « à voir »', () => {
+    // Arrange
+    const days = groupSlotsByDay([
+      {
+        id: LEA,
+        slots: [seenSlot('00e1', '2026-12-03T00:00:00'), seenSlot('00e2', '2026-12-03T08:00:00')],
+      },
+    ]);
+
+    // Act
+    const label = describeDay('2026-12-03', days.get('2026-12-03') ?? [], new Map([[LEA, 'Léa']]));
+
+    // Assert
+    expect(label).toBe('3 décembre 2026 : 2 photos ouvertes de Léa');
+    expect(label).not.toContain('à voir');
+  });
+
+  it('dit les trois états d’un même calendrier, vues d’abord puis à voir puis à venir', () => {
+    // Arrange
+    const days = groupSlotsByDay([
+      {
+        id: LEA,
+        slots: [
+          seenSlot('00e1', '2026-12-03T00:00:00'),
+          slot('00e2', '2026-12-03T08:00:00', true),
+          slot('00e3', '2026-12-03T09:00:00', true),
+          slot('00e4', '2026-12-03T20:00:00', false),
+        ],
+      },
+    ]);
+
+    // Act + Assert
+    expect(describeDay('2026-12-03', days.get('2026-12-03') ?? [], new Map([[LEA, 'Léa']]))).toBe(
+      '3 décembre 2026 : 1 photo ouverte, 2 photos à voir et 1 photo à venir de Léa',
+    );
+  });
+
+  it('distingue vu et à voir d’un calendrier à l’autre le même jour', () => {
+    // Arrange
+    const days = groupSlotsByDay([
+      { id: LEA, slots: [seenSlot('00e1', '2026-12-03T00:00:00')] },
+      { id: TOM, slots: [slot('00f1', '2026-12-03T10:00:00', true)] },
+    ]);
+    const names = new Map([
+      [LEA, 'Léa'],
+      [TOM, 'Tom'],
+    ]);
+
+    // Act + Assert
+    expect(describeDay('2026-12-03', days.get('2026-12-03') ?? [], names)).toBe(
+      '3 décembre 2026 : 1 photo ouverte de Léa, 1 photo à voir de Tom',
+    );
+  });
+});
+
+describe('withLocalSeen', () => {
+  const OPEN = slot('00e1', '2026-12-03T00:00:00', true);
+  const CLOSED = slot('00e2', '2026-12-24T08:00:00', false);
+  const SEEN = seenSlot('00e3', '2026-12-02T00:00:00');
+
+  it('marque vue une case ouverte affichée pendant la visite', () => {
+    // Act
+    const result = withLocalSeen([OPEN, SEEN], (id) => id === OPEN.itemId);
+
+    // Assert
+    expect(result).toEqual([{ ...OPEN, isSeen: true }, SEEN]);
+  });
+
+  it('ne rend jamais vue une case fermée, même si elle figure parmi les cases affichées', () => {
+    // Act
+    const result = withLocalSeen([CLOSED], () => true);
+
+    // Assert
+    expect(result[0]?.isSeen).toBe(false);
+  });
+
+  it('ne « dé-voit » jamais une case vue par la base, absente de la visite', () => {
+    expect(withLocalSeen([SEEN], () => false)[0]?.isSeen).toBe(true);
+  });
+
+  it('rend le même tableau quand rien ne change (mémos préservés)', () => {
+    // Arrange
+    const slots = [OPEN, CLOSED, SEEN];
+
+    // Act + Assert : rien de connu, ou seulement des cases fermées ou déjà vues.
+    expect(withLocalSeen(slots, () => false)).toBe(slots);
+    expect(withLocalSeen(slots, (id) => id === CLOSED.itemId || id === SEEN.itemId)).toBe(slots);
+  });
+
+  it('rend un nouveau tableau sans modifier l’original quand une case change', () => {
+    // Arrange
+    const slots = [OPEN, CLOSED];
+
+    // Act
+    const result = withLocalSeen(slots, () => true);
+
+    // Assert
+    expect(result).not.toBe(slots);
+    expect(slots[0]?.isSeen).toBe(false);
+    expect(result[1]).toBe(CLOSED);
+  });
+});
+
+describe('hasUnseenSlot', () => {
+  it('dit vrai dès qu’une case ouverte n’est pas vue', () => {
+    expect(
+      hasUnseenSlot([
+        seenSlot('00e1', '2026-12-02T00:00:00'),
+        slot('00e2', '2026-12-03T00:00:00', true),
+      ]),
+    ).toBe(true);
+  });
+
+  it.each([
+    ['aucune case', []],
+    ['seulement des cases fermées', [slot('00e1', '2099-12-24T00:00:00', false)]],
+    ['seulement des cases vues', [seenSlot('00e1', '2026-12-02T00:00:00')]],
+  ])('dit faux avec %s', (_label, slots) => {
+    expect(hasUnseenSlot(slots)).toBe(false);
   });
 });

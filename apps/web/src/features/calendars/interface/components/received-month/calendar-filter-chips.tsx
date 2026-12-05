@@ -1,6 +1,8 @@
 /**
  * Puces de filtre de la vue unifiée (ADR 0026, D1) : « Tous », puis une puce
- * par calendrier reçu, avec sa couleur.
+ * par calendrier reçu, avec sa couleur, et une pastille quand il a au moins
+ * une photo à voir (ADR 0038, D2), dite aussi en toutes lettres aux lecteurs
+ * d'écran.
  *
  * Boutons à bascule (`aria-pressed`) dans un groupe nommé ; sur téléphone,
  * la rangée défile horizontalement plutôt que de passer à la ligne.
@@ -15,6 +17,8 @@ export interface FilterChip {
   readonly label: ReactNode;
   /** Indice de couleur du calendrier. */
   readonly color: number;
+  /** Au moins une photo ouverte et pas encore vue dans ce calendrier. */
+  readonly hasUnseen: boolean;
 }
 
 /** Propriétés du composant. */
@@ -69,6 +73,12 @@ export function CalendarFilterChips({
             aria-hidden="true"
           />
           <span>{chip.label}</span>
+          {chip.hasUnseen ? (
+            <>
+              <span className="new-badge" aria-hidden="true" />
+              <span className="sr-only"> (photos à voir)</span>
+            </>
+          ) : null}
         </button>
       ))}
     </div>

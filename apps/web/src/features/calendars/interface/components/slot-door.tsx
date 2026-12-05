@@ -7,17 +7,21 @@
  *
  * - Case fermée : porte avec cadenas et date « dès le … ». Rien n'est jamais
  *   demandé au serveur pour elle (aucun préchargement, ADR 0019, D3).
- * - Case ouverte, pas encore découverte sur cet appareil : bouton « Ouvrir ».
+ * - Case ouverte, pas encore vue : bouton « Ouvrir ».
  *   Au clic, la photo est téléchargée, vérifiée et déchiffrée
  *   (`loadMedia`), puis la porte pivote et la photo est confiée à l'appelant
  *   (`onShow`), qui l'affiche en Polaroid et révoque son URL. Une vidéo
  *   courte (ADR 0037, D4) suit le même parcours : `onShow` reçoit aussi le
  *   type de média de l'item signé, pour que l'appelant choisisse entre image
  *   et lecteur. La porte elle-même ne montre que la miniature (un JPEG).
- * - Case déjà découverte sur cet appareil (`seen-items.ts`, jamais en base) :
- *   sa miniature, et la photo au clic. Le nombre de miniatures chargées
- *   d'office est plafonné par l'appelant (`useThumbnailBudget`,
- *   `MAX_AUTO_THUMBNAILS`, relecture 7a, N4).
+ * - Case déjà vue (état en base, lisible du seul destinataire, ou affichée
+ *   pendant cette visite : ADR 0038, D1) : sa miniature, et la photo au clic.
+ *   Le nombre de miniatures chargées d'office est plafonné par l'appelant
+ *   (`useThumbnailBudget`, `MAX_AUTO_THUMBNAILS`, relecture 7a, N4).
+ *
+ * La porte ne parle jamais à la base : elle signale une photo affichée par
+ * `seen.add`, et c'est l'appelant qui éteint la pastille et prévient le
+ * serveur (`markItemsSeenAction`).
  *
  * L'appelant fournit l'item avec le calendrier et l'expéditeur attendus (le
  * PROPRIÉTAIRE du calendrier, jamais l'expéditeur annoncé par le serveur) et
@@ -113,8 +117,9 @@ function formatRevealShort(revealLocal: string): string {
 }
 
 /**
- * Abonnement vide : la mémoire des cases découvertes ne change que par une
- * action de cette page, qui provoque déjà un rendu.
+ * Abonnement vide : la mémoire des cases vues ne change que par une action de
+ * cette page ou par de nouvelles données de la page serveur, qui provoquent
+ * déjà un rendu.
  *
  * @returns La fonction de désabonnement.
  */
@@ -170,7 +175,7 @@ export interface SlotDoorProps {
   readonly item: OpenableItem | null;
   /** Clé de signature retenue de l'expéditeur, ou `null` (bloqué ou en cours). */
   readonly signingKey: Uint8Array | null;
-  /** Mémoire locale des cases déjà découvertes. */
+  /** Mémoire des cases déjà vues (base, puis visite ; ADR 0038). */
   readonly seen: SeenItems;
   /** Réserve une des miniatures chargeables d'office sur cette page. */
   readonly takeThumbnailSlot: () => boolean;
@@ -217,16 +222,20 @@ export function SlotDoor({
 }: SlotDoorProps): ReactNode {
   const date = formatRevealLocal(slot.revealLocal);
   const day = dayOf(slot.revealLocal);
-  // Lu après l'hydratation seulement : le rendu serveur ne connaît pas le
-  // `localStorage` ; lire au premier rendu donnerait des attributs différents
-  // que React ne corrige pas (relecture des tests 7a, bug 1).
+  // Lu après l'hydratation seulement (instantané serveur à `false`). Pourquoi
+  // à l'origine (7a) : le rendu serveur ne connaissait pas le `localStorage`,
+  // et lire au premier rendu donnait des attributs différents que React ne
+  // corrige pas (relecture des tests 7a, bug 1). Depuis l'ADR 0038, l'état
+  // vient de la base et de la visite ; la lecture tardive est conservée, sans
+  // effet visible tant que la porte n'est montée que par la visionneuse,
+  // ouverte après l'hydratation.
   const alreadySeen = useSyncExternalStore(
     subscribeNever,
     () => item !== null && seen.has(item.id),
     () => false,
   );
   const [door, setDoor] = useState<DoorPhase>({ phase: 'closed' });
-  // Une case découverte sur cet appareil s'affiche ouverte d'emblée.
+  // Une case déjà vue (base ou visite) s'affiche ouverte d'emblée.
   const phase = door.phase === 'closed' && alreadySeen ? 'open' : door.phase;
   // Miniature tenue à part de l'état de la porte : elle survit au
   // chargement de la photo (sinon son URL serait révoquée puis réaffichée).
@@ -257,7 +266,9 @@ export function SlotDoor({
     };
   }, []);
 
-  // Case découverte lors d'une visite précédente : sa miniature, une fois.
+  // Case déjà vue selon la base (sur n'importe quel appareil du compte) : sa
+  // miniature, une fois. Une case ouverte pendant cette visite a déjà
+  // `thumbnailRequested` : sa miniature n'est pas redemandée.
   useEffect(() => {
     if (!alreadySeen || item === null || signingKey === null || thumbnailRequested.current) {
       return undefined;

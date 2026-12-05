@@ -1,7 +1,8 @@
 # 0019. Vue destinataire, ouverture des photos et aperçu de l'expéditeur (étape 7a)
 
 - Statut : accepté (décisions prises en autonomie par Claude le 2026-11-30, selon la consigne de
-  Thibaut du 2026-11-29 : options recommandées, consignées ici)
+  Thibaut du 2026-11-29 : options recommandées, consignées ici). D3 remplacée en partie par
+  l'ADR 0038 (D1) : « déjà découverte » est enregistré en base, plus sur l'appareil.
 - Date : 2026-11-30
 
 ## Contexte
@@ -71,6 +72,11 @@ service worker), dans un ADR à part.
 - « Déjà découverte » est mémorisé **sur l'appareil seulement** (`lueur:item-seen:v1`), jamais en
   base : le serveur n'apprend rien de plus que la livraison qu'il voit déjà. Ces traces sont
   effacées avec l'option « appareil partagé » de la déconnexion.
+- **Remplacé par l'ADR 0038 (D1)** : « déjà vue » est désormais enregistré en base
+  (`public.item_views`), lisible du seul destinataire (aucun accusé de lecture pour l'expéditeur),
+  et c'est la seule source : le `localStorage` n'est plus ni lu ni écrit (ses anciennes entrées
+  restent effacées par l'option « appareil partagé »). Une case déjà vue, sur n'importe quel
+  appareil du compte, affiche donc sa miniature dans les mêmes limites.
 
 ### D4. Animation d'ouverture accessible
 
@@ -107,7 +113,8 @@ l'aperçu ne fige rien.
 ## Alternatives écartées
 
 - **Enregistrer « découverte » en base** : donnerait un accusé de lecture à l'expéditeur
-  (specs 7 bis, métadonnées).
+  (specs 7 bis, métadonnées). Retenu ensuite par l'ADR 0038 sous une forme qui l'évite : lignes
+  lisibles du seul destinataire, sans date ; seul l'opérateur peut les reconstituer.
 - **Afficher toutes les miniatures des cases ouvertes dès l'arrivée** : supprimerait la surprise de
   l'ouverture et multiplierait les téléchargements.
 - **Compte à rebours calculé avec l'heure de l'appareil** : sans effet sur l'accès, mais trompeur

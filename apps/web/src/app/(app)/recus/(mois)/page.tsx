@@ -9,8 +9,11 @@
  * Le navigateur reçoit, comme pour l'ancienne page d'un calendrier reçu
  * (ADR 0019, D1), pour au plus 50 calendriers : la copie scellée du titre du
  * destinataire, les cases (date et état décidés par la base, à l'heure du
- * serveur) et, pour les seules cases déjà ouvertes, l'item (champs signés) et
- * la clé enveloppée du destinataire ; jamais une photo ni un fichier chiffré.
+ * serveur ; depuis l'ADR 0038, aussi l'état « vu » de chaque case ouverte,
+ * lu dans les seules lignes `item_views` du compte, qui allume les pastilles
+ * « à voir ») et, pour les seules cases déjà ouvertes, l'item (champs
+ * signés) et la clé enveloppée du destinataire ; jamais une photo ni un
+ * fichier chiffré.
  * Il reçoit aussi le contact propriétaire de chacun (jeu de clés actif,
  * vérification enregistrée) pour recalculer lui-même si sa clé peut être crue
  * (règle 1).
@@ -118,6 +121,7 @@ export default async function ReceivedPage({
             itemId: slot.itemId,
             revealLocal: slot.revealLocal,
             isOpen: slot.isOpen,
+            isSeen: slot.isSeen,
           })),
           openedItems: detail.openedItems.map((item) => ({
             id: item.id,
