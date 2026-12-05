@@ -105,6 +105,14 @@ minimumReleaseAgeExclude:
   # par Thibaut le 2026-12-01. À retirer après le 2026-12-06 (7 jours après
   # sa publication du 2026-11-29).
   - cross-spawn@7.1.2
+  # GHSA de minimatch « Proto Key Bypasses Cache-Key Weighting » (faible,
+  # voir « overrides ») : la seule version corrigée, 11.0.10, a été publiée le
+  # 2026-11-30. Diff relu le 2026-12-05 : copie des options sans prototype
+  # (Object.create(null)) et clé de cache calculée même sans options ; le
+  # reste ne touche que des commentaires de couverture ; aucune dépendance ni
+  # script d'installation nouveaux. Exception autorisée par Thibaut le
+  # 2026-12-05. À retirer après le 2026-12-07.
+  - minimatch@11.0.10
 
 # Interdit aux dépendances indirectes de venir d'une source « exotique »
 # (dépôt git, URL d'archive) : tout doit venir du registre npm, vérifiable.
@@ -127,9 +135,14 @@ allowBuilds:
 # et à retirer dès que le paquet parent embarque lui-même la version corrigée.
 overrides:
   # GHSA-g3hv-75wg-m249 (déni de service, modéré) : @expo/fingerprint 58
-  # dépend de minimatch ^10.2.6, vulnérable ; la 11.0.9 est corrigée et garde
+  # dépend de minimatch ^10.2.6, vulnérable ; la 11.0.10 est corrigée et garde
   # la même API. Outil de build uniquement, jamais livré dans l'app.
-  '@expo/fingerprint>minimatch': 11.0.9
+  '@expo/fingerprint>minimatch': 11.0.10
+  # Faille faible de minimatch 11.0.6 à 11.0.9 (clé `__proto__` dans les
+  # options qui contourne le poids du cache partagé). Tirée par
+  # typescript-eslint et les outils de build : jamais livrée dans le site.
+  # La 11.0.10 corrige (diff relu le 2026-12-05) et garde la même API.
+  'minimatch@>=11.0.6 <11.0.10': 11.0.10
   # GHSA-ghv9-86vm-4v8m (critique, Windows seulement : injection de commande en
   # lançant un fichier .bat ou .cmd) : cross-spawn 7.0.x, tiré par eslint et
   # les outils de build, jamais livré dans le site. La 7.1.2 corrige (diff relu
