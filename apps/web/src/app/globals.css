@@ -1447,8 +1447,14 @@
     color: var(--color-accent);
   }
 
-  .app-nav__tab:hover {
-    color: var(--color-accent-hover);
+  /* Survol réservé aux appareils qui survolent vraiment (souris, pavé).
+     Pourquoi : sur écran tactile, le navigateur laisse l'état :hover « collé »
+     au dernier onglet touché ; deux touchers rapides laissaient alors le
+     premier onglet coloré comme l'onglet actif. */
+  @media (hover: hover) {
+    .app-nav__tab:hover {
+      color: var(--color-accent-hover);
+    }
   }
 
   /* Nom court sur téléphone (« Calendriers »), complet sur PC. */
