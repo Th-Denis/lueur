@@ -1105,7 +1105,7 @@ visionneuse du jour) ; `/recus/[identifiant]` lit le calendrier puis redirige ve
   par `can_access_item` et l'heure du serveur (règle 3). **Aucun compteur de tentatives** : lecture
   sans écriture, comme l'affichage d'une page, bornée côté client (une par minute app visible,
   plus le retour dans l'app, la prochaine ouverture et une case vue). Limite connue : voir
-  « Limites assumées » (N2).
+  « Limites assumées » (N2, ADR 0039).
 - **URL `blob:` et mémoire** (`components/media-loader.ts`) : l'image déchiffrée n'est affichée
   que par une URL `blob:` (déjà permise par la CSP), jamais écrite ailleurs (ni disque, ni cache,
   ni serveur). La copie de travail est effacée après la création de la `Blob` (relecture 7a, N3).
@@ -1639,11 +1639,16 @@ Supabase Cloud** (étape 9).
   Lueur (accès direct à la base, sauvegardes) peut reconstituer quel destinataire a affiché quel
   item, sans date. Assumé par Thibaut le 2026-12-05 en échange de pastilles identiques sur tous
   les appareils ; la livraison du fichier était déjà connue du serveur.
-- **Lectures authentifiées sans limite de débit propre** (ADR 0038, relecture de la PR 2, N2) :
-  `public.received_status()`, interrogée en arrière-plan, n'a ni compteur ni `statement_timeout`
-  dédié ; la cadence n'est bornée que par le client. Un compte authentifié peut donc l'appeler en
-  boucle (coût mesuré en local : environ 176 ms dans le pire cas alpha). Le sujet vaut pour toutes
-  les lectures authentifiées (pages comprises) et sera traité par un chantier séparé.
+- **Lectures authentifiées sans limite de débit propre** (ADR 0038, relecture de la PR 2, N2 ;
+  ADR 0039) : les lectures (pages, `public.received_status()` interrogée en arrière-plan) n'ont
+  pas de compteur ; la cadence de l'arrière-plan n'est bornée que par le client. Atténuations : la
+  base n'est atteinte que par les routes du site (clé d'API jamais envoyée au navigateur, condition
+  de l'ADR 0010 ; JWT illisible par le JavaScript de la page ; vrai tant que la clé anon n'est pas
+  embarquée, ce que fera le client mobile),
+  les délais d'exécution des rôles d'API sont fixés dans le dépôt (`anon` 3 s, `authenticated`
+  8 s, migration `20261216090000`), et le coût d'une lecture est borné (environ 180 ms dans le
+  pire cas alpha). Reste à poser une limite de débit par IP devant le site (ADR 0039, D3 : Caddy
+  de l'alpha avec module tiers, sur accord ; passerelle Scaleway pour la bêta).
 - **Photo lisible tant que la clé de l'expéditeur ne change pas** (7a) : après un changement de
   clé (`changed`), le destinataire ne peut plus rien ouvrir, y compris les photos déjà vues,
   jusqu'à une nouvelle vérification en personne. Voulu : une clé substituée ne doit faire

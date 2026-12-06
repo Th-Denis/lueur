@@ -111,7 +111,9 @@ Thibaut a choisi, en connaissance de cause, un état partagé entre ses appareil
     enveloppée pour lui. Au pire, un réveil inutile.
   - **N2** : pas de limite de débit ni de `statement_timeout` propre à cette lecture. Le sujet est
     transverse à toutes les lectures authentifiées (pages comprises) et laissé à un chantier
-    séparé ; limite connue, écrite dans SECURITY.md.
+    séparé ; limite connue, écrite dans SECURITY.md. Traité par
+    l'[ADR 0039](0039-anti-automatisation-lectures.md) (délais des rôles d'API fixés par
+    migration, limite de débit au proxy à venir).
   - **N3** : chaque échec de lecture émet un événement technique (`calendar_store_unavailable`),
     sans aucune donnée ; accepté.
 - La suppression d'un compte ou d'un item efface ses lignes (cascade). Minimisation, ajoutée à la

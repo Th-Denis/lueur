@@ -1739,6 +1739,10 @@ l'heure suivante ; aucune restauration n'existe.
   réservées à `service_role` et appelées par la route de maintenance ; nouvelle opération de
   compteur `media_upload` (par compte, 800 par 24 h), consommée par la route d'envoi. Aucune
   nouvelle table.
+- Délais d'exécution des rôles d'API ([ADR 0039](docs/adr/0039-anti-automatisation-lectures.md),
+  D2) : `statement_timeout` de 3 s pour `anon` et de 8 s pour `authenticated`, fixés par la
+  migration `20261216090000` (valeurs de l'image Supabase, désormais écrites dans le dépôt pour
+  l'auto-hébergement) ; une requête qui s'emballe est annulée au lieu d'occuper une connexion.
 - Garde-fous automatiques et retours arrière vérifiés : voir [DATA_MODEL.md](docs/DATA_MODEL.md).
 
 ## Flux principaux (prévus)
@@ -1807,6 +1811,11 @@ l'image), installée par `infra/alpha/deploy.sh` sur l'instance Scaleway existan
 Caddy (HTTPS, routes internes non publiées), avec deux minuteries systemd pour les tâches
 planifiées ; Supabase Cloud mis en place par la CLI (`db push`, `functions deploy`,
 `config push`) et la console. La bêta reviendra à Serverless Containers et Terraform.
+
+**Limite de débit** : le navigateur n'atteint jamais Supabase directement, toutes les lectures
+passent par le site. Une limite de débit par IP est donc prévue devant le site, au proxy (Caddy
+de l'alpha avec un module tiers, sur accord de Thibaut ; passerelle Scaleway pour la bêta), mais
+elle n'est pas encore en place ([ADR 0039](docs/adr/0039-anti-automatisation-lectures.md), D3).
 
 **Configuration du serveur web** : variables d'environnement validées par Zod dans
 `apps/web/src/server/config/environment.ts` (liste et rôle de chacune dans ce fichier) :
