@@ -132,7 +132,10 @@ n'importe quel appareil du compte, affiche sa miniature (25 au plus par affichag
 Depuis l'[ADR 0038](docs/adr/0038-cases-vues-et-pastilles.md), une pastille « à voir » (un point,
 sans chiffre) marque les cases du mois qui ont une photo ouverte pas encore vue, la puce de filtre
 de son calendrier et ce calendrier dans la liste de `/calendriers` ; l'état « vu » est enregistré
-en base, lisible du seul destinataire (l'expéditeur n'en sait rien). Si la clé de
+en base, lisible du seul destinataire (l'expéditeur n'en sait rien). Une même pastille marque
+l'onglet « Reçus » tant qu'une photo reste à voir ; quand l'app est ouverte et visible, elle
+vérifie l'état chaque minute (et dès qu'une photo s'ouvre) et met la page à jour d'elle-même si
+quelque chose a changé. Si la clé de
 l'expéditeur a changé, rien ne s'ouvre tant qu'il n'a pas été revérifié en personne sur
 `/contacts`. L'expéditeur, lui, voit un bouton « Aperçu » sur chaque photo prête dans l'édition
 d'un jour de `/calendriers/<identifiant>`, sans rien figer.

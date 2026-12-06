@@ -69,6 +69,19 @@ Thibaut a choisi, en connaissance de cause, un état partagé entre ses appareil
 - C'est toujours le serveur qui décide qu'une case est ouverte (règle 3) : l'heure de l'appareil
   ne sert qu'à choisir **quand** redemander.
 - La pastille de l'icône de l'app installée (ADR 0030) est retirée quand il ne reste rien à voir.
+- Mise en œuvre (PR 2) :
+  - une seule lecture, `public.received_status()` (sous RLS, appareil vérifié) : calendriers à voir,
+    deux compteurs (items ouverts, items prêts) qui ne servent qu'à détecter un changement, et le
+    délai en secondes avant la prochaine ouverture **si elle a lieu dans l'heure** (sinon rien) ;
+  - lue d'abord par la mise en page des pages connectées, sous un `Suspense` (la page n'attend
+    pas), puis par l'action serveur `readReceivedStatusAction`, sans entrée, réponse fermée ;
+  - le navigateur ne garde qu'une signature de cet état et ne recharge la page que si elle change ;
+  - une case vue et enregistrée émet l'événement de fenêtre `lueur:received-changed` : la pastille
+    de l'onglet redemande l'état et s'éteint environ 1,5 s après la dernière case à voir affichée ;
+  - aucun compteur de tentatives : c'est une lecture sous le JWT, comme une page, bornée par le
+    client à une par minute, plus la prochaine ouverture connue, le retour dans l'app et une
+    vérification 1,5 s après une case vue (ces deux dernières jamais à moins de 5 s de la
+    précédente).
 
 ## Alternatives écartées
 
@@ -90,6 +103,17 @@ Thibaut a choisi, en connaissance de cause, un état partagé entre ses appareil
   fermé et sans détail. `seen-items.ts` ne garde que le contrat de la mémoire et le préfixe des
   anciennes entrées.
 - PR 1 : D1 et D2. PR 2 : D3.
+- PR 2 : migration `20261215090000_received_status` (deux fonctions de lecture, aucune table), son
+  retour arrière et ses tests pgTAP (050, liste blanche de 008 mise à jour) ; docs/DATA_MODEL.md.
+- Relecture de sécurité de la PR 2, constats retenus :
+  - **N1** : `next_reveal_in_seconds` compte toute case prête, que la clé du destinataire existe
+    ou non : filtrer sur sa clé lui apprendrait, avant l'ouverture, si l'expéditeur l'a déjà
+    enveloppée pour lui. Au pire, un réveil inutile.
+  - **N2** : pas de limite de débit ni de `statement_timeout` propre à cette lecture. Le sujet est
+    transverse à toutes les lectures authentifiées (pages comprises) et laissé à un chantier
+    séparé ; limite connue, écrite dans SECURITY.md.
+  - **N3** : chaque échec de lecture émet un événement technique (`calendar_store_unavailable`),
+    sans aucune donnée ; accepté.
 - La suppression d'un compte ou d'un item efface ses lignes (cascade). Minimisation, ajoutée à la
   conception de la base : les vues d'un destinataire retiré d'un calendrier sont effacées avec ses
   clés (`private.calendar_recipients_remove_item_keys`), et celles d'un item dont la révision change

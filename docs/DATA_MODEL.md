@@ -2367,7 +2367,7 @@ Migration `20261214090000`, [ADR 0038](adr/0038-cases-vues-et-pastilles.md). San
   oracle). Idempotente ; doublons du tableau absorbés.
 - `received_unseen_calendars() returns table (calendar_id uuid)` : enveloppe `SECURITY INVOKER`,
   `STABLE`, `EXECUTE` pour `authenticated`, de `private.received_unseen_calendars()`
-  (`SECURITY DEFINER`, `STABLE`, seule autre fonction interne ajoutée à la liste blanche de
+  (`SECURITY DEFINER`, `STABLE`, ajoutée à la liste blanche de
   `008`). Une ligne par calendrier non supprimé dont le compte de la requête est destinataire,
   appareil vérifié, ayant au moins un item prêt, ouvert pour lui (`private.can_access_item`) et
   sans ligne `item_views` pour lui ; expéditeur exclu ; aucune ligne sinon (ni pour un appareil
@@ -2381,6 +2381,39 @@ Migration `20261214090000`, [ADR 0038](adr/0038-cases-vues-et-pastilles.md). San
   `EXISTS` arrêté au premier item ouvert. Mesuré en local : 50 calendriers de 200 items
   (100 passés, 100 futurs) : environ 4 ms sans aucune vue, 6 ms quand 40 calendriers sur 50 sont
   entièrement vus.
+- `received_status() returns table (unseen_calendar_ids uuid[], open_item_count integer,
+ready_item_count integer, next_reveal_in_seconds integer)` (migration `20261215090000`,
+  ADR 0038, D3) : enveloppe `SECURITY INVOKER`, `STABLE`, `EXECUTE` pour `authenticated` seulement, de
+  `private.received_status()` (`SECURITY DEFINER`, `STABLE`, ajoutée à la liste blanche de `008`).
+  État léger des calendriers **reçus**, lu toutes les 60 s par le client quand l'app est visible
+  (pastille de l'onglet « Reçus », actualisation en arrière-plan). **Exactement une ligne** :
+  `unseen_calendar_ids` = résultat de `private.received_unseen_calendars()` (appelée telle quelle),
+  trié, `{}` et non NULL si aucun ; `open_item_count` = items reçus ouverts pour le compte ;
+  `ready_item_count` = items prêts des calendriers reçus, ouverts ou non ;
+  `next_reveal_in_seconds` = secondes (arrondi au supérieur, au moins 1) jusqu'à la prochaine
+  ouverture d'un item reçu encore fermé (instant `reveal_local AT TIME ZONE` fuseau effectif,
+  comparé à `now()`), NULL si aucune dans l'heure. Périmètre : calendriers non supprimés dont le
+  compte est destinataire, items prêts dont il n'est pas l'expéditeur ; jamais ses propres
+  calendriers. Hors garde (session sans appareil vérifié, sans session) : `('{}', 0, 0, NULL)`,
+  sans erreur, indiscernable d'un compte sans calendrier reçu ; `anon` : refusé (`42501`). Ne
+  lit ni les vues ni les réactions d'autrui ; n'apprend rien au destinataire qu'il ne voie déjà
+  par `calendar_item_slots`. Les compteurs ne servent qu'à détecter un changement et le délai
+  n'est qu'un **indice** de réveil : ils ne donnent accès à rien, l'accès et l'ouverture restent
+  décidés par `private.can_access_item`. `open_item_count` appelle `private.can_access_item` pour
+  chaque item reçu qui peut être ouvert (aucune copie de la règle, même pour un compteur) ; coût
+  mesuré en local et accepté : environ 176 ms dans le pire cas alpha (50 calendriers reçus de
+  200 items, 100 passés et 100 futurs, soit 5 050 appels), lecture faite en arrière-plan et sous
+  Suspense. `next_reveal_in_seconds` n'est pas une décision d'accès (indice de réveil seulement) :
+  calculé directement (instant dans le fuseau effectif), pour toute case prête, que la clé du
+  destinataire existe ou non : filtrer sur sa clé lui dirait, avant l'ouverture, si l'expéditeur
+  l'a déjà enveloppée pour lui (relecture de sécurité, N1).
+  **Performance** : préfiltres `reveal_local <= now() UTC + 1 jour` (ouverture, dans un `CASE`,
+  `can_access_item` jamais appelée pour une case future) et `reveal_local` entre
+  `now() UTC - 1 jour` et `now() UTC + 1 jour + 1 heure` (réveil), conditions nécessaires
+  (décalages IANA entre - 12 h et + 14 h). Forme
+  PostgREST de `supabase.rpc('received_status')` : un tableau d'un objet
+  `[{ unseen_calendar_ids, open_item_count, ready_item_count, next_reveal_in_seconds }]`
+  (`next_reveal_in_seconds` peut valoir `null`, bien que le type généré dise `number`).
 
 | Fonction          | `22023` « paramètres invalides »                                                                                  | `42501` « opération non autorisée »                                           | Autres                                           |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------ |
@@ -2469,6 +2502,7 @@ RLS : un utilisateur anonyme pourrait vider une table. La migration de base rév
 | `20261213091000` | `video_media_sizes`               | Domaine `media_envelope_size` jusqu'à 52 428 841, `private.item_media_sizes_are_valid` et contrainte `items_media_sizes_check` (photo et miniature 26 214 441), bucket `item-media` à 52 428 841, trigger `items_apply_rules` (type changeable au remplacement seulement), `create_item` (tailles selon le type), `replace_item_media` avec `p_media_type` (`DROP` puis `CREATE`) ; retour arrière refusé si un item est une vidéo (ADR 0037)                                                                                                                                                                                                                                                                                                                                          |
 | `20261213092000` | `slots_media_type_when_open`      | `calendar_item_slots` (privée et publique) : `media_type` renvoyé seulement pour une case ouverte (`is_open`), NULL sinon, propriétaire compris (constat N4) ; commentaires de `items` et des deux fonctions ; `CREATE OR REPLACE`, signature inchangée ; retour arrière : corps et commentaires d'avant (ADR 0037)                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `20261214090000` | `item_views`                      | Table `public.item_views` (une ligne par item et par spectateur, sans date, clé primaire composite, cascades vers `items` et `profiles`), RLS en lecture sur ses seules lignes (aucun accusé de lecture), fonction `mark_items_seen` (service_role, items inaccessibles ignorés en silence), `received_unseen_calendars` (privée et publique, authenticated), trigger `remove_item_keys` des destinataires étendu aux vues, trigger `remove_views_on_replace` des items, valeur `item_view` de `private.auth_attempt_action` (600 par heure par compte, compté par l'action serveur ; liste fermée) ; retour arrière avec reconstruction de l'enum, refusé s'il reste un compteur `item_view`, sans garde sur les vues (perdre une vue ne fait que réafficher une pastille) (ADR 0038) |
+| `20261215090000` | `received_status`                 | `received_status` (privée `SECURITY DEFINER` et publique `SECURITY INVOKER`, `STABLE`, authenticated) : état des calendriers reçus en une ligne (calendriers à voir, items ouverts, items prêts, secondes avant la prochaine ouverture dans l'heure) pour la pastille de l'onglet « Reçus » et l'actualisation en arrière-plan ; retour arrière sans garde (deux fonctions de lecture) (ADR 0038, D3)                                                                                                                                                                                                                                                                                                                                                                                  |
 
 ## Contraintes du format cryptographique
 

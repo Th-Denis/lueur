@@ -1460,6 +1460,8 @@
   }
 
   .app-nav__tab {
+    /* Repère de la pastille d'onglet (.tab-badge, ADR 0038). */
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1475,6 +1477,15 @@
   .app-nav__tab .icon {
     width: 1.45rem;
     height: 1.45rem;
+  }
+
+  /* Pastille « à voir » de l'onglet « Reçus » (ADR 0038, D3) : au coin haut
+     droit de l'icône, centrée dans l'onglet sur téléphone. Placée en absolu
+     pour ne pas décaler l'icône ni le nom quand elle apparaît. */
+  .tab-badge {
+    position: absolute;
+    top: 0.45rem;
+    left: calc(50% + 0.45rem);
   }
 
   .app-nav__tab[aria-current='page'] {
@@ -1544,6 +1555,13 @@
       padding: 0 0.85rem;
       border-radius: var(--radius-md);
       font-size: 0.95rem;
+    }
+
+    /* Grand écran : icône à gauche du nom ; même coin haut droit de l'icône
+       (marge intérieure 0.85rem + icône 1.45rem). */
+    .tab-badge {
+      top: 0.35rem;
+      left: 2rem;
     }
 
     .app-nav__tab[aria-current='page'] {

@@ -51,11 +51,23 @@
  *   éteint les pastilles aussitôt et l'enregistre en base ; sur un SECOND
  *   appareil du même compte (vérifié par la phrase), la case est déjà vue ;
  *   la page de l'expéditrice reste identique (aucun accusé de lecture).
+ * - pastille de l’onglet « Reçus » (ADR 0038, D3) : nom accessible « Reçus
+ *   (photos à voir) » quand une case est à voir ; éteinte peu après
+ *   l’affichage de la photo (événement « case vue ») ; rallumée SANS
+ *   rechargement par la vérification régulière (horloge simulée du
+ *   navigateur, minute sautée ; heure du serveur intacte) avec la grille
+ *   actualisée ; aucune vérification app cachée, une au retour ; aucune
+ *   pastille chez l’expéditrice. La vérification juste après la prochaine
+ *   ouverture connue n’est pas couverte ici (elle exigerait d’attendre
+ *   l’heure réelle du serveur) : délais testés en unitaire.
  *
  * Dates : relatives au mois courant de la machine de test (celle du
  * navigateur) : photos du mois PRÉCÉDENT (au moins 26 jours passés : ouvertes
  * pour tout fuseau) et du 24 du mois SUIVANT (au moins 23 jours à venir :
- * fermée pour tout fuseau) ; l'horloge de l'appareil n'est jamais modifiée.
+ * fermée pour tout fuseau) ; l'horloge de l'appareil n'est jamais modifiée,
+ * sauf dans le test de la pastille d'onglet, qui saute des minutes dans le
+ * navigateur pour déclencher la vérification régulière (sans effet sur les
+ * dates : l'ouverture reste décidée à l'heure du serveur).
  * Les bornes exactes et les fuseaux sont couverts en base (pgTAP).
  *
  * Captures d'écran pour relecture visuelle : désactivées par défaut ;
@@ -1036,5 +1048,163 @@ test.describe('cases vues (ADR 0038)', () => {
 
     await second.context.close();
     await third.context.close();
+  });
+});
+
+/**
+ * Onglet « Reçus » de la navigation principale.
+ *
+ * @param page - Page Playwright.
+ * @returns Le localisateur du lien de l'onglet.
+ */
+function receivedTab(page: Page): Locator {
+  return page
+    .getByRole('navigation', { name: 'Navigation principale' })
+    .locator('a.app-nav__tab[href="/recus"]');
+}
+
+/** Nom accessible de l'onglet quand une case est à voir. */
+const TAB_UNSEEN = 'Reçus (photos à voir)';
+
+/**
+ * Relève les appels d'actions serveur (POST portant l'en-tête `next-action`)
+ * de la page.
+ *
+ * @param page - Page Playwright.
+ * @returns Le tableau des instants (compteur), rempli au fil des requêtes.
+ */
+function recordServerActions(page: Page): string[] {
+  const calls: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.headers()['next-action'] !== undefined) {
+      calls.push(request.url());
+    }
+  });
+  return calls;
+}
+
+/**
+ * Simule l'app cachée ou visible (`document.visibilityState`) et émet
+ * `visibilitychange`, comme un passage en arrière-plan puis un retour.
+ *
+ * @param page - Page Playwright.
+ * @param state - État voulu.
+ */
+async function setVisibility(page: Page, state: 'hidden' | 'visible'): Promise<void> {
+  await page.evaluate((value) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value });
+    Object.defineProperty(document, 'hidden', {
+      configurable: true,
+      get: () => value === 'hidden',
+    });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+}
+
+test.describe('pastille de l’onglet « Reçus » (ADR 0038, D3)', () => {
+  test('pastille quand une case est à voir ; éteinte peu après l’affichage ; rallumée sans rechargement par la vérification régulière ; rien app cachée ; rien chez l’expéditrice', async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    // Deux comptes et plusieurs envois : délai élargi.
+    test.setTimeout(300_000);
+
+    // Arrange : A (expéditrice) offre à B une photo ouverte (mois précédent).
+    const alice = await createVerifiedAccount(page, 'tb-a');
+    const second = await openOtherDevice(browser, baseURL);
+    const beaPage = second.page;
+    const bea = await createVerifiedAccount(beaPage, 'tb-b');
+    await becomeContacts(beaPage, page, alice, bea);
+    const calendarId = await createCalendar(page, TITLE);
+    await addRecipient(page, bea);
+    const day = relativeDate(-1, 5);
+    await sendPhoto(page, 45, day);
+    // Horloge simulée sur la page de B (avant son chargement) : elle avance
+    // normalement, mais permet de sauter la minute de la vérification
+    // régulière sans l'attendre. L'heure du serveur, seule juge de
+    // l'ouverture (règle 3), n'est pas touchée.
+    await beaPage.clock.install();
+
+    // Act + Assert (a) : B arrive sur « Reçus » : l'onglet porte la pastille.
+    await openMonth(beaPage, -1);
+    const tab = receivedTab(beaPage);
+    await expect(tab).toHaveAccessibleName(TAB_UNSEEN, { timeout: 30_000 });
+    await expect(tab.locator('.tab-badge')).toHaveCount(1);
+    await expect(tab.locator('.tab-badge')).toHaveAttribute('aria-hidden', 'true');
+    await expect(tab.locator('.tab-badge')).toHaveText('');
+    // Témoin d'absence de rechargement : disparaît si la page est rechargée.
+    await beaPage.evaluate(() => {
+      (window as unknown as Record<string, unknown>)['__lueurNoReload'] = true;
+    });
+    const noReload = () =>
+      beaPage.evaluate(
+        () => (window as unknown as Record<string, unknown>)['__lueurNoReload'] === true,
+      );
+
+    // Act (b) : B affiche la photo puis ferme la visionneuse.
+    const button = dayButton(beaPage, day);
+    await button.click();
+    const viewer = beaPage.getByRole('dialog', { name: day.shown });
+    const openButton = viewer.getByRole('button', {
+      name: new RegExp(`^Ouvrir la case du ${day.shown}`),
+    });
+    await expect(openButton).toBeEnabled({ timeout: 30_000 });
+    await openButton.click();
+    await expect(viewer.locator('figure.polaroid img')).toBeVisible({ timeout: 30_000 });
+    await beaPage.keyboard.press('Escape');
+    await expect(viewer).toHaveCount(0);
+
+    // Assert (b) : pastille de l'onglet éteinte en quelques secondes (événement
+    // « case vue », bien avant la vérification régulière), sans rechargement.
+    await expect(tab).toHaveAccessibleName('Reçus', { timeout: 10_000 });
+    await expect(tab.locator('.tab-badge')).toHaveCount(0);
+    expect(await noReload()).toBe(true);
+
+    // Arrange (c) : pendant que la page de B reste ouverte, A ajoute une photo
+    // déjà ouverte (6 du mois précédent).
+    const newDay = relativeDate(-1, 6);
+    await sendPhoto(page, 200, newDay);
+    // Rien n'a encore redemandé l'état : pas de pastille (aucune lecture
+    // continue, aucune connexion permanente).
+    await expect(tab.locator('.tab-badge')).toHaveCount(0);
+
+    // Act (c) : la minute de la vérification régulière s'écoule.
+    await beaPage.clock.fastForward(61_000);
+
+    // Assert (c) : pastille rallumée et grille actualisée (router.refresh),
+    // SANS rechargement de la page.
+    await expect(tab).toHaveAccessibleName(TAB_UNSEEN, { timeout: 15_000 });
+    await expect(dayButton(beaPage, newDay)).toHaveAccessibleName(
+      `${newDay.shown} : 1 photo à voir de ${alice}`,
+      { timeout: 15_000 },
+    );
+    expect(await noReload()).toBe(true);
+
+    // Act (d) : app cachée ; plusieurs minutes passent.
+    const actions = recordServerActions(beaPage);
+    await setVisibility(beaPage, 'hidden');
+    await beaPage.clock.fastForward(180_000);
+    const whileHidden = actions.length;
+
+    // Act (e) : retour dans l'app.
+    const statusRequest = beaPage.waitForRequest(
+      (request) => request.method() === 'POST' && request.headers()['next-action'] !== undefined,
+      { timeout: 15_000 },
+    );
+    await setVisibility(beaPage, 'visible');
+
+    // Assert (d, e) : aucune vérification app cachée ; une au retour.
+    await statusRequest;
+    expect(whileHidden).toBe(0);
+    expect(await noReload()).toBe(true);
+
+    // Assert (f) : l'expéditrice n'a rien reçu : aucune pastille d'onglet.
+    await page.goto(`/calendriers/${calendarId}`);
+    await page.waitForLoadState('networkidle');
+    await expect(receivedTab(page)).toHaveAccessibleName('Reçus');
+    await expect(receivedTab(page).locator('.tab-badge')).toHaveCount(0);
+
+    await second.context.close();
   });
 });

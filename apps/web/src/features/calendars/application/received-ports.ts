@@ -121,6 +121,37 @@ export interface ReceivedDirectory {
    * @returns Leurs identifiants, ou `null` si la base ne répond pas.
    */
   listUnseenCalendars(session: VerifiedSession): Promise<readonly string[] | null>;
+
+  /**
+   * État léger des calendriers reçus, pour la pastille de l'onglet « Reçus »
+   * et l'actualisation en arrière-plan (ADR 0038, D3) : une seule lecture.
+   *
+   * @param session - Session vérifiée.
+   * @returns L'état, ou `null` si la base ne répond pas.
+   */
+  readStatus(session: VerifiedSession): Promise<ReceivedStatus | null>;
+}
+
+/**
+ * État léger des calendriers reçus (ADR 0038, D3), lu par
+ * `public.received_status()`.
+ *
+ * Les deux compteurs ne servent qu'à détecter un changement (case ouverte,
+ * item ajouté ou retiré, nouveau calendrier) ; ils ne sont jamais affichés.
+ */
+export interface ReceivedStatus {
+  /** Calendriers reçus ayant au moins une case à voir (triés). */
+  readonly unseenCalendarIds: readonly string[];
+  /** Items reçus ouverts pour ce compte. */
+  readonly openItemCount: number;
+  /** Items prêts des calendriers reçus, ouverts ou non. */
+  readonly readyItemCount: number;
+  /**
+   * Secondes avant la prochaine ouverture d'une case reçue, si elle a lieu
+   * dans l'heure ; `null` sinon. Simple indice pour choisir QUAND redemander :
+   * la base seule décide qu'une case est ouverte (règle 3).
+   */
+  readonly nextRevealInSeconds: number | null;
 }
 
 /** Résultat fermé d'un marquage « vu ». */

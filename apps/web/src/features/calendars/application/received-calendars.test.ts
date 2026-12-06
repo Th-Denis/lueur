@@ -165,6 +165,8 @@ beforeEach(() => {
       calls.push('received.listUnseenCalendars');
       return Promise.resolve(settings.unseen);
     }),
+    // Lecture de l'état léger (ADR 0038, D3) : jamais appelée par ces cas d'usage.
+    readStatus: vi.fn(() => Promise.resolve(null)),
   };
   contacts = {
     readOverview: vi.fn(() => {

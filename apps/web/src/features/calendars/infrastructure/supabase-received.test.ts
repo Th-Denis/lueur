@@ -23,7 +23,12 @@
  *   vrai seulement pour une case OUVERTE (une ligne pour une case fermée est
  *   ignorée) ; `received_unseen_calendars` lue sous le JWT, identifiants
  *   revalidés (UUID), panne → `null`. Le marquage est testé dans
- *   supabase-item-views.test.ts.
+ *   supabase-item-views.test.ts ;
+ * - état léger (ADR 0038, D3) : `received_status` lue sous le JWT, sans
+ *   argument ; réponse acceptée seulement si c'est un tableau d'EXACTEMENT une
+ *   ligne, identifiants UUID canoniques, compteurs entiers 0..1 000 000,
+ *   délai entier 1..3 600 ou `null` ; toute autre forme ou erreur → `null`
+ *   (jamais d'état partiel) et code technique fermé, sans message de la base.
  */
 import { bytesToHex } from '@lueur/core';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
@@ -816,5 +821,156 @@ describe('createSupabaseReceivedDirectory.listUnseenCalendars', () => {
     await expect(
       createSupabaseReceivedDirectory(client).listUnseenCalendars(SESSION),
     ).resolves.toEqual([CALENDAR_ID]);
+  });
+});
+
+/**
+ * Ligne nominale de `received_status`.
+ *
+ * @param overrides - Colonnes à remplacer.
+ * @returns La ligne.
+ */
+function statusRow(overrides: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
+  return {
+    unseen_calendar_ids: [CALENDAR_ID, OTHER_CALENDAR_ID],
+    open_item_count: 3,
+    ready_item_count: 7,
+    next_reveal_in_seconds: 120,
+    ...overrides,
+  };
+}
+
+describe('createSupabaseReceivedDirectory.readStatus', () => {
+  it('appelle received_status sous le JWT, sans argument, et rend l’état', async () => {
+    // Arrange
+    const user = fakeUserClient({ 'rpc:received_status': { data: [statusRow()], error: null } });
+
+    // Act
+    const status = await createSupabaseReceivedDirectory(user.client).readStatus(SESSION);
+
+    // Assert : aucun compte transmis (la base le lit dans le JWT).
+    expect(status).toEqual({
+      unseenCalendarIds: [CALENDAR_ID, OTHER_CALENDAR_ID],
+      openItemCount: 3,
+      readyItemCount: 7,
+      nextRevealInSeconds: 120,
+    });
+    expect(user.rpcCalls).toEqual([{ name: 'received_status', args: undefined }]);
+    expect(user.reads).toEqual([]);
+    expect(technicalEvents()).toEqual([]);
+  });
+
+  it.each([
+    [
+      'aucun calendrier à voir, rien d’ouvert, aucune ouverture dans l’heure',
+      {
+        unseen_calendar_ids: [],
+        open_item_count: 0,
+        ready_item_count: 0,
+        next_reveal_in_seconds: null,
+      },
+    ],
+    ['le délai minimal (1 s)', { next_reveal_in_seconds: 1 }],
+    ['le délai maximal (3 600 s)', { next_reveal_in_seconds: 3600 }],
+    [
+      'les compteurs maximaux (1 000 000)',
+      {
+        open_item_count: 1_000_000,
+        ready_item_count: 1_000_000,
+      },
+    ],
+  ])('accepte %s', async (_label, overrides) => {
+    // Arrange
+    const row = statusRow(overrides);
+    const { client } = fakeUserClient({ 'rpc:received_status': { data: [row], error: null } });
+
+    // Act
+    const status = await createSupabaseReceivedDirectory(client).readStatus(SESSION);
+
+    // Assert
+    expect(status).toEqual({
+      unseenCalendarIds: row['unseen_calendar_ids'],
+      openItemCount: row['open_item_count'],
+      readyItemCount: row['ready_item_count'],
+      nextRevealInSeconds: row['next_reveal_in_seconds'],
+    });
+    expect(technicalEvents()).toEqual([]);
+  });
+
+  it('renvoie null et un code technique fermé si la base échoue, sans son message', async () => {
+    // Arrange : même avec des données, une erreur l'emporte.
+    const { client } = fakeUserClient({
+      'rpc:received_status': { data: [statusRow()], error: dbError('42501') },
+    });
+
+    // Act
+    const status = await createSupabaseReceivedDirectory(client).readStatus(SESSION);
+
+    // Assert
+    expect(status).toBeNull();
+    expect(technicalEvents()).toEqual(['calendar_store_unavailable']);
+    expect(technicalOutput()).not.toContain('détail interne');
+    expect(technicalOutput()).not.toContain('bea@exemple.test');
+  });
+
+  it.each([
+    ['null', null],
+    ['un objet seul, hors tableau', statusRow()],
+    ['un tableau vide', []],
+    ['deux lignes', [statusRow(), statusRow()]],
+    ['une ligne nulle', [null]],
+    ['une ligne texte', ['texte']],
+  ])('renvoie null (refus fermé) pour une réponse %s', async (_label, data) => {
+    // Arrange
+    const { client } = fakeUserClient({ 'rpc:received_status': { data, error: null } });
+
+    // Act
+    const status = await createSupabaseReceivedDirectory(client).readStatus(SESSION);
+
+    // Assert
+    expect(status).toBeNull();
+    expect(technicalEvents()).toEqual(['calendar_store_unavailable']);
+  });
+
+  it.each([
+    ['des identifiants absents', { unseen_calendar_ids: undefined }],
+    ['des identifiants nuls', { unseen_calendar_ids: null }],
+    ['des identifiants en texte', { unseen_calendar_ids: CALENDAR_ID }],
+    ['un identifiant en majuscules', { unseen_calendar_ids: [CALENDAR_ID.toUpperCase()] }],
+    ['un filtre PostgREST glissé', { unseen_calendar_ids: [`${CALENDAR_ID},id.neq.x`] }],
+    ['un identifiant numérique', { unseen_calendar_ids: [42] }],
+    [
+      'un identifiant valide à côté d’un invalide',
+      {
+        unseen_calendar_ids: [CALENDAR_ID, 'pas-un-uuid'],
+      },
+    ],
+    ['un compteur d’items ouverts négatif', { open_item_count: -1 }],
+    ['un compteur d’items ouverts décimal', { open_item_count: 1.5 }],
+    ['un compteur d’items ouverts en texte', { open_item_count: '3' }],
+    ['un compteur d’items ouverts absent', { open_item_count: undefined }],
+    ['un compteur d’items ouverts au-delà du plafond', { open_item_count: 1_000_001 }],
+    ['un compteur d’items prêts négatif', { ready_item_count: -1 }],
+    ['un compteur d’items prêts au-delà du plafond', { ready_item_count: 1_000_001 }],
+    ['un compteur d’items prêts nul', { ready_item_count: null }],
+    ['un délai nul en secondes (0)', { next_reveal_in_seconds: 0 }],
+    ['un délai négatif', { next_reveal_in_seconds: -5 }],
+    ['un délai au-delà d’une heure (3 601 s)', { next_reveal_in_seconds: 3601 }],
+    ['un délai décimal', { next_reveal_in_seconds: 1.5 }],
+    ['un délai en texte', { next_reveal_in_seconds: '60' }],
+    ['un délai absent (ni nombre ni null)', { next_reveal_in_seconds: undefined }],
+    ['un délai infini', { next_reveal_in_seconds: Number.POSITIVE_INFINITY }],
+  ])('renvoie null (jamais d’état partiel) pour %s', async (_label, overrides) => {
+    // Arrange
+    const { client } = fakeUserClient({
+      'rpc:received_status': { data: [statusRow(overrides)], error: null },
+    });
+
+    // Act
+    const status = await createSupabaseReceivedDirectory(client).readStatus(SESSION);
+
+    // Assert
+    expect(status).toBeNull();
+    expect(technicalEvents()).toEqual(['calendar_store_unavailable']);
   });
 });

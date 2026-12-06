@@ -37,6 +37,7 @@ import { useCallback, useMemo, useState, type ReactNode } from 'react';
 
 import type { CalendarSlot, OpenedItem } from '../../../application/received-ports';
 import { markItemsSeenAction } from '../../item-view-actions';
+import { RECEIVED_CHANGED_EVENT } from '../../received-status-snapshot';
 import type { OpenableItem } from '../../media-opening';
 import type { SeenItems } from '../../seen-items';
 import type { RecipientTitleCopy } from '../../title-copies';
@@ -92,16 +93,24 @@ interface OpenViewer {
 /**
  * Signale une case vue à la base, sans attendre ni bloquer la page. Un échec
  * est sans gravité : la case redevient « à voir » au prochain affichage, et
- * sera signalée de nouveau à sa prochaine ouverture. C'est pourquoi la
- * réponse fermée de l'action (`ok` ou `error`) n'est pas lue, et une
- * exception (réseau coupé) est avalée.
+ * sera signalée de nouveau à sa prochaine ouverture. C'est pourquoi une
+ * réponse `error` est ignorée et une exception (réseau coupé) avalée ; seule
+ * une réponse `ok` prévient la pastille de l'onglet (ADR 0038, D3).
  *
  * @param itemId - Item affiché.
  */
 function reportSeen(itemId: string): void {
-  void markItemsSeenAction([itemId]).catch(() => {
-    // Réseau ou serveur indisponible : rien à faire, voir ci-dessus.
-  });
+  markItemsSeenAction([itemId])
+    .then((result) => {
+      // Enregistré : la pastille de l'onglet « Reçus » redemande l'état sans
+      // attendre la vérification régulière (ADR 0038, D3).
+      if (result.status === 'ok') {
+        window.dispatchEvent(new Event(RECEIVED_CHANGED_EVENT));
+      }
+    })
+    .catch(() => {
+      // Réseau ou serveur indisponible : rien à faire, voir ci-dessus.
+    });
 }
 
 /**
