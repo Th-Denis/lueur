@@ -1324,9 +1324,9 @@ pose aucun gel pour l'expéditeur (ADR 0018, D1) : l'aperçu ne fige rien.
 
 #### Cases vues et pastilles « à voir » (ADR 0038)
 
-Décisions : [ADR 0038](docs/adr/0038-cases-vues-et-pastilles.md) (PR 1 : D1 et D2 ; la pastille
-de l'onglet « Reçus » et l'actualisation en arrière-plan, D3, viennent avec la PR 2) ; table et
-fonctions : [DATA_MODEL.md](docs/DATA_MODEL.md#publicitem_views) ; sécurité :
+Décisions : [ADR 0038](docs/adr/0038-cases-vues-et-pastilles.md) (PR 1 : D1 et D2 ; PR 2 : D3,
+pastille de l'onglet « Reçus » et actualisation en arrière-plan) ; table et fonctions :
+[DATA_MODEL.md](docs/DATA_MODEL.md#publicitem_views) ; sécurité :
 [SECURITY.md](SECURITY.md#vue-destinataire-et-ouverture-des-photos-étape-7a).
 
 - **État en base, seule source** : `public.item_views` (une ligne par item et destinataire, sans
@@ -1349,6 +1349,24 @@ fonctions : [DATA_MODEL.md](docs/DATA_MODEL.md#publicitem_views) ; sécurité :
   (`day-dots.tsx` : pastille dans le coin, point du calendrier cerclé ; `describeDay` dit
   « N photos à voir ») ; puce de filtre (`calendar-filter-chips.tsx`, `hasUnseenSlot`) ; liste des
   calendriers reçus (`received-calendars-list.tsx`, d'après `hasUnseen`).
+- **Pastille de l'onglet « Reçus »** (D3, `.tab-badge`) : la mise en page `app/(app)/layout.tsx`
+  passe à `AppNav` (prop `badges`, par adresse de rubrique) le composant serveur
+  `ReceivedTabStatus`, rendu sous un `Suspense` (la page n'attend pas). Il lit l'état par
+  `readReceivedStatus` (`application/received-status.ts` : session et étape MFA) →
+  `readStatus` (`supabase-received.ts`, sous le JWT, `public.received_status()`, réponse
+  revalidée par `parseReceivedStatus`, toute forme inattendue = panne), puis le transforme en
+  instantané (`toReceivedStatusSnapshot`, `interface/received-status-snapshot.ts` : `hasUnseen`,
+  signature, `nextRevealInSeconds`) pour le composant client `ReceivedTabBadge`. Point sans
+  chiffre, nom accessible « Reçus (photos à voir) ».
+- **Actualisation en arrière-plan** (`received-tab-badge.tsx`), app visible seulement :
+  l'action serveur `readReceivedStatusAction` (`interface/received-status-actions.ts`, sans
+  entrée, réponse `ok` ou `error`) est rappelée toutes les 60 s, au retour dans l'app
+  (`visibilitychange`), 1,5 s après la prochaine ouverture annoncée par le serveur (délai
+  relatif, jamais l'heure de l'appareil, `nextCheckDelayMs`) et 1,5 s après l'événement
+  `lueur:received-changed` qu'émet `ReceivedMonthView` quand un marquage « vu » réussit (retour
+  dans l'app et case vue : jamais à moins de 5 s de la vérification précédente). La page n'est
+  rechargée (`router.refresh`) que si la signature change (`shouldRefresh`) ; la pastille de
+  l'icône (ADR 0030) est retirée quand il ne reste rien à voir. App cachée : aucune vérification.
 
 ### Réactions sur une photo reçue (ADR 0036)
 

@@ -808,6 +808,15 @@ export type Database = {
           user_id: string;
         }[];
       };
+      received_status: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          next_reveal_in_seconds: number;
+          open_item_count: number;
+          ready_item_count: number;
+          unseen_calendar_ids: string[];
+        }[];
+      };
       received_unseen_calendars: {
         Args: Record<PropertyKey, never>;
         Returns: {

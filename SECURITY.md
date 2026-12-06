@@ -1092,6 +1092,20 @@ visionneuse du jour) ; `/recus/[identifiant]` lit le calendrier puis redirige ve
   compte (sujet : empreinte à clé du compte), verrou de 15 min doublé jusqu'à 1 h, refus fermé si
   le compteur ne répond pas ; distinct de `calendar_change` (par IP) pour ne pas épuiser les
   autres écritures d'un foyer.
+- **État des calendriers reçus pour la pastille d'onglet** (ADR 0038, D3) :
+  `public.received_status()` est lue sous le JWT de l'utilisateur (appareil vérifié, sinon une
+  ligne vide indiscernable d'un compte sans calendrier reçu ; `anon` refusé) par la mise en page
+  puis par l'action `readReceivedStatusAction` (sans entrée, protection CSRF native, réponse
+  fermée `ok` ou `error`, rien de journalisé hormis un événement technique sans donnée par échec).
+  **Rien de nouveau n'est appris** : ni par le serveur (une lecture de plus, rien d'écrit, aucune
+  donnée du navigateur), ni par le destinataire (compteurs et délai se déduisent de
+  `calendar_item_slots`), ni par l'expéditeur. Le délai avant la prochaine ouverture compte toute
+  case prête, avec ou sans clé du destinataire, pour ne rien dire de la présence de sa clé
+  (relecture N1) ; ce n'est qu'un indice pour choisir quand redemander, l'ouverture reste décidée
+  par `can_access_item` et l'heure du serveur (règle 3). **Aucun compteur de tentatives** : lecture
+  sans écriture, comme l'affichage d'une page, bornée côté client (une par minute app visible,
+  plus le retour dans l'app, la prochaine ouverture et une case vue). Limite connue : voir
+  « Limites assumées » (N2).
 - **URL `blob:` et mémoire** (`components/media-loader.ts`) : l'image déchiffrée n'est affichée
   que par une URL `blob:` (déjà permise par la CSP), jamais écrite ailleurs (ni disque, ni cache,
   ni serveur). La copie de travail est effacée après la création de la `Blob` (relecture 7a, N3).
@@ -1625,6 +1639,11 @@ Supabase Cloud** (étape 9).
   Lueur (accès direct à la base, sauvegardes) peut reconstituer quel destinataire a affiché quel
   item, sans date. Assumé par Thibaut le 2026-12-05 en échange de pastilles identiques sur tous
   les appareils ; la livraison du fichier était déjà connue du serveur.
+- **Lectures authentifiées sans limite de débit propre** (ADR 0038, relecture de la PR 2, N2) :
+  `public.received_status()`, interrogée en arrière-plan, n'a ni compteur ni `statement_timeout`
+  dédié ; la cadence n'est bornée que par le client. Un compte authentifié peut donc l'appeler en
+  boucle (coût mesuré en local : environ 176 ms dans le pire cas alpha). Le sujet vaut pour toutes
+  les lectures authentifiées (pages comprises) et sera traité par un chantier séparé.
 - **Photo lisible tant que la clé de l'expéditeur ne change pas** (7a) : après un changement de
   clé (`changed`), le destinataire ne peut plus rien ouvrir, y compris les photos déjà vues,
   jusqu'à une nouvelle vérification en personne. Voulu : une clé substituée ne doit faire

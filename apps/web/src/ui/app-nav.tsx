@@ -11,7 +11,9 @@
  *
  * Composant client uniquement pour lire l'adresse courante
  * (`usePathname`) et marquer l'onglet actif (`aria-current="page"`). Il ne
- * lit aucune donnée du compte.
+ * lit aucune donnée du compte : les pastilles d'onglet (ADR 0038, D3) lui
+ * sont passées toutes faites par la mise en page (`badges`), ce qui garde
+ * ce composant d'interface indépendant des fonctionnalités.
  */
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -59,12 +61,23 @@ const ENTRIES: readonly NavEntry[] = [
   },
 ];
 
+/** Propriétés de la navigation. */
+export interface AppNavProps {
+  /**
+   * Pastilles à poser sur des onglets, par adresse de rubrique (ex.
+   * `/recus`). Chaque pastille fournit aussi son texte accessible, ajouté au
+   * nom de l'onglet.
+   */
+  readonly badges?: Readonly<Record<string, ReactNode>>;
+}
+
 /**
  * Barre de navigation principale (bas sur téléphone, haut sur grand écran).
  *
+ * @param props - Pastilles éventuelles des onglets.
  * @returns La navigation, avec l'onglet actif marqué.
  */
-export function AppNav(): ReactNode {
+export function AppNav({ badges = {} }: AppNavProps): ReactNode {
   const pathname = usePathname();
   return (
     <nav className="app-nav" aria-label="Navigation principale">
@@ -100,6 +113,10 @@ export function AppNav(): ReactNode {
                     <span className="app-nav__label app-nav__label--long">{entry.label}</span>
                   </>
                 )}
+                {/* Après le libellé : le texte accessible de la pastille complète
+                    le nom (« Reçus (photos à voir) ») ; son placement visuel
+                    est absolu (CSS), au coin de l'icône. */}
+                {badges[entry.href]}
               </Link>
             </li>
           );

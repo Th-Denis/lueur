@@ -12,7 +12,10 @@
  *   serveur ne peut donc pas transmettre par erreur l'item d'une case fermée ;
  * - `item_views` (ADR 0038) : les seules cases déjà vues par ce compte (RLS :
  *   ses lignes) ; `public.received_unseen_calendars` : ses calendriers qui ont
- *   une case à voir. Le marquage est à part (`supabase-item-views.ts`).
+ *   une case à voir. Le marquage est à part (`supabase-item-views.ts`) ;
+ * - `public.received_status()` (ADR 0038, D3) : l'état léger de ses calendriers
+ *   reçus, en une ligne, pour la pastille de l'onglet « Reçus » et
+ *   l'actualisation en arrière-plan ; réponse revalidée champ par champ.
  *
  * Toute forme inattendue est ignorée (ligne) ou traitée comme une panne
  * (refus fermé), sans détail dans les journaux (règle 5).
@@ -34,6 +37,7 @@ import type {
   OpenedItem,
   ReceivedCalendar,
   ReceivedDirectory,
+  ReceivedStatus,
 } from '../application/received-ports';
 import { byteaToBase64Url, REVEAL_LOCAL_FORM } from './supabase-items';
 
@@ -254,5 +258,74 @@ export function createSupabaseReceivedDirectory(
       }
       return ids;
     },
+
+    async readStatus() {
+      // Même raison que `listUnseenCalendars` : la fonction ne répond que pour
+      // le compte du JWT, aucun argument à transmettre.
+      const { data, error } = await userClient.rpc('received_status');
+      const status = error === null ? parseReceivedStatus(data) : null;
+      if (status === null) {
+        // Erreur ou réponse inattendue : refus fermé, sans le message de la base.
+        reportTechnicalEvent('error', 'calendar_store_unavailable');
+      }
+      return status;
+    },
+  };
+}
+
+/** Plus grand compteur accepté (garde contre une réponse aberrante). */
+const MAX_STATUS_COUNT = 1_000_000;
+
+/** Plus grand délai accepté avant la prochaine ouverture (une heure). */
+const MAX_NEXT_REVEAL_SECONDS = 3600;
+
+/**
+ * Vérifie qu'une valeur est un entier compris entre deux bornes.
+ *
+ * @param value - Valeur reçue de la base.
+ * @param min - Borne basse incluse.
+ * @param max - Borne haute incluse.
+ * @returns Vrai si la valeur est un entier dans l'intervalle.
+ */
+function isIntegerBetween(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}
+
+/**
+ * Lit la réponse de `public.received_status()` : un tableau d'exactement une
+ * ligne. Toute forme inattendue rend `null` (refus fermé) plutôt qu'un état
+ * partiel : une pastille fausse vaut moins qu'une pastille absente.
+ *
+ * @param data - Réponse brute de PostgREST.
+ * @returns L'état, ou `null` si la réponse est mal formée.
+ */
+function parseReceivedStatus(data: unknown): ReceivedStatus | null {
+  if (!Array.isArray(data) || data.length !== 1) {
+    return null;
+  }
+  const row: unknown = data[0];
+  if (typeof row !== 'object' || row === null) {
+    return null;
+  }
+  const {
+    unseen_calendar_ids: unseenIds,
+    open_item_count: openCount,
+    ready_item_count: readyCount,
+    next_reveal_in_seconds: nextReveal,
+  } = row as Readonly<Record<string, unknown>>;
+  if (
+    !Array.isArray(unseenIds) ||
+    !unseenIds.every((id) => typeof id === 'string' && UUID_PATTERN.test(id)) ||
+    !isIntegerBetween(openCount, 0, MAX_STATUS_COUNT) ||
+    !isIntegerBetween(readyCount, 0, MAX_STATUS_COUNT) ||
+    (nextReveal !== null && !isIntegerBetween(nextReveal, 1, MAX_NEXT_REVEAL_SECONDS))
+  ) {
+    return null;
+  }
+  return {
+    unseenCalendarIds: unseenIds as readonly string[],
+    openItemCount: openCount,
+    readyItemCount: readyCount,
+    nextRevealInSeconds: nextReveal,
   };
 }

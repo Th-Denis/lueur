@@ -5,8 +5,8 @@
 -- contact_profiles ; vérification des contacts en 4c) et de l'étape 5b
 -- (calendars, calendar_recipients, items, item_keys) et des réactions
 -- (item_reactions, ADR 0036) et des vues (item_views, ADR 0038), aucune fonction
--- service_role exécutable (ni calendar_item_slots, ni
--- received_unseen_calendars), et aucune
+-- réservée à authenticated ou service_role exécutable par anon (ni
+-- calendar_item_slots, ni received_unseen_calendars, ni received_status), et aucune
 -- fonction des schémas private et audit exécutable par anon (CLAUDE.md,
 -- règles 4 et 14).
 --
@@ -20,7 +20,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(82);
+select plan(83);
 
 -- Arrange : un compte complet (profil, clés, sauvegarde, appareil), pour que
 -- chaque refus porte sur des lignes existantes et pas sur une table vide.
@@ -358,6 +358,8 @@ select throws_ok(
   '42501', null, 'anon ne peut pas appeler mark_items_seen');
 select throws_ok($$ select * from public.received_unseen_calendars() $$, '42501', null,
   'anon ne peut pas appeler received_unseen_calendars');
+select throws_ok($$ select * from public.received_status() $$, '42501', null,
+  'anon ne peut pas appeler received_status');
 
 reset role;
 
@@ -507,6 +509,9 @@ select set_eq(
     -- ADR 0038 : calendriers reçus à cases ouvertes non vues (enveloppe
     -- public.received_unseen_calendars, compte de la requête seulement).
     'private.received_unseen_calendars()',
+    -- ADR 0038, D3 : état des calendriers reçus (enveloppe
+    -- public.received_status, compte de la requête seulement).
+    'private.received_status()',
     'private.effective_timezone(p_timezone text, p_timezone_pending text, p_timezone_effective_at timestamp with time zone)',
     'private.is_iana_timezone(p_name text)',
     'private.uuid_generate_v7()'

@@ -13,10 +13,15 @@
  * des squelettes, elle reste un 307 pour tout visiteur sans session. La
  * lecture est partagée avec la garde de la page (`memoizeDuringRender`) :
  * aucun aller-retour de plus.
+ *
+ * Pastille de l'onglet « Reçus » (ADR 0038, D3) : lue sous un `Suspense`,
+ * elle ne retarde pas la page ; son composant client redemande ensuite
+ * l'état en arrière-plan tant que l'app est visible.
  */
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 
 import { requirePageSession } from '../../features/auth/interface/page-guards';
+import { ReceivedTabStatus } from '../../features/calendars/interface/components/received-tab-status';
 import { AppNav } from '../../ui/app-nav';
 
 /**
@@ -32,7 +37,15 @@ export default async function SignedInLayout({
   await requirePageSession();
   return (
     <div className="app-shell">
-      <AppNav />
+      <AppNav
+        badges={{
+          '/recus': (
+            <Suspense fallback={null}>
+              <ReceivedTabStatus />
+            </Suspense>
+          ),
+        }}
+      />
       <div className="app-shell__content">{children}</div>
     </div>
   );
