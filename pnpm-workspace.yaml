@@ -99,12 +99,6 @@ engineStrict: true
 # minimumReleaseAgeExclude, à retirer une fois le délai écoulé.
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
-  # GHSA-ghv9-86vm-4v8m (critique, voir « overrides ») : la seule version
-  # corrigée a moins de 7 jours. Diff relu le 2026-12-01 (correctif
-  # d'échappement, aucune dépendance ni script nouveaux) ; exception autorisée
-  # par Thibaut le 2026-12-01. À retirer après le 2026-12-06 (7 jours après
-  # sa publication du 2026-11-29).
-  - cross-spawn@7.1.2
   # GHSA de minimatch « Proto Key Bypasses Cache-Key Weighting » (faible,
   # voir « overrides ») : la seule version corrigée, 11.0.10, a été publiée le
   # 2026-11-30. Diff relu le 2026-12-05 : copie des options sans prototype
