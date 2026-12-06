@@ -1,0 +1,64 @@
+-- =============================================================================
+-- Migration 20261216090000_api_role_timeouts
+--
+-- But (ADR 0039, D2, qui traite le constat N2 de la relecture de la PR 2 de
+-- l'ADR 0038) : fixer DANS LE DÉPÔT les délais d'exécution des rôles de
+-- l'API, aujourd'hui fournis seulement par l'image Supabase :
+--   - anon          : statement_timeout = 3s ;
+--   - authenticated : statement_timeout = 8s.
+-- Puis `notify pgrst, 'reload config'` pour que PostgREST relise la
+-- configuration des rôles sans redémarrer.
+--
+-- Pourquoi :
+--   1. Parité avec l'auto-hébergement (Scaleway, CLAUDE.md « Aucune
+--      fonctionnalité propre au cloud Supabase ») : ces valeurs ne doivent
+--      pas dépendre de l'image ou du script d'initialisation utilisés ; une
+--      base montée autrement les reçoit des migrations.
+--   2. Garde-fou contre les lectures coûteuses répétées : une requête d'API
+--      (page, public.received_status() interrogée en arrière-plan, etc.) ne
+--      peut pas occuper une connexion au-delà du délai ; elle est annulée
+--      (57014, query_canceled) et la connexion revient au pool.
+--   3. Valeurs IDENTIQUES aux défauts de Supabase (Cloud et image locale,
+--      constatés dans pg_db_role_setting) : sans effet sur le cloud ni en
+--      local, aucune requête existante ne change de comportement.
+--
+-- Méthode : `ALTER ROLE ... SET`, méthode supportée par Supabase (rôle
+-- postgres). Ces rôles sont NOLOGIN : un `SET ROLE` ne charge pas leurs
+-- réglages ; c'est PostgREST qui lit les réglages du rôle incarné et les
+-- applique à chaque transaction (d'où le `notify pgrst`). Le délai vaut donc
+-- pour les requêtes passant par PostgREST sous anon ou authenticated.
+--
+-- Requêtes légitimes connues : la plus lourde sous authenticated est
+-- public.received_status(), mesurée à environ 176 ms dans le pire cas alpha
+-- (migration 20261215090000), soit près de 45 fois sous le délai ;
+-- received_unseen_calendars environ 6 ms. Aucune fonction n'est appelable par
+-- anon (000_schema_guards). Les travaux longs (maintenance horaire,
+-- notifications, mark_items_seen, enveloppes des actions serveur) passent par
+-- service_role, que cette migration ne touche pas.
+--
+-- Hors périmètre, volontairement :
+--   - authenticator (statement_timeout, lock_timeout,
+--     session_preload_libraries) et service_role : réglages propres à
+--     l'image (bibliothèques supautils et safeupdate notamment), les reprendre
+--     ici les figerait sans maîtrise et pourrait casser l'image ;
+--   - idle_in_transaction_session_timeout : PAS posé. anon et authenticated
+--     sont NOLOGIN, aucune session ne s'ouvre sous ces rôles ; PostgREST ouvre
+--     et termine chaque transaction dans la même requête, sans attente
+--     côté client, donc le réglage n'aurait rien à borner. En revanche, le
+--     poser sur un rôle que d'autres services incarnent (Storage notamment,
+--     qui peut tenir une transaction pendant un envoi) risquerait de couper
+--     une opération légitime ; risque sans bénéfice ;
+--   - la LIMITE DE DÉBIT : un délai borne le coût d'UNE requête, pas leur
+--     nombre. Un compte authentifié peut toujours répéter des lectures sous
+--     8 s ; ce point reste une limite assumée (SECURITY.md, N2), à lever
+--     par une limite de débit au proxy (ADR 0039, D3).
+--
+-- Retour arrière : supabase/rollbacks/20261216090000_api_role_timeouts.sql
+-- rétablit les valeurs de l'image (et non un RESET).
+-- =============================================================================
+
+alter role anon set statement_timeout = '3s';
+alter role authenticated set statement_timeout = '8s';
+
+-- PostgREST relit les réglages des rôles (envoyé au COMMIT de la migration).
+notify pgrst, 'reload config';

@@ -2467,6 +2467,31 @@ Même avec `auto_expose_new_tables = false`, l'image Supabase accorde sur les fu
 `TRUNCATE` et `MAINTAIN`, ainsi que `UPDATE` sur les séquences. `TRUNCATE` n'est pas soumis à la
 RLS : un utilisateur anonyme pourrait vider une table. La migration de base révoque ces droits.
 
+## Délais d'exécution des rôles de l'API
+
+Migration `20261216090000_api_role_timeouts`
+([ADR 0039](adr/0039-anti-automatisation-lectures.md), D2, qui traite le constat N2 de la
+relecture de la PR 2 de l'ADR 0038) : les délais des rôles incarnés par PostgREST sont fixés
+dans le dépôt, et non plus seulement par l'image Supabase, pour que l'auto-hébergement
+(Scaleway) ait les mêmes garde-fous.
+
+| Rôle            | `statement_timeout`        | Source                                 |
+| --------------- | -------------------------- | -------------------------------------- |
+| `anon`          | `3s`                       | migration (valeur identique à l'image) |
+| `authenticated` | `8s`                       | migration (valeur identique à l'image) |
+| `authenticator` | `8s` (+ `lock_timeout` 8s) | image Supabase, non repris             |
+| `service_role`  | aucun                      | image Supabase, non repris             |
+
+- Une requête d'API qui dépasse le délai est annulée (`57014`). Requête légitime la plus lourde
+  connue : `public.received_status()`, environ 180 ms (176 ms mesurées) dans le pire cas alpha.
+- Pas d'`idle_in_transaction_session_timeout` : rôles `NOLOGIN`, transactions PostgREST ouvertes
+  et fermées dans la même requête ; risque de couper un autre service qui incarne le rôle.
+- Un délai borne le coût d'une requête, pas leur nombre : la limite de débit des lectures
+  authentifiées reste une limite assumée (SECURITY.md), à lever au proxy (ADR 0039, D3).
+- Retour arrière : réécrit les valeurs de l'image (un `RESET` laisserait les rôles sans délai).
+  `pnpm db:check-rollbacks` ne compare pas les réglages de rôle (absents de l'export
+  `pg_dump --schema-only`) ; les valeurs sont vérifiées par `051_api_role_timeouts`.
+
 ## Migrations et retours arrière
 
 - Migrations : `supabase/migrations/<version>_<nom>.sql`, créées par `supabase migration new`.
@@ -2503,6 +2528,7 @@ RLS : un utilisateur anonyme pourrait vider une table. La migration de base rév
 | `20261213092000` | `slots_media_type_when_open`      | `calendar_item_slots` (privée et publique) : `media_type` renvoyé seulement pour une case ouverte (`is_open`), NULL sinon, propriétaire compris (constat N4) ; commentaires de `items` et des deux fonctions ; `CREATE OR REPLACE`, signature inchangée ; retour arrière : corps et commentaires d'avant (ADR 0037)                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `20261214090000` | `item_views`                      | Table `public.item_views` (une ligne par item et par spectateur, sans date, clé primaire composite, cascades vers `items` et `profiles`), RLS en lecture sur ses seules lignes (aucun accusé de lecture), fonction `mark_items_seen` (service_role, items inaccessibles ignorés en silence), `received_unseen_calendars` (privée et publique, authenticated), trigger `remove_item_keys` des destinataires étendu aux vues, trigger `remove_views_on_replace` des items, valeur `item_view` de `private.auth_attempt_action` (600 par heure par compte, compté par l'action serveur ; liste fermée) ; retour arrière avec reconstruction de l'enum, refusé s'il reste un compteur `item_view`, sans garde sur les vues (perdre une vue ne fait que réafficher une pastille) (ADR 0038) |
 | `20261215090000` | `received_status`                 | `received_status` (privée `SECURITY DEFINER` et publique `SECURITY INVOKER`, `STABLE`, authenticated) : état des calendriers reçus en une ligne (calendriers à voir, items ouverts, items prêts, secondes avant la prochaine ouverture dans l'heure) pour la pastille de l'onglet « Reçus » et l'actualisation en arrière-plan ; retour arrière sans garde (deux fonctions de lecture) (ADR 0038, D3)                                                                                                                                                                                                                                                                                                                                                                                  |
+| `20261216090000` | `api_role_timeouts`               | `statement_timeout` des rôles de l'API fixé dans le dépôt : `anon` 3s, `authenticated` 8s (valeurs identiques à l'image Supabase, parité auto-hébergement), `notify pgrst, 'reload config'` ; `authenticator` et `service_role` non touchés, pas d'`idle_in_transaction_session_timeout` ; retour arrière qui réécrit les valeurs de l'image (pas de `RESET`) (ADR 0038, N2)                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ## Contraintes du format cryptographique
 
