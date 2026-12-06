@@ -43,7 +43,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0036](0036-reactions-sur-les-photos.md)                    | Réactions sur une photo reçue : emoji et mot, lisibles du seul expéditeur      | Accepté                                   |
 | [0037](0037-videos-courtes.md)                              | Vidéos courtes chiffrées en un bloc, métadonnées neutralisées sur l'appareil   | Accepté                                   |
 | [0038](0038-cases-vues-et-pastilles.md)                     | Cases déjà vues en base, pastilles « à voir » et actualisation en arrière-plan | Accepté                                   |
-| [0039](0039-anti-automatisation-lectures.md)                | Anti-automatisation des lectures authentifiées                                 | Accepté (D3 en attente d'accord)          |
+| [0039](0039-anti-automatisation-lectures.md)                | Anti-automatisation des lectures authentifiées                                 | Accepté                                   |
 
 ## Modèle
 

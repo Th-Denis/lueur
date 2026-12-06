@@ -1647,8 +1647,10 @@ Supabase Cloud** (étape 9).
   embarquée, ce que fera le client mobile),
   les délais d'exécution des rôles d'API sont fixés dans le dépôt (`anon` 3 s, `authenticated`
   8 s, migration `20261216090000`), et le coût d'une lecture est borné (environ 180 ms dans le
-  pire cas alpha). Reste à poser une limite de débit par IP devant le site (ADR 0039, D3 : Caddy
-  de l'alpha avec module tiers, sur accord ; passerelle Scaleway pour la bêta).
+  pire cas alpha). **Aucune limite de débit au proxy pendant l'alpha** (décision de Thibaut du
+  2026-12-06 : public restreint, déni de service par un compte connu seulement) ; elle est une
+  **condition de la bêta** (ADR 0039, D3 : passerelle Scaleway, environ 300 requêtes par minute
+  et par IP).
 - **Photo lisible tant que la clé de l'expéditeur ne change pas** (7a) : après un changement de
   clé (`changed`), le destinataire ne peut plus rien ouvrir, y compris les photos déjà vues,
   jusqu'à une nouvelle vérification en personne. Voulu : une clé substituée ne doit faire

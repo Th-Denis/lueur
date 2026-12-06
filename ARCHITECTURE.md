@@ -1813,9 +1813,9 @@ planifiées ; Supabase Cloud mis en place par la CLI (`db push`, `functions depl
 `config push`) et la console. La bêta reviendra à Serverless Containers et Terraform.
 
 **Limite de débit** : le navigateur n'atteint jamais Supabase directement, toutes les lectures
-passent par le site. Une limite de débit par IP est donc prévue devant le site, au proxy (Caddy
-de l'alpha avec un module tiers, sur accord de Thibaut ; passerelle Scaleway pour la bêta), mais
-elle n'est pas encore en place ([ADR 0039](docs/adr/0039-anti-automatisation-lectures.md), D3).
+passent par le site. Une limite de débit par IP devant le site, à la passerelle Scaleway, est une
+condition de la bêta ; il n'y en a pas pendant l'alpha (Caddy de l'instance partagée, décision de
+Thibaut du 2026-12-06 ; [ADR 0039](docs/adr/0039-anti-automatisation-lectures.md), D3).
 
 **Configuration du serveur web** : variables d'environnement validées par Zod dans
 `apps/web/src/server/config/environment.ts` (liste et rôle de chacune dans ce fichier) :

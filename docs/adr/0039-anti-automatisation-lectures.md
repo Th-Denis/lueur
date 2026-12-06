@@ -1,8 +1,8 @@
 # 0039. Anti-automatisation des lectures authentifiées
 
-- Statut : accepté pour D1 et D2 (décisions prises par Claude le 2026-12-06, à la demande de
-  Thibaut de traiter ici le constat N2 de la relecture de sécurité de l'ADR 0038, PR 2). D3 est
-  une recommandation qui attend l'accord de Thibaut (changement de l'infrastructure partagée).
+- Statut : accepté (D1 et D2 décidées par Claude le 2026-12-06, à la demande de Thibaut de
+  traiter ici le constat N2 de la relecture de sécurité de l'ADR 0038, PR 2 ; D3 tranchée par
+  Thibaut le 2026-12-06 : pas de limite de débit pour l'alpha, obligatoire pour la bêta).
 - Date : 2026-12-06
 
 ## Contexte
@@ -47,19 +47,22 @@ pour `authenticated`, c'est-à-dire **les valeurs par défaut de Supabase**, dé
 le dépôt, testées (pgTAP 051) et donc identiques en auto-hébergement. Sans effet sur Supabase
 Cloud aujourd'hui. Une requête qui s'emballe est annulée au lieu d'occuper une connexion.
 
-### D3. Limite de débit au proxy (recommandation, accord de Thibaut requis)
+### D3. Limite de débit au proxy : obligatoire pour la bêta, pas pour l'alpha
 
-Une vraie limite de débit se place devant le site, là où toutes les requêtes passent :
+Une vraie limite de débit se place devant le site, là où toutes les requêtes passent. Décision
+de Thibaut du 2026-12-06 :
 
-- **alpha** (Caddy de l'instance partagée « dev ») : Caddy n'a pas de limite de débit native ; il
-  faudrait un module tiers (`caddy-ratelimit`), donc reconstruire et remplacer le binaire Caddy
-  d'une instance partagée avec d'autres projets. Ce n'est pas fait sans l'accord de Thibaut ;
-- **bêta** (Scaleway Serverless Containers, Terraform) : limite de débit par IP à prévoir dans la
-  passerelle devant le conteneur, avec l'infrastructure de la bêta.
-
-Proposition de seuils, à confirmer : 300 requêtes par minute et par IP sur l'ensemble du site
-(une page en fait une poignée ; l'arrière-plan en fait une par minute et par onglet), réponse 429
-sans détail.
+- **alpha** (Caddy de l'instance partagée « dev ») : **aucune limite de débit**. Caddy n'en a pas
+  de native ; il faudrait un module tiers (`caddy-ratelimit`), donc reconstruire et remplacer le
+  binaire Caddy d'une instance partagée avec d'autres projets. Risque accepté : public restreint,
+  le pire scénario est un déni de service venant d'un compte connu (traçable, révocable), sans
+  effet sur la confidentialité ; chaque lecture reste bornée à 8 s par D2 ;
+- **bêta** (Scaleway Serverless Containers, Terraform) : **condition de mise en ligne**, avec
+  l'inscription ouverte. Limite par IP dans la passerelle devant le conteneur, environ 300
+  requêtes par minute sur l'ensemble du site (une page en fait une poignée ; l'arrière-plan une
+  par minute et par onglet), réponse 429 sans détail ; seuils à ajuster avec l'infrastructure.
+  Si le client mobile embarque alors la clé anon (D1), la limite couvre aussi la passerelle
+  d'API.
 
 ## Alternatives écartées
 
