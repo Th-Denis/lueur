@@ -474,9 +474,20 @@ test.describe('vue destinataire', () => {
     // transformation est posée en CSSOM (pas de style en ligne interdit).
     const polaroidSrc = await photo.getAttribute('src');
     const extraRequests: string[] = [];
-    const onRequest = (request: { url: () => string }): void => {
+    const onRequest = (request: {
+      url: () => string;
+      headers: () => Record<string, string>;
+    }): void => {
       // Une URL blob: est locale (aucun octet ne sort) : seules les autres comptent.
-      if (!request.url().startsWith('blob:')) {
+      // Les actions serveur (`next-action`) et rechargements de données (`rsc`)
+      // de l'arrière-plan (case vue enregistrée, état de l'onglet « Reçus »,
+      // ADR 0038) ne transportent aucun média : ils ne comptent pas non plus.
+      const headers = request.headers();
+      if (
+        !request.url().startsWith('blob:') &&
+        headers['next-action'] === undefined &&
+        headers['rsc'] === undefined
+      ) {
         extraRequests.push(new URL(request.url()).pathname);
       }
     };
