@@ -38,7 +38,7 @@ catalog:
   '@vitest/coverage-v8': 5.1.1
   # ESLint 9 et non 10 : les plugins de eslint-config-next (react, import,
   # jsx-a11y) ne prennent pas encore en charge ESLint 10.
-  eslint: 9.39.5
+  eslint: 10.16.0
   eslint-config-next: 16.4.6
   globals: 17.14.0
   # libsodium (ADR 0007) : version « sumo » pour le web, seule à fournir
