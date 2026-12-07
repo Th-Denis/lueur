@@ -684,6 +684,7 @@ export type Database = {
           recipient_id: string;
         }[];
       };
+      claim_security_alerts: { Args: { p_categories: string[] }; Returns: string[] };
       claim_totp_code: { Args: { p_code_hash: string; p_user_id: string }; Returns: boolean };
       clear_auth_attempts: {
         Args: { p_action: string; p_subject_hash: string; p_subject_kind: string };
@@ -808,6 +809,17 @@ export type Database = {
           user_id: string;
         }[];
       };
+      read_security_signals: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          access_refused_count: number;
+          download_heavy_count: number;
+          download_locked_count: number;
+          sign_in_failed_count: number;
+          sign_in_locked_count: number;
+          sign_in_throttled_count: number;
+        }[];
+      };
       received_status: {
         Args: Record<PropertyKey, never>;
         Returns: {
@@ -906,6 +918,7 @@ export type Database = {
           contact_invitations: number;
           pending_items: number;
           released_pseudos: number;
+          security_signal_counts: number;
         }[];
       };
       send_contact_invitation: {

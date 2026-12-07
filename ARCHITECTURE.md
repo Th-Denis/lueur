@@ -38,7 +38,9 @@ sécurité dans [SECURITY.md](SECURITY.md).
 > (hygiène des données : route interne de maintenance appelée
 > chaque heure, purges des lignes échues, des calendriers supprimés et des envois abandonnés,
 > nettoyage des fichiers orphelins, compteur par compte des dépôts ; voir
-> [Hygiène des données](#hygiène-des-données-étape-8a)), l'étape 7b-2 (notifications web
+> [Hygiène des données](#hygiène-des-données-étape-8a) ; depuis 8c-1, alertes sur comportements
+> anormaux contrôlées par la même route, voir [ADR 0040](docs/adr/0040-alertes-comportements-anormaux.md)
+> et [Alertes sur comportements anormaux](#alertes-sur-comportements-anormaux-étape-8c-1)), l'étape 7b-2 (notifications web
 > push sans contenu : abonnement par appareil, service worker du site, envoi vide signé VAPID par
 > le planificateur ; voir [Notifications web push](#notifications-web-push-étape-7b-2)), l'étape 7b-1
 > (notifications du jour de révélation par email : route interne appelée par un planificateur,
@@ -448,6 +450,14 @@ comparaison à temps constant, 404 vide identique) est sorti de la route des not
   routes d'utilisateur (`same-origin.ts`, 5c-2) et contrôle partagé des routes internes
   (`internal-route.ts`, 8a) ; compteur par compte `media_upload` des dépôts dans
   `features/calendars/application/item-management.ts`.
+- Depuis 8c-1 ([ADR 0040](docs/adr/0040-alertes-comportements-anormaux.md)), en plus du
+  tableau : `features/maintenance/application/security-alerts.ts` (seuils, dépassement fort,
+  contrôle `runSecurityAlerts` ; ports `SecuritySignalStore` et `OpsAlertMailer` dans
+  `ports.ts`) ; `features/maintenance/infrastructure/supabase-security-signals.ts`
+  (`read_security_signals` et `claim_security_alerts`, `service_role`, réponses revalidées) ;
+  `createSecurityAlertDependencies` dans `features/maintenance/interface/composition.ts` ;
+  `server/notifications/ops-alert-mailer.ts` (email texte brut à l'adresse d'exploitation, même
+  transport SMTP que `security-mailer.ts`).
 - Depuis 8b-1 ([ADR 0023](docs/adr/0023-emails-plafond-et-invitations-differees.md)), en plus du
   tableau : **point d'envoi unique des alertes de sécurité**
   `features/auth/application/security-alerts.ts` (`sendSecurityAlert` : adresse lue dans
@@ -1612,10 +1622,10 @@ et même secret `LUEUR_NOTIFICATION_DISPATCH_SECRET`). La route des notification
 emails et push du jour de révélation (7b-1, 7b-2) et, depuis 8b-1, les emails d'invitation
 différés, sous un seul budget de durée :
 
-| Route                                       | Fréquence  | Rôle                                        | Réponse                               |
-| ------------------------------------------- | ---------- | ------------------------------------------- | ------------------------------------- |
-| `POST /api/internal/notifications/dispatch` | 10 minutes | Emails et push du jour, emails d'invitation | `{ sent, failed }`, 404 ou 503        |
-| `POST /api/internal/maintenance`            | 1 heure    | Purges de lignes et fichiers orphelins (8a) | `{ rows, files, failed }`, 404 ou 503 |
+| Route                                       | Fréquence  | Rôle                                                        | Réponse                                       |
+| ------------------------------------------- | ---------- | ----------------------------------------------------------- | --------------------------------------------- |
+| `POST /api/internal/notifications/dispatch` | 10 minutes | Emails et push du jour, emails d'invitation                 | `{ sent, failed }`, 404 ou 503                |
+| `POST /api/internal/maintenance`            | 1 heure    | Purges de lignes et fichiers orphelins (8a), alertes (8c-1) | `{ rows, files, failed, alerts }`, 404 ou 503 |
 
 ```mermaid
 sequenceDiagram
@@ -1636,7 +1646,15 @@ sequenceDiagram
     R->>S: remove(noms)
     S-->>R: objets supprimés
   end
-  R-->>C: 200 { rows, files, failed } (503 si la base ne répond pas)
+  R->>DB: read_security_signals() (8c-1)
+  DB-->>R: une ligne d'entiers sur la dernière heure
+  opt catégorie déclenchée et LUEUR_OPS_ALERT_EMAIL configurée
+    R->>DB: claim_security_alerts(catégories)
+    DB-->>R: catégories sans email depuis 6 h
+    R->>R: + catégories en dépassement fort (5 fois le seuil)
+    R->>R: un email texte brut à l'adresse d'exploitation (SMTP)
+  end
+  R-->>C: 200 { rows, files, failed, alerts } (503 si la base ne répond pas aux purges)
 ```
 
 1. **Déclenchement** (D1) : même contrôle que la route des notifications ; une seule variable de
@@ -1650,11 +1668,35 @@ sequenceDiagram
    de la révision actuelle d'un item existant. Le passage s'arrête au premier lot incomplet (les
    mêmes fichiers seraient désignés de nouveau) et le signale une fois par `media_cleanup_failed`.
    Le nettoyage est tenté même si les purges ont échoué.
-4. **Réponse** : compteurs seulement, jamais un nom de fichier ni un identifiant. Une base
-   injoignable donne `maintenance_store_unavailable` et 503.
+4. **Alertes** (8c-1, voir ci-dessous) : contrôlées après les purges et le nettoyage, même si
+   ceux-ci ont échoué ; une panne de ce contrôle ne change pas la réponse.
+5. **Réponse** : compteurs seulement, jamais un nom de fichier ni un identifiant. Une base
+   injoignable pour les purges donne `maintenance_store_unavailable` et 503.
 
 Conséquence : un calendrier supprimé disparaît de la base sous 25 heures et ses fichiers dans
 l'heure suivante ; aucune restauration n'existe.
+
+#### Alertes sur comportements anormaux (étape 8c-1)
+
+Décisions : [ADR 0040](docs/adr/0040-alertes-comportements-anormaux.md) ; fonctions et tables :
+[DATA_MODEL.md](docs/DATA_MODEL.md#signaux-de-sécurité-et-alertes-étape-8c-1) ; seuils et
+limites : [SECURITY.md](SECURITY.md#supervision-et-alertes-étape-8c-1).
+
+- **Signaux** (D1) : `public.read_security_signals()` (`service_role`) renvoie une ligne
+  d'entiers sur la dernière heure : échecs et blocages de connexion (journal de sécurité),
+  compteurs de connexion ou de téléchargement verrouillés, comptes à 1 000 téléchargements ou
+  plus sur 24 h, refus de livraison. Jamais un compte, une adresse ou une empreinte.
+- **Refus de livraison comptés anonymement** (D2) : `public.authorize_item_delivery` incrémente,
+  à chaque refus, le compteur de la tranche de 5 minutes en cours
+  (`private.security_signal_counts`), sans compte, sans item, sans IP ; tranches purgées après
+  7 jours par la maintenance.
+- **Seuils dans le code** (D3, `features/maintenance/application/security-alerts.ts`) : la base
+  ne fournit que des nombres, la décision « alerter ou non » est testée unitairement.
+- **Envoi** (D4) : chaque catégorie déclenchée est écrite au journal technique, puis réservée en
+  base (`public.claim_security_alerts`, au plus une fois toutes les 6 h) ; les catégories
+  réservées, plus celles en dépassement fort (5 fois le seuil), partent en **un** email texte
+  brut à `LUEUR_OPS_ALERT_EMAIL` (`server/notifications/ops-alert-mailer.ts`). Variable absente :
+  journal technique seulement. `alerts` dans la réponse vaut 0 ou 1.
 
 ## Base de données
 
@@ -1739,6 +1781,12 @@ l'heure suivante ; aucune restauration n'existe.
   réservées à `service_role` et appelées par la route de maintenance ; nouvelle opération de
   compteur `media_upload` (par compte, 800 par 24 h), consommée par la route d'envoi. Aucune
   nouvelle table.
+- Signaux de sécurité et alertes (étape 8c-1,
+  [ADR 0040](docs/adr/0040-alertes-comportements-anormaux.md)) : tables
+  `private.security_signal_counts` (refus de livraison comptés anonymement par tranche de
+  5 minutes) et `private.security_alert_state` (dernier email par catégorie) ;
+  `public.read_security_signals` et `public.claim_security_alerts`, réservées à `service_role` ;
+  `authorize_item_delivery` et la purge horaire modifiées.
 - Délais d'exécution des rôles d'API ([ADR 0039](docs/adr/0039-anti-automatisation-lectures.md),
   D2) : `statement_timeout` de 3 s pour `anon` et de 8 s pour `authenticated`, fixés par la
   migration `20261216090000` (valeurs de l'image Supabase, désormais écrites dans le dépôt pour
@@ -1813,9 +1861,10 @@ planifiées ; Supabase Cloud mis en place par la CLI (`db push`, `functions depl
 `config push`) et la console. La bêta reviendra à Serverless Containers et Terraform.
 
 **Limite de débit** : le navigateur n'atteint jamais Supabase directement, toutes les lectures
-passent par le site. Une limite de débit par IP est donc prévue devant le site, au proxy (Caddy
-de l'alpha avec un module tiers, sur accord de Thibaut ; passerelle Scaleway pour la bêta), mais
-elle n'est pas encore en place ([ADR 0039](docs/adr/0039-anti-automatisation-lectures.md), D3).
+passent par le site. Pas de limite de débit par IP en alpha ; une limite à la passerelle Scaleway
+devant le site est obligatoire avant la mise en ligne de la bêta
+([ADR 0039](docs/adr/0039-anti-automatisation-lectures.md), D3, décision de Thibaut du
+2026-12-06).
 
 **Configuration du serveur web** : variables d'environnement validées par Zod dans
 `apps/web/src/server/config/environment.ts` (liste et rôle de chacune dans ce fichier) :
@@ -1830,7 +1879,9 @@ notifications et, depuis 8a, celle de la maintenance ; base64url de 43 à
 512 caractères, refusée au démarrage sinon) ; depuis 7b-2, `LUEUR_VAPID_PUBLIC_KEY`,
 `LUEUR_VAPID_PRIVATE_KEY` et `LUEUR_VAPID_SUBJECT` (facultatives ensemble : absentes, le push est
 désactivé) et `LUEUR_PUSH_TEST_ORIGIN` (tests e2e seulement, `http://127.0.0.1[:port]`, jamais
-posée sur l'hébergeur). Aucun fichier de secrets :
+posée sur l'hébergeur) ; depuis 8c-1, `LUEUR_OPS_ALERT_EMAIL` (facultative : adresse
+d'exploitation qui reçoit les alertes sur comportements anormaux, jamais celle d'un
+utilisateur ; absente, aucune alerte par email). Aucun fichier de secrets :
 
 - en local, `pnpm dev` lance `apps/web/scripts/local-supabase-config.mjs`, qui lit
   `supabase status` (URL et clés de développement de la pile locale), fournit un secret de
@@ -1843,6 +1894,7 @@ dev` ne fournit pas ce secret : la route interne y reste désactivée sauf varia
   depuis 7b-2, des clés VAPID tirées à l'exécution et un faux service de push local
   (`apps/web/e2e/support/push-service.ts` et `push-stub.mjs`), désignés par
   `LUEUR_PUSH_TEST_ORIGIN` ; `pnpm dev` ne fournit ni l'un ni l'autre (push désactivé) ;
+  depuis 8c-1, une adresse d'exploitation factice (`LUEUR_OPS_ALERT_EMAIL`, lue dans Mailpit) ;
 - en bêta et en production, l'hébergeur fournit les variables.
 
 ## Qualité et CI

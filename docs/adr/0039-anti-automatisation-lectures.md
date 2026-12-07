@@ -1,8 +1,10 @@
 # 0039. Anti-automatisation des lectures authentifiées
 
 - Statut : accepté pour D1 et D2 (décisions prises par Claude le 2026-12-06, à la demande de
-  Thibaut de traiter ici le constat N2 de la relecture de sécurité de l'ADR 0038, PR 2). D3 est
-  une recommandation qui attend l'accord de Thibaut (changement de l'infrastructure partagée).
+  Thibaut de traiter ici le constat N2 de la relecture de sécurité de l'ADR 0038, PR 2). D3,
+  d'abord proposée en recommandation, a été tranchée par Thibaut le 2026-12-06 (« Oui, en bêta ») :
+  acceptée, pas de limite de débit en alpha, limite à la passerelle Scaleway obligatoire avant la
+  mise en ligne de la bêta.
 - Date : 2026-12-06
 
 ## Contexte
@@ -47,19 +49,22 @@ pour `authenticated`, c'est-à-dire **les valeurs par défaut de Supabase**, dé
 le dépôt, testées (pgTAP 051) et donc identiques en auto-hébergement. Sans effet sur Supabase
 Cloud aujourd'hui. Une requête qui s'emballe est annulée au lieu d'occuper une connexion.
 
-### D3. Limite de débit au proxy (recommandation, accord de Thibaut requis)
+### D3. Limite de débit à la passerelle, condition de mise en ligne de la bêta
 
-Une vraie limite de débit se place devant le site, là où toutes les requêtes passent :
+Une vraie limite de débit se place devant le site, là où toutes les requêtes passent. Décision de
+Thibaut du 2026-12-06 (« Oui, en bêta ») :
 
-- **alpha** (Caddy de l'instance partagée « dev ») : Caddy n'a pas de limite de débit native ; il
-  faudrait un module tiers (`caddy-ratelimit`), donc reconstruire et remplacer le binaire Caddy
-  d'une instance partagée avec d'autres projets. Ce n'est pas fait sans l'accord de Thibaut ;
-- **bêta** (Scaleway Serverless Containers, Terraform) : limite de débit par IP à prévoir dans la
-  passerelle devant le conteneur, avec l'infrastructure de la bêta.
+- **alpha** (Caddy de l'instance partagée « dev ») : **pas de limite de débit**. Caddy n'en a pas
+  de native ; il faudrait un module tiers (`caddy-ratelimit`), donc reconstruire et remplacer le
+  binaire Caddy d'une instance partagée avec d'autres projets, pour quelques comptes invités.
+  Risque accepté pour l'alpha ;
+- **bêta** (Scaleway Serverless Containers, Terraform) : limite de débit par IP dans la passerelle
+  Scaleway devant le conteneur, **obligatoire avant la mise en ligne de la bêta**, posée avec
+  l'infrastructure de la bêta (étape 9). La bêta ne s'ouvre pas sans elle.
 
-Proposition de seuils, à confirmer : 300 requêtes par minute et par IP sur l'ensemble du site
-(une page en fait une poignée ; l'arrière-plan en fait une par minute et par onglet), réponse 429
-sans détail.
+Seuils de départ, à ajuster à la mise en place : 300 requêtes par minute et par IP sur l'ensemble
+du site (une page en fait une poignée ; l'arrière-plan en fait une par minute et par onglet),
+réponse 429 sans détail.
 
 ## Alternatives écartées
 
@@ -75,7 +80,8 @@ sans détail.
 ## Conséquences
 
 - Migration, retour arrière (valeurs de l'image Supabase) et test pgTAP 051 ; docs/DATA_MODEL.md.
-- SECURITY.md : la limite connue N2 est ramenée à l'absence de limite de débit au proxy (D3).
+- SECURITY.md : la limite connue N2 est ramenée à l'absence de limite de débit au proxy en alpha,
+  et la limite à la passerelle figure parmi les conditions de mise en ligne de la bêta (D3).
 - ARCHITECTURE.md (base de données, hébergement) et le constat N2 de l'ADR 0038 renvoient ici.
 - Avant l'auto-hébergement : vérifier que ces réglages de rôle existent bien sur l'instance
   (le test 051 tourne en CI, pas en production).

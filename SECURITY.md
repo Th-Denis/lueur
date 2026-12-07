@@ -24,8 +24,11 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > récupération notable « plus tard », ADR 0027 ; service worker de navigation et page hors ligne,
 > ADR 0029 ; pastille sans chiffre et email du jour de révélation en secours du push, ADR 0030).
 > Une alpha tourne depuis le 2026-12-01 sur lueur.photo avec deux personnes (ADR 0025) : des
-> données réelles y sont traitées, sans supervision ni procédure d'incident (8c), ni scan ZAP et
-> tests de charge (8d), à mettre en place avant la bêta. Ce modèle de menace décrit la cible ; chaque
+> données réelles y sont traitées. Les alertes sur comportements anormaux sont en place (8c-1,
+> ADR 0040) ; restent à mettre en place avant la bêta : procédure d'incident (8c-2), scan ZAP et
+> tests de charge (8d), limite de débit à la passerelle (ADR 0039, D3), sauvegardes quotidiennes
+> chiffrées et restauration testée (voir « Conditions de mise en ligne de la bêta » dans les
+> limites assumées). Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
 
@@ -972,7 +975,9 @@ parcours : [ARCHITECTURE.md](ARCHITECTURE.md#révélation-des-fichiers-chiffrés
   soit validée et la tentative **comptée** : c'est la borne de l'énumération des items, et la
   seule qui vaille pour le mobile, puisque la fonction appelée par le serveur web ne voit pas l'IP
   de l'utilisateur. Le compteur par compte est consommé avant le contrôle d'accès : un compte
-  verrouillé reçoit la même réponse quel que soit l'item.
+  verrouillé reçoit la même réponse quel que soit l'item. Depuis 8c-1 (ADR 0040, D2), chaque refus
+  incrémente aussi un compteur **anonyme** par tranche de 5 minutes (ni compte, ni item, ni IP),
+  lu par les alertes d'exploitation (voir « Supervision et alertes »).
 - **Pas de SSRF** : le serveur web ne suit jamais un hôte reçu. Le chemin signé est vérifié par
   une expression exacte (préfixe `/storage/v1/object/sign/item-media/`, segments UUID, révision,
   rôle, jeton), puis préfixé par l'adresse de Supabase de **sa** configuration. Dans la fonction,
@@ -1407,8 +1412,10 @@ des notifications (`server/http/internal-route.ts`) : `Authorization: Bearer` av
 ou faux, toute autre méthode que POST : le même 404 vide, chaque refus de secret signalé par
 `internal_route_refused`. Aucune session, aucun compteur de débit : un appel autorisé ne peut que
 lancer un passage, que la base rend inoffensif s'il est répété (verrou consultatif, purges
-idempotentes). Réponse : des compteurs seulement (`{ rows, files, failed }`), jamais un nom de
-fichier ni un identifiant (règle 5) ; 503 si la base ne répond pas.
+idempotentes). Réponse : des compteurs seulement (`{ rows, files, failed, alerts }`, `alerts`
+depuis 8c-1), jamais un nom de fichier ni un identifiant (règle 5) ; 503 si la base ne répond pas.
+Après les purges, la route contrôle aussi les signaux de sécurité (voir « Supervision et
+alertes »).
 
 **Purges de lignes** (D2, `public.run_maintenance_purges`, `service_role` seulement), dans
 l'ordre : journal de sécurité de plus d'un an, compteurs de tentatives oubliables, pseudos gelés
@@ -1447,6 +1454,62 @@ purges ou la désignation des orphelins n'ont pas répondu) et `media_cleanup_fa
 a refusé ou n'a pas supprimé tous les fichiers d'un lot ; un seul signalement par passage). Le
 nombre de fichiers comptés supprimés est celui que renvoie le stockage, borné à celui demandé
 (relecture 8a, N5).
+
+## Supervision et alertes (étape 8c-1)
+
+Décisions : [ADR 0040](docs/adr/0040-alertes-comportements-anormaux.md) ; fonctions et tables :
+[DATA_MODEL.md](docs/DATA_MODEL.md#signaux-de-sécurité-et-alertes-étape-8c-1) ; parcours :
+[ARCHITECTURE.md](ARCHITECTURE.md#alertes-sur-comportements-anormaux-étape-8c-1).
+
+**Ce qui est surveillé** (specs § 7 : pics de téléchargements, d'échecs de connexion, de refus
+d'accès avant date). À chaque passage de la maintenance horaire, après les purges, le serveur lit
+`public.read_security_signals()` (`service_role` seulement) : **une ligne d'entiers** sur la
+dernière heure, jamais un compte, une adresse ou une empreinte (D1) :
+
+- échecs et blocages de connexion (journal de sécurité, `sign_in_failed`, `sign_in_throttled`) et
+  compteurs de connexion verrouillés ;
+- comptes à 1 000 téléchargements ou plus dans leur fenêtre de 24 h (moitié du plafond), actifs
+  dans l'heure, et compteurs de téléchargement verrouillés ;
+- refus de livraison (`authorize_item_delivery` renvoie NULL : case pas encore ouverte, autre
+  compte, item inconnu), comptés **anonymement** par tranche de 5 minutes, tranches purgées après
+  7 jours (D2). Tous les refus sont comptés, pas seulement « avant la date » : les distinguer
+  exigerait une seconde règle d'accès à côté de `can_access_item`, et l'interface ne demande
+  jamais le fichier d'une case fermée.
+
+**Seuils** (D3, dans le code : `features/maintenance/application/security-alerts.ts`, testés) :
+
+| Catégorie        | Déclenchée si, sur la dernière heure                                                  |
+| ---------------- | ------------------------------------------------------------------------------------- |
+| `sign_in`        | au moins 50 échecs, ou 20 blocages, ou 5 compteurs de connexion verrouillés           |
+| `downloads`      | au moins 1 compte à 1 000 téléchargements, ou 1 compteur de téléchargement verrouillé |
+| `access_refused` | au moins 20 refus de livraison                                                        |
+
+**Email sans donnée** (D4, règles 5 et 10) : un email groupé part à l'adresse d'exploitation
+`LUEUR_OPS_ALERT_EMAIL` (jamais celle d'un utilisateur), par le même transport SMTP que les emails
+de sécurité (TLS exigé, certificat vérifié). Texte brut, sans HTML ni lien : la catégorie, les
+nombres et la fenêtre, ni compte, ni email, ni IP, ni empreinte. L'enquête se fait ensuite dans le
+journal de sécurité (procédure d'incident, 8c-2). Variable absente : aucun email, seul le journal
+technique signale les catégories déclenchées.
+
+**Plafond de 6 h et dépassement fort** : une catégorie déclenchée est **réservée en base**
+(`public.claim_security_alerts`) avant l'envoi : au plus un email par catégorie toutes les 6 h,
+même si deux passages se chevauchent. Une catégorie réservée dont l'email échoue attend 6 h
+(trace `security_alert_mail_failed`) plutôt que de risquer un envoi par passage pendant une panne
+SMTP. Exception (relecture 8c-1, N3) : une catégorie dont un signal atteint **5 fois son seuil**
+part même dans le délai de 6 h, au plus une fois par heure, pour qu'un attaquant ne puisse pas
+occuper le créneau avec quelques refus avant de lancer la vraie attaque.
+
+**Journal technique** (codes anonymes) : `security_alert_sign_in`, `security_alert_downloads`,
+`security_alert_access_refused` pour chaque catégorie déclenchée, qu'un email parte ou non ;
+`security_signals_unavailable` si la lecture ou la réservation échoue ; `security_alert_mail_failed`
+si l'email échoue. Le contrôle des alertes ne lève jamais et ne change pas la réponse de la
+maintenance ; il a lieu même si les purges ont échoué. La réponse de la route ne donne que le
+nombre d'emails envoyés (`alerts`, 0 ou 1).
+
+**Hors alertes** : les autres codes du journal technique (`media_cleanup_failed`,
+`maintenance_store_unavailable`, etc.) ne sont lus que dans les logs de l'hébergeur. Pas de
+Sentry ni d'autre service de supervision tiers pour l'instant (décision de Thibaut du
+2026-12-07).
 
 ## Comptes, appareils et journal de sécurité
 
@@ -1617,7 +1680,8 @@ Supabase Cloud** (étape 9).
   le Terraform de l'étape 9.
 - **Échecs permanents du nettoyage** (ADR 0022) : plus de 500 fichiers impossibles à supprimer
   occuperaient chaque lot et bloqueraient le reste du nettoyage ; chaque passage le signale alors
-  par `media_cleanup_failed`, signal à surveiller (supervision, étape 8c).
+  par `media_cleanup_failed`, signal à surveiller dans les logs de l'hébergeur (il ne déclenche
+  pas d'alerte d'exploitation, voir « Supervision et alertes »).
 - **Repartage d'un item retiré ou d'une ancienne révision depuis un autre appareil**
   (relecture 5c-2, N3) : le plancher de révision des items est propre à chaque navigateur. Un
   autre appareil, ou ce navigateur après effacement des données du site ou l'option « appareil
@@ -1647,8 +1711,9 @@ Supabase Cloud** (étape 9).
   embarquée, ce que fera le client mobile),
   les délais d'exécution des rôles d'API sont fixés dans le dépôt (`anon` 3 s, `authenticated`
   8 s, migration `20261216090000`), et le coût d'une lecture est borné (environ 180 ms dans le
-  pire cas alpha). Reste à poser une limite de débit par IP devant le site (ADR 0039, D3 : Caddy
-  de l'alpha avec module tiers, sur accord ; passerelle Scaleway pour la bêta).
+  pire cas alpha). Pas de limite de débit par IP en alpha, risque accepté par Thibaut le
+  2026-12-06 (ADR 0039, D3) ; la limite à la passerelle Scaleway est une condition de mise en
+  ligne de la bêta (voir ci-dessous).
 - **Photo lisible tant que la clé de l'expéditeur ne change pas** (7a) : après un changement de
   clé (`changed`), le destinataire ne peut plus rien ouvrir, y compris les photos déjà vues,
   jusqu'à une nouvelle vérification en personne. Voulu : une clé substituée ne doit faire
@@ -1970,12 +2035,32 @@ Supabase Cloud** (étape 9).
   récemment utilisé est remplacé sans avertissement (aucun écran ne les liste).
 - **Abonnements morts après une rotation des clés VAPID** (7b-2) : voir
   [Notifications web push](#notifications-web-push-étape-7b-2), rotation.
+- **Métadonnées des alertes d'exploitation** (8c-1, ADR 0040) : le fournisseur SMTP de Lueur et
+  celui de la boîte d'exploitation voient le rythme des alertes et leur contenu, c'est-à-dire des
+  catégories et des **nombres seulement** (aucune donnée personnelle, aucun lien). Ils peuvent en
+  déduire qu'une attaque est en cours, ou l'activité approximative du service. Accepté.
+- **Alertes d'exploitation limitées** (8c-1, ADR 0040) : une alerte réservée dont l'email échoue
+  n'est pas renvoyée avant 6 h (sauf dépassement fort) ; sans `LUEUR_OPS_ALERT_EMAIL`, aucune
+  alerte ne part ; une attaque lente, sous les seuils horaires, ne déclenche rien ; aucun service
+  de supervision tiers (pas de Sentry, décision de Thibaut du 2026-12-07) : les erreurs
+  applicatives ne sont visibles que dans les logs de l'hébergeur. Sous une attaque concurrente
+  menée depuis de nombreux comptes vérifiés, l'attente sur la ligne du compteur anonyme des refus
+  pourrait dépasser un délai d'exécution et annuler la transaction du refus, avec sa consommation
+  du compteur `item_download` (relecture 8c-1, N2) : ni fichier ni information obtenus.
+- **Conditions de mise en ligne de la bêta** (décisions de Thibaut des 2026-12-06 et 2026-12-07) :
+  l'alpha tourne sans elles, la bêta ne s'ouvre pas avant qu'elles soient en place :
+  - limite de débit par IP à la passerelle Scaleway devant le site (ADR 0039, D3) ;
+  - **sauvegardes quotidiennes chiffrées** de la base et **restauration testée** (specs,
+    « Infrastructure ») : reportées « avant la bêta » par Thibaut le 2026-12-07 ; l'alpha n'a
+    donc ni sauvegarde organisée par Lueur ni restauration éprouvée ;
+  - procédure d'incident écrite (8c-2), scan ZAP et tests de charge (8d).
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
   accidents mais ne résiste pas à un contournement volontaire.
 
 ## Réponse aux incidents
 
-Procédure détaillée à rédiger avant la bêta (étape 8). Principes retenus :
+Procédure détaillée à rédiger avant la bêta (étape 8c-2, `docs/securite/incident.md`, déjà cité
+par l'email d'alerte d'exploitation de 8c-1). Principes retenus :
 
 1. Contenir : révoquer les jetons et clés concernés, couper l'accès en cause.
 2. Évaluer l'impact, en s'appuyant sur `audit_log`.

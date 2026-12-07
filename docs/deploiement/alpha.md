@@ -87,6 +87,12 @@ Remplace chaque `REMPLACER` : URL et clés `anon` et `service_role` de Supabase
 deux secrets déjà générés. Web push facultatif (paire VAPID : commande du
 [README](../../README.md)).
 
+Alertes d'exploitation ([ADR 0040](../adr/0040-alertes-comportements-anormaux.md)) : décommente
+`LUEUR_OPS_ALERT_EMAIL` et renseigne l'adresse qui doit recevoir les alertes sur comportements
+anormaux (la tienne, jamais celle d'un utilisateur). Ne la laisse jamais présente mais vide : la
+configuration serait refusée et le site ne démarrerait pas. Commentée, aucune alerte ne part par
+email, seul le journal technique (`journalctl`) les signale.
+
 Puis, depuis ton poste, à la racine du dépôt :
 
 ```sh

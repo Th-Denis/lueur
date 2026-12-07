@@ -9,7 +9,9 @@
  * - VAPID (7b-2) : les trois variables ensemble ou aucune ; une configuration
  *   partielle cite les noms manquants, jamais une clé ;
  * - origine du faux service de push (7b-2) : `http://127.0.0.1[:port]`
- *   seulement, jamais `localhost`, `https`, un hôte public ou un chemin.
+ *   seulement, jamais `localhost`, `https`, un hôte public ou un chemin ;
+ * - adresse d'exploitation (8c) : facultative, refusée si ce n'est pas UNE
+ *   adresse email simple.
  *
  * Les valeurs ci-dessous sont factices (aucun secret réel).
  */
@@ -422,4 +424,36 @@ describe('LUEUR_PUSH_TEST_ORIGIN (faux service de push des e2e, ADR 0021, D3)', 
       ).toEqual(['LUEUR_PUSH_TEST_ORIGIN']);
     });
   }
+});
+
+describe('LUEUR_OPS_ALERT_EMAIL (adresse d’exploitation, étape 8c, ADR 0040, D4)', () => {
+  it('est facultative : absente, aucune alerte ne part par email', () => {
+    expect(parseServerEnvironment(VALID).LUEUR_OPS_ALERT_EMAIL).toBeUndefined();
+  });
+
+  it('accepte une adresse email', () => {
+    expect(
+      parseServerEnvironment({ ...VALID, LUEUR_OPS_ALERT_EMAIL: 'exploitation@lueur.example' })
+        .LUEUR_OPS_ALERT_EMAIL,
+    ).toBe('exploitation@lueur.example');
+  });
+
+  it.each([
+    ['une valeur vide', ''],
+    ['un mot sans arobase', 'exploitation'],
+    ['une adresse sans domaine', 'exploitation@'],
+    ['une adresse sans partie locale', '@lueur.example'],
+    ['deux adresses', 'a@lueur.example,b@lueur.example'],
+    ['un nom affiché', 'Exploitation <exploitation@lueur.example>'],
+    ['une URL', 'mailto:exploitation@lueur.example'],
+  ])('refuse %s, en ne citant que le nom de la variable', (_label, value) => {
+    // Act
+    const error = configurationError({ ...VALID, LUEUR_OPS_ALERT_EMAIL: value });
+
+    // Assert
+    expect(error.variableNames).toEqual(['LUEUR_OPS_ALERT_EMAIL']);
+    if (value !== '') {
+      expect(`${error.message} ${String(error.stack)}`).not.toContain(value);
+    }
+  });
 });
