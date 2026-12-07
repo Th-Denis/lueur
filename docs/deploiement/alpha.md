@@ -123,8 +123,8 @@ nouvelle version se déploie de la même façon.
 7. Calendrier avec une photo datée d'aujourd'hui : elle s'ouvre chez le second compte ; une photo
    datée de demain reste verrouillée. Essaie aussi une grande photo (proche de 25 Mio).
 8. Dans les 10 minutes : l'email « une case s'est ouverte » arrive au second compte.
-9. `docker compose -f /opt/lueur/compose.yaml logs web` : aucun email, jeton ni adresse IP en
-   clair.
+9. `LUEUR_IMAGE_TAG=x docker compose -f /opt/lueur/compose.yaml logs web` (la variable n'existe
+   que pendant `deploy.sh` ; sa valeur importe peu ici) : aucun email, jeton ni adresse IP en clair.
 10. Une fois le compte de ton ami créé : désactive les inscriptions dans Supabase
     (**Authentication, Sign In / Providers**) pour que personne d'autre ne consomme le quota
     d'emails.
