@@ -7,7 +7,8 @@
 --                 journal par une requête précédente ;
 --   :'since'      début de la période, en UTC (ex. '2026-12-07 00:00:00+00').
 -- Avec psql (les trois variables, toujours) :
---   psql "$DB_URL" -v ON_ERROR_STOP=1 -v account_id=... -v ip_hash=... \n--     -v since='...' -f ce_fichier
+--   psql "$DB_URL" -v ON_ERROR_STOP=1 -v account_id=... -v ip_hash=... \
+--     -v since='...' -f ce_fichier
 -- Dans le SQL Editor, remplacer chaque :'variable' par sa valeur entre
 -- apostrophes.
 --
