@@ -4,18 +4,18 @@
 // reveal-item (relecture de s\u00e9curit\u00e9 de l'\u00e9tape 6, B1 ; voir src/vendor-bundle.ts).
 // \0rolldown/runtime.js
 var __defProp = Object.defineProperty;
-var __exportAll = (all, no_symbols) => {
-	let target = {};
+var __exportAll = (all, flags) => {
+	let target = Object.setPrototypeOf({}, null);
 	for (var name in all) {
 		__defProp(target, name, {
 			get: all[name],
 			enumerable: true
 		});
 	}
-	if (!no_symbols) {
+	if (!(flags & 1)) {
 		__defProp(target, Symbol.toStringTag, { value: "Module" });
 	}
-	return target;
+	return flags & 2 ? target : Object.preventExtensions(target);
 };
 
 // ../../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/util.js
@@ -410,8 +410,8 @@ function optionalKeys(shape) {
 }
 const NUMBER_FORMAT_RANGES = /*@__PURE__*/ (() => ({
 	safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
-	int32: [-2147483648, 2147483647],
-	uint32: [0, 4294967295],
+	int32: [-0x80000000, 0x7fffffff],
+	uint32: [0, 0xffffffff],
 	float32: [-34028234663852886e22, 34028234663852886e22],
 	float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
 }))();
@@ -3272,9 +3272,7 @@ function mergeValues(a, b) {
 		};
 		const newArray = [];
 		for (let index = 0; index < a.length; index++) {
-			const itemA = a[index];
-			const itemB = b[index];
-			const sharedValue = mergeValues(itemA, itemB);
+			const sharedValue = mergeValues(a[index], b[index]);
 			if (!sharedValue.valid) return {
 				valid: false,
 				mergeErrorPath: [index, ...sharedValue.mergeErrorPath]
@@ -4134,8 +4132,7 @@ const $ZodFunction = /*@__PURE__*/ $constructor("$ZodFunction", (inst, def) => {
 		});
 	};
 	inst.output = (output) => {
-		const F = inst.constructor;
-		return new F({
+		return new inst.constructor({
 			type: "function",
 			input: inst._def.input,
 			output
@@ -13020,8 +13017,7 @@ function generateEnumCheck(doc, ctx, schema, accessor) {
 	return accessor;
 }
 function generateWrapperCheck(doc, ctx, schema, accessor) {
-	const def = schema._zod.def;
-	return generateCheck(doc, ctx, def.innerType, accessor);
+	return generateCheck(doc, ctx, schema._zod.def.innerType, accessor);
 }
 function generateDefaultCheck(doc, ctx, schema, accessor) {
 	const def = schema._zod.def;
@@ -13061,8 +13057,7 @@ function generateDefaultCheck(doc, ctx, schema, accessor) {
 	return outputVar;
 }
 function generateNonOptionalCheck(doc, ctx, schema, accessor) {
-	const def = schema._zod.def;
-	const innerOutput = generateCheck(doc, ctx, def.innerType, accessor);
+	const innerOutput = generateCheck(doc, ctx, schema._zod.def.innerType, accessor);
 	const outputVar = newVar(ctx);
 	doc.write(`const ${outputVar} = ${innerOutput};`);
 	doc.write(`if (${outputVar} === undefined) return INVALID;`);
@@ -13358,8 +13353,7 @@ function generateTemplateLiteralCheck(doc, ctx, schema, accessor) {
 	return accessor;
 }
 function generateLazyCheck(doc, ctx, schema, accessor) {
-	const def = schema._zod.def;
-	const getterConst = addUserConstant(ctx, def.getter);
+	const getterConst = addUserConstant(ctx, schema._zod.def.getter);
 	const cacheConst = addConstant(ctx, { parser: null });
 	doc.write(`if (!${cacheConst}.parser) {`);
 	doc.indented((d) => {
