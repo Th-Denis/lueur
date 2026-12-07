@@ -4,7 +4,7 @@
  *
  * Règles protégées :
  * - purges (`run_maintenance_purges`, sans paramètre) : aucune ligne (verrou
- *   tenu par un autre passage) → 0 ; sinon somme des 7 compteurs ; un
+ *   tenu par un autre passage) → 0 ; sinon somme des 8 compteurs ; un
  *   compteur absent, négatif, non entier ou non numérique → `null` (panne,
  *   jamais un total faux) ; erreur, réponse non tableau, exception → `null` ;
  * - orphelins (`list_orphan_media`, `p_limit`) : seuls les noms bien formés
@@ -26,7 +26,7 @@ import {
   createSupabaseOrphanMediaRemover,
 } from './supabase-maintenance';
 
-/** Ligne de compteurs complète (total : 28). */
+/** Ligne de compteurs complète (total : 36). */
 const COUNTERS = {
   audit_events: 1,
   auth_attempts: 2,
@@ -35,6 +35,7 @@ const COUNTERS = {
   contact_invitation_cooldowns: 5,
   calendars: 6,
   pending_items: 7,
+  security_signal_counts: 8,
 };
 
 /** Chemin bien formé, de la forme écrite par la base. */
@@ -69,7 +70,7 @@ function storageClient(answer: { data: unknown; error: unknown } | Error) {
 }
 
 describe('createSupabaseMaintenanceStore : runPurges', () => {
-  it('appelle run_maintenance_purges sans paramètre et additionne les 7 compteurs', async () => {
+  it('appelle run_maintenance_purges sans paramètre et additionne les 8 compteurs', async () => {
     // Arrange
     const { client, rpc } = rpcClient({ data: [COUNTERS], error: null });
 
@@ -77,7 +78,7 @@ describe('createSupabaseMaintenanceStore : runPurges', () => {
     const total = await createSupabaseMaintenanceStore(client).runPurges();
 
     // Assert
-    expect(total).toBe(28);
+    expect(total).toBe(36);
     expect(rpc).toHaveBeenCalledExactlyOnceWith('run_maintenance_purges');
   });
 

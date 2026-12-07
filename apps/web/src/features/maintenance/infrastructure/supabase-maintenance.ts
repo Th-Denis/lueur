@@ -29,6 +29,8 @@ const PURGE_COUNTERS = [
   'contact_invitation_cooldowns',
   'calendars',
   'pending_items',
+  // Tranches de refus de livraison de plus de 7 jours (8c, ADR 0040, D2).
+  'security_signal_counts',
 ] as const;
 
 /**

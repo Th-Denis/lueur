@@ -22,7 +22,7 @@
  */
 import { defineConfig, devices } from '@playwright/test';
 
-import { NOTIFICATION_DISPATCH_SECRET } from './e2e/support/local-stack';
+import { NOTIFICATION_DISPATCH_SECRET, OPS_ALERT_EMAIL } from './e2e/support/local-stack';
 import {
   E2E_VAPID_SUBJECT,
   e2eVapidKeys,
@@ -99,6 +99,9 @@ export default defineConfig({
         LUEUR_VAPID_PRIVATE_KEY: VAPID_KEYS.privateKey,
         LUEUR_VAPID_SUBJECT: E2E_VAPID_SUBJECT,
         LUEUR_PUSH_TEST_ORIGIN: PUSH_STUB_ORIGIN,
+        // Alertes sur comportements anormaux (8c, ADR 0040) : adresse
+        // d'exploitation factice, lue dans Mailpit par maintenance.spec.ts.
+        LUEUR_OPS_ALERT_EMAIL: OPS_ALERT_EMAIL,
       },
     },
   ],

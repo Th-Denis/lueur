@@ -243,10 +243,17 @@ export type MailerConfiguration = Pick<
  * TLS 1.2 au minimum ; certificat toujours vérifié (valeur par défaut de Node,
  * jamais désactivée).
  *
+ * Exporté pour l'envoi des alertes d'exploitation (8c, ADR 0040), qui
+ * partage exactement les mêmes exigences de transport.
+ *
  * @param configuration - Paramètres SMTP.
  * @returns Le transport nodemailer.
+ * @example
+ * ```ts
+ * const transport = createSmtpTransport(getServerEnvironment());
+ * ```
  */
-function createSmtpTransport(configuration: MailerConfiguration): Transporter {
+export function createSmtpTransport(configuration: MailerConfiguration): Transporter {
   const tls = configuration.LUEUR_SMTP_TLS;
   return createTransport({
     host: configuration.LUEUR_SMTP_HOST,

@@ -1305,6 +1305,59 @@ enregistrée), au plus 10 par compte. Jamais exposée ; aucun droit pour les rô
   `exists` du canal push et `not exists` du canal email (email de secours, ADR 0030) de
   `claim_due_notifications`, `user_id = any(...)` de `push_endpoints_for`).
 
+### `private.security_signal_counts`
+
+Compteurs **anonymes** des signaux de sécurité (étape 8c-1,
+[ADR 0040](adr/0040-alertes-comportements-anormaux.md), D2) : un nombre par signal et par tranche
+de 5 minutes. Jamais exposée ; aucun droit pour les rôles de l'API, `service_role` compris ; RLS
+activée sans politique. Écrite par `private.count_security_signal` seule (appelée par
+`public.authorize_item_delivery` à chaque refus d'accès), lue par `public.read_security_signals`,
+purgée par `private.purge_security_signal_counts` (maintenance horaire).
+
+| Colonne        | Type                      | Contraintes                                                    | Rôle                                        |
+| -------------- | ------------------------- | -------------------------------------------------------------- | ------------------------------------------- |
+| `signal`       | `private.security_signal` | PK (1/2)                                                       | Signal compté (`item_access_refused`)       |
+| `bucket_start` | `timestamptz`             | PK (2/2) ; aligné sur 5 minutes UTC (`date_bin`, origine 2000) | Début de la tranche                         |
+| `signal_count` | `integer`                 | `NOT NULL DEFAULT 0` ; ≥ 0                                     | Signaux comptés dans la tranche             |
+| `created_at`   | `timestamptz`             | `NOT NULL DEFAULT now()`                                       | Premier signal de la tranche                |
+| `updated_at`   | `timestamptz`             | `NOT NULL DEFAULT now()`, trigger                              | Dernier signal de la tranche (modification) |
+
+- **Minimisation** : ni compte, ni item, ni IP, ni empreinte ; seulement un nombre par tranche.
+  L'alerte n'a pas besoin de savoir qui ; l'enquête se fait dans le journal de sécurité.
+- **Clé primaire naturelle** `(signal, bucket_start)` plutôt qu'un UUID v7 (écart assumé, comme
+  `private.auth_attempts`) : la ligne **est** le compteur d'une tranche, sans identité propre ;
+  la clé porte l'invariant (une ligne par tranche, ajout de 1 par `on conflict`).
+- **Tranche alignée** (`security_signal_counts_bucket_start_check`) : une seule façon de nommer
+  une tranche (`date_bin('5 minutes', …, '2000-01-01 00:00:00+00')`, fonction `IMMUTABLE`).
+- **Contention** : les refus d'une même tranche mettent à jour la même ligne (verrou jusqu'à la
+  fin de la RPC, courte) ; aucun interblocage (ordre unique « ligne de l'item, puis compteur »).
+- **Purge** : tranches commencées il y a plus de 7 jours (`run_maintenance_purges`, colonne
+  `security_signal_counts`).
+- **Index** : clé primaire seule. Elle sert la lecture de la dernière heure (plage par signal) ;
+  la purge (sans signal) parcourt au plus 2 016 lignes par signal (288 tranches par jour sur
+  7 jours), moins coûteux qu'un index de plus écrit à chaque refus.
+
+### `private.security_alert_state`
+
+État des **alertes d'exploitation** envoyées (étape 8c-1,
+[ADR 0040](adr/0040-alertes-comportements-anormaux.md), D4) : une ligne par catégorie, celle de
+son dernier email **réservé**. Réservé **avant** l'envoi, comme `notification_claims` : une panne
+d'envoi perd l'alerte jusqu'au créneau suivant, jamais de rafale. Jamais exposée ; aucun droit
+pour les rôles de l'API, `service_role` compris ; RLS activée sans politique. Écrite par
+`public.claim_security_alerts` seule.
+
+| Colonne        | Type                              | Contraintes                               | Rôle                                               |
+| -------------- | --------------------------------- | ----------------------------------------- | -------------------------------------------------- |
+| `category`     | `private.security_alert_category` | PK                                        | Catégorie d'alerte                                 |
+| `last_sent_at` | `timestamptz`                     | `NOT NULL DEFAULT now()` ; ≥ `created_at` | Dernière réservation ; aucun autre email avant 6 h |
+| `created_at`   | `timestamptz`                     | `NOT NULL DEFAULT now()`                  | Premier email réservé pour cette catégorie         |
+| `updated_at`   | `timestamptz`                     | `NOT NULL DEFAULT now()`, trigger         | Dernière modification                              |
+
+- **Clé primaire naturelle** `category` (au plus trois lignes) : la catégorie est l'identité de la
+  ligne (comme `contact_invitation_email_state` par invité).
+- **Aucune donnée personnelle** : ni adresse de destination, ni compte, ni nombre.
+- **Pas de purge** : trois lignes au plus.
+
 ## Types et domaines
 
 | Type                               | Définition                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -1333,6 +1386,8 @@ enregistrée), au plus 10 par compte. Jamais exposée ; aucun droit pour les rô
 | `public.sealed_item_reaction`      | Domaine `bytea` (ADR 0036) : 2 096 octets exactement (réaction remplie à 2 048 octets + 48 de scellé), comme `SEALED_ITEM_REACTION_BYTES` de `@lueur/crypto`                                                                                                                                                                                                                                                |
 | `public.reveal_local_timestamp`    | Domaine `timestamp without time zone` : seconde entière, de 2020-01-01 inclus à 2101-01-01 exclu                                                                                                                                                                                                                                                                                                            |
 | `private.auth_attempt_subject`     | Enum `identifier`, `ip`                                                                                                                                                                                                                                                                                                                                                                                     |
+| `private.security_signal`          | Enum `item_access_refused` (8c-1, ADR 0040 : refus de livraison compté anonymement ; d'autres signaux pourront s'ajouter)                                                                                                                                                                                                                                                                                   |
+| `private.security_alert_category`  | Enum `sign_in`, `downloads`, `access_refused` (8c-1, ADR 0040 : catégories d'alerte d'exploitation)                                                                                                                                                                                                                                                                                                         |
 
 Valeurs de `audit.audit_action` (cible `target_id` entre parenthèses quand elle est fixée) :
 
@@ -1568,11 +1623,15 @@ Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUT
 | `public.set_notification_preferences(uuid, uuid, boolean)`                                                            | 7b-1 : écrit `profiles.notify_by_email` depuis une session liée à un appareil vérifié ; idempotente (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                                   | `service_role`                            |
 | `public.claim_due_invitation_emails(integer)`                                                                         | 8b-1 : réserve et renvoie (`recipient_id`, `email`) des invités à prévenir (invitation en attente et visible créée après le dernier email, aucun email depuis 24 h, adresse confirmée) ; purge les états de plus de 30 jours ; verrou consultatif (`SECURITY DEFINER`, `VOLATILE`)                                                                                                     | `service_role`                            |
 | `public.authorize_item_delivery(uuid, uuid, uuid, text)`                                                              | 6 : décision de livraison d'un fichier (`photo` ou `thumbnail`) : appareil vérifié, étape MFA (`aal2` si facteur vérifié), compteur `item_download`, `can_access_item` (NULL pour tout refus, compté), gel définitif et `item_first_delivered` à la première livraison à un destinataire ; renvoie le chemin de la révision actuelle (`SECURITY DEFINER`, `VOLATILE`)                  | `service_role`                            |
-| `public.run_maintenance_purges()`                                                                                     | 8a : purges de lignes de la tâche horaire (cinq purges existantes, calendriers supprimés depuis plus de 24 h, items en attente depuis plus de 24 h) ; une ligne de comptes par catégorie ; verrou consultatif (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                         | `service_role`                            |
+| `public.run_maintenance_purges()`                                                                                     | 8a : purges de lignes de la tâche horaire (cinq purges existantes, calendriers supprimés depuis plus de 24 h, items en attente depuis plus de 24 h ; 8c-1 : tranches de signaux de sécurité de plus de 7 jours) ; une ligne de comptes par catégorie ; verrou consultatif (`SECURITY DEFINER`, `VOLATILE`)                                                                             | `service_role`                            |
 | `public.list_orphan_media(integer)`                                                                                   | 8a : noms des fichiers orphelins du bucket `item-media` (1 à 500) ; `SECURITY DEFINER`, `STABLE`                                                                                                                                                                                                                                                                                       | `service_role`                            |
 | `private.purge_deleted_calendars()`                                                                                   | 8a : suppression définitive de 50 calendriers au plus, supprimés depuis plus de 24 h, en cascade (`SECURITY DEFINER`)                                                                                                                                                                                                                                                                  | Aucun (interne)                           |
 | `private.purge_abandoned_items()`                                                                                     | 8a : suppression de 1 000 items au plus, en attente depuis plus de 24 h (`updated_at`), avec leurs clés (`SECURITY DEFINER`)                                                                                                                                                                                                                                                           | Aucun (interne)                           |
 | `private.item_media_object_item_id(text)`                                                                             | 8a : identifiant de l'item d'un chemin de la forme exacte `{calendar_id}/{item_id}/{revision}/photo\|thumbnail`, NULL sinon (`IMMUTABLE`)                                                                                                                                                                                                                                              | Aucun (interne)                           |
+| `public.read_security_signals()`                                                                                      | 8c-1 : une ligne de six entiers sur la dernière heure (échecs et blocages de connexion, verrous de connexion, comptes proches du plafond de téléchargements, verrous de téléchargement, refus de livraison), sans identifiant (`SECURITY DEFINER`, `STABLE`)                                                                                                                           | `service_role`                            |
+| `public.claim_security_alerts(text[])`                                                                                | 8c-1 : réserve avant l'envoi les catégories d'alerte dues (jamais alertées ou depuis 6 h ou plus) et les renvoie triées (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                               | `service_role`                            |
+| `private.count_security_signal(private.security_signal)`                                                              | 8c-1 : ajoute 1 au compteur anonyme d'un signal pour la tranche de 5 minutes en cours (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                                                 | Aucun (par `authorize_item_delivery`)     |
+| `private.purge_security_signal_counts()`                                                                              | 8c-1 : supprime les tranches de plus de 7 jours, renvoie leur nombre (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                                                                  | Aucun (par `run_maintenance_purges`)      |
 
 ### Enveloppes des actions serveur (étape 3b)
 
@@ -1974,7 +2033,12 @@ sérialisent sur le verrou : un seul événement. Un remplacement ou un retrait 
 P0002 : une exception annulerait la transaction, donc le comptage de la tentative refusée ; avec
 NULL, chaque refus consomme le compteur par compte, seule borne de l'énumération qui vaille aussi
 pour le mobile (l'Edge Function, appelée par le serveur web, ne voit pas l'IP de l'utilisateur).
-Un refus n'écrit rien d'autre que ce compteur (aucun gel, aucun événement).
+Un refus n'écrit rien d'autre que ce compteur (aucun gel, aucun événement) et, depuis l'étape 8c-1
+([ADR 0040](adr/0040-alertes-comportements-anormaux.md), D2), une unité de plus dans le compteur
+**anonyme** `item_access_refused` de la tranche de 5 minutes en cours
+(`private.count_security_signal`, juste avant chacun des deux `return null` : premier contrôle et
+second contrôle sous verrou), sans compte ni item ; une livraison accordée et les exceptions ne
+comptent rien.
 
 **Cases verrouillées.** La RLS filtre des lignes, pas des colonnes : un destinataire ne lit une
 ligne d'`items` qu'après l'ouverture. Les cases fermées se lisent par
@@ -2241,8 +2305,10 @@ renvoyés par l'API de stockage. Elle ne journalise ni nom ni identifiant : comp
 | `contact_invitation_cooldowns` | `private.purge_contact_invitation_cooldowns` | délais de réinvitation échus (30 jours)                                                 |
 | `calendars`                    | `private.purge_deleted_calendars`            | supprimés logiquement depuis plus de 24 h ; 50 par appel ; cascade                      |
 | `pending_items`                | `private.purge_abandoned_items`              | en attente depuis plus de 24 h (`updated_at`) ; 1 000 par appel ; cascade vers les clés |
+| `security_signal_counts`       | `private.purge_security_signal_counts`       | tranches de compteurs de signaux de plus de 7 jours (8c-1, ADR 0040)                    |
 
-- **Réponse** : une ligne de sept `bigint` (lignes supprimées par catégorie, cascades non
+- **Réponse** : une ligne de huit `bigint` (sept depuis 8a, `security_signal_counts` ajoutée en
+  dernier en 8c-1 par `DROP` puis `CREATE`) (lignes supprimées par catégorie, cascades non
   comptées), aucune ligne si un autre appel tient le verrou ; la route n'en garde que la somme.
 - **Gel définitif et cascade** : la suppression d'un calendrier entraîne celle de ses items, même
   livrés (`first_delivered_at`). Le trigger `items_apply_rules` ne bloque pas : la règle du gel
@@ -2419,6 +2485,49 @@ ready_item_count integer, next_reveal_in_seconds integer)` (migration `202612150
 | ----------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------ |
 | `mark_items_seen` | `p_user_id`, `p_session_id` ou tableau NULL ; tableau vide, de plus de 250 éléments, multidimensionnel, avec NULL | session inconnue, d'un autre compte, expirée, appareil non vérifié ou révoqué | aucun : items inaccessibles ignorés, sans erreur |
 
+### Signaux de sécurité et alertes (étape 8c-1)
+
+Migration `20261217090000`, [ADR 0040](adr/0040-alertes-comportements-anormaux.md). La route
+interne `POST /api/internal/maintenance` (une fois par heure, client `service_role`) lit les
+signaux après les purges, applique ses seuils (dans le code, pas en base) et réserve les
+catégories à alerter avant d'envoyer un email sans contenu. La base ne fournit que des nombres.
+
+- `read_security_signals() returns table (sign_in_failed_count integer, sign_in_throttled_count
+integer, sign_in_locked_count integer, download_heavy_count integer, download_locked_count
+integer, access_refused_count integer)` : `SECURITY DEFINER`, `STABLE`, `EXECUTE` pour
+  `service_role` seulement. **Exactement une ligne**, fenêtre de la dernière heure (`now()`) :
+
+| Colonne                   | Source                                                                                                                                          |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sign_in_failed_count`    | `audit.audit_log`, action `sign_in_failed`, `created_at > now() - 1 h`                                                                          |
+| `sign_in_throttled_count` | `audit.audit_log`, action `sign_in_throttled`, `created_at > now() - 1 h`                                                                       |
+| `sign_in_locked_count`    | `private.auth_attempts`, action `sign_in` (identifiant ou IP), `locked_until > now()`                                                           |
+| `download_heavy_count`    | `private.auth_attempts`, `item_download` par identifiant, `attempt_count >= 1000` (moitié du plafond de 2 000), `last_attempt_at > now() - 1 h` |
+| `download_locked_count`   | `private.auth_attempts`, `item_download` (compte ou IP), `locked_until > now()`                                                                 |
+| `access_refused_count`    | somme de `private.security_signal_counts`, `item_access_refused`, `bucket_start > now() - 1 h` (fenêtre réelle de 55 à 60 min)                  |
+
+Aucun identifiant ni empreinte ne sort. Un compte verrouillé a son `attempt_count` remis à 0 et
+relève de `download_locked_count`. **Index** : le journal est lu par plage sur
+`audit_log_created_at_idx` (une heure de journal), puis filtré sur l'action ; aucun index
+`(action, created_at)` ajouté (il ne servirait que cette lecture horaire et coûterait à chaque
+écriture du journal). `private.auth_attempts` est parcourue séquentiellement : elle ne garde que
+les sujets actifs ou verrouillés depuis moins de 24 h (purge horaire), quelques millisecondes
+pour une lecture par heure, moins qu'un index maintenu à chaque tentative.
+
+- `claim_security_alerts(p_categories text[]) returns setof text` : `SECURITY DEFINER`,
+  `VOLATILE`, `EXECUTE` pour `service_role` seulement. Pour chaque catégorie demandée (doublons
+  absorbés) jamais réservée ou dont `last_sent_at <= now() - 6 h`, pose `last_sent_at = now()` et
+  la renvoie ; les autres ne sont pas renvoyées. Résultat trié par nom (ordre du texte :
+  `access_refused`, `downloads`, `sign_in`). Atomique : `insert … on conflict do update … where …
+returning` ; deux passages simultanés se sérialisent sur la ligne et le second ne renvoie rien.
+  Forme PostgREST de `supabase.rpc('claim_security_alerts', { p_categories })` : un tableau de
+  chaînes.
+
+| Fonction                | `22023` « paramètres invalides »                                                                                    | `42501`               | Autres                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------- | -------------------------------------------- |
+| `read_security_signals` | (aucun argument)                                                                                                    | (rôle sans `EXECUTE`) | toujours une ligne ; lecture seule           |
+| `claim_security_alerts` | tableau NULL, vide, de plus de 3 éléments, multidimensionnel, avec un NULL ou une catégorie inconnue (casse exacte) | (rôle sans `EXECUTE`) | ensemble vide si rien n'est dû ; idempotente |
+
 ## Conventions (vérifiées automatiquement)
 
 Les règles ci-dessous sont contrôlées sur **toute** table ou fonction, présente ou future, des
@@ -2529,6 +2638,7 @@ dans le dépôt, et non plus seulement par l'image Supabase, pour que l'auto-hé
 | `20261214090000` | `item_views`                      | Table `public.item_views` (une ligne par item et par spectateur, sans date, clé primaire composite, cascades vers `items` et `profiles`), RLS en lecture sur ses seules lignes (aucun accusé de lecture), fonction `mark_items_seen` (service_role, items inaccessibles ignorés en silence), `received_unseen_calendars` (privée et publique, authenticated), trigger `remove_item_keys` des destinataires étendu aux vues, trigger `remove_views_on_replace` des items, valeur `item_view` de `private.auth_attempt_action` (600 par heure par compte, compté par l'action serveur ; liste fermée) ; retour arrière avec reconstruction de l'enum, refusé s'il reste un compteur `item_view`, sans garde sur les vues (perdre une vue ne fait que réafficher une pastille) (ADR 0038) |
 | `20261215090000` | `received_status`                 | `received_status` (privée `SECURITY DEFINER` et publique `SECURITY INVOKER`, `STABLE`, authenticated) : état des calendriers reçus en une ligne (calendriers à voir, items ouverts, items prêts, secondes avant la prochaine ouverture dans l'heure) pour la pastille de l'onglet « Reçus » et l'actualisation en arrière-plan ; retour arrière sans garde (deux fonctions de lecture) (ADR 0038, D3)                                                                                                                                                                                                                                                                                                                                                                                  |
 | `20261216090000` | `api_role_timeouts`               | `statement_timeout` des rôles de l'API fixé dans le dépôt : `anon` 3s, `authenticated` 8s (valeurs identiques à l'image Supabase, parité auto-hébergement), `notify pgrst, 'reload config'` ; `authenticator` et `service_role` non touchés, pas d'`idle_in_transaction_session_timeout` ; retour arrière qui réécrit les valeurs de l'image (pas de `RESET`) (ADR 0038, N2)                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `20261217090000` | `security_signals`                | Enum `private.security_signal` et table `private.security_signal_counts` (compteurs anonymes par tranche de 5 minutes, clé naturelle, purgés après 7 jours), `private.count_security_signal` ; `authorize_item_delivery` compte chaque refus d'accès (corps de 20261201090000 inchangé par ailleurs) ; `private.purge_security_signal_counts` et colonne `security_signal_counts` de `run_maintenance_purges` (`DROP` puis `CREATE`) ; `read_security_signals` et `claim_security_alerts` (service_role), enum `private.security_alert_category` et table `private.security_alert_state` (au plus un email par catégorie toutes les 6 h) ; retour arrière sans garde (compteurs et état perdus) (8c-1, ADR 0040)                                                                       |
 
 ## Contraintes du format cryptographique
 

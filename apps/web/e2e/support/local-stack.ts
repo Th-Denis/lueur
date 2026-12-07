@@ -45,6 +45,14 @@ export const NOTIFICATION_DISPATCH_SECRET = [
   'test',
 ].join('-');
 
+/**
+ * Adresse d'exploitation factice (étape 8c, ADR 0040, D4), transmise au
+ * serveur testé par playwright.config.ts (`LUEUR_OPS_ALERT_EMAIL`) : les
+ * emails d'alerte arrivent dans Mailpit, où e2e/maintenance.spec.ts les lit.
+ * Domaine réservé `.test` : jamais une vraie boîte.
+ */
+export const OPS_ALERT_EMAIL = 'exploitation-alertes@example.test';
+
 /** Mot de passe que le bouchon HIBP déclare fuité. */
 export const PWNED_PASSWORD = 'fuite-connue-e2e-2026';
 

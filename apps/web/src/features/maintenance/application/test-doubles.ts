@@ -6,8 +6,14 @@
  * puis un lot d'orphelins par appel), le stockage note les noms reçus et
  * refuse ou supprime partiellement sur commande. Chaque appel est noté
  * dans `calls`, pour vérifier l'ORDRE (purges avant orphelins, liste avant suppression).
+ *
+ * Depuis l'étape 8c (ADR 0040) : doublures du contrôle des alertes (signaux,
+ * réservation en base, envoi à l'adresse d'exploitation), avec le même
+ * journal des appels pour vérifier que la réservation précède l'envoi.
  */
 import type { MaintenanceDependencies } from './maintenance';
+import type { SecuritySignals } from './ports';
+import type { SecurityAlertDependencies } from './security-alerts';
 
 /** Doublures et réglages d'un passage de maintenance. */
 export interface MaintenanceDoubles {
@@ -95,6 +101,91 @@ export function createMaintenanceDoubles(): MaintenanceDoubles {
         },
       },
       now: () => 0,
+    },
+  };
+}
+
+/** Signaux calmes : aucun seuil atteint (ADR 0040, D3). */
+export const QUIET_SIGNALS: SecuritySignals = {
+  signInFailed: 0,
+  signInThrottled: 0,
+  signInLocked: 0,
+  downloadHeavy: 0,
+  downloadLocked: 0,
+  accessRefused: 0,
+};
+
+/** Doublures et réglages d'un contrôle des alertes (étape 8c, ADR 0040). */
+export interface SecurityAlertDoubles {
+  /** Dépendances à passer à `runSecurityAlerts`. */
+  readonly dependencies: SecurityAlertDependencies;
+  /**
+   * Journal des appels, dans l'ordre (`signals.readSignals`,
+   * `signals.claimAlerts a,b`, `mailer.send a,b`), pour vérifier que la
+   * réservation précède l'envoi.
+   */
+  readonly calls: string[];
+  /** Catégories et signaux reçus par chaque envoi. */
+  readonly sent: { categories: readonly string[]; signals: SecuritySignals }[];
+  /** Réglages modifiables par le test. */
+  readonly settings: {
+    /** Réponse de la lecture : signaux, ou `null` (panne). */
+    signals: SecuritySignals | null;
+    /**
+     * Réponse de la réservation : catégories réservées, `null` (panne), ou
+     * `'all'` (tout ce qui est demandé, comportement d'une base sans alerte
+     * récente).
+     */
+    claimed: readonly string[] | null | 'all';
+    /** Réponse de l'envoi (`false` : échec SMTP). */
+    delivered: boolean;
+  };
+}
+
+/**
+ * Crée les doublures du contrôle des alertes, réglées sur des signaux calmes,
+ * une réservation qui accepte tout et un envoi qui réussit.
+ *
+ * @param options - Réglages de construction (facultatifs).
+ * @param options.withMailer - `false` : aucune adresse d'exploitation
+ *   (`mailer` à `null`). Par défaut, un envoi factice.
+ * @returns Doublures, réglages et journal.
+ */
+export function createSecurityAlertDoubles(
+  options: { withMailer?: boolean } = {},
+): SecurityAlertDoubles {
+  const calls: string[] = [];
+  const sent: SecurityAlertDoubles['sent'] = [];
+  const settings: SecurityAlertDoubles['settings'] = {
+    signals: QUIET_SIGNALS,
+    claimed: 'all',
+    delivered: true,
+  };
+  return {
+    calls,
+    sent,
+    settings,
+    dependencies: {
+      signals: {
+        readSignals: () => {
+          calls.push('signals.readSignals');
+          return Promise.resolve(settings.signals);
+        },
+        claimAlerts: (categories) => {
+          calls.push(`signals.claimAlerts ${categories.join(',')}`);
+          return Promise.resolve(settings.claimed === 'all' ? [...categories] : settings.claimed);
+        },
+      },
+      mailer:
+        options.withMailer === false
+          ? null
+          : {
+              send: (categories, signals) => {
+                calls.push(`mailer.send ${categories.join(',')}`);
+                sent.push({ categories: [...categories], signals });
+                return Promise.resolve(settings.delivered);
+              },
+            },
     },
   };
 }

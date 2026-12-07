@@ -6,7 +6,11 @@
  * orphelins, puis demande au stockage de supprimer ces fichiers. Aucun port
  * ne lève : une panne est rendue par `null` ou `false`, et le passage
  * suivant (une heure plus tard) reprend là où celui-ci s'est arrêté.
+ *
+ * Depuis l'étape 8c (ADR 0040) : signaux de sécurité et alertes à
+ * l'adresse d'exploitation.
  */
+import type { SecurityAlertCategory } from './security-alerts';
 
 /** Base de données : purges et désignation des fichiers orphelins. */
 export interface MaintenanceStore {
@@ -41,4 +45,57 @@ export interface OrphanMediaRemover {
    *   différence est comptée en échec (relecture 8a, N5).
    */
   remove(names: readonly string[]): Promise<number | null>;
+}
+
+/**
+ * Signaux de sécurité de la dernière heure (étape 8c, ADR 0040, D1) : des
+ * nombres seulement, aucun compte, aucune adresse, aucune empreinte.
+ */
+export interface SecuritySignals {
+  /** Échecs de connexion (journal de sécurité, `sign_in_failed`). */
+  readonly signInFailed: number;
+  /** Connexions bloquées par le compteur (journal, `sign_in_throttled`). */
+  readonly signInThrottled: number;
+  /** Compteurs de connexion (identifiant ou IP) verrouillés en ce moment. */
+  readonly signInLocked: number;
+  /** Comptes à 1 000 téléchargements ou plus dans leur fenêtre de 24 h. */
+  readonly downloadHeavy: number;
+  /** Compteurs de téléchargement (compte ou IP) verrouillés en ce moment. */
+  readonly downloadLocked: number;
+  /** Refus de livraison (case pas encore ouverte, autre compte, item inconnu). */
+  readonly accessRefused: number;
+}
+
+/** Base de données : signaux de sécurité et réservation des alertes. */
+export interface SecuritySignalStore {
+  /**
+   * Lit les signaux de la dernière heure (`public.read_security_signals`).
+   *
+   * @returns Les nombres, ou `null` si la base ne répond pas ou répond une
+   *   forme inattendue.
+   */
+  readSignals(): Promise<SecuritySignals | null>;
+  /**
+   * Réserve l'envoi des alertes (`public.claim_security_alerts`) : la base
+   * ne renvoie que les catégories qui n'ont pas eu d'email depuis 6 h, et
+   * note l'envoi avant qu'il ait lieu.
+   *
+   * @param categories - Catégories déclenchées (1 à 3, sans doublon).
+   * @returns Les catégories réservées, ou `null` si la base ne répond pas.
+   */
+  claimAlerts(categories: readonly SecurityAlertCategory[]): Promise<readonly string[] | null>;
+}
+
+/** Envoi d'une alerte à l'adresse d'exploitation (ADR 0040, D4). */
+export interface OpsAlertMailer {
+  /**
+   * Envoie UN email groupé pour les catégories à signaler ; ne lève jamais.
+   *
+   * @param categories - Catégories à signaler (réservées en base, ou en
+   *   dépassement fort malgré un email de moins de 6 h, N3), dans l'ordre
+   *   d'affichage.
+   * @param signals - Nombres de la dernière heure (seule donnée variable).
+   * @returns `false` si l'envoi a échoué.
+   */
+  send(categories: readonly SecurityAlertCategory[], signals: SecuritySignals): Promise<boolean>;
 }
