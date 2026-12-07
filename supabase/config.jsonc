@@ -320,20 +320,40 @@
       //   "sender_name": "Admin"
       // },
 
-      // Uncomment to customize email template
-      // "template": {
-      //   "invite": {
-      //     "subject": "You have been invited",
-      //     "content_path": "./supabase/templates/invite.html"
-      //   }
-      // },
+      // Lueur : modèles français des emails à lien (ADR 0041), GÉNÉRÉS depuis
+      // apps/web/src/server/notifications/auth-email-templates.ts (même gabarit que les emails du
+      // site). Seule variable : {{ .ConfirmationURL }} ; ni adresse ni code (règle 10). Les sujets
+      // sont vérifiés contre ce module par auth-email-templates.test.ts. « invite » et
+      // « reauthentication » ne sont pas utilisés par Lueur et gardent le modèle par défaut.
+      // La CLI ne relit ces fichiers qu'au démarrage : redémarrer la pile locale après un changement.
+      // À reporter dans la copie ajustée de la configuration de production (jamais de
+      // `supabase config push` depuis ce fichier brut).
+      "template": {
+        "confirmation": {
+          "subject": "Lueur : confirmez votre adresse email",
+          "content_path": "./supabase/templates/confirmation.html",
+        },
+        "magic_link": {
+          "subject": "Lueur : votre lien de connexion",
+          "content_path": "./supabase/templates/magic_link.html",
+        },
+        "recovery": {
+          "subject": "Lueur : choisir un nouveau mot de passe",
+          "content_path": "./supabase/templates/recovery.html",
+        },
+        "email_change": {
+          "subject": "Lueur : confirmez le changement d’adresse",
+          "content_path": "./supabase/templates/email_change.html",
+        },
+      },
 
       // Lueur : alertes de sécurité envoyées par Supabase Auth lui-même (décision de Thibaut du
       // 2026-11-29, étape 3b-2). Pourquoi les alertes natives : elles partent aussi quand une
       // session volée appelle Supabase Auth directement, sans passer par le site. Gabarits sans
-      // contenu personnel ni lien (règle 10). Les autres alertes (code de secours utilisé,
-      // déconnexion de tous les appareils) sont envoyées par le serveur web. À reprendre à
-      // l'identique sur Supabase Cloud (étape 9).
+      // contenu personnel ni lien (règle 10), GÉNÉRÉS depuis
+      // apps/web/src/server/notifications/auth-email-templates.ts (ADR 0041) ; sujets vérifiés par
+      // son test. Les autres alertes (code de secours utilisé, déconnexion de tous les appareils…)
+      // sont envoyées par le serveur web. À reprendre à l'identique sur Supabase Cloud (étape 9).
       "notification": {
         "password_changed": {
           "enabled": true,

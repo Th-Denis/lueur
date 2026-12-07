@@ -9,6 +9,13 @@
  * - règle 5 : un échec d'envoi n'est signalé que par le code technique
  *   `security_mail_unavailable`, sans l'erreur SMTP (qui peut citer
  *   l'adresse) ; `send` ne lève jamais (pas de déni de service par le SMTP) ;
+ * - mise en forme (ADR 0041) : HTML du gabarit commun, sans image, sans
+ *   ressource distante ni lien, mêmes phrases que la version texte ; titre
+ *   et aperçu fixes ; version texte sans HTML ; alertes terminées exactement
+ *   comme celles de Supabase Auth ;
+ * - instantanés de chaque email composé (relecture de sécurité 0041, N2) :
+ *   toute modification, attributs HTML compris, fait échouer la CI tant
+ *   qu'elle n'a pas été relue et l'instantané régénéré ;
  * - transport : TLS imposé (pas de rétrogradation STARTTLS), TLS 1.2 au
  *   minimum, journal de nodemailer muet.
  */
@@ -23,12 +30,48 @@ vi.mock('nodemailer', () => ({ createTransport: createTransportMock }));
 
 import type { Transporter } from 'nodemailer';
 
+import { AUTH_EMAIL_TEMPLATES, renderAuthEmailTemplate } from './auth-email-templates';
+import { renderEmailText, SECURITY_ALL_GOOD } from './email-layout';
 import {
   composeSecurityEmail,
   createSecurityMailer,
   type MailerConfiguration,
   type SecurityNotice,
 } from './security-mailer';
+
+/**
+ * Texte visible d'un HTML : sans style, commentaires ni balises, entités
+ * courantes décodées, espaces resserrés. Pourquoi : les règles de contenu
+ * (aucun chiffre, aucune adresse…) portent sur ce que lit le destinataire ;
+ * le CSS du gabarit contient, lui, des tailles en pixels et `@media`.
+ *
+ * @param html - Document HTML.
+ * @returns Le texte affiché (aperçu compris).
+ */
+function visibleText(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/g, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replaceAll('&nbsp;', ' ')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&amp;', '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Corps du texte brut, sans le pied de page commun (qui suit `-- `).
+ *
+ * @param text - Version texte de l'email.
+ * @returns Les paragraphes du corps, signature comprise.
+ */
+function bodyParagraphs(text: string): string[] {
+  return (text.split('\n\n-- \n')[0] ?? '').split('\n\n');
+}
 
 /** Tous les événements signalés par email. */
 const NOTICES: readonly SecurityNotice[] = [
@@ -44,6 +87,26 @@ const NOTICES: readonly SecurityNotice[] = [
   'contact_invitation_received',
   'item_opened_today',
 ];
+
+/**
+ * Alertes de sécurité (action supposée du titulaire) : toutes sauf les deux
+ * notifications (invitation reçue, case ouverte).
+ */
+const ALERT_NOTICES = NOTICES.filter(
+  (notice) => notice !== 'contact_invitation_received' && notice !== 'item_opened_today',
+);
+
+/**
+ * Fin du HTML d'une alerte, depuis le paragraphe « Si c'est bien vous » :
+ * blocs de fin communs, signature et pied de page.
+ *
+ * @param html - Document HTML d'une alerte.
+ * @returns La portion finale (vide si la phrase est absente).
+ */
+function closingHtml(html: string): string {
+  const sentence = html.indexOf(`>${SECURITY_ALL_GOOD}</p>`);
+  return sentence === -1 ? '' : html.slice(html.lastIndexOf('<p', sentence));
+}
 
 /** Configuration SMTP de test (aucun secret réel). */
 const CONFIGURATION: MailerConfiguration = {
@@ -105,10 +168,24 @@ describe('composeSecurityEmail', () => {
       expect(part).not.toMatch(/www\./i);
       expect(part).not.toMatch(/<a\b/i);
       expect(part).not.toMatch(/href|src=/i);
-      // Aucune adresse email, aucune adresse IP.
+    }
+    // Aucune adresse email (seul `@` admis : la règle CSS `@media`), aucune adresse IP.
+    for (const part of [subject, text, html.replaceAll('@media', '')]) {
       expect(part).not.toMatch(/@/);
+    }
+    for (const part of [subject, text, visibleText(html)]) {
       expect(part).not.toMatch(/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/);
     }
+  });
+
+  it.each(NOTICES)('ne charge rien de distant ni d’image pour %s (ADR 0041)', (notice) => {
+    // Act
+    const { html } = composeSecurityEmail(notice);
+
+    // Assert : ni image, ni feuille ou police externe, ni script, ni pixel.
+    expect(html).not.toMatch(/<img\b|<link\b|<script\b|<iframe\b|url\(|@import|@font-face/i);
+    expect(html).toMatch(/^<!DOCTYPE html>/);
+    expect(html).toContain('<meta name="color-scheme" content="light dark">');
   });
 
   it.each(NOTICES)('donne un texte fixe pour %s, identique à chaque appel', (notice) => {
@@ -124,13 +201,15 @@ describe('composeSecurityEmail', () => {
     expect(subjects.every((subject) => subject.startsWith('Lueur : '))).toBe(true);
   });
 
-  it('n’emploie en HTML que des paragraphes, mêmes textes qu’en texte brut', () => {
+  it.each(NOTICES)('reprend en HTML les mêmes phrases que le texte brut pour %s', (notice) => {
     // Act
-    const { text, html } = composeSecurityEmail('signed_out_everywhere');
+    const { text, html } = composeSecurityEmail(notice);
 
-    // Assert
-    expect(html.replace(/<\/?p>/g, '')).not.toMatch(/[<>]/);
-    expect(html.replace(/<\/?p>/g, '').split('\n')).toEqual(text.split('\n\n'));
+    // Assert : chaque paragraphe du texte (pied de page compris) se lit dans le HTML.
+    const visible = visibleText(html);
+    for (const paragraph of text.replace('-- \n', '').split('\n\n')) {
+      expect(visible).toContain(paragraph.replace(/\s+/g, ' '));
+    }
   });
 
   it.each(NOTICES)('invite pour %s à taper soi-même l’adresse du site', (notice) => {
@@ -172,7 +251,7 @@ describe('composeSecurityEmail', () => {
     const { subject, text, html } = composeSecurityEmail('device_revoked');
 
     // Assert : texte fixe, sans nom d'appareil ni plateforme ni lieu.
-    for (const part of [subject, text, html]) {
+    for (const part of [subject, text, visibleText(html)]) {
       expect(part).not.toMatch(
         /chrome|firefox|safari|edge|windows|linux|mac|android|ios|iphone|web\b/i,
       );
@@ -193,7 +272,7 @@ describe('composeSecurityEmail', () => {
 
     // Assert : aucune donnée variable (chiffre, nombre d'invitations, pseudo
     // entre guillemets autre que le nom de la page « Mes contacts »).
-    for (const part of [subject, text, html]) {
+    for (const part of [subject, text, visibleText(html)]) {
       expect(part).not.toMatch(/\d/);
       expect(part).not.toMatch(/[A-Za-z0-9_-]{24,}/);
     }
@@ -205,10 +284,13 @@ describe('composeSecurityEmail', () => {
     // Act
     const { text } = composeSecurityEmail('contact_invitation_received');
 
-    // Assert : paragraphes de fin propres, sans le conseil de changer de mot de passe.
-    expect(text).not.toMatch(/si c’est bien vous|si ce n’est pas vous|mot de passe/i);
+    // Assert : paragraphes de fin propres, sans le conseil de changer de mot de
+    // passe (le pied de page commun, qui en parle, est hors du corps).
+    const paragraphs = bodyParagraphs(text);
+    expect(paragraphs.join('\n')).not.toMatch(
+      /si c’est bien vous|si ce n’est pas vous|ce n’est pas vous|mot de passe/i,
+    );
     expect(text).toContain('refusez simplement l’invitation : il n’en sera pas prévenu');
-    const paragraphs = text.split('\n\n');
     expect(paragraphs.at(0)).toBe('Bonjour,');
     expect(paragraphs.at(-1)).toBe('L’équipe Lueur');
   });
@@ -239,6 +321,8 @@ describe('composeSecurityEmail', () => {
       expect(part).not.toMatch(/https?:/i);
       expect(part).not.toMatch(/www\./i);
       expect(part).not.toMatch(/href|src=|<a\b/i);
+    }
+    for (const part of [subject, text, visibleText(html)]) {
       expect(part).not.toMatch(/@/);
       expect(part).not.toMatch(/\d/);
       expect(part).not.toMatch(/[A-Za-z0-9_-]{24,}/);
@@ -251,10 +335,12 @@ describe('composeSecurityEmail', () => {
     // Act
     const { text } = composeSecurityEmail('item_opened_today');
 
-    // Assert : paragraphes de fin propres à la notification.
-    expect(text).not.toMatch(/si c’est bien vous|si ce n’est pas vous|mot de passe/i);
+    // Assert : paragraphes de fin propres à la notification (hors pied de page).
+    const paragraphs = bodyParagraphs(text);
+    expect(paragraphs.join('\n')).not.toMatch(
+      /si c’est bien vous|si ce n’est pas vous|ce n’est pas vous|mot de passe/i,
+    );
     expect(text).toContain('ne plus recevoir ces emails');
-    const paragraphs = text.split('\n\n');
     expect(paragraphs.at(0)).toBe('Bonjour,');
     expect(paragraphs.at(-1)).toBe('L’équipe Lueur');
   });
@@ -277,10 +363,114 @@ describe('composeSecurityEmail', () => {
     expect({ ...first, to: null }).toEqual({ ...second, to: null });
   });
 
+  it.each(
+    NOTICES.filter(
+      (notice) => notice !== 'contact_invitation_received' && notice !== 'item_opened_today',
+    ),
+  )('met pour %s le « Ce n’est pas vous ? » en encadré', (notice) => {
+    // Act
+    const { text, html } = composeSecurityEmail(notice);
+
+    // Assert
+    expect(text).toContain(
+      'Ce n’est pas vous ? Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur',
+    );
+    expect(html).toMatch(/class="l-callout"[^>]*>\s*<strong[^>]*>Ce n’est pas vous \?<\/strong>/);
+  });
+
+  it('ajoute la frise de cases décorative à item_opened_today seulement', () => {
+    expect(composeSecurityEmail('item_opened_today').html).toContain('class="l-cell"');
+    expect(composeSecurityEmail('signed_out_everywhere').html).not.toContain('class="l-cell"');
+  });
+
+  it.each(NOTICES)(
+    'donne à %s un titre et un aperçu fixes, sans chiffre ni donnée variable',
+    (notice) => {
+      // Act
+      const { subject, html } = composeSecurityEmail(notice);
+      const title = /<title>([^<]*)<\/title>/.exec(html)?.[1] ?? '';
+      const heading = /<h1\b[^>]*>([^<]*)<\/h1>/.exec(html)?.[1] ?? '';
+      const preheader =
+        /<body[^>]*>\n<div style="display:none[^"]*">([^<]*)<\/div>/.exec(html)?.[1] ?? '';
+
+      // Assert : titre affiché et titre du document identiques, aperçu distinct.
+      expect(title.length).toBeGreaterThan(0);
+      expect(heading).toBe(title);
+      expect(preheader.length).toBeGreaterThan(0);
+      expect(preheader).not.toBe(title);
+      for (const part of [title, preheader]) {
+        expect(part).not.toMatch(/\d|@|\{\{|[A-Za-z0-9_-]{24,}/);
+      }
+      // Le sujet reprend l'événement : le titre ne contredit pas le sujet.
+      expect(subject.startsWith('Lueur : ')).toBe(true);
+    },
+  );
+
+  it.each(NOTICES)(
+    'donne pour %s une version texte sans balise, style ni entité HTML',
+    (notice) => {
+      // Act
+      const { text } = composeSecurityEmail(notice);
+
+      // Assert
+      expect(text).not.toMatch(/<[a-z!/]|&[a-z#0-9]+;|class=|style=|#[0-9a-f]{6}|✦/i);
+    },
+  );
+
+  it.each(NOTICES)('ne met pour %s ni bouton ni marqueur de gabarit (règle 10)', (notice) => {
+    // Act
+    const { text, html } = composeSecurityEmail(notice);
+
+    // Assert : le seul lien possible du gabarit est le bouton de Supabase Auth.
+    for (const part of [text, html]) {
+      expect(part).not.toMatch(/\{\{|copiez ce lien|href/i);
+    }
+  });
+
+  it.each(ALERT_NOTICES)(
+    'termine l’alerte %s exactement comme les alertes de Supabase Auth',
+    (notice) => {
+      // Arrange : alerte native de Supabase Auth, de même structure.
+      const native = AUTH_EMAIL_TEMPLATES.password_changed.content;
+
+      // Act
+      const { text, html } = composeSecurityEmail(notice);
+
+      // Assert : HTML identique depuis « Si c'est bien vous » jusqu'à la fin…
+      expect(closingHtml(html)).toContain('Ce n’est pas vous ?');
+      expect(closingHtml(html)).toBe(closingHtml(renderAuthEmailTemplate('password_changed')));
+      // … texte brut identique pour la même portion…
+      expect(text.slice(text.indexOf(SECURITY_ALL_GOOD))).toBe(
+        renderEmailText(native).slice(renderEmailText(native).indexOf(SECURITY_ALL_GOOD)),
+      );
+      // … et même aperçu.
+      expect(html).toContain(`mso-hide:all;">${SECURITY_ALL_GOOD}</div>`);
+    },
+  );
+
+  it.each(['contact_invitation_received', 'item_opened_today'] as const)(
+    'ne donne pas à %s l’aperçu « si c’est bien vous » des alertes',
+    (notice) => {
+      expect(composeSecurityEmail(notice).html).not.toContain(SECURITY_ALL_GOOD);
+    },
+  );
+
   it('invite à taper soi-même l’adresse du site plutôt qu’à suivre un lien', () => {
     expect(composeSecurityEmail('mfa_recovery_code_used').text).toContain(
       'en tapant vous-même son adresse',
     );
+  });
+});
+
+describe('composeSecurityEmail : instantanés (relecture de sécurité 0041, N2)', () => {
+  /*
+   * Pourquoi un instantané : les contrôles de contenu ci-dessus lisent le texte
+   * visible du HTML, qui ignore les attributs. Figer l'email entier (sujet,
+   * texte, HTML) fait échouer la CI à toute modification, attributs compris,
+   * qui devra alors être relue et l'instantané régénéré (`vitest -u`).
+   */
+  it.each(NOTICES)('fige l’email %s', (notice) => {
+    expect(composeSecurityEmail(notice)).toMatchSnapshot();
   });
 });
 

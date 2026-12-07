@@ -64,6 +64,7 @@ import {
   countEmailsWithSubject,
   newTestEmail,
   NOTIFICATION_DISPATCH_SECRET,
+  visibleEmailText,
   waitForEmailWithSubject,
 } from './support/local-stack';
 import {
@@ -376,7 +377,9 @@ test.describe('email du jour de révélation', () => {
 
     // Assert : aucun contenu (règle 10) : ni titre, ni pseudo, ni lien, ni
     // identifiant, ni date.
-    for (const part of [email.subject, email.text, email.html]) {
+    // Le HTML est lu tel que le destinataire le voit (son CSS contient des
+    // tailles en pixels) ; sa structure brute est vérifiée juste après.
+    for (const part of [email.subject, email.text, visibleEmailText(email.html)]) {
       for (const forbidden of [
         TITLE,
         'Noémie',
@@ -396,7 +399,30 @@ test.describe('email du jour de révélation', () => {
       expect(part).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/i);
       expect(part).not.toMatch(/\d/);
     }
+    expect(email.html).not.toMatch(/https?:|www\.|href|<a\b|src=|<img\b|url\(/i);
+    expect(email.html).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/i);
+    // Toutes les valeurs interdites restent cherchées dans le HTML brut (un
+    // attribut pourrait en porter une, invisible dans le texte affiché) ; seuls
+    // les chiffres, présents dans le CSS, sont limités au texte visible.
+    for (const forbidden of [
+      TITLE,
+      'Noémie',
+      alice.pseudo,
+      bea.pseudo,
+      chloe.pseudo,
+      alice.email,
+      calendarId,
+      itemId,
+      aliceId,
+      beaId,
+      today,
+    ]) {
+      expect(email.html).not.toContain(forbidden);
+    }
     expect(email.text).toContain('Une case de l’un de vos calendriers s’est ouverte aujourd’hui');
+    // Gabarit commun (ADR 0041) : HTML mis en forme et version texte dans le même message.
+    expect(email.html).toContain('<meta name="color-scheme" content="light dark">');
+    expect(visibleEmailText(email.html)).toContain('Une case s’est ouverte aujourd’hui');
 
     // Act (un seul envoi par jour) : nouvel appel le même jour.
     expect((await callDispatch(request, { authorization: AUTHORIZED })).status()).toBe(200);

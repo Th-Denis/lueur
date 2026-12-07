@@ -57,6 +57,12 @@ pnpm exec supabase config push
    - durée des jetons 900 s, rotation des jetons de rafraîchissement active (réutilisation 10 s),
      expiration des codes email 600 s, mot de passe de 12 caractères au moins ;
    - les quatre modèles d'alertes de sécurité présents et activés ;
+   - **Authentication, Emails** : les huit modèles mis en forme (ADR 0041) — quatre alertes et
+     les quatre emails à lien (confirmation, lien magique, réinitialisation, changement d'adresse)
+     — ont exactement le sujet de `supabase/config.jsonc` et le contenu du fichier
+     `supabase/templates/*.html` correspondant (fichiers générés, à copier tels quels) ; puis
+     demande une réinitialisation de mot de passe et vérifie l'email reçu (français, mis en forme,
+     aucune adresse dans le corps). À refaire à chaque changement de ces fichiers ;
    - **API, Exposed schemas** = `public` seul ; Realtime désactivé ;
    - **Database** : « Enforce SSL » actif ; accès direct à la base restreint à ton IP (le site ne
      parle jamais directement à Postgres).

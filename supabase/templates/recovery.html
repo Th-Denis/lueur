@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<!-- Lueur : modèle « recovery » de Supabase Auth, GÉNÉRÉ depuis apps/web/src/server/notifications/auth-email-templates.ts (ADR 0041). Ne pas modifier à la main. -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>Choisir un nouveau mot de passe</title>
+<style>
+body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
+@media (prefers-color-scheme: dark){.l-page{background:#1E1611 !important}.l-card{background:#2B201A !important;border-color:#5A4331 !important;border-top-color:#9E2A2B !important}.l-text{color:#F3E9DA !important}.l-muted{color:#CDB08E !important}.l-callout{background:#382A21 !important;border-color:#C9A27E !important}.l-cell{background:#382A21 !important;border-color:#5A4331 !important}}
+@media (max-width:600px){.l-pad{padding:24px 20px !important}}
+</style>
+</head>
+<body class="l-page" style="margin:0;padding:0;background:#F6EFE3;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">Ce lien est à usage unique et expire rapidement.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="l-page" style="background:#F6EFE3;">
+<tr><td align="center" style="padding:32px 12px;">
+<!--[if mso]><table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
+<tr><td style="padding:0 4px 16px;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td width="36" height="36" align="center" valign="middle" style="width:36px;height:36px;background:#9E2A2B;border-radius:9px;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td width="7" height="20" style="width:7px;height:20px;background:#7E2021;border:1px solid #C9A27E;border-right:0;border-radius:2px 0 0 2px;font-size:0;line-height:0;">&nbsp;</td>
+<td width="9" height="20" style="width:9px;height:20px;background:#F6EFE3;border-radius:0 2px 2px 0;font-size:0;line-height:0;">&nbsp;</td>
+</tr></table>
+</td>
+<td class="l-text" style="padding-left:10px;font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
+</tr></table>
+</td></tr>
+<tr><td class="l-card" style="background:#FBF7F0;border:1px solid #C9A27E;border-top:4px solid #9E2A2B;border-radius:8px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td class="l-pad" style="padding:32px 36px;">
+<h1 class="l-text" style="margin:0 0 20px;font-family:Georgia, 'Times New Roman', serif;font-weight:normal;font-size:26px;line-height:1.25;color:#3B2A1E;">Choisir un nouveau mot de passe</h1>
+<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Bonjour,</p>
+<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Vous avez demandé à choisir un nouveau mot de passe pour votre compte Lueur. Ce lien est à usage unique et expire rapidement. Il ne fonctionne que dans le navigateur où vous avez fait la demande.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 16px;"><tr>
+<td align="center" bgcolor="#9E2A2B" style="border-radius:8px;background:#9E2A2B;">
+<a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:14px 28px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;font-weight:bold;line-height:1.2;color:#FBF7F0;text-decoration:none;border-radius:8px;">Choisir un nouveau mot de passe</a>
+</td></tr></table>
+<p class="l-muted" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;word-break:break-all;">Si le bouton ne s’affiche pas, copiez ce lien dans votre navigateur&nbsp;: {{ .ConfirmationURL }}</p>
+<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Si vous n’avez rien demandé, ignorez simplement cet email : votre mot de passe ne change pas.</p>
+<p class="l-muted" style="margin:24px 0 0;font-family:Georgia, 'Times New Roman', serif;font-style:italic;font-size:17px;color:#76573A;">L’équipe Lueur</p>
+</td></tr></table>
+</td></tr>
+<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr></table>
+</body>
+</html>

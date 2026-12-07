@@ -163,6 +163,39 @@ export interface ReceivedEmail {
 }
 
 /**
+ * Texte visible d'un email HTML (ADR 0041) : sans style, commentaires ni
+ * balises, entités courantes décodées, espaces resserrés. Pourquoi : les
+ * règles de contenu (aucun chiffre, aucune date…) portent sur ce que lit le
+ * destinataire ; le CSS du gabarit contient, lui, des tailles en pixels.
+ * `&amp;` est décodé en dernier pour ne pas transformer `&amp;lt;` en `<`.
+ * Approximation suffisante pour les emails fixes de Lueur, pas un analyseur
+ * HTML : à ne pas réutiliser sur du HTML quelconque. Même logique que
+ * `visibleText` de `security-mailer.test.ts` (les e2e n'importent pas les
+ * tests unitaires).
+ *
+ * @param html - Corps HTML reçu par Mailpit.
+ * @returns Le texte affiché (aperçu compris).
+ * @example
+ * ```ts
+ * expect(visibleEmailText(received.html)).toContain('Confirmer mon adresse');
+ * ```
+ */
+export function visibleEmailText(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/g, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replaceAll('&nbsp;', ' ')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&amp;', '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
  * Attend un email dont le sujet contient un fragment donné.
  *
  * @param email - Destinataire.

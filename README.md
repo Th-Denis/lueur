@@ -370,6 +370,19 @@ modifier à la main.
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `pnpm --filter @lueur/edge-functions vendor:zod` | Régénère `vendor/zod.js` après une mise à jour de `zod` dans le catalogue (sinon `pnpm test` échoue) |
 
+Emails ([ADR 0041](docs/adr/0041-emails-mis-en-forme.md)) : tous les emails, ceux du serveur web
+comme ceux de Supabase Auth, sortent du même gabarit
+(`apps/web/src/server/notifications/email-layout.ts`, HTML sans image ni ressource distante, plus
+une version texte pour le serveur web). Les modèles de Supabase Auth, dans `supabase/templates/`,
+sont **générés** depuis `apps/web/src/server/notifications/auth-email-templates.ts` : ne jamais
+les modifier à la main, `pnpm test` échoue s'ils divergent. Après une modification, régénérez-les
+puis redémarrez la pile locale (la CLI ne relit les modèles qu'au démarrage) ; en production, ils
+se copient à la main (voir [docs/deploiement/alpha.md](docs/deploiement/alpha.md), § 2).
+
+| Commande                                                   | Rôle                                                                                            |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `pnpm --filter @lueur/web test -- -u auth-email-templates` | Régénère `supabase/templates/*.html` après une modification des textes ou du gabarit des emails |
+
 ## Organisation
 
 | Dossier                  | Rôle                                                                  |
@@ -381,6 +394,7 @@ modifier à la main.
 | `packages/design-tokens` | Jetons de design partagés web et mobile : couleurs, polices, arrondis |
 | `supabase`               | Configuration locale, migrations, retours arrière, tests              |
 | `supabase/functions`     | Edge Functions : point d'entrée Deno, code testé dans `_shared`       |
+| `supabase/templates`     | Modèles d'emails de Supabase Auth, générés (ADR 0041)                 |
 
 Design system (détail dans [packages/design-tokens/README.md](packages/design-tokens/README.md),
 [ADR 0014](docs/adr/0014-design-system-piste-a.md)) : les composants n'utilisent que les rôles de
