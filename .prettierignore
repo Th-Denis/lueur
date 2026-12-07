@@ -20,3 +20,7 @@ CLAUDE.md
 .claude/settings*.json
 docs/SPECS.md
 docs/legal/
+
+# Modèles d'emails de Supabase Auth GÉNÉRÉS depuis apps/web/src/server/notifications/
+# auth-email-templates.ts (ADR 0041) et vérifiés octet pour octet par son test.
+supabase/templates/

@@ -45,6 +45,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0038](0038-cases-vues-et-pastilles.md)                     | Cases déjà vues en base, pastilles « à voir » et actualisation en arrière-plan | Accepté                                   |
 | [0039](0039-anti-automatisation-lectures.md)                | Anti-automatisation des lectures authentifiées                                 | Accepté                                   |
 | [0040](0040-alertes-comportements-anormaux.md)              | Alertes sur comportements anormaux                                             | Accepté                                   |
+| [0041](0041-emails-mis-en-forme.md)                         | Emails mis en forme, gabarit commun                                            | Accepté                                   |
 
 ## Modèle
 

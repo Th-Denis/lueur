@@ -317,6 +317,21 @@ sessions qui avaient obtenu `aal2` par ce facteur.
 - textes fixes en liste fermée : aucune adresse, aucun appareil, aucune IP et **aucun lien**
   (un email de sécurité sans lien ne peut pas servir de modèle d'hameçonnage). L'adresse du
   destinataire vient de l'API admin ;
+- **mise en forme** ([ADR 0041](docs/adr/0041-emails-mis-en-forme.md)) : tous les emails, ceux
+  du serveur web comme ceux de Supabase Auth, sortent d'un gabarit commun
+  (`apps/web/src/server/notifications/email-layout.ts`) **sans image, sans police distante ni
+  pixel de suivi** : ouvrir un email ne contacte aucun serveur, aucun accusé de lecture n'est
+  possible. Les textes sont échappés ; le seul lien possible est le bouton des emails à lien de
+  Supabase Auth, dont la cible a le type littéral `{{ .ConfirmationURL }}` (aucune URL calculée
+  ni signée, règle 11). Les quatre emails à lien (confirmation, lien de connexion,
+  réinitialisation, changement d'adresse) n'affichent plus aucune adresse (le modèle anglais par
+  défaut le faisait). Un pied de page commun rappelle que Lueur ne demande jamais de mot de passe
+  ni de phrase de récupération par email ;
+- **limites assumées de la mise en forme** : les modèles de `supabase/templates/` sont vérifiés
+  octet pour octet en CI, mais rien ne compare automatiquement ceux de Supabase Cloud au dépôt
+  (copie manuelle, [procédure de mise en ligne](docs/deploiement/alpha.md), § 2) ;
+  `{{ .ConfirmationURL }}` est inséré sans échappement par le gabarit, l'échappement relevant de
+  Supabase Auth (à revérifier au passage à l'auto-hébergement, relecture 0041, N4 et N5) ;
 - SMTP chiffré obligatoire en production (`implicit` ou `starttls` exigé, TLS 1.2 au moins,
   certificat vérifié), sauf adresse de bouclage ; nodemailer reste muet (aucun log) ;
 - un échec d'envoi ne bloque pas l'action et n'émet qu'un code technique anonyme : refuser une

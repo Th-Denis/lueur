@@ -14,6 +14,7 @@
  *   (3c-2) ;
  * - un appareil a tenté de publier un autre jeu de clés que le jeu actif
  *   (premier jeu peut-être usurpé, 3c-2) ;
+ * - une passkey de récupération des clés a été ajoutée ou retirée (ADR 0032) ;
  * - un autre appareil du compte a été déconnecté depuis les réglages, envoyé
  *   APRÈS l'acceptation de la base (3d, ADR 0012). Sans nom d'appareil ni
  *   lieu ; aucun email après une simple réauthentification (ADR 0012) ;
@@ -26,7 +27,14 @@
  * - une case d'un calendrier reçu s'est ouverte aujourd'hui (7b-1, ADR 0020) :
  *   au plus un email par jour local (réservé en base), sans aucun contenu.
  * Les alertes « mot de passe changé », « adresse changée », « MFA ajoutée »
- * et « MFA retirée » sont envoyées par Supabase Auth (supabase/config.jsonc).
+ * et « MFA retirée » sont envoyées par Supabase Auth (supabase/config.jsonc),
+ * avec des modèles générés depuis `auth-email-templates.ts`.
+ *
+ * Mise en forme : gabarit commun `email-layout.ts` (ADR 0041), HTML léger
+ * sans image ni lien, avec la version texte dans le même message
+ * (`multipart/alternative`). Les alertes finissent par les mêmes blocs que
+ * celles de Supabase Auth (`SECURITY_ALERT_CLOSING`) : le titulaire voit un
+ * seul style d'alerte, quelle que soit leur origine.
  *
  * Règles :
  * - textes fixes, choisis dans une liste fermée : aucun contenu personnel,
@@ -54,6 +62,14 @@ import { createTransport, type Transporter } from 'nodemailer';
 
 import type { ServerEnvironment } from '../config/environment';
 import { reportTechnicalEvent } from '../observability/technical-events';
+import {
+  renderEmailHtml,
+  renderEmailText,
+  SECURITY_ALERT_CLOSING,
+  SECURITY_ALL_GOOD,
+  type EmailBlock,
+  type EmailContent,
+} from './email-layout';
 
 /** Événements signalés par email par le serveur web. */
 export type SecurityNotice =
@@ -103,92 +119,129 @@ export interface SecurityMailer {
   send(to: string, notice: SecurityNotice): Promise<boolean>;
 }
 
-/** Sujet et phrase d'ouverture de chaque email (textes fixes). */
+/**
+ * Textes de chaque email (fixes). Le titre et l'aperçu servent au HTML
+ * (gabarit commun, ADR 0041) ; le texte brut reprend les mêmes phrases.
+ */
 const NOTICES: Readonly<
   Record<
     SecurityNotice,
     {
+      /** Sujet du message, préfixé « Lueur : », sans aucune donnée variable. */
       subject: string;
+      /** Titre affiché en tête de l'email. */
+      title: string;
+      /** Phrase qui décrit l'événement, après « Bonjour, ». */
       sentence: string;
+      /** Aperçu affiché par la messagerie ; par défaut, celui des alertes. */
+      preheader?: string;
+      /** Frise de cases décorative en tête du corps (case ouverte). */
+      strip?: boolean;
       /**
-       * Paragraphes de fin propres à l'email, à la place de `CLOSING` : une
+       * Blocs de fin propres à l'email, à la place de `CLOSING` : une
        * invitation ou une case ouverte n'est pas une action du titulaire,
        * « si c'est bien vous » n'aurait pas de sens.
        */
-      closing?: readonly string[];
+      closing?: readonly EmailBlock[];
     }
   >
 > = {
   mfa_recovery_code_used: {
     subject: 'Lueur : code de secours utilisé',
+    title: 'Un code de secours a été utilisé',
     sentence:
       'Un code de secours vient d’être utilisé pour vous connecter à votre compte Lueur. La validation en deux étapes a donc été retirée : vous pouvez la réactiver dans vos réglages.',
   },
   unknown_mfa_factor_removed: {
     subject: 'Lueur : validation en deux étapes retirée',
+    title: 'Validation en deux étapes retirée',
     sentence:
       'Une application de validation en deux étapes avait été ajoutée à votre compte Lueur sans passer par le site. Elle vient d’être retirée.',
   },
   signed_out_everywhere: {
     subject: 'Lueur : tous vos appareils ont été déconnectés',
+    title: 'Tous vos appareils ont été déconnectés',
     sentence: 'Tous les appareils connectés à votre compte Lueur viennent d’être déconnectés.',
   },
   key_backup_delivered: {
     subject: 'Lueur : nouvel appareil',
+    title: 'Un nouvel appareil demande à s’ajouter',
     sentence:
       'Un nouvel appareil demande à s’ajouter à votre compte Lueur. La sauvegarde chiffrée de vos clés lui est remise : il ne pourra l’ouvrir qu’avec votre phrase de récupération.',
   },
   signup_reset: {
     subject: 'Lueur : création de vos clés recommencée',
+    title: 'Création de vos clés recommencée',
     sentence:
       'La création des clés de votre compte Lueur vient d’être recommencée depuis un lien envoyé à cette adresse. Les clés créées auparavant, jamais utilisées, ont été effacées.',
   },
   key_set_conflict: {
     subject: 'Lueur : tentative de création de clés',
+    title: 'Tentative de création de clés refusée',
     sentence:
       'Un appareil connecté à votre compte Lueur a tenté d’enregistrer des clés différentes de celles de votre compte. Cette tentative a été refusée.',
   },
   passkey_added: {
     subject: 'Lueur : passkey ajoutée',
+    title: 'Une passkey a été ajoutée',
     sentence:
       'Une passkey vient d’être ajoutée à votre compte Lueur pour retrouver vos clés sur un nouvel appareil. Si ce n’est pas vous, retirez-la depuis les réglages de sécurité et changez votre mot de passe.',
   },
   passkey_removed: {
     subject: 'Lueur : passkey retirée',
+    title: 'Une passkey a été retirée',
     sentence:
       'Une passkey vient d’être retirée de votre compte Lueur. Si ce n’est pas vous, changez votre mot de passe et vérifiez vos appareils connectés.',
   },
   device_revoked: {
     subject: 'Lueur : appareil déconnecté',
+    title: 'Un appareil a été déconnecté',
     sentence:
       'Un appareil a été déconnecté de votre compte Lueur depuis les réglages d’un autre appareil.',
   },
   contact_invitation_received: {
     subject: 'Lueur : nouvelle invitation',
+    title: 'Vous avez une nouvelle invitation',
+    preheader: 'Quelqu’un souhaite vous ajouter à ses contacts sur Lueur.',
     sentence: 'Vous avez reçu une ou plusieurs invitations à devenir contact sur Lueur.',
     closing: [
-      'Pour les voir, ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, puis allez dans « Mes contacts ».',
-      'Si vous ne reconnaissez pas l’expéditeur, refusez simplement l’invitation : il n’en sera pas prévenu.',
-      'L’équipe Lueur',
+      {
+        kind: 'paragraph',
+        text: 'Pour les voir, ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, puis allez dans « Mes contacts ».',
+      },
+      {
+        kind: 'paragraph',
+        text: 'Si vous ne reconnaissez pas l’expéditeur, refusez simplement l’invitation : il n’en sera pas prévenu.',
+      },
     ],
   },
   item_opened_today: {
     subject: 'Lueur : une case s’est ouverte',
+    title: 'Une case s’est ouverte aujourd’hui',
+    preheader: 'Une surprise vous attend sur Lueur.',
+    strip: true,
     sentence: 'Une case de l’un de vos calendriers s’est ouverte aujourd’hui sur Lueur.',
     closing: [
-      'Pour la découvrir, ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, puis allez dans « Mes calendriers ».',
-      'Vous pouvez ne plus recevoir ces emails depuis votre espace, rubrique « Notifications ».',
-      'L’équipe Lueur',
+      {
+        kind: 'paragraph',
+        text: 'Pour la découvrir, ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, puis allez dans « Mes calendriers ».',
+      },
+      {
+        kind: 'note',
+        text: 'Vous pouvez ne plus recevoir ces emails depuis votre espace, rubrique « Notifications ».',
+      },
     ],
   },
 };
 
-/** Paragraphes communs, identiques aux gabarits de Supabase Auth. */
-const CLOSING = [
-  'Si c’est bien vous, vous n’avez rien à faire.',
-  'Si ce n’est pas vous, ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.',
-  'L’équipe Lueur',
-] as const;
+/** Aperçu par défaut des alertes (gabarit commun). */
+const ALL_GOOD = SECURITY_ALL_GOOD;
+
+/**
+ * Blocs de fin par défaut des alertes, partagés avec Supabase Auth (gabarit
+ * commun) : « Si c'est bien vous… » puis l'encadré « Ce n'est pas vous ? ».
+ */
+const CLOSING = SECURITY_ALERT_CLOSING;
 
 /**
  * Délai maximal de chaque étape SMTP (connexion, accueil, envoi).
@@ -201,24 +254,43 @@ const CLOSING = [
 const SMTP_TIMEOUT_MS = 5000;
 
 /**
- * Compose le texte brut et le HTML d'un email.
+ * Compose le texte brut et le HTML d'un email, avec le gabarit commun.
+ *
+ * Fonction pure, sans destinataire : le contenu ne peut dépendre que de
+ * l'événement, jamais du compte (règle 10). Exportée pour les tests (contrôles
+ * de contenu et instantanés).
  *
  * @param notice - Événement.
- * @returns Sujet, texte et HTML (sans aucune donnée variable).
+ * @returns Sujet, texte et HTML (sans aucune donnée variable ni lien).
+ * @example
+ * ```ts
+ * const { subject, text, html } = composeSecurityEmail('signed_out_everywhere');
+ * ```
  */
 export function composeSecurityEmail(notice: SecurityNotice): {
   subject: string;
   text: string;
   html: string;
 } {
-  const { subject, sentence, closing = CLOSING } = NOTICES[notice];
-  const paragraphs = ['Bonjour,', sentence, ...closing];
-  return {
+  const {
     subject,
-    text: paragraphs.join('\n\n'),
-    // Textes fixes, sans balise ni caractère à échapper.
-    html: paragraphs.map((paragraph) => `<p>${paragraph}</p>`).join('\n'),
+    title,
+    sentence,
+    preheader = ALL_GOOD,
+    strip = false,
+    closing = CLOSING,
+  } = NOTICES[notice];
+  const content: EmailContent = {
+    title,
+    preheader,
+    blocks: [
+      ...(strip ? [{ kind: 'strip' } as const] : []),
+      { kind: 'paragraph', text: 'Bonjour,' },
+      { kind: 'paragraph', text: sentence },
+      ...closing,
+    ],
   };
+  return { subject, text: renderEmailText(content), html: renderEmailHtml(content) };
 }
 
 /** Sous-ensemble de la configuration utile à l'envoi. */
