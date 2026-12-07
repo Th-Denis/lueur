@@ -6,7 +6,8 @@
 --   :'ip_hash'    empreinte d'IP en hexadécimal (64 caractères), lue dans le
 --                 journal par une requête précédente ;
 --   :'since'      début de la période, en UTC (ex. '2026-12-07 00:00:00+00').
--- Avec psql : `psql "$DB_URL" -v account_id=... -v since='...' -f ce_fichier`.
+-- Avec psql (les trois variables, toujours) :
+--   psql "$DB_URL" -v ON_ERROR_STOP=1 -v account_id=... -v ip_hash=... \n--     -v since='...' -f ce_fichier
 -- Dans le SQL Editor, remplacer chaque :'variable' par sa valeur entre
 -- apostrophes.
 --
@@ -97,9 +98,11 @@ where d.user_id = :'account_id'::uuid
 order by d.created_at;
 
 -- -----------------------------------------------------------------------------
--- 6. Événements sensibles sur tous les comptes depuis :'since' : remises de la
---    sauvegarde des clés, nouveaux appareils vérifiés, passkeys, MFA retirée,
---    changements d'email ou de mot de passe, inscriptions recommencées.
+-- 6. Événements sensibles sur tous les comptes depuis :'since' : remises et
+--    enregistrements de la sauvegarde des clés, nouveau jeu de clés, appareils
+--    ajoutés, vérifiés ou évincés, passkeys, MFA ajoutée ou retirée,
+--    changements d'email ou de mot de passe, inscriptions recommencées. Une
+--    remise de clés à l'initiative d'un tiers = « clés exposées » (§ 2.1).
 -- -----------------------------------------------------------------------------
 select
   created_at,
@@ -110,14 +113,20 @@ from audit.audit_log
 where created_at >= :'since'::timestamptz
   and action in (
     'key_backup_delivered',
+    'key_backup_stored',
+    'user_keys_published',
     'passkey_backup_delivered',
     'passkey_backup_registered',
     'passkey_backup_removed',
+    'device_registered',
     'device_verified',
+    'device_revoked',
+    'mfa_factor_enrolled',
     'mfa_factor_removed',
     'mfa_recovery_code_used',
     'email_change_requested',
     'password_changed',
+    'password_reset_requested',
     'signup_reset'
   )
 order by created_at;
