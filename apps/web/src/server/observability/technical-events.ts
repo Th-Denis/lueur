@@ -83,6 +83,16 @@ export type TechnicalEvent =
   | 'maintenance_store_unavailable'
   /** Des fichiers orphelins n'ont pas pu être supprimés du stockage (étape 8a). */
   | 'media_cleanup_failed'
+  /** Les signaux de sécurité n'ont pas pu être lus ou réservés en base (8c, ADR 0040). */
+  | 'security_signals_unavailable'
+  /** Alerte : pic d'échecs ou de blocages de connexion (8c, ADR 0040, D3). */
+  | 'security_alert_sign_in'
+  /** Alerte : pic de téléchargements (8c, ADR 0040, D3). */
+  | 'security_alert_downloads'
+  /** Alerte : pic de refus de livraison, notamment avant la date (8c, ADR 0040, D3). */
+  | 'security_alert_access_refused'
+  /** L'email d'une alerte réservée n'a pas pu partir (8c, ADR 0040, D4). */
+  | 'security_alert_mail_failed'
   /** La configuration du serveur est invalide. */
   | 'server_configuration_invalid';
 

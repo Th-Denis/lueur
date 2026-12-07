@@ -30,6 +30,14 @@ LUEUR_SMTP_USER=52119518-d274-4082-99da-a27dc2a21697
 LUEUR_SMTP_PASSWORD=REMPLACER
 LUEUR_MAIL_FROM=noreply@lueur.photo
 
+# --- Alertes d'exploitation (étape 8c-1, ADR 0040) --------------------------
+# Adresse de l'équipe qui exploite Lueur (jamais celle d'un utilisateur) :
+# elle reçoit les alertes sur comportements anormaux, sans aucune donnée de
+# compte. Décommenter ET renseigner : une variable présente mais vide est
+# refusée et empêche le site de démarrer. Laissée commentée, aucune alerte ne
+# part par email (journal technique seulement).
+# LUEUR_OPS_ALERT_EMAIL=exploitation@...
+
 # --- Web push (facultatif, les trois ensemble) ---------------------------
 # LUEUR_VAPID_PUBLIC_KEY=
 # LUEUR_VAPID_PRIVATE_KEY=

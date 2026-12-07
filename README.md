@@ -278,11 +278,20 @@ curl -i -X POST -H "Authorization: Bearer $LUEUR_NOTIFICATION_DISPATCH_SECRET" \
   http://127.0.0.1:3000/api/internal/maintenance
 ```
 
-La réponse ne contient que des compteurs (`{"rows":0,"files":0,"failed":0}`) : lignes purgées,
-fichiers supprimés, fichiers dont la suppression a échoué (repris au passage suivant). Un fichier
+La réponse ne contient que des compteurs (`{"rows":0,"files":0,"failed":0,"alerts":0}`) : lignes
+purgées, fichiers supprimés, fichiers dont la suppression a échoué (repris au passage suivant) et,
+depuis 8c-1, emails d'alerte d'exploitation envoyés (0 ou 1, voir plus bas). Un fichier
 n'est désigné qu'une heure après son dépôt, et un calendrier supprimé qu'au bout de 24 h : un
 essai immédiat ne supprime donc rien. Les dépôts de fichiers sont aussi limités par compte depuis
 8a (`media_upload`, 800 par 24 h).
+
+Depuis 8c-1 ([ADR 0040](docs/adr/0040-alertes-comportements-anormaux.md)), chaque passage
+contrôle aussi des signaux de sécurité de la dernière heure (échecs de connexion, téléchargements
+massifs, refus de livraison) et, au-delà des seuils, envoie un email sans aucune donnée de compte
+à l'adresse d'exploitation `LUEUR_OPS_ALERT_EMAIL` (facultative ; absente, seul le journal
+technique signale l'alerte ; présente, elle doit être une adresse valide, une valeur vide fait
+refuser la configuration). `pnpm dev` ne la définit pas ; les tests e2e
+(`apps/web/e2e/maintenance.spec.ts`) utilisent une adresse factice lue dans Mailpit.
 
 Parcours d'une inscription : `/inscription` → lien de confirmation reçu par email (dans Mailpit)
 → `/bienvenue` (pseudo) → `/bienvenue/cles` (12 mots à noter, 3 à ressaisir, ou « Plus tard »)

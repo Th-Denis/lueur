@@ -15,25 +15,37 @@
  *   suppression ;
  * - GET, HEAD (découle de GET), PUT, PATCH, DELETE, OPTIONS → le même 404
  *   vide, même avec le bon secret, sans passage ;
- * - bon secret → 200 `{ rows, files, failed }`, exactement ces clés, aucun
+ * - bon secret → 200 `{ rows, files, failed, alerts }`, exactement ces clés, aucun
  *   nom de fichier ; base en panne → 503 vide ;
  * - toute réponse : `Cache-Control: no-store`, `X-Content-Type-Options:
  *   nosniff` ;
- * - ni le secret ni un nom de fichier dans le journal technique.
+ * - ni le secret ni un nom de fichier dans le journal technique ;
+ * - alertes (8c, ADR 0040) : contrôlées après la maintenance, même quand
+ *   elle répond 503 (la réponse reste 503 vide) ; `alerts` vaut 1 quand un
+ *   email est parti ; une panne des signaux, ou un assemblage des
+ *   dépendances qui lève, ne change pas la réponse et écrit
+ *   `security_signals_unavailable` ; aucune alerte contrôlée pour une
+ *   requête refusée.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import {
   createMaintenanceDoubles,
+  createSecurityAlertDoubles,
   orphanBatch,
+  QUIET_SIGNALS,
   type MaintenanceDoubles,
+  type SecurityAlertDoubles,
 } from '../../../../features/maintenance/application/test-doubles';
 
 /** Configuration renvoyée par la fausse `getServerEnvironment`. */
-const { environment, dependencies } = vi.hoisted(() => {
+const { environment, dependencies, alertDependencies } = vi.hoisted(() => {
   const values: Record<string, string | undefined> = {};
   const holder: { current: unknown } = { current: undefined };
-  return { environment: values, dependencies: holder };
+  // Dépendances des alertes ; `throws` : l'assemblage lève (configuration
+  // invalide, par exemple).
+  const alertHolder: { current: unknown; throws: boolean } = { current: undefined, throws: false };
+  return { environment: values, dependencies: holder, alertDependencies: alertHolder };
 });
 
 vi.mock('../../../../server/config/environment', () => ({
@@ -42,6 +54,14 @@ vi.mock('../../../../server/config/environment', () => ({
 
 vi.mock('../../../../features/maintenance/interface/composition', () => ({
   createMaintenanceDependencies: () => dependencies.current,
+  // Contrôle des alertes (8c, ADR 0040) : doublures réglables, calmes par
+  // défaut ; la décision elle-même est couverte par security-alerts.test.ts.
+  createSecurityAlertDependencies: () => {
+    if (alertDependencies.throws) {
+      throw new Error('configuration invalide');
+    }
+    return alertDependencies.current;
+  },
 }));
 
 import type { NextRequest } from 'next/server';
@@ -60,11 +80,15 @@ const ROUTE_HEADERS = [
 ];
 
 let doubles: MaintenanceDoubles;
+let alerts: SecurityAlertDoubles;
 let output: MockInstance<typeof console.warn>[];
 
 beforeEach(() => {
   doubles = createMaintenanceDoubles();
   dependencies.current = doubles.dependencies;
+  alerts = createSecurityAlertDoubles();
+  alertDependencies.current = alerts.dependencies;
+  alertDependencies.throws = false;
   // Secret du serveur (32 octets en base64) : factice, assemblé ici.
   environment['LUEUR_SERVER_SECRET'] = Buffer.alloc(32, 7).toString('base64');
   environment['LUEUR_NOTIFICATION_DISPATCH_SECRET'] = SECRET;
@@ -174,7 +198,7 @@ describe('POST /api/internal/maintenance : refus', () => {
 });
 
 describe('POST /api/internal/maintenance : autorisée', () => {
-  it('répond 200 avec exactement { rows, files, failed }, en no-store et nosniff', async () => {
+  it('répond 200 avec exactement { rows, files, failed, alerts }, en no-store et nosniff', async () => {
     // Arrange : 9 lignes purgées, un lot supprimé, un lot en échec.
     const names = [...orphanBatch(500, 1), ...orphanBatch(2, 2)];
     doubles.settings.purges = 9;
@@ -191,8 +215,8 @@ describe('POST /api/internal/maintenance : autorisée', () => {
     expect(response.headers.get('content-type')).toMatch(/^application\/json/);
     const body = await response.text();
     const parsed = JSON.parse(body) as Record<string, unknown>;
-    expect(Object.keys(parsed).sort()).toEqual(['failed', 'files', 'rows']);
-    expect(parsed).toEqual({ rows: 9, files: 500, failed: 2 });
+    expect(Object.keys(parsed).sort()).toEqual(['alerts', 'failed', 'files', 'rows']);
+    expect(parsed).toEqual({ rows: 9, files: 500, failed: 2, alerts: 0 });
     expect(body).not.toContain('/photo');
     expect(body).not.toContain('0190f0f0');
     expect(doubles.calls[0]).toBe('store.runPurges');
@@ -204,7 +228,7 @@ describe('POST /api/internal/maintenance : autorisée', () => {
 
     // Assert
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ rows: 0, files: 0, failed: 0 });
+    expect(await response.json()).toEqual({ rows: 0, files: 0, failed: 0, alerts: 0 });
   });
 
   it.each([
@@ -236,5 +260,113 @@ describe('POST /api/internal/maintenance : autorisée', () => {
     expect(logged).toContain('internal_route_refused');
     expect(logged).not.toContain(SECRET.slice(0, 20));
     expect(logged).not.toContain('0190f0f0');
+  });
+});
+
+describe('POST /api/internal/maintenance : alertes sur comportements anormaux (ADR 0040)', () => {
+  /**
+   * Codes techniques écrits pendant le test.
+   *
+   * @returns Les événements, dans l'ordre.
+   */
+  function technicalEvents(): string[] {
+    return output.flatMap((spy) =>
+      spy.mock.calls.map((call) => (JSON.parse(String(call[0])) as { event: string }).event),
+    );
+  }
+
+  it('répond alerts: 1 quand une alerte est déclenchée et envoyée, après la maintenance', async () => {
+    // Arrange : 20 refus de livraison (seuil exact de access_refused).
+    alerts.settings.signals = { ...QUIET_SIGNALS, accessRefused: 20 };
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET}`));
+
+    // Assert
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ rows: 0, files: 0, failed: 0, alerts: 1 });
+    expect(alerts.sent.map((mail) => mail.categories)).toEqual([['access_refused']]);
+    // La maintenance est passée avant le contrôle (purges en premier).
+    expect(doubles.calls[0]).toBe('store.runPurges');
+  });
+
+  it('répond alerts: 0 quand l’email d’alerte échoue, sans changer le statut', async () => {
+    // Arrange
+    alerts.settings.signals = { ...QUIET_SIGNALS, signInLocked: 5 };
+    alerts.settings.delivered = false;
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET}`));
+
+    // Assert
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ rows: 0, files: 0, failed: 0, alerts: 0 });
+    expect(technicalEvents()).toContain('security_alert_mail_failed');
+  });
+
+  it('contrôle les alertes même quand la maintenance répond 503, et garde le 503 vide', async () => {
+    // Arrange : purges en panne, refus de livraison au-dessus du seuil.
+    doubles.settings.purges = null;
+    doubles.settings.batches = [null];
+    alerts.settings.signals = { ...QUIET_SIGNALS, accessRefused: 25 };
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET}`));
+
+    // Assert : l'alerte est partie, la réponse ne la trahit pas.
+    expect(await snapshot(response)).toEqual({ status: 503, body: '', headers: ROUTE_HEADERS });
+    expect(alerts.sent).toHaveLength(1);
+  });
+
+  it('garde sa réponse 200 si les signaux sont illisibles', async () => {
+    // Arrange
+    alerts.settings.signals = null;
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET}`));
+
+    // Assert
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ rows: 0, files: 0, failed: 0, alerts: 0 });
+    expect(technicalEvents()).toContain('security_signals_unavailable');
+  });
+
+  it.each([
+    ['la maintenance réussit', () => undefined, 200],
+    ['la maintenance répond 503', () => (doubles.settings.purges = null), 503],
+  ])(
+    'garde sa réponse si l’assemblage des alertes lève (%s), et signale security_signals_unavailable',
+    async (_label, arrangeMaintenance, status) => {
+      // Arrange
+      arrangeMaintenance();
+      doubles.settings.batches = status === 503 ? [null] : [];
+      alertDependencies.throws = true;
+
+      // Act
+      const response = await POST(request(`Bearer ${SECRET}`));
+
+      // Assert : aucune exception ne remonte, aucune trace de l'erreur.
+      expect(response.status).toBe(status);
+      if (status === 200) {
+        expect(await response.json()).toEqual({ rows: 0, files: 0, failed: 0, alerts: 0 });
+      } else {
+        expect(await response.text()).toBe('');
+      }
+      expect(technicalEvents()).toContain('security_signals_unavailable');
+      const logged = output.flatMap((spy) => spy.mock.calls.map((call) => String(call[0]))).join();
+      expect(logged).not.toContain('configuration invalide');
+    },
+  );
+
+  it('ne contrôle aucune alerte pour une requête refusée', async () => {
+    // Arrange
+    alerts.settings.signals = { ...QUIET_SIGNALS, accessRefused: 25 };
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET.slice(0, -1)}`));
+
+    // Assert
+    expect(response.status).toBe(404);
+    expect(alerts.calls).toEqual([]);
   });
 });

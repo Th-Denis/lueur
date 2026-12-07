@@ -7,7 +7,10 @@
  * - `features/auth/application/security-alerts.ts` (alertes plafonnées par
  *   compte et par type) ;
  * - `features/notifications/application/dispatch.ts` (emails planifiés,
- *   réservés en base avant l'envoi).
+ *   réservés en base avant l'envoi) ;
+ * - `features/maintenance/application/security-alerts.ts` (alertes
+ *   d'exploitation, 8c, ADR 0040 : réservées en base avant l'envoi, au plus
+ *   une par catégorie toutes les 6 h, vers la seule adresse d'exploitation).
  * Un `mailer.send(` ajouté ailleurs contournerait le plafond (rafale
  * d'alertes) ou la réservation (email d'invitation immédiat, énumération par
  * la durée). Ce test lit les sources de `src/` (fichiers de test et doublures
@@ -25,6 +28,7 @@ const SOURCE_ROOT = path.join(import.meta.dirname, '..');
 const ALLOWED_SEND_POINTS = [
   'features/auth/application/security-alerts.ts',
   'features/notifications/application/dispatch.ts',
+  'features/maintenance/application/security-alerts.ts',
 ];
 
 /**
@@ -72,7 +76,7 @@ function callsMailer(source: string): boolean {
 }
 
 describe('points d’envoi des emails (relecture 8b-1, N5)', () => {
-  it('n’appelle mailer.send( que depuis security-alerts.ts et dispatch.ts', () => {
+  it('n’appelle mailer.send( que depuis les trois points autorisés', () => {
     // Arrange
     const sources = listShippedSources(SOURCE_ROOT);
 
@@ -86,7 +90,7 @@ describe('points d’envoi des emails (relecture 8b-1, N5)', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('trouve bien un appel dans chacun des deux points autorisés (le test n’est pas aveugle)', () => {
+  it('trouve bien un appel dans chacun des points autorisés (le test n’est pas aveugle)', () => {
     // Act + Assert : si un point d'envoi est renommé, la liste doit suivre.
     for (const relative of ALLOWED_SEND_POINTS) {
       const source = readFileSync(path.join(SOURCE_ROOT, relative), 'utf8');

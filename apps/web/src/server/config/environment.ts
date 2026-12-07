@@ -4,7 +4,8 @@
  *
  * Rôle : centraliser les secrets et adresses dont ont besoin les actions
  * serveur et les routes internes (Supabase, secret du serveur, Have I Been
- * Pwned, SMTP, secret du planificateur des notifications), et refuser de
+ * Pwned, SMTP, secret du planificateur des notifications, adresse
+ * d'exploitation des alertes), et refuser de
  * démarrer une action si l'un d'eux manque ou est mal formé, plutôt que de
  * fonctionner en mode dégradé silencieux.
  *
@@ -157,6 +158,14 @@ const environmentSchema = z
      * joindre que la machine elle-même, mais n'a rien à y faire.
      */
     LUEUR_PUSH_TEST_ORIGIN: z.url().optional(),
+    /**
+     * Adresse d'exploitation qui reçoit les alertes sur comportements
+     * anormaux (étape 8c, ADR 0040, D4) : catégorie, nombres et fenêtre,
+     * sans aucune donnée de compte. Jamais l'adresse d'un utilisateur.
+     * Absente : aucune alerte n'est envoyée par email, seul le journal
+     * technique signale les catégories déclenchées.
+     */
+    LUEUR_OPS_ALERT_EMAIL: z.email().optional(),
     /** Mode d'exécution de Node.js (`production` pour un build servi). */
     NODE_ENV: z.string().optional(),
   })

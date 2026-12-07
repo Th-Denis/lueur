@@ -6,14 +6,30 @@
  * - route interne `POST /api/internal/maintenance` (D1) : sans en-tête,
  *   mauvais secret, préfixe du bon secret, autre schéma → le MÊME 404 vide
  *   (statut, corps, en-têtes) ; autre méthode, même avec le bon secret → le
- *   même 404 ; bon secret → 200 `{ rows, files, failed }`, exactement ces
- *   clés, des entiers positifs ou nuls, `no-store`, `nosniff`, aucun
- *   identifiant ni chemin ;
+ *   même 404 ; bon secret → 200 `{ rows, files, failed, alerts }`, exactement
+ *   ces clés, des entiers positifs ou nuls (`alerts` : 0 ou 1),
+ *   `no-store`, `nosniff`, aucun identifiant ni chemin ;
  * - parcours complet (D2, D3) : une expéditrice crée un calendrier, y envoie
  *   une photo (photo et miniature chiffrées dans le bucket), puis le
  *   supprime ; la suppression est ANTIDATÉE de 25 h et les fichiers de 2 h
  *   en base ; après un passage de la route, la ligne du calendrier, son item
- *   et ses deux fichiers ont disparu (base ET API de stockage).
+ *   et ses deux fichiers ont disparu (base ET API de stockage) ;
+ * - alertes sur comportements anormaux (8c, ADR 0040) : un compte connecté
+ *   demande 20 fois le fichier d'un item inexistant par la route de
+ *   révélation (20 vrais refus de livraison, comptés par la base) ; le
+ *   passage suivant répond `alerts: 1` et un email sans contenu arrive dans
+ *   Mailpit à l'adresse d'exploitation (catégories et nombres seulement, ni
+ *   lien, ni adresse, ni identifiant) ; un second passage ne renvoie pas
+ *   d'email pour la même catégorie (plafond de 6 h).
+ *
+ * Exécution séquentielle de ce fichier (`mode: 'default'`) : seul ce
+ * fichier appelle la route ; sans parallélisme interne, aucun autre passage
+ * ne peut réserver l'alerte entre la remise à zéro de son état et l'appel du
+ * test, ce qui rend `alerts: 1` déterministe. L'état des alertes
+ * (`private.security_alert_state`, trois lignes au plus) est remis à zéro
+ * pour la seule catégorie `access_refused`, par `psql` sur la pile LOCALE :
+ * sans cela, une alerte envoyée par un lancement précédent de moins de 6 h
+ * bloquerait le test.
  *
  * Antidatage : par `psql` en superutilisateur de la pile LOCALE, dans une
  * transaction qui pose `set local session_replication_role = replica`. Cela
@@ -35,12 +51,19 @@
  * Non couvert ici (pgTAP 039) : items en attente depuis 24 h, révisions
  * remplacées, seuils exacts (23 h / 25 h, 30 min / 2 h), purges existantes,
  * verrou consultatif. Non couvert (unitaire) : route désactivée sans
- * variable, 503 base en panne, lots, budget de durée, échecs de suppression.
+ * variable, 503 base en panne, lots, budget de durée, échecs de suppression,
+ * seuils exacts des alertes et dépassement fort (security-alerts.test.ts),
+ * réservation concurrente (pgTAP 052).
  */
 import { expect, test, type APIRequestContext, type APIResponse } from '@playwright/test';
 
 import { assignUniqueIp } from './support/auth-flows';
-import { NOTIFICATION_DISPATCH_SECRET } from './support/local-stack';
+import {
+  countEmailsWithSubject,
+  NOTIFICATION_DISPATCH_SECRET,
+  OPS_ALERT_EMAIL,
+  waitForEmailWithSubject,
+} from './support/local-stack';
 import {
   bucketNames,
   createCalendar,
@@ -55,6 +78,14 @@ import { addPhotosToDay, closeDay } from './support/day-editor';
 const MAINTENANCE_PATH = '/api/internal/maintenance';
 /** En-tête du bon secret (le même que celui des notifications, ADR 0022, D1). */
 const AUTHORIZED = `Bearer ${NOTIFICATION_DISPATCH_SECRET}`;
+
+// Voir l'en-tête : aucun passage concurrent de la route depuis ce fichier.
+test.describe.configure({ mode: 'default' });
+
+/** Item jamais créé (UUID v7 bien formé). */
+const UNKNOWN_ITEM_ID = '0190f0f0-0000-7000-8000-00000000a1e7';
+/** Fragment du sujet de l'email d'alerte des refus de livraison. */
+const ACCESS_REFUSED_SUBJECT = 'refus d’accès';
 
 test.beforeEach(async ({ context }) => {
   await assignUniqueIp(context);
@@ -104,21 +135,23 @@ async function snapshot(response: APIResponse) {
  */
 async function expectCounters(
   response: APIResponse,
-): Promise<{ rows: number; files: number; failed: number }> {
+): Promise<{ rows: number; files: number; failed: number; alerts: number }> {
   expect(response.status()).toBe(200);
   expect(response.headers()['cache-control']).toBe('no-store');
   expect(response.headers()['x-content-type-options']).toBe('nosniff');
   expect(response.headers()['content-type']).toMatch(/^application\/json/);
   const text = await response.text();
   const body = JSON.parse(text) as Record<string, unknown>;
-  expect(Object.keys(body).sort()).toEqual(['failed', 'files', 'rows']);
-  for (const key of ['rows', 'files', 'failed']) {
+  expect(Object.keys(body).sort()).toEqual(['alerts', 'failed', 'files', 'rows']);
+  for (const key of ['rows', 'files', 'failed', 'alerts']) {
     expect(Number.isInteger(body[key]), key).toBe(true);
     expect(body[key] as number, key).toBeGreaterThanOrEqual(0);
   }
+  // Un seul email groupé au plus par passage (ADR 0040, D4).
+  expect(body['alerts'] as number).toBeLessThanOrEqual(1);
   // Ni identifiant, ni chemin de fichier.
   expect(text).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}|\/|photo|thumbnail/);
-  return body as { rows: number; files: number; failed: number };
+  return body as { rows: number; files: number; failed: number; alerts: number };
 }
 
 test.describe('route interne de maintenance', () => {
@@ -250,5 +283,77 @@ test.describe('purge d’un calendrier supprimé depuis plus de 24 h', () => {
     // Assert : l'API de stockage ne liste plus aucun fichier du calendrier.
     expect(await bucketNames(folder)).toEqual([]);
     expect(await bucketNames(calendarId)).toEqual([]);
+  });
+});
+
+/**
+ * Refus de livraison comptés par la base sur la dernière heure (même
+ * fenêtre que `public.read_security_signals`).
+ *
+ * @returns Le nombre de refus.
+ */
+function accessRefusedLastHour(): number {
+  return Number(
+    runSql(
+      `select coalesce(sum(signal_count), 0) from private.security_signal_counts
+         where signal = 'item_access_refused' and bucket_start > now() - interval '1 hour';`,
+    ),
+  );
+}
+
+test.describe('alerte sur des refus de livraison (ADR 0040)', () => {
+  test('20 refus de livraison : alerts 1 et un email sans contenu à l’adresse d’exploitation, une seule fois', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+
+    // Arrange : un compte connecté, et l'état de la catégorie remis à zéro
+    // (voir l'en-tête).
+    await createVerifiedAccount(page, 'alerte');
+    runSql(`delete from private.security_alert_state where category = 'access_refused';`);
+
+    // Arrange : 20 vrais refus (seuil exact), par la route de révélation.
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const refused = await page.request.get(`/api/item-reveal/${UNKNOWN_ITEM_ID}/photo`, {
+        failOnStatusCode: false,
+        maxRedirects: 0,
+      });
+      expect(refused.status()).toBe(404);
+    }
+    expect(accessRefusedLastHour()).toBeGreaterThanOrEqual(20);
+    const before = new Date(Date.now() - 1_000);
+
+    // Act : un passage de la maintenance.
+    const counters = await expectCounters(
+      await callMaintenance(request, { authorization: AUTHORIZED }),
+    );
+
+    // Assert : un email est parti, à l'adresse d'exploitation seulement.
+    expect(counters.alerts).toBe(1);
+    const email = await waitForEmailWithSubject(OPS_ALERT_EMAIL, ACCESS_REFUSED_SUBJECT, {
+      after: before,
+    });
+    expect(email.subject).toContain('Lueur : alerte d’exploitation');
+    expect(email.text).toMatch(/Refus de livraison[^\n]*: (\d+)/);
+    const refusals = Number(/Refus de livraison[^\n]*: (\d+)/.exec(email.text)?.[1]);
+    expect(refusals).toBeGreaterThanOrEqual(20);
+    // Règles 5 et 10 : ni lien, ni adresse, ni identifiant, ni HTML.
+    expect(email.html).toBe('');
+    expect(email.text).not.toMatch(/https?:|@|[0-9a-f]{8}-[0-9a-f]{4}/i);
+
+    // Act + Assert : un second passage ne renvoie pas la même catégorie
+    // (plafond de 6 h), même si les refus sont toujours au-dessus du seuil.
+    // Exception (dépassement fort, 5 × 20 = 100 refus dans l'heure) : des
+    // lancements répétés en moins d'une heure peuvent l'atteindre ; l'email
+    // repart alors, comme prévu par la relecture 8c-1 (N3).
+    const strong = accessRefusedLastHour() >= 100;
+    const sentBefore = await countEmailsWithSubject(OPS_ALERT_EMAIL, ACCESS_REFUSED_SUBJECT);
+    await expectCounters(await callMaintenance(request, { authorization: AUTHORIZED }));
+    await expect
+      .poll(() => countEmailsWithSubject(OPS_ALERT_EMAIL, ACCESS_REFUSED_SUBJECT), {
+        timeout: 5_000,
+      })
+      .toBe(strong ? sentBefore + 1 : sentBefore);
   });
 });
