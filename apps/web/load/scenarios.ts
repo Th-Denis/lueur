@@ -25,6 +25,7 @@
  */
 import { check, sleep } from 'k6';
 import encoding from 'k6/encoding';
+import exec from 'k6/execution';
 import http, { type Params, type RefinedResponse } from 'k6/http';
 import { Counter, Trend } from 'k6/metrics';
 
@@ -77,8 +78,6 @@ const durations = {
 const serverErrors = new Counter('lueur_server_errors');
 
 export const options = {
-  // Aucune télémétrie envoyée à Grafana Labs (complète `K6_NO_USAGE_REPORT`).
-  noUsageReport: true,
   // Les pages renvoient vers /connexion si la session tombe : on veut voir
   // la redirection (statut 3xx), pas la page de connexion.
   maxRedirects: 0,
@@ -144,11 +143,15 @@ function asRecipient(recipient: RecipientSession, step: string): Params {
 /**
  * Matin de l'Avent : un destinataire ouvre la case du jour.
  *
- * Un VU par destinataire (`__VU` commence à 1) ; tous démarrent ensemble, ce
- * qui reproduit le pic du matin.
+ * Autant de VU que de destinataires ; tous démarrent ensemble, ce qui
+ * reproduit le pic du matin. Pourquoi le numéro d'itération du scénario et
+ * non `__VU` : les numéros de VU sont communs à tous les scénarios (ceux de
+ * la rafale de connexions en prennent une partie). Les itérations du
+ * scénario sont numérotées de 0 à (destinataires × passages − 1) : chaque
+ * destinataire est servi autant de fois, une fois par vague.
  */
 export function adventMorning(): void {
-  const recipient = data.recipients[__VU - 1];
+  const recipient = data.recipients[exec.scenario.iterationInTest % data.recipients.length];
   if (recipient === undefined) {
     throw new Error('Destinataire manquant pour ce VU.');
   }

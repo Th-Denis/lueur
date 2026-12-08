@@ -77,3 +77,14 @@ declare module 'k6/encoding' {
   };
   export default encoding;
 }
+
+declare module 'k6/execution' {
+  const exec: {
+    /** Informations sur le scénario en cours. */
+    readonly scenario: {
+      /** Numéro de l'itération dans le scénario, unique sur toute la passe. */
+      readonly iterationInTest: number;
+    };
+  };
+  export default exec;
+}

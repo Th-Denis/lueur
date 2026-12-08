@@ -30,7 +30,14 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Request } from '@playwright/test';
 
 import { openOtherDevice, readAccessToken, sessionIdentity } from '../support/auth-flows';
-import { closeDay, sendPhotoForDay } from '../support/day-editor';
+import {
+  addPhotosToDay,
+  closeDay,
+  dayPhotoRow,
+  SENT,
+  sendPhotoForDay,
+  shownDay,
+} from '../support/day-editor';
 import { newTestEmail } from '../support/local-stack';
 import { captureAction } from '../support/passkey-flows';
 import {
@@ -38,6 +45,7 @@ import {
   becomeContacts,
   createCalendar,
   createVerifiedAccount,
+  makeJpegWithExif,
   sqlRows,
   sqlUuid,
 } from '../support/photo-flows';
@@ -73,6 +81,40 @@ const ITERATIONS = 3;
 
 /** Connexions refusées par seconde pendant la rafale (30 s). */
 const SIGN_IN_RATE = 10;
+
+/**
+ * Délai accordé à un envoi de l'expéditrice pendant le pic. Plus large que
+ * celui des e2e (30 s) : la mesure de cette durée sous charge fait partie
+ * du rapport ; au-delà, l'envoi est jugé en échec.
+ */
+const UPLOAD_TIMEOUT_MS = 120_000;
+
+/**
+ * Envoie une photo par l'édition de son jour et attend « prête ».
+ *
+ * @param page - Page du calendrier de l'expéditrice.
+ * @param hue - Teinte de l'image de test.
+ * @param when - Date et heure `AAAA-MM-JJTHH:MM`.
+ * @returns La durée de l'envoi, en millisecondes.
+ */
+async function timedUpload(
+  page: Parameters<typeof makeJpegWithExif>[0],
+  hue: number,
+  when: string,
+): Promise<number> {
+  const buffer = await makeJpegWithExif(page, hue);
+  const started = Date.now();
+  await addPhotosToDay(page, when, [
+    { name: `charge-${String(hue)}.jpg`, mimeType: 'image/jpeg', buffer },
+  ]);
+  const shown = `${shownDay(when.slice(0, 10))} à ${when.slice(11, 16)}`;
+  await expect(dayPhotoRow(page, shown).locator('.contact-list__status').first()).toHaveText(SENT, {
+    timeout: UPLOAD_TIMEOUT_MS,
+  });
+  const elapsed = Date.now() - started;
+  await closeDay(page);
+  return elapsed;
+}
 
 /** Statistiques de durée relevées par k6 pour une étape. */
 interface TrendValues {
@@ -303,10 +345,7 @@ test('pic du matin de l’Avent et rafale de connexions, sans erreur serveur', a
       [100, '2099-12-03T08:00'],
       [160, '2099-12-04T08:00'],
     ] as const) {
-      const started = Date.now();
-      await sendPhotoForDay(page, hue, when);
-      await closeDay(page);
-      uploadDurations.push(Date.now() - started);
+      uploadDurations.push(await timedUpload(page, hue, when));
     }
     exitCode = await k6;
   } finally {

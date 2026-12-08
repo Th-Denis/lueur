@@ -35,7 +35,7 @@ l'empreinte de son index multi-plateforme dans `apps/web/e2e/load/load-test.load
 Aucune dépendance npm ajoutée : le scénario est en TypeScript, vérifié par `tsc` grâce à des
 déclarations locales des quelques fonctions de k6 utilisées (`apps/web/load/k6-env.d.ts`, sans
 `@types/k6`), et exécuté par k6, qui retire les types. Télémétrie de k6 coupée
-(`K6_NO_USAGE_REPORT`, `noUsageReport`).
+(`K6_NO_USAGE_REPORT`).
 
 Dependabot ne suit pas cette empreinte : elle est révisée à la main avec celle de ZAP, à chaque
 revue de sécurité (8d-3, puis avant chaque bascule majeure).
@@ -60,11 +60,14 @@ Pourquoi recopier : un compte réel coûte une dérivation Argon2id et une dizai
 serveur ne déchiffre rien : une copie de la clé enveloppée du modèle suffit pour que la révélation
 se comporte exactement comme pour lui.
 
-La copie se fait en `session_replication_role = replica` (triggers suspendus) le temps de sa seule
-transaction : les triggers imposent des preuves (défi signé de l'appareil, invitation acceptée)
-qu'une copie n'a pas à rejouer. Contraintes CHECK, NOT NULL et UNIQUE restent vérifiées, et
-l'étape 3 prouve que chaque copie passe les vrais contrôles d'accès (`can_access_item`, appareil
-actif et vérifié). La clé `service_role` utilisée est celle de **développement** de la pile locale
+La copie suspend les triggers applicatifs des six tables copiées (`ALTER TABLE … DISABLE TRIGGER
+USER`) le temps de sa seule transaction, qui les réactive avant de valider : ces triggers imposent
+des preuves (défi signé de l'appareil, invitation acceptée) qu'une copie n'a pas à rejouer. Les clés
+étrangères et les contraintes CHECK, NOT NULL et UNIQUE restent vérifiées (`postgres` possède ces
+tables mais n'est pas superutilisateur dans Supabase, ce qui écarte `session_replication_role`, qui
+suspendrait aussi les clés étrangères). L'étape 3 prouve que chaque copie passe les vrais contrôles
+d'accès (`can_access_item`, appareil actif et vérifié). La clé `service_role` utilisée est celle de
+**développement** de la pile locale
 (`supabase status`), jamais une clé réelle.
 
 Les cookies ne passent à k6 que par `apps/web/load/run/data.json`, monté dans le conteneur et

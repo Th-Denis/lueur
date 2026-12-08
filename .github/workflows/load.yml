@@ -75,3 +75,14 @@ jobs:
           path: apps/web/load/report/
           retention-days: 30
           if-no-files-found: ignore
+
+      # Trace Playwright de la préparation en cas d'échec (comptes jetables de
+      # la pile locale ; aucun secret réel).
+      - name: Conserver la trace Playwright en cas d'échec
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load-playwright-traces
+          path: apps/web/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
