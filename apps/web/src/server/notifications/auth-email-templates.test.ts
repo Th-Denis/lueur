@@ -10,7 +10,11 @@
  * - alertes de sécurité : aucun lien ni variable de gabarit (règle 10) ;
  * - emails à lien : une seule variable, `{{ .ConfirmationURL }}` ; ni
  *   adresse, ni code, ni `{{ .Token }}` (règle 10) ;
- * - aucune image ni ressource distante ;
+ * - aucune image ni ressource distante, dans le rendu comme dans les
+ *   fichiers lus par Supabase Auth (qui ne peut pas joindre d'image : en-tête
+ *   « Lueur » seul) ;
+ * - plus de consigne « tapez vous-même l'adresse » ; pied de page
+ *   anti-hameçonnage présent ;
  * - sujets identiques à ceux de `supabase/config.jsonc`, sous la bonne clé,
  *   alertes activées ; aucun fichier de modèle écrit à la main ;
  * - alertes terminées par les mêmes blocs que celles du site.
@@ -25,7 +29,13 @@ import {
   renderAuthEmailTemplate,
   type AuthEmailTemplateName,
 } from './auth-email-templates';
-import { SECURITY_ALERT_CLOSING, SECURITY_ALL_GOOD } from './email-layout';
+import {
+  EMAIL_FOOTER,
+  escapeHtml,
+  renderEmailText,
+  SECURITY_ALERT_CLOSING,
+  SECURITY_ALL_GOOD,
+} from './email-layout';
 
 /** Racine du dépôt. */
 const REPOSITORY_ROOT = path.join(import.meta.dirname, '..', '..', '..', '..', '..');
@@ -83,8 +93,46 @@ describe('modèles de Supabase Auth', () => {
   });
 
   it.each(NAMES)('le modèle %s ne contient ni image ni ressource distante', (name) => {
-    expect(renderAuthEmailTemplate(name)).not.toMatch(/<img\b|<link\b|<script\b|url\(|@import/i);
+    // Pourquoi aussi `src=` et `cid:` : Supabase Auth ne peut pas joindre
+    // d'image ; toute source serait donc distante (signal de lecture) ou cassée.
+    expect(renderAuthEmailTemplate(name)).not.toMatch(
+      /<img\b|src=|srcset|cid:|<link\b|<script\b|url\(|@import|@font-face|background-image/i,
+    );
   });
+
+  it.each(NAMES)('le fichier supabase/templates du modèle %s ne contient aucune image', (name) => {
+    // Arrange : fichier réellement lu par Supabase Auth (et non le rendu).
+    const file = readFileSync(
+      path.join(REPOSITORY_ROOT, 'supabase', 'templates', AUTH_EMAIL_TEMPLATES[name].file),
+      'utf8',
+    );
+
+    // Assert
+    expect(file).not.toMatch(/<img\b|src=|cid:|url\(/i);
+  });
+
+  it.each(NAMES)('affiche pour %s le nom « Lueur » en tête, sans logo', (name) => {
+    expect(renderAuthEmailTemplate(name)).toMatch(/>Lueur<\/td>/);
+  });
+
+  it.each(NAMES)(
+    'ne demande plus pour %s de taper soi-même l’adresse, et garde le pied de page anti-hameçonnage',
+    (name) => {
+      // Act
+      const html = renderAuthEmailTemplate(name);
+      const text = renderEmailText(AUTH_EMAIL_TEMPLATES[name].content);
+
+      // Assert : consigne retirée (texte et HTML) ; seul conseil restant, le pied de page.
+      for (const part of [html, text]) {
+        expect(part).not.toMatch(
+          /tapant vous-même|tapez vous-même|son adresse dans votre navigateur/i,
+        );
+      }
+      expect(html).toContain(escapeHtml(EMAIL_FOOTER));
+      expect(text).toContain(`-- \n${EMAIL_FOOTER}`);
+      expect(EMAIL_FOOTER).toContain('Nos alertes de sécurité ne contiennent jamais de lien');
+    },
+  );
 
   it('rappelle dans chaque fichier qu’il est généré', () => {
     for (const name of NAMES) {

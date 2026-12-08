@@ -155,11 +155,49 @@ export async function countEmailsWithSubject(
   return messages.filter((message) => message.Subject.includes(subjectFragment)).length;
 }
 
-/** Email de Mailpit : sujet et corps. */
+/** Partie jointe d'un email de Mailpit (intégrée ou listée). */
+export interface ReceivedEmailPart {
+  /** Nom de fichier annoncé. */
+  readonly fileName: string;
+  /** Type MIME annoncé. */
+  readonly contentType: string;
+  /** Identifiant de contenu (`Content-ID`, sans chevrons), vide s'il n'y en a pas. */
+  readonly contentId: string;
+}
+
+/** Email de Mailpit : sujet, corps et parties jointes. */
 export interface ReceivedEmail {
   readonly subject: string;
   readonly text: string;
   readonly html: string;
+  /**
+   * Parties intégrées au corps (`Content-Disposition: inline`, référencées
+   * par `cid:`), par exemple le logo des emails du site (ADR 0041).
+   */
+  readonly inline: readonly ReceivedEmailPart[];
+  /** Pièces jointes listées comme telles. */
+  readonly attachments: readonly ReceivedEmailPart[];
+}
+
+/** Partie jointe telle que la décrit l'API de Mailpit. */
+interface MailpitPart {
+  readonly FileName: string;
+  readonly ContentType: string;
+  readonly ContentID: string;
+}
+
+/**
+ * Convertit les parties jointes de l'API de Mailpit.
+ *
+ * @param parts - Parties décrites par Mailpit (absentes : aucune).
+ * @returns Les parties, dans l'ordre du message.
+ */
+function toReceivedParts(parts: readonly MailpitPart[] | null | undefined): ReceivedEmailPart[] {
+  return (parts ?? []).map((part) => ({
+    fileName: part.FileName,
+    contentType: part.ContentType,
+    contentId: part.ContentID,
+  }));
 }
 
 /**
@@ -224,8 +262,19 @@ export async function waitForEmailWithSubject(
     );
     if (match !== undefined) {
       const detail = await fetch(`${MAILPIT_URL}/api/v1/message/${match.ID}`);
-      const { Text, HTML } = (await detail.json()) as { Text: string; HTML: string };
-      return { subject: match.Subject, text: Text, html: HTML };
+      const { Text, HTML, Inline, Attachments } = (await detail.json()) as {
+        Text: string;
+        HTML: string;
+        Inline?: MailpitPart[] | null;
+        Attachments?: MailpitPart[] | null;
+      };
+      return {
+        subject: match.Subject,
+        text: Text,
+        html: HTML,
+        inline: toReceivedParts(Inline),
+        attachments: toReceivedParts(Attachments),
+      };
     }
     await new Promise((resolve) => setTimeout(resolve, 300));
   }

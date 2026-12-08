@@ -319,9 +319,10 @@ sessions qui avaient obtenu `aal2` par ce facteur.
   destinataire vient de l'API admin ;
 - **mise en forme** ([ADR 0041](docs/adr/0041-emails-mis-en-forme.md)) : tous les emails, ceux
   du serveur web comme ceux de Supabase Auth, sortent d'un gabarit commun
-  (`apps/web/src/server/notifications/email-layout.ts`) **sans image, sans police distante ni
-  pixel de suivi** : ouvrir un email ne contacte aucun serveur, aucun accusé de lecture n'est
-  possible. Les textes sont échappés ; le seul lien possible est le bouton des emails à lien de
+  (`apps/web/src/server/notifications/email-layout.ts`) **sans image distante, sans police
+  distante ni pixel de suivi** : ouvrir un email ne contacte aucun serveur, aucun accusé de
+  lecture n'est possible. Seule image : l'icône du site, jointe aux emails du serveur web
+  (`cid:`, D2 révisée) ; les modèles de Supabase Auth n'en ont aucune. Les textes sont échappés ; le seul lien possible est le bouton des emails à lien de
   Supabase Auth, dont la cible a le type littéral `{{ .ConfirmationURL }}` (aucune URL calculée
   ni signée, règle 11). Les quatre emails à lien (confirmation, lien de connexion,
   réinitialisation, changement d'adresse) n'affichent plus aucune adresse (le modèle anglais par
@@ -1224,12 +1225,12 @@ parcours :
   passe que par le serveur web, jamais journalisée.
 
 **Contenu de l'email** (D3, règle 10) : sujet et texte fixes, choisis dans la liste fermée du
-mailer (« Lueur : une case s'est ouverte » ; « Une case de l'un de vos calendriers s'est ouverte
-aujourd'hui sur Lueur. »), sans titre, expéditeur, nombre de cases ni date. **Aucun lien ni
-aucune image** (ni pixel de suivi, ni ressource distante) : ouvrir l'email ne contacte aucun
-serveur, **aucun accusé de lecture n'est possible**, ni pour Lueur ni pour l'expéditeur. Il ne
-peut pas non plus servir de modèle d'hameçonnage : il rappelle de taper soi-même l'adresse du
-site.
+mailer (« Lueur : une case s'est ouverte » ; « Une case de l'un de vos calendriers vient de
+s'ouvrir. »), sans titre, expéditeur, nombre de cases ni date. **Aucun lien ni aucune ressource
+distante** (ni pixel de suivi) ; la seule image est l'icône du site, jointe au message (`cid:`,
+ADR 0041, D2) : ouvrir l'email ne contacte aucun serveur, **aucun accusé de lecture n'est
+possible**, ni pour Lueur ni pour l'expéditeur. Sans lien, il ne peut pas servir de modèle
+d'hameçonnage crédible ; le pied de page rappelle que Lueur ne demande jamais de secret par email.
 
 **Préférence** (D4) : `profiles.notify_by_email`, vrai par défaut, lisible par son seul
 titulaire, écrite uniquement par `public.set_notification_preferences` (`service_role`), appelée

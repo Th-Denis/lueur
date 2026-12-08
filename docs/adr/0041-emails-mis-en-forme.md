@@ -2,7 +2,7 @@
 
 - Statut : accepté (maquette validée par Thibaut le 2026-12-07 ; décisions de détail prises par Claude
   dans le cadre de l'autonomie accordée)
-- Date : 2026-12-07
+- Date : 2026-12-07 ; D2 révisée le 2026-12-08 (logo), consignes du corps allégées le même jour
 
 ## Contexte
 
@@ -44,12 +44,30 @@ note, encadré, bouton, frise décorative) en un HTML et un texte brut équivale
 - un pied de page commun rappelle que Lueur ne demande jamais de mot de passe ni de phrase de
   récupération par email (aide à repérer un hameçonnage).
 
-### D2. Aucune image, aucune ressource distante, logo dessiné
+### D2. Aucune ressource distante ; logo joint au message (révisée le 2026-12-08)
 
 Pas d'image distante ni de pixel de suivi : rien n'est chargé à l'ouverture, donc personne (ni nous, ni
-un tiers) n'apprend qu'un email a été lu, et rien ne disparaît quand la messagerie bloque les images.
-Le logo (case entrouverte sur fond rouge sapin) est dessiné avec deux cellules de tableau ; la frise de
-cases de l'email « case ouverte » est un décor fixe, sans aucune donnée.
+un tiers) n'apprend qu'un email a été lu. La frise de cases de l'email « case ouverte » est un décor
+fixe, sans aucune donnée.
+
+Logo :
+
+- **emails du serveur web** : l'icône du site (PNG 192 px, 2,6 Ko, `email-logo.ts`) est jointe au
+  message en pièce intégrée (`Content-ID`, `cid:`), dans une partie `multipart/related`. Elle voyage
+  dans l'email : rien n'est chargé à l'ouverture, et les messageries l'affichent sans demander
+  d'autoriser les images. La seule source d'image acceptée est ce `cid:` (tests) ;
+- **modèles de Supabase Auth** : Supabase Auth ne peut pas joindre de fichier ; une image distante
+  trahirait l'ouverture. Ces emails affichent le seul nom « Lueur », en Georgia.
+
+Pourquoi la révision : la première version dessinait le logo avec deux cellules de tableau colorées.
+Thibaut a constaté le 2026-12-08 qu'il s'affichait mal dans les messageries ; une image jointe est le
+seul moyen fiable d'afficher l'icône sans rien charger à l'ouverture.
+
+Consignes du corps (même date) : la phrase « ouvrez Lueur en tapant vous-même son adresse dans votre
+navigateur », répétée dans le corps de plusieurs emails, les rendait peu naturels. Elle est retirée. Le
+conseil anti-hameçonnage tient dans le pied de page commun (« nos alertes de sécurité ne contiennent
+jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération »), et les emails du site n'ont toujours aucun lien
+à suivre (D3).
 
 ### D3. Liens : seulement ceux de Supabase Auth, par construction
 
@@ -84,9 +102,10 @@ nombres (ADR 0040, D4), et le texte seul ne peut rien injecter.
 
 ## Alternatives écartées
 
-- **Logo en image (pièce jointe `cid:` ou image distante)** : l'image distante renseigne sur
-  l'ouverture et est bloquée par défaut ; la pièce jointe alourdit chaque email, apparaît comme
-  trombone dans certaines messageries et n'apporte presque rien face au logo dessiné.
+- **Logo en image distante** : elle renseigne sur l'ouverture et est bloquée par défaut.
+- **Logo dessiné en cellules de tableau** (première version de D2) : mal affiché dans plusieurs
+  messageries. La pièce jointe intégrée (2,6 Ko) peut apparaître comme trombone dans quelques
+  messageries ; c'est accepté contre une icône fiable.
 - **Bibliothèque de gabarits (MJML, React Email)** : nouvelle dépendance et étape de compilation pour
   une dizaine d'emails fixes ; le gabarit tient en un seul module testé, de quelques centaines de
   lignes commentaires compris.

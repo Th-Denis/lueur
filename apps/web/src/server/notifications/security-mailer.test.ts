@@ -9,8 +9,10 @@
  * - règle 5 : un échec d'envoi n'est signalé que par le code technique
  *   `security_mail_unavailable`, sans l'erreur SMTP (qui peut citer
  *   l'adresse) ; `send` ne lève jamais (pas de déni de service par le SMTP) ;
- * - mise en forme (ADR 0041) : HTML du gabarit commun, sans image, sans
- *   ressource distante ni lien, mêmes phrases que la version texte ; titre
+ * - mise en forme (ADR 0041) : HTML du gabarit commun, sans ressource
+ *   distante ni lien ; UNE seule image, dont la source est exactement la
+ *   pièce jointe `cid:` du logo, jointe à chaque envoi (inline, même cid) ;
+ *   mêmes phrases que la version texte ; titre
  *   et aperçu fixes ; version texte sans HTML ; alertes terminées exactement
  *   comme celles de Supabase Auth ;
  * - instantanés de chaque email composé (relecture de sécurité 0041, N2) :
@@ -31,7 +33,8 @@ vi.mock('nodemailer', () => ({ createTransport: createTransportMock }));
 import type { Transporter } from 'nodemailer';
 
 import { AUTH_EMAIL_TEMPLATES, renderAuthEmailTemplate } from './auth-email-templates';
-import { renderEmailText, SECURITY_ALL_GOOD } from './email-layout';
+import { EMAIL_FOOTER, renderEmailText, SECURITY_ALL_GOOD } from './email-layout';
+import { EMAIL_LOGO_CID, EMAIL_LOGO_PNG_BASE64 } from './email-logo';
 import {
   composeSecurityEmail,
   createSecurityMailer,
@@ -71,6 +74,25 @@ function visibleText(html: string): string {
  */
 function bodyParagraphs(text: string): string[] {
   return (text.split('\n\n-- \n')[0] ?? '').split('\n\n');
+}
+
+/** Seule balise d'image admise : le logo joint au message (`cid:`). */
+const LOGO_SOURCE = `src="cid:${EMAIL_LOGO_CID}"`;
+
+/**
+ * HTML privé de la seule balise d'image admise (le logo joint), après avoir
+ * vérifié qu'elle est unique et que sa source est exactement le logo.
+ * Pourquoi : les contrôles « aucun lien, aucune adresse, aucun `@` »
+ * s'appliquent alors au reste du document sans exception à recopier.
+ *
+ * @param html - Document HTML d'un email du site.
+ * @returns Le HTML sans la balise du logo.
+ */
+function htmlWithoutLogo(html: string): string {
+  const images = html.match(/<img\b[^>]*>/gi) ?? [];
+  expect(images).toHaveLength(1);
+  expect(images[0]).toContain(LOGO_SOURCE);
+  return html.replace(images[0] ?? '', '');
 }
 
 /** Tous les événements signalés par email. */
@@ -161,16 +183,18 @@ describe('composeSecurityEmail', () => {
   it.each(NOTICES)('compose un email %s sans aucun lien ni adresse web', (notice) => {
     // Act
     const { subject, text, html } = composeSecurityEmail(notice);
+    const rest = htmlWithoutLogo(html);
 
-    // Assert
-    for (const part of [subject, text, html]) {
+    // Assert : hors de la balise du logo, ni lien, ni adresse, ni autre source.
+    for (const part of [subject, text, rest]) {
       expect(part).not.toMatch(/https?:/i);
       expect(part).not.toMatch(/www\./i);
       expect(part).not.toMatch(/<a\b/i);
-      expect(part).not.toMatch(/href|src=/i);
+      expect(part).not.toMatch(/href|src=|srcset|cid:/i);
     }
-    // Aucune adresse email (seul `@` admis : la règle CSS `@media`), aucune adresse IP.
-    for (const part of [subject, text, html.replaceAll('@media', '')]) {
+    // Aucune adresse email (seuls `@` admis : la règle CSS `@media` et le cid
+    // du logo, retiré avec sa balise), aucune adresse IP.
+    for (const part of [subject, text, rest.replaceAll('@media', '')]) {
       expect(part).not.toMatch(/@/);
     }
     for (const part of [subject, text, visibleText(html)]) {
@@ -178,15 +202,24 @@ describe('composeSecurityEmail', () => {
     }
   });
 
-  it.each(NOTICES)('ne charge rien de distant ni d’image pour %s (ADR 0041)', (notice) => {
-    // Act
-    const { html } = composeSecurityEmail(notice);
+  it.each(NOTICES)(
+    'ne charge rien de distant pour %s : seule image, le logo joint (ADR 0041)',
+    (notice) => {
+      // Act
+      const { html } = composeSecurityEmail(notice);
 
-    // Assert : ni image, ni feuille ou police externe, ni script, ni pixel.
-    expect(html).not.toMatch(/<img\b|<link\b|<script\b|<iframe\b|url\(|@import|@font-face/i);
-    expect(html).toMatch(/^<!DOCTYPE html>/);
-    expect(html).toContain('<meta name="color-scheme" content="light dark">');
-  });
+      // Assert : une seule source d'image, exactement le logo joint…
+      expect(html.match(/src=/gi)).toEqual(['src=']);
+      expect(html.match(/src="[^"]*"/gi)).toEqual([LOGO_SOURCE]);
+      // … et ni autre image, ni feuille ou police externe, ni script, ni pixel.
+      expect(htmlWithoutLogo(html)).not.toMatch(
+        /<img\b|<link\b|<script\b|<iframe\b|<object\b|<video\b|srcset|background=/i,
+      );
+      expect(html).not.toMatch(/url\(|@import|@font-face|background-image/i);
+      expect(html).toMatch(/^<!DOCTYPE html>/);
+      expect(html).toContain('<meta name="color-scheme" content="light dark">');
+    },
+  );
 
   it.each(NOTICES)('donne un texte fixe pour %s, identique à chaque appel', (notice) => {
     expect(composeSecurityEmail(notice)).toEqual(composeSecurityEmail(notice));
@@ -212,9 +245,24 @@ describe('composeSecurityEmail', () => {
     }
   });
 
-  it.each(NOTICES)('invite pour %s à taper soi-même l’adresse du site', (notice) => {
-    expect(composeSecurityEmail(notice).text).toContain('en tapant vous-même son adresse');
-  });
+  it.each(NOTICES)(
+    'ne demande plus pour %s de taper soi-même l’adresse, et garde le pied de page anti-hameçonnage',
+    (notice) => {
+      // Act
+      const { text, html } = composeSecurityEmail(notice);
+
+      // Assert : consigne retirée (texte et HTML visible)…
+      for (const part of [text, visibleText(html)]) {
+        expect(part).not.toMatch(
+          /tapant vous-même|tapez vous-même|son adresse dans votre navigateur/i,
+        );
+      }
+      // … le pied de page commun reste le conseil anti-hameçonnage.
+      expect(text.endsWith(`\n\n-- \n${EMAIL_FOOTER}`)).toBe(true);
+      expect(visibleText(html)).toContain(EMAIL_FOOTER);
+      expect(EMAIL_FOOTER).toContain('Nos alertes de sécurité ne contiennent jamais de lien');
+    },
+  );
 
   it.each([
     ['key_backup_delivered', 'Lueur : nouvel appareil'],
@@ -277,7 +325,7 @@ describe('composeSecurityEmail', () => {
       expect(part).not.toMatch(/[A-Za-z0-9_-]{24,}/);
     }
     expect(text.match(/«[^»]*»/g)).toEqual(['« Mes contacts »']);
-    expect(text).toContain('une ou plusieurs invitations');
+    expect(text).toContain('On vous invite à devenir contact sur Lueur.');
   });
 
   it('ne dit pas « si c’est bien vous » pour une invitation, qui n’est pas une action du titulaire', () => {
@@ -317,18 +365,18 @@ describe('composeSecurityEmail', () => {
 
     // Assert : aucun lien, aucune donnée variable (chiffre, date, identifiant,
     // empreinte) ; seuls guillemets : les noms de pages du site.
-    for (const part of [subject, text, html]) {
+    for (const part of [subject, text, htmlWithoutLogo(html)]) {
       expect(part).not.toMatch(/https?:/i);
       expect(part).not.toMatch(/www\./i);
-      expect(part).not.toMatch(/href|src=|<a\b/i);
+      expect(part).not.toMatch(/href|src=|cid:|<a\b/i);
     }
     for (const part of [subject, text, visibleText(html)]) {
       expect(part).not.toMatch(/@/);
       expect(part).not.toMatch(/\d/);
       expect(part).not.toMatch(/[A-Za-z0-9_-]{24,}/);
     }
-    expect(text.match(/«[^»]*»/g)).toEqual(['« Mes calendriers »', '« Notifications »']);
-    expect(text).toContain('Une case de l’un de vos calendriers s’est ouverte aujourd’hui');
+    expect(text.match(/«[^»]*»/g)).toEqual(['« Notifications »']);
+    expect(text).toContain('Une case de l’un de vos calendriers vient de s’ouvrir.');
   });
 
   it('ne parle pour item_opened_today ni de sécurité ni de mot de passe', () => {
@@ -340,7 +388,7 @@ describe('composeSecurityEmail', () => {
     expect(paragraphs.join('\n')).not.toMatch(
       /si c’est bien vous|si ce n’est pas vous|ce n’est pas vous|mot de passe/i,
     );
-    expect(text).toContain('ne plus recevoir ces emails');
+    expect(text).toContain('Désactivez-les dans Lueur, rubrique « Notifications ».');
     expect(paragraphs.at(0)).toBe('Bonjour,');
     expect(paragraphs.at(-1)).toBe('L’équipe Lueur');
   });
@@ -373,7 +421,7 @@ describe('composeSecurityEmail', () => {
 
     // Assert
     expect(text).toContain(
-      'Ce n’est pas vous ? Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur',
+      'Ce n’est pas vous ? Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.',
     );
     expect(html).toMatch(/class="l-callout"[^>]*>\s*<strong[^>]*>Ce n’est pas vous \?<\/strong>/);
   });
@@ -454,12 +502,6 @@ describe('composeSecurityEmail', () => {
       expect(composeSecurityEmail(notice).html).not.toContain(SECURITY_ALL_GOOD);
     },
   );
-
-  it('invite à taper soi-même l’adresse du site plutôt qu’à suivre un lien', () => {
-    expect(composeSecurityEmail('mfa_recovery_code_used').text).toContain(
-      'en tapant vous-même son adresse',
-    );
-  });
 });
 
 describe('composeSecurityEmail : instantanés (relecture de sécurité 0041, N2)', () => {
@@ -483,15 +525,53 @@ describe('createSecurityMailer : envoi', () => {
     // Act
     const sent = await mailer.send(RECIPIENT, 'mfa_recovery_code_used');
 
-    // Assert
+    // Assert : l'email composé, avec le logo en seule pièce jointe.
     expect(sent).toBe(true);
     expect(sendMail).toHaveBeenCalledExactlyOnceWith({
       from: { name: 'Lueur', address: 'securite@lueur.example' },
       to: RECIPIENT,
       ...composeSecurityEmail('mfa_recovery_code_used'),
+      attachments: [
+        {
+          filename: 'lueur.png',
+          content: EMAIL_LOGO_PNG_BASE64,
+          encoding: 'base64',
+          contentType: 'image/png',
+          cid: EMAIL_LOGO_CID,
+          contentDisposition: 'inline',
+        },
+      ],
     });
     expect(technicalOutput()).toBe('');
   });
+
+  it.each(NOTICES)(
+    'joint pour %s le logo en pièce intégrée, sous le cid référencé par le HTML',
+    async (notice) => {
+      // Arrange
+      const sendMail = vi.fn((message: unknown) => Promise.resolve({ message }));
+      const mailer = createSecurityMailer(CONFIGURATION, fakeTransport(sendMail));
+
+      // Act
+      await mailer.send(RECIPIENT, notice);
+
+      // Assert : une seule pièce jointe, intégrée (pas listée comme pièce
+      // jointe), PNG, nom neutre ; son cid est exactement celui du `src`.
+      const message = sendMail.mock.calls[0]?.[0] as
+        { html: string; attachments: Record<string, unknown>[] } | undefined;
+      expect(message?.attachments).toHaveLength(1);
+      const [logo] = message?.attachments ?? [];
+      expect(logo).toMatchObject({
+        cid: EMAIL_LOGO_CID,
+        contentDisposition: 'inline',
+        contentType: 'image/png',
+        filename: 'lueur.png',
+      });
+      expect(logo).not.toHaveProperty('path');
+      expect(logo).not.toHaveProperty('href');
+      expect(message?.html).toContain(`src="cid:${String(logo?.['cid'])}"`);
+    },
+  );
 
   it('n’utilise pas le transport SMTP réel quand un transport est fourni', () => {
     // Act

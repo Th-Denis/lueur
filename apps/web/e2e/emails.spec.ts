@@ -5,15 +5,17 @@
  * Couvre les modèles français de Supabase Auth, générés depuis
  * `auth-email-templates.ts` et déclarés dans `supabase/config.jsonc` :
  * - confirmation d'inscription, puis réinitialisation du mot de passe :
- *   sujet français, gabarit commun (mode sombre déclaré, aucune image ni
- *   ressource distante), un seul lien (celui de Supabase Auth), aucune
- *   adresse email dans le corps (règle 10) ;
+ *   sujet français, gabarit commun (mode sombre déclaré, en-tête « Lueur »
+ *   seul : aucune image, aucune source `src=`/`cid:`, aucune ressource
+ *   distante, aucune partie jointe), un seul lien (celui de Supabase Auth),
+ *   aucune adresse email dans le corps (règle 10), plus de consigne « tapez
+ *   vous-même l'adresse », pied de page anti-hameçonnage présent ;
  * - lien de connexion et changement d'adresse (relecture de sécurité, N3) :
  *   aucune des deux adresses dans le corps, alors que le modèle anglais par
  *   défaut les affiche ;
  * - le lien du nouveau modèle fonctionne toujours (flux PKCE inchangé).
- * La mise en forme des emails du site (texte et HTML dans le même message)
- * est vérifiée par e2e/notifications.spec.ts.
+ * La mise en forme des emails du site (texte et HTML dans le même message,
+ * logo joint en `cid:`) est vérifiée par e2e/notifications.spec.ts.
  *
  * Prérequis : la pile locale doit avoir été (re)démarrée après la
  * modification de `supabase/config.jsonc` (la CLI ne relit les modèles qu'au
@@ -43,12 +45,18 @@ const ANON_KEY =
  * @param recipient - Adresse du destinataire, qui ne doit pas figurer dans le corps.
  */
 function expectAuthEmailLayout(email: ReceivedEmail, recipient: string): void {
-  // Gabarit commun : document français, mode sombre déclaré, logo dessiné.
+  // Gabarit commun : document français, mode sombre déclaré, nom « Lueur » en tête.
   expect(email.html).toContain('<html lang="fr">');
   expect(email.html).toContain('<meta name="color-scheme" content="light dark">');
   expect(email.html).toContain('class="l-card"');
-  // Aucune image, aucune ressource distante, aucun pixel de suivi.
-  expect(email.html).not.toMatch(/<img\b|<link\b|<script\b|url\(|@import|@font-face/i);
+  expect(email.html).toMatch(/>Lueur<\/td>/);
+  // Aucune image (Supabase Auth ne peut pas en joindre : toute source serait
+  // distante ou cassée), aucune ressource distante, aucun pixel de suivi.
+  expect(email.html).not.toMatch(
+    /<img\b|src=|srcset|cid:|<link\b|<script\b|url\(|@import|@font-face|background-image/i,
+  );
+  expect(email.inline).toEqual([]);
+  expect(email.attachments).toEqual([]);
   // Un seul lien, celui de Supabase Auth (bouton + copie en clair).
   const targets = new Set(
     [...email.html.matchAll(/href="([^"]+)"/g)].map((match) => match[1]?.replaceAll('&amp;', '&')),
@@ -57,9 +65,15 @@ function expectAuthEmailLayout(email: ReceivedEmail, recipient: string): void {
   expect([...targets][0]).toMatch(/^https?:\/\/[^/]+\/auth\/v1\/verify\?/);
   // Aucune adresse email dans le corps (règle 10).
   expect(email.html).not.toContain(recipient);
-  expect(visibleEmailText(email.html)).toContain(
-    'Lueur ne vous demandera jamais votre mot de passe',
+  // Seul conseil anti-hameçonnage : le pied de page ; plus de consigne
+  // « tapez vous-même l'adresse ».
+  const visible = visibleEmailText(email.html);
+  expect(visible).toContain(
+    'Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.',
   );
+  for (const part of [visible, email.text]) {
+    expect(part).not.toMatch(/tapant vous-même|tapez vous-même|son adresse dans votre navigateur/i);
+  }
 }
 
 test.beforeEach(async ({ context }) => {
@@ -181,6 +195,8 @@ test('changement d’adresse : les deux boîtes reçoivent le modèle français,
     }
     const visible = visibleEmailText(received.html);
     expect(visible).toContain('Confirmer le changement');
-    expect(visible).toContain('Ce n’est pas vous ? N’ouvrez pas ce lien.');
+    expect(visible).toContain(
+      'Ce n’est pas vous ? N’ouvrez pas ce lien, et changez votre mot de passe depuis Lueur.',
+    );
   }
 });
