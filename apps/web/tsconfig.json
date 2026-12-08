@@ -14,6 +14,7 @@
     "vitest.config.ts",
     "vitest.server-only-stub.ts",
     "playwright.config.ts",
+    "playwright.zap.config.ts",
     "src/**/*.ts",
     "scripts/**/*.d.mts",
     "src/**/*.tsx",

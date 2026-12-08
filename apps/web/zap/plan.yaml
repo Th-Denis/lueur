@@ -1,0 +1,146 @@
+# Plan d'automatisation OWASP ZAP (étape 8d-1, ADR 0043).
+#
+# Lancé par apps/web/e2e/zap/zap-scan.zap.ts dans l'image officielle de ZAP,
+# contre la copie de l'application démarrée par la CI (build de production et
+# pile Supabase locale) : jamais contre la production.
+#
+# Valeurs fournies par le test :
+#   ${LUEUR_ZAP_TARGET}    variable d'environnement : origine de l'application
+#                          (http://127.0.0.1:3100) ;
+#   __LUEUR_ZAP_ORIGIN__   même origine, échappée pour une expression régulière ;
+#   __LUEUR_ZAP_COOKIE__   en-tête Cookie de la session du compte de test jetable.
+# Pourquoi deux marqueurs remplacés par le test plutôt que des variables :
+# ZAP ne remplace pas les variables dans les règles du job `replacer` (premier
+# passage en CI : la session n'était jamais envoyée). Le test écrit le plan
+# complété dans zap/run/ (ignoré par git, effacé après le scan).
+#
+# Pourquoi aucune soumission de formulaire (`postForm: false`) : les
+# formulaires de Next.js déclenchent des actions serveur même sans JavaScript
+# (déconnexion de tous les appareils, suppression d'un calendrier…) ; la
+# session de test tomberait en cours de scan (ADR 0043, D3).
+#
+# Critère bloquant (ADR 0043, D4) : aucune alerte de risque élevé ou moyen dans
+# le rapport. Toute alerte acceptée est rétrogradée dans le job `alertFilter`
+# ci-dessous, une par une, avec sa justification.
+env:
+  contexts:
+    - name: lueur
+      urls:
+        - ${LUEUR_ZAP_TARGET}/
+      includePaths:
+        - ${LUEUR_ZAP_TARGET}/.*
+      excludePaths:
+        # Fichiers statiques du build (hachés, sans paramètre ni logique).
+        - ${LUEUR_ZAP_TARGET}/_next/static/.*
+        - ${LUEUR_ZAP_TARGET}/_next/image.*
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+
+jobs:
+  # Session du compte de test, ajoutée seulement aux pages connectées et aux
+  # routes de médias : les pages publiques sont vues comme par un visiteur.
+  - type: replacer
+    parameters:
+      deleteAllRules: true
+    rules:
+      - description: Session du compte de test
+        url: ^__LUEUR_ZAP_ORIGIN__/(calendriers|contacts|espace|recus|reglages|api/item-).*
+        matchType: req_header
+        matchString: Cookie
+        matchRegex: false
+        replacementString: __LUEUR_ZAP_COOKIE__
+        tokenProcessing: false
+
+  # Alertes acceptées, une par une, chacune justifiée (ADR 0043, D4).
+  - type: alertFilter
+    parameters:
+      deleteGlobalAlerts: true
+    alertFilters:
+      # « Absence of Anti-CSRF Tokens » sur les formulaires des actions
+      # serveur de Next.js, reconnaissables à leur balise exacte (action vide,
+      # multipart, méthode POST). Le filtre ne regarde que cette balise, pas
+      # les champs cachés $ACTION_* : un formulaire écrit à la main avec la
+      # même balise serait aussi déclassé, d'où la règle de ne jamais en
+      # écrire (toute mutation passe par une action serveur). Protection
+      # réelle : Next.js refuse toute action dont l'en-tête Origin désigne un
+      # autre hôte ou vaut null, et les cookies de session sont
+      # SameSite=Lax. Prouvé par le test e2e e2e/server-actions-csrf.spec.ts
+      # (rejeu depuis une autre origine, avec Origin: null et sans JavaScript
+      # refusés ; rien n'est modifié). Tout autre formulaire reste signalé.
+      - ruleId: 10202
+        newRisk: False Positive
+        evidence: '<form class="[^"]*" action="" encType="multipart/form-data" method="POST">'
+        evidenceRegex: true
+
+  # Pages connues. Les pages connectées doivent répondre 200 : une session
+  # absente ou expirée (redirection vers /connexion) fait échouer le plan au
+  # lieu de laisser passer un scan qui n'aurait vu que les pages publiques.
+  - type: requestor
+    requests:
+      - url: ${LUEUR_ZAP_TARGET}/
+      - url: ${LUEUR_ZAP_TARGET}/connexion
+      - url: ${LUEUR_ZAP_TARGET}/connexion/lien
+      - url: ${LUEUR_ZAP_TARGET}/inscription
+      - url: ${LUEUR_ZAP_TARGET}/mot-de-passe/oubli
+      - url: ${LUEUR_ZAP_TARGET}/calendriers
+        responseCode: 200
+      - url: ${LUEUR_ZAP_TARGET}/contacts
+        responseCode: 200
+      - url: ${LUEUR_ZAP_TARGET}/espace
+        responseCode: 200
+      - url: ${LUEUR_ZAP_TARGET}/recus
+        responseCode: 200
+      - url: ${LUEUR_ZAP_TARGET}/reglages/appareils
+        responseCode: 200
+      - url: ${LUEUR_ZAP_TARGET}/reglages/notifications
+        responseCode: 200
+      - url: ${LUEUR_ZAP_TARGET}/reglages/securite
+        responseCode: 200
+
+  - type: spider
+    parameters:
+      context: lueur
+      maxDuration: 3
+      postForm: false
+      logoutAvoidance: true
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+
+  - type: activeScan
+    parameters:
+      context: lueur
+      maxScanDurationInMins: 12
+      maxRuleDurationInMins: 3
+    policyDefinition:
+      defaultStrength: Medium
+      defaultThreshold: Medium
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 2
+
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk/report
+      reportFile: zap-report
+    # Sans le niveau « info » : le dépôt est public et le rapport est un
+    # artefact téléchargeable ; ces alertes recensent des détails internes
+    # (URLs, en-têtes) sans valeur pour le critère bloquant (ADR 0043, D4).
+    risks: [high, medium, low]
+    confidences: [low, medium, high, confirmed]
+
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: /zap/wrk/report
+      reportFile: zap-report
+    # Sans le niveau « info » : le dépôt est public et le rapport est un
+    # artefact téléchargeable ; ces alertes recensent des détails internes
+    # (URLs, en-têtes) sans valeur pour le critère bloquant (ADR 0043, D4).
+    risks: [high, medium, low]
+    confidences: [low, medium, high, confirmed]

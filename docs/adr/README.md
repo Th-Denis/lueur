@@ -47,6 +47,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0040](0040-alertes-comportements-anormaux.md)              | Alertes sur comportements anormaux                                             | Accepté                                                       |
 | [0041](0041-emails-mis-en-forme.md)                         | Emails mis en forme, gabarit commun                                            | Accepté                                                       |
 | [0042](0042-transitions-visionneuse.md)                     | Transitions douces de la visionneuse, ouverture seule d'une case déjà vue      | Accepté                                                       |
+| [0043](0043-scan-zap.md)                                    | Scan dynamique OWASP ZAP en CI (étape 8d-1)                                    | Accepté                                                       |
 
 ## Modèle
 
