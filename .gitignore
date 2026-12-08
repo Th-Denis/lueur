@@ -17,6 +17,8 @@ playwright-report/
 test-results/
 # Rapports du scan OWASP ZAP (ADR 0043), artefact de la CI.
 apps/web/zap/report/
+# Plan ZAP complété avec la session de test, effacé après le scan.
+apps/web/zap/run/
 
 # Supabase local
 supabase/.branches/

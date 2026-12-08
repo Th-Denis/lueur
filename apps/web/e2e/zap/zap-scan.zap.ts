@@ -21,7 +21,7 @@
  * jamais dans la ligne de commande ni dans les journaux.
  */
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -50,12 +50,40 @@ const ZAP_DIR = fileURLToPath(new URL('../../zap', import.meta.url));
 const REPORT_DIR = path.join(ZAP_DIR, 'report');
 
 /**
- * Origine écrite en dur dans la règle `replacer` du plan (ZAP ne remplace pas
- * les variables dans ce champ) : le test refuse de lancer le scan si
- * l'application n'est pas à cette adresse, sinon la session ne serait jamais
- * envoyée et la partie connectée ne serait pas scannée.
+ * Dossier du plan complété avec la session (ignoré par git, jamais envoyé
+ * comme artefact, effacé après le scan).
  */
-const ZAP_SESSION_ORIGIN = 'http://127.0.0.1:3100';
+const RUN_DIR = path.join(ZAP_DIR, 'run');
+
+/**
+ * Écrit le plan complété : ZAP ne remplace pas les variables d'environnement
+ * dans les règles du job `replacer` ; le premier passage en CI a ainsi envoyé
+ * le texte `${LUEUR_ZAP_COOKIE}` comme cookie, et la partie connectée n'a pas
+ * été scannée. Les deux marqueurs sont donc remplacés ici.
+ *
+ * Pourquoi échouer si un marqueur manque ou reste : un plan sans session
+ * produirait un scan « vert » des seules pages publiques.
+ *
+ * @param target - Origine de l'application.
+ * @param cookieHeader - En-tête Cookie de la session de test.
+ * @returns Le chemin du plan dans le conteneur.
+ */
+function writeRunPlan(target: string, cookieHeader: string): string {
+  const template = readFileSync(path.join(ZAP_DIR, 'plan.yaml'), 'utf8');
+  expect(template).toContain('__LUEUR_ZAP_ORIGIN__');
+  expect(template).toContain('__LUEUR_ZAP_COOKIE__');
+  // Le cookie est inséré dans une valeur YAML non entre guillemets : il ne
+  // doit contenir aucun caractère qui en changerait le sens.
+  expect(cookieHeader).toMatch(/^[\w.=;%+/ -]+$/);
+  const plan = template
+    .replaceAll('__LUEUR_ZAP_ORIGIN__', target.replaceAll('.', String.raw`\.`))
+    .replaceAll('__LUEUR_ZAP_COOKIE__', cookieHeader);
+  expect(plan).not.toMatch(/__LUEUR_ZAP_[A-Z]+__/);
+  rmSync(RUN_DIR, { recursive: true, force: true });
+  mkdirSync(RUN_DIR, { recursive: true });
+  writeFileSync(path.join(RUN_DIR, 'plan.yaml'), plan, { mode: 0o644 });
+  return '/zap/wrk/run/plan.yaml';
+}
 
 /** Risques bloquants dans le rapport JSON de ZAP (`riskcode`). */
 const BLOCKING_RISK_CODES = new Set(['3', '2']);
@@ -80,13 +108,13 @@ interface ZapReport {
  * Pourquoi `--network host` : l'application écoute sur 127.0.0.1 du
  * runner ; le réseau de l'hôte la rend joignable sans l'exposer ailleurs.
  * Pourquoi `-e NOM` sans valeur : Docker lit la valeur dans l'environnement du
- * processus, ce qui garde le cookie hors de la ligne de commande.
+ * processus (rien dans la ligne de commande).
  *
  * @param target - Origine de l'application.
- * @param cookieHeader - En-tête Cookie de la session de test.
+ * @param planPath - Chemin du plan complété, dans le conteneur.
  * @returns Le code de sortie de ZAP.
  */
-function runZap(target: string, cookieHeader: string): Promise<number> {
+function runZap(target: string, planPath: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const child = spawn(
       'docker',
@@ -99,16 +127,14 @@ function runZap(target: string, cookieHeader: string): Promise<number> {
         `${ZAP_DIR}:/zap/wrk:rw`,
         '-e',
         'LUEUR_ZAP_TARGET',
-        '-e',
-        'LUEUR_ZAP_COOKIE',
         ZAP_IMAGE,
         'zap.sh',
         '-cmd',
         '-autorun',
-        '/zap/wrk/plan.yaml',
+        planPath,
       ],
       {
-        env: { ...process.env, LUEUR_ZAP_TARGET: target, LUEUR_ZAP_COOKIE: cookieHeader },
+        env: { ...process.env, LUEUR_ZAP_TARGET: target },
         stdio: ['ignore', 'inherit', 'inherit'],
       },
     );
@@ -142,10 +168,6 @@ function blockingAlerts(report: ZapReport): string[] {
 test('scan OWASP ZAP sans alerte de risque élevé ou moyen', async ({ page, context, baseURL }) => {
   // Arrange : compte complet, appareil vérifié (comme un vrai utilisateur).
   const target = baseURL ?? 'http://127.0.0.1:3100';
-  expect(target).toBe(ZAP_SESSION_ORIGIN);
-  expect(readFileSync(path.join(ZAP_DIR, 'plan.yaml'), 'utf8')).toContain(
-    `url: ^${ZAP_SESSION_ORIGIN.replaceAll('.', String.raw`\.`)}/`,
-  );
   await assignUniqueIp(context);
   await signUpAndConfirm(page, newTestEmail('zap'));
   await choosePseudo(page, newTestPseudo('zap'));
@@ -160,8 +182,15 @@ test('scan OWASP ZAP sans alerte de risque élevé ou moyen', async ({ page, con
   mkdirSync(REPORT_DIR, { recursive: true });
   chmodSync(REPORT_DIR, 0o777);
 
-  // Act
-  const exitCode = await runZap(target, cookieHeader);
+  // Act : le plan exige un code 200 sur les pages connectées (job
+  // `requestor`) ; sans session, ZAP sort en erreur.
+  const planPath = writeRunPlan(target, cookieHeader);
+  let exitCode: number;
+  try {
+    exitCode = await runZap(target, planPath);
+  } finally {
+    rmSync(RUN_DIR, { recursive: true, force: true });
+  }
 
   // Assert : le plan s'est déroulé (0 = succès, 2 = avertissements seuls).
   expect([0, 2]).toContain(exitCode);

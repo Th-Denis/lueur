@@ -4,9 +4,15 @@
 # contre la copie de l'application démarrée par la CI (build de production et
 # pile Supabase locale) : jamais contre la production.
 #
-# Variables d'environnement fournies par le test :
-#   LUEUR_ZAP_TARGET  origine de l'application (http://127.0.0.1:3100) ;
-#   LUEUR_ZAP_COOKIE  en-tête Cookie de la session du compte de test jetable.
+# Valeurs fournies par le test :
+#   ${LUEUR_ZAP_TARGET}    variable d'environnement : origine de l'application
+#                          (http://127.0.0.1:3100) ;
+#   __LUEUR_ZAP_ORIGIN__   même origine, échappée pour une expression régulière ;
+#   __LUEUR_ZAP_COOKIE__   en-tête Cookie de la session du compte de test jetable.
+# Pourquoi deux marqueurs remplacés par le test plutôt que des variables :
+# ZAP ne remplace pas les variables dans les règles du job `replacer` (premier
+# passage en CI : la session n'était jamais envoyée). Le test écrit le plan
+# complété dans zap/run/ (ignoré par git, effacé après le scan).
 #
 # Pourquoi aucune soumission de formulaire (`postForm: false`) : les
 # formulaires de Next.js déclenchent des actions serveur même sans JavaScript
@@ -40,14 +46,11 @@ jobs:
       deleteAllRules: true
     rules:
       - description: Session du compte de test
-        # Origine écrite en dur : ZAP ne remplace pas les variables dans ce
-        # champ (expression régulière). Le test vérifie qu'elle correspond à
-        # l'application démarrée (ZAP_SESSION_URL_PATTERN).
-        url: ^http://127\.0\.0\.1:3100/(calendriers|contacts|espace|recus|reglages|api/item-).*
+        url: ^__LUEUR_ZAP_ORIGIN__/(calendriers|contacts|espace|recus|reglages|api/item-).*
         matchType: req_header
         matchString: Cookie
         matchRegex: false
-        replacementString: ${LUEUR_ZAP_COOKIE}
+        replacementString: __LUEUR_ZAP_COOKIE__
         tokenProcessing: false
 
   # Alertes acceptées : aucune pour l'instant. Format d'une entrée :
@@ -60,6 +63,9 @@ jobs:
       deleteGlobalAlerts: true
     alertFilters: []
 
+  # Pages connues. Les pages connectées doivent répondre 200 : une session
+  # absente ou expirée (redirection vers /connexion) fait échouer le plan au
+  # lieu de laisser passer un scan qui n'aurait vu que les pages publiques.
   - type: requestor
     requests:
       - url: ${LUEUR_ZAP_TARGET}/
@@ -68,12 +74,19 @@ jobs:
       - url: ${LUEUR_ZAP_TARGET}/inscription
       - url: ${LUEUR_ZAP_TARGET}/mot-de-passe/oubli
       - url: ${LUEUR_ZAP_TARGET}/calendriers
+        responseCode: 200
       - url: ${LUEUR_ZAP_TARGET}/contacts
+        responseCode: 200
       - url: ${LUEUR_ZAP_TARGET}/espace
+        responseCode: 200
       - url: ${LUEUR_ZAP_TARGET}/recus
+        responseCode: 200
       - url: ${LUEUR_ZAP_TARGET}/reglages/appareils
+        responseCode: 200
       - url: ${LUEUR_ZAP_TARGET}/reglages/notifications
+        responseCode: 200
       - url: ${LUEUR_ZAP_TARGET}/reglages/securite
+        responseCode: 200
 
   - type: spider
     parameters:
