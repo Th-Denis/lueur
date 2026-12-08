@@ -17,8 +17,9 @@
  * (`--network host` : ZAP joint l'application sur 127.0.0.1).
  *
  * Données : uniquement un compte jetable de la pile locale. Le cookie de
- * session passe à ZAP par une variable d'environnement du processus Docker,
- * jamais dans la ligne de commande ni dans les journaux.
+ * session passe à ZAP par le plan rempli `zap/run/plan.yaml`, monté dans le
+ * conteneur puis supprimé après le scan ; jamais par la ligne de commande,
+ * une variable d'environnement ni les journaux.
  */
 import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -74,11 +75,17 @@ function writeRunPlan(target: string, cookieHeader: string): string {
   expect(template).toContain('__LUEUR_ZAP_COOKIE__');
   // Le cookie est inséré dans une valeur YAML non entre guillemets : il ne
   // doit contenir aucun caractère qui en changerait le sens.
-  expect(cookieHeader).toMatch(/^[\w.=;%+/ -]+$/);
+  // Pourquoi un booléen plutôt que `toMatch` : en cas d'échec, `toMatch`
+  // afficherait le cookie dans le journal public de la CI.
+  expect(/^[\w.=;%+/ -]+$/.test(cookieHeader), 'cookie de session : caractère inattendu').toBe(
+    true,
+  );
   const plan = template
     .replaceAll('__LUEUR_ZAP_ORIGIN__', target.replaceAll('.', String.raw`\.`))
     .replaceAll('__LUEUR_ZAP_COOKIE__', cookieHeader);
-  expect(plan).not.toMatch(/__LUEUR_ZAP_[A-Z]+__/);
+  // Même raison : le plan rempli contient le cookie, il ne doit pas être
+  // affiché si l'assertion échoue.
+  expect(/__LUEUR_ZAP_[A-Z]+__/.test(plan), 'plan ZAP : marqueur non remplacé').toBe(false);
   rmSync(RUN_DIR, { recursive: true, force: true });
   mkdirSync(RUN_DIR, { recursive: true });
   writeFileSync(path.join(RUN_DIR, 'plan.yaml'), plan, { mode: 0o644 });
@@ -129,6 +136,9 @@ function runZap(target: string, planPath: string): Promise<number> {
         'LUEUR_ZAP_TARGET',
         ZAP_IMAGE,
         'zap.sh',
+        // Aucune requête non sollicitée (recherche de mises à jour, nouvelles
+        // du projet) : ZAP ne parle qu'à la cible locale.
+        '-silent',
         '-cmd',
         '-autorun',
         planPath,

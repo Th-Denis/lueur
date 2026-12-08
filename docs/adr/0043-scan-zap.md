@@ -29,7 +29,13 @@ Thibaut, pour vérifier les en-têtes servis derrière Caddy.
 
 `ghcr.io/zaproxy/zaproxy` (canal `stable`), épinglée par l'empreinte de son index multi-plateforme
 (règle 9). Image construite le 2026-11-29 : plus de 7 jours, comme les paquets npm
-(`minimumReleaseAge`). Aucune dépendance npm ajoutée ; l'image est lancée par `docker run`.
+(`minimumReleaseAge`). Aucune dépendance npm ajoutée ; l'image est lancée par `docker run`, avec
+`-silent` (aucune requête non sollicitée : ni recherche de mises à jour ni nouvelles du projet).
+
+Dependabot ne suit pas cette empreinte (elle est dans un fichier TypeScript, pas dans un
+Dockerfile ni un workflow) : elle est **révisée à la main** à chaque étape de revue de sécurité
+(8d-3, puis avant chaque bascule majeure), en reprenant la dernière image `stable` âgée d'au moins
+7 jours.
 
 ### D3. Plan d'automatisation versionné, session de test réelle
 
@@ -59,10 +65,21 @@ session était encore valide.
 
 ### D4. Critère bloquant
 
-Le job échoue s'il reste une alerte de risque **élevé ou moyen**. Les alertes faibles et
-informatives sont dans le rapport (artefact de la CI, 14 jours) sans bloquer. Une alerte jugée fausse
+Le job échoue s'il reste une alerte de risque **élevé ou moyen**. Les alertes faibles sont dans le
+rapport (artefact de la CI, 14 jours) sans bloquer. Les alertes **informatives sont exclues du
+rapport** : le dépôt est public, l'artefact téléchargeable par tous, et ces alertes ne recensent que
+des détails internes (URLs, en-têtes) sans effet sur le critère. Une alerte jugée fausse
 ou acceptée est rétrogradée dans le plan (job `alertFilter`), **une par une, avec sa justification en
 commentaire** et, si besoin, une ligne dans SECURITY.md ; jamais par une exclusion large.
+
+Première alerte déclassée : 10202 « Absence of Anti-CSRF Tokens » sur les formulaires des actions
+serveur (balise exacte `action="" encType="multipart/form-data" method="POST"`). La protection
+réelle est le contrôle de l'en-tête `Origin` par Next.js et les cookies `SameSite=Lax` ;
+`e2e/server-actions-csrf.spec.ts` la prouve sur les deux chemins d'envoi (avec JavaScript en
+`fetch`, sans JavaScript en formulaire natif) : un rejeu depuis une autre origine ou avec
+`Origin: null` est refusé, le même rejeu depuis la bonne origine est accepté. Le filtre ne regarde que
+la balise : un formulaire POST écrit à la main avec la même balise serait aussi déclassé, d'où la
+règle de faire passer toute mutation par une action serveur.
 
 ## Conséquences
 
@@ -73,6 +90,11 @@ commentaire** et, si besoin, une ligne dans SECURITY.md ; jamais par une exclusi
   `Next-Action`) et les appels directs à Supabase (PostgREST, Auth, Edge Function). Ils restent
   couverts par les tests d'autorisation (e2e et pgTAP : sans session, autre compte, avant et après
   `reveal_local`) et le seront par la revue de sécurité globale (8d-3).
+- **Angle mort assumé** : le compte de test n'a ni calendrier ni photo ; les routes dynamiques
+  (`/calendriers/[id]`, pages d'un calendrier reçu) et les routes de médias (`/api/item-media`,
+  `/api/item-reveal`) ne sont donc pas atteintes avec des identifiants réels. Elles restent couvertes
+  par les tests d'autorisation ; un jeu de données de scan (calendrier, case révélée et non
+  révélée) est à ajouter en 8d-3.
 - Le rapport ne contient que des données de test (compte jetable, pile locale).
 
 ## Alternatives écartées
