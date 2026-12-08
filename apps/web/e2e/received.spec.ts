@@ -25,8 +25,9 @@
  *     et « Réduire » actif, molette, « Quitter le plein écran » puis Échap ne
  *     quittent que le plein écran (visionneuse ouverte, focus sur la photo),
  *     second Échap ferme ; aucune requête réseau ni violation de CSP ;
- *   - après rechargement : miniature de la case découverte dans la
- *     visionneuse (une seule requête `thumbnail`) ;
+ *   - après rechargement : la case découverte s'ouvre seule dans la
+ *     visionneuse (ADR 0042, option A ; une seule requête `photo`, pas de
+ *     miniature) ;
  *   - la HTML (flux RSC compris) ne contient ni empreinte, ni clé enveloppée,
  *     ni signature d'une case fermée ; témoin : celles d'une case ouverte y
  *     sont ;
@@ -40,11 +41,11 @@
  * - aperçu de l'expéditrice (D5 de 0019) : image affichée, AUCUN gel posé ;
  * - clé changée : le serveur remplace en silence la clé de l'expéditrice →
  *   « La clé de … a changé », puce « clé à revérifier », bouton de la case
- *   inactif, aucune requête de photo (pas même la miniature d'une case
- *   découverte), titre non affiché ;
+ *   inactif, aucune requête de photo (une case découverte ne s'ouvre pas
+ *   seule sans clé crue), titre non affiché ;
  * - deux calendriers le même jour : intercalaires dans l'ordre des puces,
- *   « Passer », « Précédent », filtre par puce porté par l'adresse ; nom
- *   accessible d'une case déjà découverte (« Voir la photo du … ») ;
+ *   « Passer », « Précédent », filtre par puce porté par l'adresse ; case
+ *   déjà découverte ouverte seule (ADR 0042, option A) ;
  * - cases vues (ADR 0038) : une photo ouverte jamais affichée porte la
  *   pastille « à voir » sur sa case, sur la puce de son calendrier et dans
  *   « Mes calendriers » (nom accessible « … (photos à voir) ») ; l'afficher
@@ -593,13 +594,14 @@ test.describe('vue destinataire', () => {
     expect(requested).toEqual([]);
     await dayButton(beaPage, day1).click();
 
-    // Assert (d) : sa miniature, et elle seule (une requête).
-    const thumbnail = await decodedImage(dayViewer.locator('img.advent-door__thumbnail'));
-    expect(thumbnail.width).toBeGreaterThan(0);
-    expect(thumbnail.scheme).toBe('blob:');
+    // Assert (d) : déjà vue, elle s'ouvre seule (ADR 0042, option A) : la
+    // photo, et elle seule (une requête ; pas de miniature en plus).
+    const reopened = await decodedImage(dayViewer.locator('figure.polaroid img'));
+    expect(reopened.width).toBeGreaterThan(0);
+    expect(reopened.scheme).toBe('blob:');
     await beaPage.waitForLoadState('networkidle');
-    expect(requested).toEqual([`/api/item-reveal/${openedId}/thumbnail`]);
-    await capture(beaPage, 'recus-visionneuse-miniature');
+    expect(requested).toEqual([`/api/item-reveal/${openedId}/photo`]);
+    await capture(beaPage, 'recus-visionneuse-deja-vue');
 
     // Assert (e) : la HTML de la page (flux RSC compris) ne transmet rien de
     // la case fermée ; témoin : les valeurs de la case ouverte y sont.
@@ -715,8 +717,9 @@ test.describe('vue destinataire', () => {
     await openMonth(beaPage, -1);
 
     // Assert (i) : « clé changée », puce sans titre ; dans la visionneuse,
-    // l'avertissement et un bouton inactif ; aucune requête (pas même la
-    // miniature de la case déjà découverte) ; titre jamais affiché.
+    // l'avertissement et un bouton inactif ; aucune requête (la case déjà
+    // découverte ne s'ouvre pas seule sans clé crue, ADR 0042, option A) ;
+    // titre jamais affiché.
     await expect(
       beaPage.getByRole('alert').filter({ hasText: `La clé de ${alice} a changé` }),
     ).toBeVisible({
@@ -754,7 +757,7 @@ test.describe('vue destinataire', () => {
 });
 
 test.describe('deux calendriers le même jour', () => {
-  test('intercalaires dans l’ordre des puces, « Passer », « Précédent », filtre dans l’adresse, case découverte nommée « Voir la photo du … »', async ({
+  test('intercalaires dans l’ordre des puces, « Passer », « Précédent », filtre dans l’adresse, case découverte ouverte seule', async ({
     page,
     browser,
     baseURL,
@@ -843,15 +846,12 @@ test.describe('deux calendriers le même jour', () => {
     ).toHaveAttribute('aria-pressed', 'true', { timeout: 30_000 });
 
     // Assert : régression (relecture test-writer 7a, bug 1) : l'état
-    // « découverte » est lu après l'hydratation ; le nom accessible de la
-    // porte suit la miniature.
+    // « découverte » est lu après l'hydratation ; depuis l'ADR 0042 (option
+    // A), une case découverte s'ouvre seule : la photo s'affiche sans toucher.
     await openMonth(beaPage, -1, `/recus?calendrier=${firstId}`);
     await dayButton(beaPage, day).click();
-    await expect(viewer.locator('img.advent-door__thumbnail')).toBeVisible({ timeout: 30_000 });
-    await expect(viewer.locator('.advent-door').getByRole('button')).toHaveAccessibleName(
-      new RegExp(`^Voir la photo du ${day.shown}`),
-      { timeout: 5_000 },
-    );
+    await expect(viewer.locator('figure.polaroid img')).toBeVisible({ timeout: 30_000 });
+    await expect(viewer.locator('.advent-door')).toHaveCount(0);
 
     await second.context.close();
   });

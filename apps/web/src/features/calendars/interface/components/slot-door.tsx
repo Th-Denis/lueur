@@ -8,31 +8,51 @@
  * - Case fermée : porte avec cadenas et date « dès le … ». Rien n'est jamais
  *   demandé au serveur pour elle (aucun préchargement, ADR 0019, D3).
  * - Case ouverte, pas encore vue : bouton « Ouvrir ».
- *   Au clic, la photo est téléchargée, vérifiée et déchiffrée
- *   (`loadMedia`), puis la porte pivote et la photo est confiée à l'appelant
- *   (`onShow`), qui l'affiche en Polaroid et révoque son URL. Une vidéo
+ *   Au clic, la photo est téléchargée, vérifiée, déchiffrée (`loadMedia`) et
+ *   décodée, puis la porte pivote et la photo est confiée à l'appelant
+ *   (`onShow`), qui l'affiche en Polaroid et se charge de révoquer son URL
+ *   (dans la visionneuse : sa mémoire bornée, ADR 0042, option B). Une vidéo
  *   courte (ADR 0037, D4) suit le même parcours : `onShow` reçoit aussi le
  *   type de média de l'item signé, pour que l'appelant choisisse entre image
  *   et lecteur. La porte elle-même ne montre que la miniature (un JPEG).
  * - Case déjà vue (état en base, lisible du seul destinataire, ou affichée
  *   pendant cette visite : ADR 0038, D1) : sa miniature, et la photo au clic.
  *   Le nombre de miniatures chargées d'office est plafonné par l'appelant
- *   (`useThumbnailBudget`, `MAX_AUTO_THUMBNAILS`, relecture 7a, N4).
+ *   (`useThumbnailBudget`, `MAX_AUTO_THUMBNAILS`, relecture 7a, N4). Avec
+ *   `autoOpen` (la visionneuse), pas de miniature : la photo s'ouvre seule
+ *   (voir plus bas).
  *
  * La porte ne parle jamais à la base : elle signale une photo affichée par
  * `seen.add`, et c'est l'appelant qui éteint la pastille et prévient le
  * serveur (`markItemsSeenAction`).
  *
+ * Transitions douces (ADR 0042) :
+ * - pendant le téléchargement et le déchiffrement, la porte « respire »
+ *   (classe `advent-door__leaf--loading`) : rien n'est montré avant la réponse
+ *   du serveur ;
+ * - une image est DÉCODÉE (`decodeImage`) avant le pivot et avant `onShow` :
+ *   l'animation ne part jamais sur une image à moitié prête, et ses dimensions
+ *   accompagnent l'URL pour réserver sa place ;
+ * - `autoOpen` (visionneuse, option A) : une case déjà vue s'ouvre seule
+ *   après 300 ms de présence sur son étape (`AUTO_OPEN_DELAY_MS`), par le
+ *   même parcours qu'un toucher (route de révélation, vérification,
+ *   déchiffrement), sans miniature préalable, une seule fois et seulement si
+ *   personne n'a encore agi sur la porte ; règle dans `slot-auto-open`.
+ *
  * L'appelant fournit l'item avec le calendrier et l'expéditeur attendus (le
  * PROPRIÉTAIRE du calendrier, jamais l'expéditeur annoncé par le serveur) et
  * la clé de signature retenue par le contrôle local (`useTrustedSenders`).
- * Les URL `blob:` sont révoquées dès qu'elles ne sont plus affichées, ou
- * aussitôt si elles arrivent après le départ de la porte (relecture 7a, N2).
+ * URL `blob:` : la porte révoque elle-même sa miniature (dès qu'elle n'est
+ * plus affichée), une photo arrivée après son départ (aussitôt, relecture 7a,
+ * N2) et une photo en attente de la fin du pivot si elle est quittée avant.
+ * Une photo confiée par `onShow` appartient à l'appelant, qui la révoque.
  */
 import type { MediaType } from '@lueur/core';
+import { motion } from '@lueur/design-tokens';
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   useSyncExternalStore,
@@ -43,14 +63,18 @@ import type { CalendarSlot } from '../../application/received-ports';
 import type { OpenableItem } from '../media-opening';
 import type { SeenItems } from '../seen-items';
 import { formatRevealLocal } from './reveal-local-format';
+import { decodeImage } from './media-decode';
 import { loadMedia, mediaErrorMessage, type MediaLoadResult } from './media-loader';
+import { AUTO_OPEN_DELAY_MS, shouldAutoOpen } from './slot-auto-open';
+import type { MediaSize } from './received-month/media-cache';
 
 /**
  * Durée de l'animation d'ouverture, en millisecondes : celle de la transition
- * de `.advent-door__leaf` dans globals.css (à garder égales). La photo n'est
- * montrée qu'une fois la porte pivotée.
+ * de `.advent-door__leaf` dans globals.css (`--duration-slow`). Les deux
+ * viennent du même jeton (`motion.durationsMs.slow`, ADR 0042) : elles ne
+ * peuvent plus diverger. La photo n'est montrée qu'une fois la porte pivotée.
  */
-export const DOOR_OPENING_MS = 700;
+export const DOOR_OPENING_MS = motion.durationsMs.slow;
 
 /**
  * Révoque une URL `blob:` à la fin de son affichage : au remplacement par une
@@ -63,7 +87,7 @@ export const DOOR_OPENING_MS = 700;
  * @param url - URL affichée, ou `null`.
  * @example
  * ```ts
- * useRevokedOnChange(shown?.url ?? null);
+ * useRevokedOnChange(thumbnail); // miniature de la porte, ou `null`
  * ```
  */
 export function useRevokedOnChange(url: string | null): void {
@@ -182,12 +206,23 @@ export interface SlotDoorProps {
   /** Rend une place réservée mais pas utilisée. */
   readonly releaseThumbnailSlot: () => void;
   /**
-   * Affiche une photo ou une vidéo en grand ; l'URL est alors révoquée par la
-   * vue. Le type est celui de l'item SIGNÉ qui a servi au déchiffrement
+   * Affiche une photo ou une vidéo en grand ; l'URL appartient alors à la vue,
+   * qui la révoque (la visionneuse : à l'éviction de sa mémoire bornée ou à sa
+   * fermeture, ADR 0042). Le type est celui de l'item SIGNÉ qui a servi au déchiffrement
    * (ADR 0037) : la vue choisit image ou lecteur d'après lui, même si la
    * liste a changé entre-temps (relecture de l'interface vidéo, N3).
+   * `size` : dimensions de l'image décodée (ADR 0042), ou `null` (vidéo, ou
+   * décodage impossible).
    */
-  readonly onShow: (url: string, mediaType: MediaType) => void;
+  readonly onShow: (url: string, mediaType: MediaType, size: MediaSize | null) => void;
+  /**
+   * Ouvre seule une case DÉJÀ VUE après `AUTO_OPEN_DELAY_MS` (300 ms) de
+   * présence (visionneuse, ADR 0042, option A), sans attendre un toucher et
+   * sans charger sa miniature. Sans
+   * effet sur une case fermée ou jamais vue : celle-ci attend toujours le
+   * geste « Ouvrir ».
+   */
+  readonly autoOpen?: boolean;
 }
 
 /** État d'une case ouverte. */
@@ -200,14 +235,16 @@ type DoorPhase =
 
 /**
  * Une case du calendrier : porte verrouillée (rien n'est demandé au serveur),
- * porte à ouvrir, ou porte déjà ouverte avec sa miniature.
+ * porte à ouvrir, porte déjà ouverte avec sa miniature, ou (avec `autoOpen`)
+ * porte déjà vue qui s'ouvre seule.
  *
  * @param props - Voir `SlotDoorProps`.
  * @returns La case.
  * @example
  * ```tsx
  * <SlotDoor userId={id} slot={slot} item={item} signingKey={key} seen={seen}
- *   takeThumbnailSlot={budget.take} releaseThumbnailSlot={budget.release} onShow={show} />
+ *   takeThumbnailSlot={budget.take} releaseThumbnailSlot={budget.release}
+ *   autoOpen onShow={(url, mediaType, size) => show(url, mediaType, size)} />
  * ```
  */
 export function SlotDoor({
@@ -219,6 +256,7 @@ export function SlotDoor({
   takeThumbnailSlot,
   releaseThumbnailSlot,
   onShow,
+  autoOpen = false,
 }: SlotDoorProps): ReactNode {
   const date = formatRevealLocal(slot.revealLocal);
   const day = dayOf(slot.revealLocal);
@@ -270,7 +308,15 @@ export function SlotDoor({
   // miniature, une fois. Une case ouverte pendant cette visite a déjà
   // `thumbnailRequested` : sa miniature n'est pas redemandée.
   useEffect(() => {
-    if (!alreadySeen || item === null || signingKey === null || thumbnailRequested.current) {
+    // Ouverture automatique (ADR 0042, A) : la photo elle-même arrive ; une
+    // miniature serait un téléchargement de plus, aussitôt remplacé.
+    if (
+      autoOpen ||
+      !alreadySeen ||
+      item === null ||
+      signingKey === null ||
+      thumbnailRequested.current
+    ) {
       return undefined;
     }
     thumbnailRequested.current = true;
@@ -301,7 +347,100 @@ export function SlotDoor({
         releaseThumbnailSlot();
       }
     };
-  }, [alreadySeen, item, signingKey, userId, takeThumbnailSlot, releaseThumbnailSlot]);
+  }, [autoOpen, alreadySeen, item, signingKey, userId, takeThumbnailSlot, releaseThumbnailSlot]);
+
+  // Lecture de `mounted` par une fonction : après un `await`, TypeScript
+  // garderait sinon la valeur déduite avant l'attente.
+  const isMounted = (): boolean => mounted.current;
+  /**
+   * Télécharge, vérifie, déchiffre puis décode la photo de la case, fait
+   * pivoter la porte la première fois, et la confie à l'appelant.
+   */
+  const show = async (): Promise<void> => {
+    if (signingKey === null || item === null || !slot.isOpen) {
+      return;
+    }
+    const firstTime = phase !== 'open';
+    setDoor({ phase: 'loading' });
+    const result: MediaLoadResult = await loadMedia(userId, item, 'photo', signingKey);
+    if (!mounted.current) {
+      if (result.status === 'ok') {
+        URL.revokeObjectURL(result.url);
+      }
+      return;
+    }
+    if (result.status !== 'ok') {
+      setDoor({ phase: 'error', message: mediaErrorMessage(result.status) });
+      return;
+    }
+    // Décodée AVANT toute animation (ADR 0042) : la porte pivote et le
+    // Polaroid apparaît sur une image prête à peindre. Une vidéo n'a rien à
+    // décoder ici : son lecteur affiche sa première image lui-même.
+    pendingUrl.current = result.url;
+    const size = item.mediaType === 'video' ? null : await decodeImage(result.url);
+    // Relu après l'attente : la porte a pu partir pendant le décodage
+    // (`isMounted` évite que TypeScript ne fige la valeur lue plus haut).
+    if (!isMounted()) {
+      // Porte quittée pendant le décodage : l'URL a déjà été révoquée par le
+      // démontage (`pendingUrl`).
+      return;
+    }
+    thumbnailRequested.current = true;
+    seen.add(item.id);
+    if (firstTime) {
+      // La porte pivote, puis la photo apparaît (animation CSS, réduite à un
+      // fondu si l'utilisateur le demande). `DOOR_OPENING_MS` est la durée de
+      // la transition de `.advent-door__leaf` dans globals.css : même jeton.
+      setDoor({ phase: 'opening' });
+      openingTimer.current = window.setTimeout(() => {
+        openingTimer.current = null;
+        pendingUrl.current = null;
+        setDoor({ phase: 'open' });
+        onShow(result.url, item.mediaType, size);
+      }, DOOR_OPENING_MS);
+      return;
+    }
+    pendingUrl.current = null;
+    setDoor({ phase: 'open' });
+    onShow(result.url, item.mediaType, size);
+  };
+
+  // Ouverture automatique d'une case déjà vue (ADR 0042, option A). Un
+  // « événement d'effet » : l'effet ne dépend pas de `show`, recréée à chaque
+  // rendu, et ne relance donc pas un téléchargement à chaque rendu.
+  const openAutomatically = useEffectEvent(() => {
+    void show();
+  });
+  const autoOpened = useRef(false);
+  const wantsAutoOpen = shouldAutoOpen({
+    autoOpen,
+    // La tentative déjà faite est relue dans l'effet (une référence ne se lit
+    // pas pendant le rendu).
+    alreadyAttempted: false,
+    // Phase PROPRE de la porte : une porte que l'on vient d'ouvrir à la main
+    // passe par `loading`, puis `open`, et ne doit pas se rouvrir seule
+    // (relecture de sécurité, N1 : second téléchargement).
+    doorPhase: door.phase,
+    alreadySeen,
+    slotIsOpen: slot.isOpen,
+    hasItem: item !== null,
+    hasSigningKey: signingKey !== null,
+  });
+  useEffect(() => {
+    if (!wantsAutoOpen || autoOpened.current) {
+      return undefined;
+    }
+    // Après un court temps de présence sur l'étape (N2) : un balayage rapide
+    // ne télécharge pas chaque case traversée. Le minuteur est annulé si la
+    // porte part avant (et au double passage du mode strict, qui le relance).
+    const timer = window.setTimeout(() => {
+      autoOpened.current = true;
+      openAutomatically();
+    }, AUTO_OPEN_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [wantsAutoOpen]);
 
   if (!slot.isOpen || item === null) {
     return (
@@ -321,44 +460,6 @@ export function SlotDoor({
     );
   }
 
-  const show = async (): Promise<void> => {
-    if (signingKey === null) {
-      return;
-    }
-    const firstTime = phase !== 'open';
-    setDoor({ phase: 'loading' });
-    const result: MediaLoadResult = await loadMedia(userId, item, 'photo', signingKey);
-    if (!mounted.current) {
-      if (result.status === 'ok') {
-        URL.revokeObjectURL(result.url);
-      }
-      return;
-    }
-    if (result.status !== 'ok') {
-      setDoor({ phase: 'error', message: mediaErrorMessage(result.status) });
-      return;
-    }
-    thumbnailRequested.current = true;
-    seen.add(item.id);
-    if (firstTime) {
-      // La porte pivote, puis la photo apparaît (animation CSS, réduite à un
-      // fondu si l'utilisateur le demande). Les 700 ms sont la durée de la
-      // transition de `.advent-door__leaf` dans globals.css : à garder égales
-      // (constante `DOOR_OPENING_MS`).
-      setDoor({ phase: 'opening' });
-      pendingUrl.current = result.url;
-      openingTimer.current = window.setTimeout(() => {
-        openingTimer.current = null;
-        pendingUrl.current = null;
-        setDoor({ phase: 'open' });
-        onShow(result.url, item.mediaType);
-      }, DOOR_OPENING_MS);
-      return;
-    }
-    setDoor({ phase: 'open' });
-    onShow(result.url, item.mediaType);
-  };
-
   const label =
     phase === 'open'
       ? `Voir la photo du ${date}`
@@ -371,7 +472,11 @@ export function SlotDoor({
       <button
         type="button"
         className={
-          phase === 'opening' ? 'advent-door__leaf advent-door__leaf--opening' : 'advent-door__leaf'
+          phase === 'opening'
+            ? 'advent-door__leaf advent-door__leaf--opening'
+            : phase === 'loading'
+              ? 'advent-door__leaf advent-door__leaf--loading'
+              : 'advent-door__leaf'
         }
         aria-label={label}
         disabled={signingKey === null || phase === 'loading' || phase === 'opening'}

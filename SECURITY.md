@@ -1081,6 +1081,19 @@ visionneuse du jour) ; `/recus/[identifiant]` lit le calendrier puis redirige ve
   quotidien `item_download` (2 000 par compte). Juste après une ouverture, la miniature n'est pas
   redemandée. Aucune heure de l'appareil n'entre dans le calcul : la date affichée est la date
   flottante signée, et l'état ouvert ou fermé vient de la base.
+- **Ouverture seule d'une case déjà vue dans la visionneuse** (ADR 0042, D5 ;
+  `components/slot-auto-open.ts`) : une case que la **base** dit ouverte, déjà vue, avec son item
+  et une clé d'expéditeur crue, s'ouvre seule après **300 ms de présence** sur son étape
+  (`AUTO_OPEN_DELAY_MS`), par **le même parcours qu'un toucher** : route de révélation (heure du
+  serveur, fuseau effectif, URL signée de 60 s), vérification de la signature du propriétaire,
+  déchiffrement local ; sa miniature n'est alors pas chargée. Garde-fous de la relecture de
+  sécurité : une seule tentative par porte, et seulement si personne n'a encore agi sur elle (N1 :
+  pas de second téléchargement juste après une ouverture manuelle) ; le délai de 300 ms évite
+  qu'un balayage rapide lance une révélation par case traversée (N2). Une case fermée ou jamais
+  vue n'est jamais ouverte seule ; un état « vu » incohérent sur une case future ne déclenche
+  aucun appel (testé en e2e). Aucune photo voisine n'est préchargée. Un transfert déjà lancé n'est
+  pas interrompu si l'on quitte l'étape : sa réponse est jetée et son URL révoquée. Ces
+  téléchargements restent sous le compteur quotidien `item_download`.
 - **Téléchargement borné** (`envelope-fetch.ts`) : même origine seulement (`GET
 /api/item-reveal/…`, CSP `connect-src 'self'`), `cache: 'no-store'`, redirections refusées
   (`redirect: 'error'`), identifiant revalidé par Zod avant d'entrer dans le chemin, corps lu en
@@ -1132,6 +1145,16 @@ visionneuse du jour) ; `/recus/[identifiant]` lit le calendrier puis redirige ve
   ni serveur). La copie de travail est effacée après la création de la `Blob` (relecture 7a, N3).
   L'URL est **révoquée** à la fermeture, au remplacement par une autre image et au départ de la
   page ; une image arrivée après le départ de la page est révoquée aussitôt (relecture 7a, N2).
+  **Dans la visionneuse du jour** (ADR 0042, D6 ; `received-month/media-cache.ts`), les photos et
+  vidéos déchiffrées pendant une ouverture restent en mémoire pour revenir sur l'une d'elles sans
+  la retélécharger : mémoire **bornée à 8 médias** (`MAX_CACHED_MEDIA`, ordre du dernier
+  affichage), l'URL la plus ancienne étant révoquée à l'éviction, l'URL remplacée au remplacement,
+  et **toutes** à la fermeture de la visionneuse (démontage). N'y entrent que des URL `blob:`
+  locales de médias déjà révélés, vérifiés et déchiffrés ; jamais d'URL signée, rien n'est
+  journalisé. Exposition comparable à l'affichage d'une seule photo (même origine, même session),
+  mais plus longue : jusqu'à 8 photos déchiffrées restent lisibles par la page tant que la
+  visionneuse est ouverte. Avant le Polaroid, l'image est décodée (`media-decode.ts`) par une
+  image de travail qui lâche l'URL aussitôt après (relecture, N5).
 - **Aperçu de l'expéditeur** (`components/owner-preview.tsx`) : même route, même fonction
   d'ouverture, avec l'accès de l'expéditeur (`ownerGrant`) et sa propre clé de signature lue dans
   son coffre. La photo n'est chargée qu'au clic. L'Edge Function ne pose aucun gel pour
@@ -1719,6 +1742,13 @@ Supabase Cloud** (étape 9).
   Lueur (accès direct à la base, sauvegardes) peut reconstituer quel destinataire a affiché quel
   item, sans date. Assumé par Thibaut le 2026-12-05 en échange de pastilles identiques sur tous
   les appareils ; la livraison du fichier était déjà connue du serveur.
+- **Photos déchiffrées gardées pendant la visionneuse** (ADR 0042, D6) : jusqu'à 8 URL `blob:`
+  restent valides tant que la visionneuse du jour est ouverte, au lieu d'une seule. Même origine,
+  même session, révoquées à l'éviction et à la fermeture ; accepté avec le plan validé par
+  Thibaut le 2026-12-08, en échange de retours sans nouveau téléchargement.
+- **Téléchargements d'une case déjà vue sans geste** (ADR 0042, D5) : s'arrêter 300 ms sur une
+  case déjà vue la retélécharge, même si l'on ne voulait pas la revoir ; borné par le compteur
+  quotidien `item_download`, et la miniature n'est plus chargée en plus.
 - **Lectures authentifiées sans limite de débit propre** (ADR 0038, relecture de la PR 2, N2 ;
   ADR 0039) : les lectures (pages, `public.received_status()` interrogée en arrière-plan) n'ont
   pas de compteur ; la cadence de l'arrière-plan n'est bornée que par le client. Atténuations : la

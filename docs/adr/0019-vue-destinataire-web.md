@@ -2,7 +2,9 @@
 
 - Statut : accepté (décisions prises en autonomie par Claude le 2026-11-30, selon la consigne de
   Thibaut du 2026-11-29 : options recommandées, consignées ici). D3 remplacée en partie par
-  l'ADR 0038 (D1) : « déjà découverte » est enregistré en base, plus sur l'appareil.
+  l'ADR 0038 (D1) : « déjà découverte » est enregistré en base, plus sur l'appareil. D3 et D4
+  complétées par l'ADR 0042 (D5 : dans la visionneuse, une case déjà vue s'ouvre seule au lieu
+  d'afficher sa miniature ; D1 : pivot de 420 ms).
 - Date : 2026-11-30
 
 ## Contexte

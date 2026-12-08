@@ -2,7 +2,8 @@
 
 - Statut : accepté (choix de Thibaut du 2026-12-01 : « calendrier unique + filtres » ; détails
   décidés par Claude, options recommandées). D2 modifiée par l'ADR 0038 (D1) : « déjà vue » est
-  enregistré en base, plus en mémoire locale.
+  enregistré en base, plus en mémoire locale. D2 complétée par l'ADR 0042 (transitions,
+  ouverture seule d'une case déjà vue, mémoire bornée des photos déchiffrées).
 - Date : 2026-12-01
 
 ## Contexte

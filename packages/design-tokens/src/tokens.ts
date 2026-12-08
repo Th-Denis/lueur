@@ -2,7 +2,8 @@
  * Jetons de design de Lueur : piste A « Chaleureux et nostalgique » (specs,
  * section 10), choisie par Thibaut le 2026-11-30 (ADR 0014).
  *
- * Rôle : source unique des couleurs, polices, tailles et arrondis. Le web les
+ * Rôle : source unique des couleurs, polices, tailles, arrondis et jetons de
+ * mouvement (durées et courbes, ADR 0042). Le web les
  * consomme par `theme.css` (thème Tailwind 4) ; le mobile les consommera par
  * NativeWind à l'étape 10. `theme.css` est vérifié contre ce fichier par
  * `tokens.test.ts` : une divergence fait échouer la CI.
@@ -110,6 +111,38 @@ export const radii = {
   sm: '0.25rem',
   /** Boutons et cartes. */
   md: '0.5rem',
+} as const;
+
+/**
+ * Mouvement : durées (en millisecondes) et courbes des transitions de
+ * l'interface (ADR 0042).
+ *
+ * Pourquoi des nombres : le code a parfois besoin d'attendre la fin d'une
+ * animation CSS (pivot de la porte d'une case, `DOOR_OPENING_MS`) ; il lit la
+ * même valeur que `theme.css` (`--duration-*`, vérifié par tokens.test.ts).
+ * Pourquoi ces valeurs : une sortie plus brève que l'entrée (on quitte vite,
+ * on accueille en douceur), et rien au-delà d'une demi-seconde, pour qu'un
+ * enchaînement de photos reste vif sur un téléphone.
+ */
+export const motion = {
+  /** Durées, en millisecondes (`--duration-fast`, `-base`, `-slow` en CSS). */
+  durationsMs: {
+    /** Sorties, fermetures, fondus du mouvement réduit. */
+    fast: 160,
+    /** Entrées et glissements d'une étape à l'autre. */
+    base: 260,
+    /** Pivot de la porte, transformation de la porte en Polaroid. */
+    slow: 420,
+  },
+  /** Courbes (`--ease-out`, `--ease-in`, `--ease-in-out` en CSS). */
+  easings: {
+    /** Décélération : ce qui arrive. */
+    out: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+    /** Accélération : ce qui part. */
+    in: 'cubic-bezier(0.4, 0, 1, 1)',
+    /** Mouvement complet (pivot, respiration). */
+    inOut: 'cubic-bezier(0.4, 0, 0.2, 1)',
+  },
 } as const;
 
 /** Rôles de couleur, par nom. */

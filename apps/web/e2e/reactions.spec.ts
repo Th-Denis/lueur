@@ -106,13 +106,18 @@ async function openReceivedPhoto(page: Page, day: string): Promise<Locator> {
   await grid.getByRole('button', { name: 'Mois précédent' }).click();
   await grid.getByRole('button', { name: new RegExp(`^${shown} : `) }).click();
   const viewer = page.getByRole('dialog', { name: shown });
-  // Première fois : « Ouvrir la case » ; ensuite « Voir la photo ».
-  const door = viewer.getByRole('button', {
-    name: new RegExp(`^(Ouvrir la case|Voir la photo) du ${shown}`),
+  // Première fois : « Ouvrir la case », à toucher. Ensuite, déjà vue, la
+  // case s'ouvre seule (ADR 0042, option A) : on attend la photo sans cliquer.
+  const photo = viewer.locator('figure.polaroid img');
+  const firstDoor = viewer.getByRole('button', {
+    name: new RegExp(`^Ouvrir la case du ${shown}`),
   });
-  await expect(door).toBeEnabled({ timeout: 30_000 });
-  await door.click();
-  await expect(viewer.locator('figure.polaroid img')).toBeVisible({ timeout: 30_000 });
+  await expect(firstDoor.or(photo)).toBeVisible({ timeout: 30_000 });
+  if (await firstDoor.isVisible()) {
+    await expect(firstDoor).toBeEnabled({ timeout: 30_000 });
+    await firstDoor.click();
+  }
+  await expect(photo).toBeVisible({ timeout: 30_000 });
   return viewer;
 }
 

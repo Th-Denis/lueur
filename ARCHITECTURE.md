@@ -104,18 +104,18 @@ au nom de l'utilisateur. L'application mobile (étape 10) appellera l'Edge Funct
 
 ## Organisation du dépôt
 
-| Dossier                  | Rôle                                                                                 |
-| ------------------------ | ------------------------------------------------------------------------------------ |
-| `apps/web`               | Site web responsive (Next.js, App Router), CSP stricte à nonce                       |
-| `apps/mobile`            | Application Expo, squelette développé après la bêta                                  |
-| `packages/crypto`        | **Toute** la cryptographie (libsodium) ; interdite ailleurs par le lint              |
-| `packages/core`          | Types du domaine, schémas Zod, erreurs métier, client API                            |
-| `packages/design-tokens` | Jetons de design (piste A) : couleurs par rôle, polices, arrondis ; thème Tailwind 4 |
-| `supabase/`              | Configuration locale, migrations, retours arrière, tests pgTAP                       |
-| `supabase/functions/`    | Edge Functions : points d'entrée Deno ; code testé dans `_shared` (étape 6)          |
-| `docs/`                  | Spécifications, modèle de données, ADR, documents légaux                             |
-| `.github/`               | CI, analyses de sécurité, Dependabot                                                 |
-| `.claude/`               | Sous-agents, hooks et permissions de Claude Code                                     |
+| Dossier                  | Rôle                                                                                            |
+| ------------------------ | ----------------------------------------------------------------------------------------------- |
+| `apps/web`               | Site web responsive (Next.js, App Router), CSP stricte à nonce                                  |
+| `apps/mobile`            | Application Expo, squelette développé après la bêta                                             |
+| `packages/crypto`        | **Toute** la cryptographie (libsodium) ; interdite ailleurs par le lint                         |
+| `packages/core`          | Types du domaine, schémas Zod, erreurs métier, client API                                       |
+| `packages/design-tokens` | Jetons de design (piste A) : couleurs par rôle, polices, arrondis, mouvement ; thème Tailwind 4 |
+| `supabase/`              | Configuration locale, migrations, retours arrière, tests pgTAP                                  |
+| `supabase/functions/`    | Edge Functions : points d'entrée Deno ; code testé dans `_shared` (étape 6)                     |
+| `docs/`                  | Spécifications, modèle de données, ADR, documents légaux                                        |
+| `.github/`               | CI, analyses de sécurité, Dependabot                                                            |
+| `.claude/`               | Sous-agents, hooks et permissions de Claude Code                                                |
 
 Paquets prévus par les specs : `packages/ui-web`, `packages/ui-native`.
 
@@ -254,11 +254,12 @@ Points d'entrée du paquet, chacun réservé à son environnement :
 ## Design system (étape 5a)
 
 Détail et ajout d'un jeton : [packages/design-tokens/README.md](packages/design-tokens/README.md) ;
-décisions : [ADR 0014](docs/adr/0014-design-system-piste-a.md).
+décisions : [ADR 0014](docs/adr/0014-design-system-piste-a.md) ; jetons de mouvement (`motion`,
+`--duration-*`, `--ease-*`) : [ADR 0042](docs/adr/0042-transitions-visionneuse.md).
 
 ```mermaid
 flowchart LR
-  Tokens["tokens.ts<br/>palette · colors · fonts · radii"] -.-|test de cohérence| Theme["theme.css<br/>@theme Tailwind 4"]
+  Tokens["tokens.ts<br/>palette · colors · fonts · radii · motion"] -.-|test de cohérence| Theme["theme.css<br/>@theme Tailwind 4"]
   Theme --> Globals["apps/web globals.css<br/>@import tailwindcss + thème"]
   Globals --> PostCSS["postcss.config.mjs<br/>@tailwindcss/postcss"]
   PostCSS --> CSS["Feuille de style statique<br/>servie par le site"]
@@ -1220,12 +1221,12 @@ sequenceDiagram
   N->>N: useTrustedSenders : vérification recalculée, clé retenue ou bloquée (canOpenFrom)
   N->>V: clé privée (le temps de l'opération)
   N->>N: openRecipientTitle
-  Note over N: visionneuse du jour, clic sur « Ouvrir » (case ouverte)
+  Note over N: visionneuse du jour, clic sur « Ouvrir » (case ouverte)<br/>ou, case déjà vue, 300 ms sur son étape (ADR 0042)
   N->>R: fetchEnvelope : GET …/photo, lu en flux et borné
   R-->>N: fichier chiffré
   N->>N: openMedia → openItemMedia : accès, signature, item et calendrier de la case, révision, empreinte, déchiffrement
   N->>V: plancher de révision monté
-  N->>N: URL blob:, porte qui pivote, Polaroid, pastille éteinte
+  N->>N: URL blob:, image décodée, porte qui pivote, Polaroid, pastille éteinte
   N->>A: identifiant de l'item affiché (sans attendre la réponse)
   A->>DB: compteur item_view, puis mark_items_seen (service_role)
 ```
@@ -1266,7 +1267,8 @@ aucune case ni aucun item.
 3. **Téléchargement** (`envelope-fetch.ts`, `fetchEnvelope`) : `GET /api/item-reveal/{item}/{part}`
    de notre origine (étape 6), `cache: 'no-store'`, redirections refusées, corps lu en flux et
    refusé au-delà de `MAX_MEDIA_ENVELOPE_BYTES` (l'en-tête `Content-Length` n'est pas une borne).
-   Jamais pour une case fermée ; pour une case ouverte pas encore vue, seulement au clic.
+   Jamais pour une case fermée ; pour une case ouverte pas encore vue, seulement au clic ; pour
+   une case déjà vue, dans la visionneuse, seule après 300 ms sur son étape (ADR 0042, D5).
 4. **Ouverture** (`media-opening.ts`, `openMedia`) : délègue à `openItemMedia` (`@lueur/crypto`)
    avec, comme contexte attendu, l'item **de la case affichée**, le calendrier de la page et le
    propriétaire comme expéditeur (jamais l'expéditeur annoncé par le serveur), le plancher de
@@ -1275,16 +1277,22 @@ aucune case ni aucun item.
 5. **Affichage** (`components/media-loader.ts`, `loadMedia`) : après une ouverture réussie, le
    plancher de révision monte ; l'image est copiée dans une `Blob`, les copies de travail sont
    effacées, et une URL `blob:` est créée. Elle est révoquée à la fermeture, au remplacement, au
-   démontage, ou aussitôt si elle arrive après le départ de la page.
+   démontage, ou aussitôt si elle arrive après le départ de la page. Dans la visionneuse
+   (ADR 0042, D6), la photo est d'abord décodée (`media-decode.ts`, dimensions posées sur
+   l'`<img>`), puis gardée dans une mémoire bornée à 8 médias (`received-month/media-cache.ts`) :
+   révoquée à l'éviction, au remplacement, et toutes à la fermeture de la visionneuse.
 6. **Case vue** (ADR 0038 ; avant lui, `lueur:item-seen:v1` sur l'appareil seulement, ADR 0019) :
    une case vue selon la base (`isSeen`), ou affichée pendant cette visite (mémoire `SeenItems`
    de `seen-items.ts`), affiche sa miniature quand la visionneuse la montre, au plus 25 par
    affichage de la page (`MAX_AUTO_THUMBNAILS`, `useThumbnailBudget` de
    `components/slot-door.tsx`, partagé par toute la page) ; au-delà, son numéro, et la photo au
-   clic. Voir [Cases vues et pastilles](#cases-vues-et-pastilles--à-voir--adr-0038).
+   clic. Depuis l'ADR 0042 (D5), la visionneuse ne charge plus cette miniature : la porte d'une
+   case déjà vue s'ouvre seule (`autoOpen`, règle `slot-auto-open.ts`). Voir
+   [Cases vues et pastilles](#cases-vues-et-pastilles--à-voir--adr-0038).
 7. **Animation** (`globals.css`, classes `advent-*` et `polaroid`) : CSS seulement ; la porte
-   (`SlotDoor`, `components/slot-door.tsx`) pivote en 0,7 s, puis la photo apparaît en Polaroid ;
-   `prefers-reduced-motion` réduit le tout à un fondu. Chaque case ouvrable est un bouton au nom
+   (`SlotDoor`, `components/slot-door.tsx`) « respire » pendant le téléchargement, pivote en
+   420 ms (`--duration-slow`, même jeton que `DOOR_OPENING_MS`, ADR 0042), puis la photo apparaît
+   en Polaroid ; `prefers-reduced-motion` réduit le tout à un fondu. Chaque case ouvrable est un bouton au nom
    explicite ; une case fermée affiche son jour, un cadenas et sa date, lue telle quelle (aucune
    heure de l'appareil).
 
@@ -1321,6 +1329,16 @@ aucune case ni aucun item.
   photo passe par `SlotDoor`, avec l'item attendu (calendrier de la case, propriétaire comme
   expéditeur) et la clé retenue de ce propriétaire : le parcours de 7a est inchangé. Une photo
   fermée affiche « s'ouvre le … » et n'est jamais demandée au serveur.
+- **Transitions de la visionneuse** ([ADR 0042](docs/adr/0042-transitions-visionneuse.md)) :
+  natives, sans dépendance. La visionneuse grandit depuis la case touchée (`@starting-style`) et
+  se ferme en fondu ; d'une étape à l'autre, l'étape glisse dans le sens de la navigation
+  (`<ViewTransition>` de React, types et classes dans `viewer-motion.ts`) et suit le doigt pendant
+  un balayage (`onDrag` de `use-horizontal-swipe.ts`) ; à l'ouverture, le cadre de la porte
+  devient le Polaroid, une fois l'image décodée (`media-decode.ts`). Une case déjà vue s'ouvre
+  seule après 300 ms sur son étape (`slot-auto-open.ts`) ; les médias déchiffrés pendant
+  l'ouverture restent dans une mémoire bornée (`media-cache.ts`, 8 au plus, tout révoqué à la
+  fermeture). Durées et courbes : jetons `motion` de `@lueur/design-tokens` ; CSS dans la section
+  « Transitions de la visionneuse » de `globals.css`, avec sa variante `prefers-reduced-motion`.
 - **Plein écran avec zoom** (`photo-zoom/photo-zoom.tsx`, `PhotoZoom`,
   [ADR 0033](docs/adr/0033-photo-plein-ecran-et-editeur.md), D1) : toucher la photo l'affiche
   seule, dans la `<dialog>` de la visionneuse ; pincer, double-toucher, molette, boutons et
@@ -1447,7 +1465,7 @@ route d'envoi, puis interface web (choix d'une vidéo, miniature, lecture ; ADR 
 6. **Interface** : `media-loader.ts` annonce la vidéo déchiffrée en `video/mp4`
    (`VIDEO_BLOB_TYPE`, que Chrome et Firefox exigent aussi pour les MOV des téléphones) et la
    miniature en `image/jpeg`, d'après le type signé. `SlotDoor` transmet ce type avec l'URL
-   (`onShow(url, mediaType)`) ; la visionneuse du jour (`received-month/day-viewer.tsx`) et
+   (`onShow(url, mediaType, size)`, `size` étant `null` pour une vidéo, ADR 0042) ; la visionneuse du jour (`received-month/day-viewer.tsx`) et
    l'aperçu du propriétaire (`owner-preview.tsx`) affichent alors le **lecteur**
    `video-player.tsx` : `<video>` natif avec contrôles, `muted`, `playsInline`,
    `controlsList="nodownload"`, message « format non lu » (HEVC) sans détail du fichier ; pas

@@ -12,9 +12,11 @@
  * - l'expéditeur attendu par les vérifications est toujours le propriétaire,
  *   jamais la valeur annoncée par le serveur ;
  * - la grille ne télécharge rien : seuls les états décidés par la base
- *   (`isOpen`, et `isSeen` pour les pastilles) colorent les points ; les photos ne sont demandées que dans la
- *   visionneuse (au plus `MAX_AUTO_THUMBNAILS` miniatures d'office par
- *   affichage de la page, les autres au tap) ;
+ *   (`isOpen`, et `isSeen` pour les pastilles) colorent les points ; les
+ *   photos ne sont demandées que dans la visionneuse : une case jamais vue
+ *   au toucher de « Ouvrir », une case déjà vue seule après 300 ms de
+ *   présence sur son étape, par la même route de révélation (ADR 0042,
+ *   option A) ;
  * - la date de l'appareil ne sert qu'à l'affichage (mois initial,
  *   « aujourd'hui »), jamais à décider d'une ouverture.
  *
@@ -84,7 +86,10 @@ export interface ReceivedMonthViewProps {
   readonly initialFilter: string | null;
 }
 
-/** Visionneuse ouverte : jour, et case à qui rendre le focus. */
+/**
+ * Visionneuse ouverte : jour, et case à qui rendre le focus (et depuis
+ * laquelle la visionneuse grandit, ADR 0042).
+ */
 interface OpenViewer {
   readonly day: DayKey;
   readonly trigger: HTMLButtonElement;
@@ -311,6 +316,7 @@ export function ReceivedMonthView({
           calendars={viewerCalendars}
           seen={seen}
           thumbnails={thumbnails}
+          openedFrom={viewer.trigger}
           onClose={() => {
             const { trigger } = viewer;
             setViewer(null);

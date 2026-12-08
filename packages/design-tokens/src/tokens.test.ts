@@ -7,14 +7,17 @@
  *   couleur ni police en plus ou en moins ;
  * - palette : teintes au format `#RRGGBB`, couleurs imposées par les specs
  *   (section 10) présentes, rôles qui pointent tous sur la palette ;
- * - lisibilité : texte de base à 18 px, polices locales (aucun Google Fonts).
+ * - lisibilité : texte de base à 18 px, polices locales (aucun Google Fonts) ;
+ * - mouvement (ADR 0042) : `theme.css` reprend les durées et courbes de
+ *   `motion`, une sortie reste plus brève qu'une entrée et rien ne dépasse
+ *   une demi-seconde.
  */
 import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
 import { contrastRatio, relativeLuminance } from './contrast';
-import { baseFontSize, colors, fonts, palette, radii, type ColorRole } from './tokens';
+import { baseFontSize, colors, fonts, motion, palette, radii, type ColorRole } from './tokens';
 
 /**
  * Couples (texte, fond) réellement utilisés par l'interface. Toute nouvelle
@@ -98,6 +101,22 @@ describe('theme.css', () => {
     expect(themeValue('font-mono')).toBe(fonts.mono);
     expect(themeValue('radius-sm')).toBe(radii.sm);
     expect(themeValue('radius-md')).toBe(radii.md);
+  });
+
+  it('déclare les mêmes durées et courbes de mouvement (ADR 0042)', () => {
+    expect(themeValue('duration-fast')).toBe(`${String(motion.durationsMs.fast)}ms`);
+    expect(themeValue('duration-base')).toBe(`${String(motion.durationsMs.base)}ms`);
+    expect(themeValue('duration-slow')).toBe(`${String(motion.durationsMs.slow)}ms`);
+    expect(themeValue('ease-out')).toBe(motion.easings.out);
+    expect(themeValue('ease-in')).toBe(motion.easings.in);
+    expect(themeValue('ease-in-out')).toBe(motion.easings.inOut);
+  });
+
+  it('garde la sortie plus brève que l’entrée, et tout sous une demi-seconde', () => {
+    const { fast, base, slow } = motion.durationsMs;
+    expect(fast).toBeLessThan(base);
+    expect(base).toBeLessThan(slow);
+    expect(slow).toBeLessThanOrEqual(500);
   });
 });
 
