@@ -16,10 +16,13 @@
  *   les marges automatiques ;
  * - la balise `<style>` ne porte que des améliorations facultatives (mode
  *   sombre, marges réduites sur téléphone) : sans elle, l'email reste lisible ;
- * - aucune image, aucune police distante, aucun pixel de suivi : rien n'est
- *   chargé à l'ouverture (rien ne dit à un tiers ni à nous que l'email a été
- *   lu), et rien n'est masqué quand la messagerie bloque les images. Le logo
- *   est dessiné avec deux cellules de tableau colorées ;
+ * - aucune image distante, aucune police distante, aucun pixel de suivi :
+ *   rien n'est chargé à l'ouverture (rien ne dit à un tiers ni à nous que
+ *   l'email a été lu). Seule image : l'icône du site, jointe au message
+ *   (`cid:`, `email-logo.ts`) dans les emails du serveur web. Les modèles de
+ *   Supabase Auth, qui ne peuvent pas porter de pièce jointe, affichent le
+ *   seul nom « Lueur » (ADR 0041, D2 révisée le 2026-12-08 : le logo dessiné
+ *   en cellules de tableau s'affichait mal) ;
  * - polices : Fraunces et Nunito ne sont pas installées chez les
  *   destinataires et les charger demanderait une requête distante ; on prend
  *   Georgia (proche de Fraunces) pour les titres et la police du système pour
@@ -32,12 +35,16 @@
  *
  * Sécurité :
  * - chaque texte est échappé, même s'il est fixe aujourd'hui ;
+ * - la seule source d'image possible est `cid:` + `EMAIL_LOGO_CID` (pièce
+ *   jointe du message), jamais une adresse ;
  * - le seul lien possible est un bouton dont la cible est le marqueur de
  *   gabarit `{{ .ConfirmationURL }}` de Supabase Auth (type
  *   `AuthTemplateLink`) : le serveur web ne peut pas, par construction, mettre
  *   un lien dans ses propres emails (règle 10).
  */
 import { palette } from '@lueur/design-tokens';
+
+import { EMAIL_LOGO_CID } from './email-logo';
 
 /**
  * Seule cible de lien acceptée : le marqueur que Supabase Auth remplace par
@@ -62,6 +69,15 @@ export type EmailBlock =
   /** Frise de cases décorative (aucune donnée : toujours la même). */
   | { readonly kind: 'strip' };
 
+/**
+ * En-tête de l'email :
+ * - `image` : icône du site jointe au message (`cid:`), puis le nom ; réservé
+ *   aux emails du serveur web, qui joignent l'image (`email-logo.ts`) ;
+ * - `wordmark` : le nom « Lueur » seul, pour les modèles de Supabase Auth, qui
+ *   ne peuvent pas joindre d'image (une image distante trahirait l'ouverture).
+ */
+export type EmailLogo = 'image' | 'wordmark';
+
 /** Contenu complet d'un email (textes fixes). */
 export interface EmailContent {
   /** Titre affiché en tête de la carte. */
@@ -82,9 +98,16 @@ export const EMAIL_SIGNATURE = 'L’équipe Lueur';
 /**
  * Pied de page commun. Pourquoi ce rappel : un utilisateur qui sait que Lueur
  * ne demande jamais de secret par email repère plus facilement un hameçonnage.
+ * C'est le seul conseil anti-hameçonnage des emails : la consigne « tapez
+ * vous-même l'adresse de Lueur », répétée dans le corps, rendait les emails
+ * peu naturels (retour de Thibaut du 2026-12-08) ; les emails du site n'ont
+ * de toute façon aucun lien à suivre. Pourquoi « nos alertes ne contiennent
+ * jamais de lien » (relecture de sécurité, N2) : un hameçonnage réaliste imite
+ * une alerte et y ajoute un lien vers une fausse page de connexion ; c'est ce
+ * réflexe-là qu'il faut donner. Vrai aussi pour les alertes de Supabase Auth.
  */
 export const EMAIL_FOOTER =
-  'Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.';
+  'Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.';
 
 /** Phrase rassurante des alertes de sécurité. */
 export const SECURITY_ALL_GOOD = 'Si c’est bien vous, vous n’avez rien à faire.';
@@ -99,7 +122,7 @@ export const SECURITY_ALERT_CLOSING: readonly EmailBlock[] = [
   {
     kind: 'callout',
     title: 'Ce n’est pas vous ?',
-    text: 'Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.',
+    text: 'Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.',
   },
 ];
 
@@ -182,30 +205,28 @@ const DARK_RULES = [
 ].join('');
 
 /**
- * Rend le logo : un carré rouge sapin portant une case entrouverte (même
- * dessin que l'icône du site), puis le nom « Lueur ». Dessiné en cellules de
- * tableau pour éviter toute image.
+ * Rend l'en-tête : l'icône du site (si `logo` vaut `image`), puis le nom
+ * « Lueur ».
  *
- * Pourquoi `&nbsp;` avec `font-size:0;line-height:0` dans les cellules
- * vides : certaines messageries (Outlook pour Windows notamment) ignorent la
- * hauteur d'une cellule vide, ou au contraire lui donnent la hauteur d'une
- * ligne de texte ; une espace insécable de taille nulle fixe exactement les
- * dimensions demandées. Les attributs `width`/`height` doublent les styles
- * pour les moteurs qui ne lisent que les attributs.
+ * Pourquoi `alt=""` : l'icône est décorative, le nom qui la suit dit déjà
+ * tout ; un lecteur d'écran ne lit pas deux fois « Lueur », et une messagerie
+ * qui n'affiche pas l'image ne montre pas de texte de remplacement. Les
+ * attributs `width`/`height` doublent les styles pour Outlook pour Windows,
+ * qui sinon affiche l'image à sa taille réelle (192 pixels).
  *
+ * @param logo - Forme de l'en-tête.
  * @returns Le HTML de l'en-tête.
  */
-function renderHeader(): string {
+function renderHeader(logo: EmailLogo): string {
   const c = EMAIL_LIGHT_COLORS;
+  const icon =
+    logo === 'image'
+      ? `<td width="36" height="36" valign="middle" style="width:36px;height:36px;padding-right:10px;"><img src="cid:${EMAIL_LOGO_CID}" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:9px;"></td>
+`
+      : '';
   return `<tr><td style="padding:0 4px 16px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="36" height="36" align="center" valign="middle" style="width:36px;height:36px;background:${c.accent};border-radius:9px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="7" height="20" style="width:7px;height:20px;background:${c.accentDark};border:1px solid ${c.border};border-right:0;border-radius:2px 0 0 2px;font-size:0;line-height:0;">&nbsp;</td>
-<td width="9" height="20" style="width:9px;height:20px;background:${c.page};border-radius:0 2px 2px 0;font-size:0;line-height:0;">&nbsp;</td>
-</tr></table>
-</td>
-<td class="l-text" style="padding-left:10px;font-family:${SERIF};font-size:26px;line-height:36px;color:${c.text};">Lueur</td>
+${icon}<td class="l-text" style="font-family:${SERIF};font-size:26px;line-height:36px;color:${c.text};">Lueur</td>
 </tr></table>
 </td></tr>`;
 }
@@ -277,7 +298,10 @@ function renderBlock(block: EmailBlock): string {
  *   affiche le thème clair, toujours lisible.
  *
  * @param content - Contenu fixe de l'email.
- * @returns Un document HTML complet, autonome (aucune ressource externe).
+ * @param logo - Forme de l'en-tête (`wordmark` par défaut) : `image` exige que
+ *   l'envoi joigne le logo (`email-logo.ts`), sinon l'image serait cassée.
+ * @returns Un document HTML complet, sans ressource externe (la seule image
+ *   possible est la pièce jointe `cid:`).
  * @example
  * ```ts
  * const html = renderEmailHtml({
@@ -287,7 +311,7 @@ function renderBlock(block: EmailBlock): string {
  * });
  * ```
  */
-export function renderEmailHtml(content: EmailContent): string {
+export function renderEmailHtml(content: EmailContent, logo: EmailLogo = 'wordmark'): string {
   const c = EMAIL_LIGHT_COLORS;
   const title = escapeHtml(content.title);
   const body = content.blocks.map(renderBlock).join('\n');
@@ -311,7 +335,7 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <tr><td align="center" style="padding:32px 12px;">
 <!--[if mso]><table role="presentation" width="${String(MAX_WIDTH)}" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:${String(MAX_WIDTH)}px;">
-${renderHeader()}
+${renderHeader(logo)}
 <tr><td class="l-card" style="background:${c.card};border:1px solid ${c.border};border-top:4px solid ${c.accent};border-radius:8px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
 <td class="l-pad" style="padding:32px 36px;">
@@ -349,7 +373,7 @@ ${body}
  *   preheader: 'Aperçu',
  *   blocks: [{ kind: 'paragraph', text: 'Bonjour,' }],
  * });
- * // 'Bonjour,\n\nL’équipe Lueur\n\n-- \nEmail automatique de Lueur…'
+ * // 'Bonjour,\n\nL’équipe Lueur\n\n-- \nLueur, le calendrier photo…'
  * ```
  */
 export function renderEmailText(content: EmailContent): string {

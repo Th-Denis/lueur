@@ -2,8 +2,10 @@
  * Tests du gabarit commun des emails (ADR 0041).
  *
  * Règles protégées :
- * - aucun chargement distant ni image (pas de pixel de suivi, rien de
- *   masqué quand les images sont bloquées) ;
+ * - aucun chargement distant (pas de pixel de suivi) ; en-tête « nom seul »
+ *   par défaut, sans aucune image (modèles de Supabase Auth) ; en-tête
+ *   `image` : UNE seule image, dont la source est exactement la pièce jointe
+ *   `cid:` du logo (emails du site), jamais une adresse ;
  * - textes échappés : un texte ne peut pas injecter de balise ;
  * - seul lien possible : le marqueur `{{ .ConfirmationURL }}` de Supabase
  *   Auth, sur un bouton (règle 11 : aucune URL calculée) ;
@@ -19,6 +21,7 @@
 import { contrastRatio, palette } from '@lueur/design-tokens';
 import { describe, expect, it } from 'vitest';
 
+import { EMAIL_LOGO_CID } from './email-logo';
 import {
   EMAIL_DARK_COLORS,
   EMAIL_FOOTER,
@@ -117,6 +120,62 @@ describe('renderEmailHtml', () => {
   });
 });
 
+describe('renderEmailHtml : en-tête', () => {
+  /**
+   * Balises `<img>` d'un HTML.
+   *
+   * @param html - Document HTML.
+   * @returns Les balises, dans l'ordre.
+   */
+  function imageTags(html: string): string[] {
+    return html.match(/<img\b[^>]*>/gi) ?? [];
+  }
+
+  it('n’affiche par défaut que le nom « Lueur », sans aucune image', () => {
+    // Act
+    const html = renderEmailHtml(CONTENT);
+
+    // Assert : identique au rendu `wordmark` explicite, et aucune source d'image.
+    expect(html).toBe(renderEmailHtml(CONTENT, 'wordmark'));
+    expect(imageTags(html)).toEqual([]);
+    expect(html).not.toMatch(/src=|cid:/i);
+    expect(html).toMatch(/>Lueur<\/td>/);
+  });
+
+  it('met avec `image` une seule image, dont la source est exactement le logo joint', () => {
+    // Act
+    const html = renderEmailHtml(CONTENT, 'image');
+
+    // Assert : une balise, un seul `src`, valeur exacte ; décorative (`alt=""`).
+    const images = imageTags(html);
+    expect(images).toHaveLength(1);
+    expect(html.match(/src=/gi)).toHaveLength(1);
+    expect(images[0]).toContain(`src="cid:${EMAIL_LOGO_CID}"`);
+    expect(images[0]).toContain('alt=""');
+    expect(html).toMatch(/>Lueur<\/td>/);
+  });
+
+  it('ne charge rien de distant avec `image` : hors du logo joint, aucune source ni adresse', () => {
+    // Act : HTML sans la seule balise d'image autorisée.
+    const html = renderEmailHtml(CONTENT, 'image');
+    const withoutLogo = html.replace(/<img\b[^>]*>/i, '');
+
+    // Assert
+    expect(withoutLogo).not.toMatch(/<img\b|src=|cid:|srcset|background=/i);
+    expect(html).not.toMatch(/https?:|\/\/[a-z]|url\(|@import|@font-face|background-image/i);
+    expect(html).not.toMatch(/<link\b|<script\b|<iframe\b|<object\b|<video\b/i);
+  });
+
+  it('ne change que l’en-tête entre `image` et `wordmark`', () => {
+    // Act
+    const withImage = renderEmailHtml(CONTENT, 'image');
+    const withoutImage = renderEmailHtml(CONTENT);
+
+    // Assert : retirer la cellule de l'icône redonne exactement le rendu sans image.
+    expect(withImage.replace(/<td\b[^>]*><img\b[^>]*><\/td>\n/i, '')).toBe(withoutImage);
+  });
+});
+
 describe('renderEmailHtml : mode sombre', () => {
   const html = renderEmailHtml(CONTENT);
 
@@ -211,8 +270,8 @@ describe('renderEmailHtml : mode sombre', () => {
   });
 
   it('donne une classe du mode sombre à chaque fond clair qui porte du texte', () => {
-    // Arrange : fonds clairs ; les cellules du logo (`font-size:0`) sont un
-    // dessin sans texte, gardé tel quel sur son carré rouge.
+    // Arrange : fonds clairs ; les cellules de la frise (`l-cell`) et toute
+    // cellule de taille de police nulle sont un décor sans texte.
     const lightBackgrounds = [
       EMAIL_LIGHT_COLORS.page,
       EMAIL_LIGHT_COLORS.card,

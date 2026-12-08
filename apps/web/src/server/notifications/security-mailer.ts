@@ -31,7 +31,8 @@
  * avec des modèles générés depuis `auth-email-templates.ts`.
  *
  * Mise en forme : gabarit commun `email-layout.ts` (ADR 0041), HTML léger
- * sans image ni lien, avec la version texte dans le même message
+ * sans lien, avec pour seule image l'icône du site jointe au message
+ * (`cid:`, rien n'est chargé à l'ouverture), avec la version texte dans le même message
  * (`multipart/alternative`). Les alertes finissent par les mêmes blocs que
  * celles de Supabase Auth (`SECURITY_ALERT_CLOSING`) : le titulaire voit un
  * seul style d'alerte, quelle que soit leur origine.
@@ -70,6 +71,7 @@ import {
   type EmailBlock,
   type EmailContent,
 } from './email-layout';
+import { EMAIL_LOGO_CID, EMAIL_LOGO_PNG_BASE64 } from './email-logo';
 
 /** Événements signalés par email par le serveur web. */
 export type SecurityNotice =
@@ -173,7 +175,7 @@ const NOTICES: Readonly<
     subject: 'Lueur : création de vos clés recommencée',
     title: 'Création de vos clés recommencée',
     sentence:
-      'La création des clés de votre compte Lueur vient d’être recommencée depuis un lien envoyé à cette adresse. Les clés créées auparavant, jamais utilisées, ont été effacées.',
+      'La création des clés de votre compte Lueur vient d’être recommencée, à partir d’un lien envoyé à cette adresse. Les anciennes clés, qui n’avaient jamais servi, ont été effacées.',
   },
   key_set_conflict: {
     subject: 'Lueur : tentative de création de clés',
@@ -185,13 +187,12 @@ const NOTICES: Readonly<
     subject: 'Lueur : passkey ajoutée',
     title: 'Une passkey a été ajoutée',
     sentence:
-      'Une passkey vient d’être ajoutée à votre compte Lueur pour retrouver vos clés sur un nouvel appareil. Si ce n’est pas vous, retirez-la depuis les réglages de sécurité et changez votre mot de passe.',
+      'Une passkey vient d’être ajoutée à votre compte Lueur, pour retrouver vos clés sur un nouvel appareil. Si vous ne l’avez pas ajoutée, changez d’abord votre mot de passe et déconnectez les appareils que vous ne reconnaissez pas, puis retirez cette passkey dans vos réglages de sécurité.',
   },
   passkey_removed: {
     subject: 'Lueur : passkey retirée',
     title: 'Une passkey a été retirée',
-    sentence:
-      'Une passkey vient d’être retirée de votre compte Lueur. Si ce n’est pas vous, changez votre mot de passe et vérifiez vos appareils connectés.',
+    sentence: 'Une passkey vient d’être retirée de votre compte Lueur.',
   },
   device_revoked: {
     subject: 'Lueur : appareil déconnecté',
@@ -203,12 +204,9 @@ const NOTICES: Readonly<
     subject: 'Lueur : nouvelle invitation',
     title: 'Vous avez une nouvelle invitation',
     preheader: 'Quelqu’un souhaite vous ajouter à ses contacts sur Lueur.',
-    sentence: 'Vous avez reçu une ou plusieurs invitations à devenir contact sur Lueur.',
+    sentence:
+      'On vous invite à devenir contact sur Lueur. Retrouvez vos invitations dans « Mes contacts ».',
     closing: [
-      {
-        kind: 'paragraph',
-        text: 'Pour les voir, ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, puis allez dans « Mes contacts ».',
-      },
       {
         kind: 'paragraph',
         text: 'Si vous ne reconnaissez pas l’expéditeur, refusez simplement l’invitation : il n’en sera pas prévenu.',
@@ -220,15 +218,12 @@ const NOTICES: Readonly<
     title: 'Une case s’est ouverte aujourd’hui',
     preheader: 'Une surprise vous attend sur Lueur.',
     strip: true,
-    sentence: 'Une case de l’un de vos calendriers s’est ouverte aujourd’hui sur Lueur.',
+    sentence:
+      'Une case de l’un de vos calendriers vient de s’ouvrir. Ouvrez Lueur pour découvrir ce qui s’y cache !',
     closing: [
       {
-        kind: 'paragraph',
-        text: 'Pour la découvrir, ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, puis allez dans « Mes calendriers ».',
-      },
-      {
         kind: 'note',
-        text: 'Vous pouvez ne plus recevoir ces emails depuis votre espace, rubrique « Notifications ».',
+        text: 'Vous ne souhaitez plus recevoir ces emails ? Désactivez-les dans Lueur, rubrique « Notifications ».',
       },
     ],
   },
@@ -290,8 +285,24 @@ export function composeSecurityEmail(notice: SecurityNotice): {
       ...closing,
     ],
   };
-  return { subject, text: renderEmailText(content), html: renderEmailHtml(content) };
+  return { subject, text: renderEmailText(content), html: renderEmailHtml(content, 'image') };
 }
+
+/**
+ * Pièce jointe intégrée du logo, référencée par `cid:` dans le HTML.
+ * `contentDisposition: 'inline'` : nodemailer place alors l'image dans une
+ * partie `multipart/related` avec le HTML, et les messageries l'affichent
+ * dans le corps au lieu de la lister comme pièce jointe. Le nom de fichier
+ * reste fixe et neutre (aucune donnée du compte).
+ */
+const LOGO_ATTACHMENT = {
+  filename: 'lueur.png',
+  content: EMAIL_LOGO_PNG_BASE64,
+  encoding: 'base64',
+  contentType: 'image/png',
+  cid: EMAIL_LOGO_CID,
+  contentDisposition: 'inline',
+} as const;
 
 /** Sous-ensemble de la configuration utile à l'envoi. */
 export type MailerConfiguration = Pick<
@@ -377,6 +388,7 @@ export function createSecurityMailer(
           subject,
           text,
           html,
+          attachments: [LOGO_ATTACHMENT],
         });
         return true;
       } catch {

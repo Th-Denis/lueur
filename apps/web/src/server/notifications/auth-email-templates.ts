@@ -200,7 +200,7 @@ export const AUTH_EMAIL_TEMPLATES = {
         {
           kind: 'callout',
           title: 'Ce n’est pas vous ?',
-          text: 'N’ouvrez pas ce lien. Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur et changez votre mot de passe.',
+          text: 'N’ouvrez pas ce lien, et changez votre mot de passe depuis Lueur.',
         },
       ],
     },

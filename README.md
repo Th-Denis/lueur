@@ -372,7 +372,7 @@ modifier à la main.
 
 Emails ([ADR 0041](docs/adr/0041-emails-mis-en-forme.md)) : tous les emails, ceux du serveur web
 comme ceux de Supabase Auth, sortent du même gabarit
-(`apps/web/src/server/notifications/email-layout.ts`, HTML sans image ni ressource distante, plus
+(`apps/web/src/server/notifications/email-layout.ts`, HTML sans ressource distante, icône jointe au message pour le serveur web, plus
 une version texte pour le serveur web). Les modèles de Supabase Auth, dans `supabase/templates/`,
 sont **générés** depuis `apps/web/src/server/notifications/auth-email-templates.ts` : ne jamais
 les modifier à la main, `pnpm test` échoue s'ils divergent. Après une modification, régénérez-les

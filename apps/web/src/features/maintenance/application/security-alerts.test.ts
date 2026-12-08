@@ -261,8 +261,17 @@ describe('runSecurityAlerts : journal technique', () => {
       expect(Object.keys(parsed).sort()).toEqual(['at', 'event', 'level']);
       expect(parsed['event']).toMatch(/^[a-z_]+$/);
     }
+    // Pourquoi retirer `at` avant de chercher les nombres : l'horodatage peut
+    // contenir par hasard l'un d'eux (millisecondes « 977 », par exemple), ce
+    // qui faisait échouer ce test une fois sur quelques centaines.
+    const withoutTimestamps = lines
+      .map((line) => {
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+        return JSON.stringify({ ...parsed, at: null });
+      })
+      .join('\n');
     for (const value of Object.values(ALL_TRIGGERED).filter((count) => count > 0)) {
-      expect(lines.join('\n')).not.toContain(String(value));
+      expect(withoutTimestamps).not.toContain(String(value));
     }
   });
 });

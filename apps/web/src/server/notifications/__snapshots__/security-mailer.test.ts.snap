@@ -24,13 +24,8 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
 <tr><td style="padding:0 4px 16px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="36" height="36" align="center" valign="middle" style="width:36px;height:36px;background:#9E2A2B;border-radius:9px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="7" height="20" style="width:7px;height:20px;background:#7E2021;border:1px solid #C9A27E;border-right:0;border-radius:2px 0 0 2px;font-size:0;line-height:0;">&nbsp;</td>
-<td width="9" height="20" style="width:9px;height:20px;background:#F6EFE3;border-radius:0 2px 2px 0;font-size:0;line-height:0;">&nbsp;</td>
-</tr></table>
-</td>
-<td class="l-text" style="padding-left:10px;font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
+<td width="36" height="36" valign="middle" style="width:36px;height:36px;padding-right:10px;"><img src="cid:logo@lueur.photo" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:9px;"></td>
+<td class="l-text" style="font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
 </tr></table>
 </td></tr>
 <tr><td class="l-card" style="background:#FBF7F0;border:1px solid #C9A27E;border-top:4px solid #9E2A2B;border-radius:8px;">
@@ -38,13 +33,12 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <td class="l-pad" style="padding:32px 36px;">
 <h1 class="l-text" style="margin:0 0 20px;font-family:Georgia, 'Times New Roman', serif;font-weight:normal;font-size:26px;line-height:1.25;color:#3B2A1E;">Vous avez une nouvelle invitation</h1>
 <p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Bonjour,</p>
-<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Vous avez reçu une ou plusieurs invitations à devenir contact sur Lueur.</p>
-<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Pour les voir, ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, puis allez dans « Mes contacts ».</p>
+<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">On vous invite à devenir contact sur Lueur. Retrouvez vos invitations dans « Mes contacts ».</p>
 <p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Si vous ne reconnaissez pas l’expéditeur, refusez simplement l’invitation : il n’en sera pas prévenu.</p>
 <p class="l-muted" style="margin:24px 0 0;font-family:Georgia, 'Times New Roman', serif;font-style:italic;font-size:17px;color:#76573A;">L’équipe Lueur</p>
 </td></tr></table>
 </td></tr>
-<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.</td></tr>
+<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
@@ -54,16 +48,14 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
   "subject": "Lueur : nouvelle invitation",
   "text": "Bonjour,
 
-Vous avez reçu une ou plusieurs invitations à devenir contact sur Lueur.
-
-Pour les voir, ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, puis allez dans « Mes contacts ».
+On vous invite à devenir contact sur Lueur. Retrouvez vos invitations dans « Mes contacts ».
 
 Si vous ne reconnaissez pas l’expéditeur, refusez simplement l’invitation : il n’en sera pas prévenu.
 
 L’équipe Lueur
 
 -- 
-Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.",
+Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.",
 }
 `;
 
@@ -91,13 +83,8 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
 <tr><td style="padding:0 4px 16px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="36" height="36" align="center" valign="middle" style="width:36px;height:36px;background:#9E2A2B;border-radius:9px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="7" height="20" style="width:7px;height:20px;background:#7E2021;border:1px solid #C9A27E;border-right:0;border-radius:2px 0 0 2px;font-size:0;line-height:0;">&nbsp;</td>
-<td width="9" height="20" style="width:9px;height:20px;background:#F6EFE3;border-radius:0 2px 2px 0;font-size:0;line-height:0;">&nbsp;</td>
-</tr></table>
-</td>
-<td class="l-text" style="padding-left:10px;font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
+<td width="36" height="36" valign="middle" style="width:36px;height:36px;padding-right:10px;"><img src="cid:logo@lueur.photo" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:9px;"></td>
+<td class="l-text" style="font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
 </tr></table>
 </td></tr>
 <tr><td class="l-card" style="background:#FBF7F0;border:1px solid #C9A27E;border-top:4px solid #9E2A2B;border-radius:8px;">
@@ -110,12 +97,12 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 16px;"><tr>
 <td class="l-callout" style="background:#E8DCC6;border-left:4px solid #9E2A2B;border-radius:4px;padding:14px 18px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:16px;line-height:1.5;color:#3B2A1E;">
 <strong class="l-text" style="display:block;margin:0 0 4px;color:#3B2A1E;">Ce n’est pas vous ?</strong>
-<span class="l-text" style="color:#3B2A1E;">Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.</span>
+<span class="l-text" style="color:#3B2A1E;">Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.</span>
 </td></tr></table>
 <p class="l-muted" style="margin:24px 0 0;font-family:Georgia, 'Times New Roman', serif;font-style:italic;font-size:17px;color:#76573A;">L’équipe Lueur</p>
 </td></tr></table>
 </td></tr>
-<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.</td></tr>
+<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
@@ -129,12 +116,12 @@ Un appareil a été déconnecté de votre compte Lueur depuis les réglages d’
 
 Si c’est bien vous, vous n’avez rien à faire.
 
-Ce n’est pas vous ? Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.
+Ce n’est pas vous ? Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.
 
 L’équipe Lueur
 
 -- 
-Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.",
+Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.",
 }
 `;
 
@@ -162,13 +149,8 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
 <tr><td style="padding:0 4px 16px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="36" height="36" align="center" valign="middle" style="width:36px;height:36px;background:#9E2A2B;border-radius:9px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="7" height="20" style="width:7px;height:20px;background:#7E2021;border:1px solid #C9A27E;border-right:0;border-radius:2px 0 0 2px;font-size:0;line-height:0;">&nbsp;</td>
-<td width="9" height="20" style="width:9px;height:20px;background:#F6EFE3;border-radius:0 2px 2px 0;font-size:0;line-height:0;">&nbsp;</td>
-</tr></table>
-</td>
-<td class="l-text" style="padding-left:10px;font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
+<td width="36" height="36" valign="middle" style="width:36px;height:36px;padding-right:10px;"><img src="cid:logo@lueur.photo" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:9px;"></td>
+<td class="l-text" style="font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
 </tr></table>
 </td></tr>
 <tr><td class="l-card" style="background:#FBF7F0;border:1px solid #C9A27E;border-top:4px solid #9E2A2B;border-radius:8px;">
@@ -177,13 +159,12 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <h1 class="l-text" style="margin:0 0 20px;font-family:Georgia, 'Times New Roman', serif;font-weight:normal;font-size:26px;line-height:1.25;color:#3B2A1E;">Une case s’est ouverte aujourd’hui</h1>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;"><tr><td width="44" height="44" class="l-cell" style="width:44px;height:44px;background:#E8DCC6;border:1px solid #C9A27E;border-radius:6px;font-size:0;line-height:0;">&nbsp;</td><td width="8" style="width:8px;font-size:0;line-height:0;">&nbsp;</td><td width="44" height="44" class="l-cell" style="width:44px;height:44px;background:#E8DCC6;border:1px solid #C9A27E;border-radius:6px;font-size:0;line-height:0;">&nbsp;</td><td width="8" style="width:8px;font-size:0;line-height:0;">&nbsp;</td><td width="44" height="44" align="center" valign="middle" style="width:44px;height:44px;background:#9E2A2B;border-radius:6px;font-family:Georgia, 'Times New Roman', serif;font-size:20px;color:#FBF7F0;">✦</td><td width="8" style="width:8px;font-size:0;line-height:0;">&nbsp;</td><td width="44" height="44" class="l-cell" style="width:44px;height:44px;background:#E8DCC6;border:1px solid #C9A27E;border-radius:6px;font-size:0;line-height:0;">&nbsp;</td><td width="8" style="width:8px;font-size:0;line-height:0;">&nbsp;</td><td width="44" height="44" class="l-cell" style="width:44px;height:44px;background:#E8DCC6;border:1px solid #C9A27E;border-radius:6px;font-size:0;line-height:0;">&nbsp;</td></tr></table>
 <p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Bonjour,</p>
-<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Une case de l’un de vos calendriers s’est ouverte aujourd’hui sur Lueur.</p>
-<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Pour la découvrir, ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, puis allez dans « Mes calendriers ».</p>
-<p class="l-muted" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:14px;line-height:1.5;color:#76573A;">Vous pouvez ne plus recevoir ces emails depuis votre espace, rubrique « Notifications ».</p>
+<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Une case de l’un de vos calendriers vient de s’ouvrir. Ouvrez Lueur pour découvrir ce qui s’y cache !</p>
+<p class="l-muted" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:14px;line-height:1.5;color:#76573A;">Vous ne souhaitez plus recevoir ces emails ? Désactivez-les dans Lueur, rubrique « Notifications ».</p>
 <p class="l-muted" style="margin:24px 0 0;font-family:Georgia, 'Times New Roman', serif;font-style:italic;font-size:17px;color:#76573A;">L’équipe Lueur</p>
 </td></tr></table>
 </td></tr>
-<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.</td></tr>
+<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
@@ -193,16 +174,14 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
   "subject": "Lueur : une case s’est ouverte",
   "text": "Bonjour,
 
-Une case de l’un de vos calendriers s’est ouverte aujourd’hui sur Lueur.
+Une case de l’un de vos calendriers vient de s’ouvrir. Ouvrez Lueur pour découvrir ce qui s’y cache !
 
-Pour la découvrir, ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, puis allez dans « Mes calendriers ».
-
-Vous pouvez ne plus recevoir ces emails depuis votre espace, rubrique « Notifications ».
+Vous ne souhaitez plus recevoir ces emails ? Désactivez-les dans Lueur, rubrique « Notifications ».
 
 L’équipe Lueur
 
 -- 
-Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.",
+Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.",
 }
 `;
 
@@ -230,13 +209,8 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
 <tr><td style="padding:0 4px 16px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="36" height="36" align="center" valign="middle" style="width:36px;height:36px;background:#9E2A2B;border-radius:9px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="7" height="20" style="width:7px;height:20px;background:#7E2021;border:1px solid #C9A27E;border-right:0;border-radius:2px 0 0 2px;font-size:0;line-height:0;">&nbsp;</td>
-<td width="9" height="20" style="width:9px;height:20px;background:#F6EFE3;border-radius:0 2px 2px 0;font-size:0;line-height:0;">&nbsp;</td>
-</tr></table>
-</td>
-<td class="l-text" style="padding-left:10px;font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
+<td width="36" height="36" valign="middle" style="width:36px;height:36px;padding-right:10px;"><img src="cid:logo@lueur.photo" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:9px;"></td>
+<td class="l-text" style="font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
 </tr></table>
 </td></tr>
 <tr><td class="l-card" style="background:#FBF7F0;border:1px solid #C9A27E;border-top:4px solid #9E2A2B;border-radius:8px;">
@@ -249,12 +223,12 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 16px;"><tr>
 <td class="l-callout" style="background:#E8DCC6;border-left:4px solid #9E2A2B;border-radius:4px;padding:14px 18px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:16px;line-height:1.5;color:#3B2A1E;">
 <strong class="l-text" style="display:block;margin:0 0 4px;color:#3B2A1E;">Ce n’est pas vous ?</strong>
-<span class="l-text" style="color:#3B2A1E;">Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.</span>
+<span class="l-text" style="color:#3B2A1E;">Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.</span>
 </td></tr></table>
 <p class="l-muted" style="margin:24px 0 0;font-family:Georgia, 'Times New Roman', serif;font-style:italic;font-size:17px;color:#76573A;">L’équipe Lueur</p>
 </td></tr></table>
 </td></tr>
-<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.</td></tr>
+<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
@@ -268,12 +242,12 @@ Un nouvel appareil demande à s’ajouter à votre compte Lueur. La sauvegarde c
 
 Si c’est bien vous, vous n’avez rien à faire.
 
-Ce n’est pas vous ? Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.
+Ce n’est pas vous ? Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.
 
 L’équipe Lueur
 
 -- 
-Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.",
+Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.",
 }
 `;
 
@@ -301,13 +275,8 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
 <tr><td style="padding:0 4px 16px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="36" height="36" align="center" valign="middle" style="width:36px;height:36px;background:#9E2A2B;border-radius:9px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="7" height="20" style="width:7px;height:20px;background:#7E2021;border:1px solid #C9A27E;border-right:0;border-radius:2px 0 0 2px;font-size:0;line-height:0;">&nbsp;</td>
-<td width="9" height="20" style="width:9px;height:20px;background:#F6EFE3;border-radius:0 2px 2px 0;font-size:0;line-height:0;">&nbsp;</td>
-</tr></table>
-</td>
-<td class="l-text" style="padding-left:10px;font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
+<td width="36" height="36" valign="middle" style="width:36px;height:36px;padding-right:10px;"><img src="cid:logo@lueur.photo" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:9px;"></td>
+<td class="l-text" style="font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
 </tr></table>
 </td></tr>
 <tr><td class="l-card" style="background:#FBF7F0;border:1px solid #C9A27E;border-top:4px solid #9E2A2B;border-radius:8px;">
@@ -320,12 +289,12 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 16px;"><tr>
 <td class="l-callout" style="background:#E8DCC6;border-left:4px solid #9E2A2B;border-radius:4px;padding:14px 18px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:16px;line-height:1.5;color:#3B2A1E;">
 <strong class="l-text" style="display:block;margin:0 0 4px;color:#3B2A1E;">Ce n’est pas vous ?</strong>
-<span class="l-text" style="color:#3B2A1E;">Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.</span>
+<span class="l-text" style="color:#3B2A1E;">Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.</span>
 </td></tr></table>
 <p class="l-muted" style="margin:24px 0 0;font-family:Georgia, 'Times New Roman', serif;font-style:italic;font-size:17px;color:#76573A;">L’équipe Lueur</p>
 </td></tr></table>
 </td></tr>
-<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.</td></tr>
+<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
@@ -339,12 +308,12 @@ Un appareil connecté à votre compte Lueur a tenté d’enregistrer des clés d
 
 Si c’est bien vous, vous n’avez rien à faire.
 
-Ce n’est pas vous ? Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.
+Ce n’est pas vous ? Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.
 
 L’équipe Lueur
 
 -- 
-Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.",
+Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.",
 }
 `;
 
@@ -372,13 +341,8 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
 <tr><td style="padding:0 4px 16px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="36" height="36" align="center" valign="middle" style="width:36px;height:36px;background:#9E2A2B;border-radius:9px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="7" height="20" style="width:7px;height:20px;background:#7E2021;border:1px solid #C9A27E;border-right:0;border-radius:2px 0 0 2px;font-size:0;line-height:0;">&nbsp;</td>
-<td width="9" height="20" style="width:9px;height:20px;background:#F6EFE3;border-radius:0 2px 2px 0;font-size:0;line-height:0;">&nbsp;</td>
-</tr></table>
-</td>
-<td class="l-text" style="padding-left:10px;font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
+<td width="36" height="36" valign="middle" style="width:36px;height:36px;padding-right:10px;"><img src="cid:logo@lueur.photo" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:9px;"></td>
+<td class="l-text" style="font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
 </tr></table>
 </td></tr>
 <tr><td class="l-card" style="background:#FBF7F0;border:1px solid #C9A27E;border-top:4px solid #9E2A2B;border-radius:8px;">
@@ -391,12 +355,12 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 16px;"><tr>
 <td class="l-callout" style="background:#E8DCC6;border-left:4px solid #9E2A2B;border-radius:4px;padding:14px 18px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:16px;line-height:1.5;color:#3B2A1E;">
 <strong class="l-text" style="display:block;margin:0 0 4px;color:#3B2A1E;">Ce n’est pas vous ?</strong>
-<span class="l-text" style="color:#3B2A1E;">Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.</span>
+<span class="l-text" style="color:#3B2A1E;">Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.</span>
 </td></tr></table>
 <p class="l-muted" style="margin:24px 0 0;font-family:Georgia, 'Times New Roman', serif;font-style:italic;font-size:17px;color:#76573A;">L’équipe Lueur</p>
 </td></tr></table>
 </td></tr>
-<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.</td></tr>
+<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
@@ -410,12 +374,12 @@ Un code de secours vient d’être utilisé pour vous connecter à votre compte 
 
 Si c’est bien vous, vous n’avez rien à faire.
 
-Ce n’est pas vous ? Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.
+Ce n’est pas vous ? Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.
 
 L’équipe Lueur
 
 -- 
-Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.",
+Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.",
 }
 `;
 
@@ -443,13 +407,8 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
 <tr><td style="padding:0 4px 16px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="36" height="36" align="center" valign="middle" style="width:36px;height:36px;background:#9E2A2B;border-radius:9px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="7" height="20" style="width:7px;height:20px;background:#7E2021;border:1px solid #C9A27E;border-right:0;border-radius:2px 0 0 2px;font-size:0;line-height:0;">&nbsp;</td>
-<td width="9" height="20" style="width:9px;height:20px;background:#F6EFE3;border-radius:0 2px 2px 0;font-size:0;line-height:0;">&nbsp;</td>
-</tr></table>
-</td>
-<td class="l-text" style="padding-left:10px;font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
+<td width="36" height="36" valign="middle" style="width:36px;height:36px;padding-right:10px;"><img src="cid:logo@lueur.photo" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:9px;"></td>
+<td class="l-text" style="font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
 </tr></table>
 </td></tr>
 <tr><td class="l-card" style="background:#FBF7F0;border:1px solid #C9A27E;border-top:4px solid #9E2A2B;border-radius:8px;">
@@ -457,17 +416,17 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <td class="l-pad" style="padding:32px 36px;">
 <h1 class="l-text" style="margin:0 0 20px;font-family:Georgia, 'Times New Roman', serif;font-weight:normal;font-size:26px;line-height:1.25;color:#3B2A1E;">Une passkey a été ajoutée</h1>
 <p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Bonjour,</p>
-<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Une passkey vient d’être ajoutée à votre compte Lueur pour retrouver vos clés sur un nouvel appareil. Si ce n’est pas vous, retirez-la depuis les réglages de sécurité et changez votre mot de passe.</p>
+<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Une passkey vient d’être ajoutée à votre compte Lueur, pour retrouver vos clés sur un nouvel appareil. Si vous ne l’avez pas ajoutée, changez d’abord votre mot de passe et déconnectez les appareils que vous ne reconnaissez pas, puis retirez cette passkey dans vos réglages de sécurité.</p>
 <p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Si c’est bien vous, vous n’avez rien à faire.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 16px;"><tr>
 <td class="l-callout" style="background:#E8DCC6;border-left:4px solid #9E2A2B;border-radius:4px;padding:14px 18px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:16px;line-height:1.5;color:#3B2A1E;">
 <strong class="l-text" style="display:block;margin:0 0 4px;color:#3B2A1E;">Ce n’est pas vous ?</strong>
-<span class="l-text" style="color:#3B2A1E;">Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.</span>
+<span class="l-text" style="color:#3B2A1E;">Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.</span>
 </td></tr></table>
 <p class="l-muted" style="margin:24px 0 0;font-family:Georgia, 'Times New Roman', serif;font-style:italic;font-size:17px;color:#76573A;">L’équipe Lueur</p>
 </td></tr></table>
 </td></tr>
-<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.</td></tr>
+<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
@@ -477,16 +436,16 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
   "subject": "Lueur : passkey ajoutée",
   "text": "Bonjour,
 
-Une passkey vient d’être ajoutée à votre compte Lueur pour retrouver vos clés sur un nouvel appareil. Si ce n’est pas vous, retirez-la depuis les réglages de sécurité et changez votre mot de passe.
+Une passkey vient d’être ajoutée à votre compte Lueur, pour retrouver vos clés sur un nouvel appareil. Si vous ne l’avez pas ajoutée, changez d’abord votre mot de passe et déconnectez les appareils que vous ne reconnaissez pas, puis retirez cette passkey dans vos réglages de sécurité.
 
 Si c’est bien vous, vous n’avez rien à faire.
 
-Ce n’est pas vous ? Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.
+Ce n’est pas vous ? Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.
 
 L’équipe Lueur
 
 -- 
-Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.",
+Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.",
 }
 `;
 
@@ -514,13 +473,8 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
 <tr><td style="padding:0 4px 16px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="36" height="36" align="center" valign="middle" style="width:36px;height:36px;background:#9E2A2B;border-radius:9px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="7" height="20" style="width:7px;height:20px;background:#7E2021;border:1px solid #C9A27E;border-right:0;border-radius:2px 0 0 2px;font-size:0;line-height:0;">&nbsp;</td>
-<td width="9" height="20" style="width:9px;height:20px;background:#F6EFE3;border-radius:0 2px 2px 0;font-size:0;line-height:0;">&nbsp;</td>
-</tr></table>
-</td>
-<td class="l-text" style="padding-left:10px;font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
+<td width="36" height="36" valign="middle" style="width:36px;height:36px;padding-right:10px;"><img src="cid:logo@lueur.photo" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:9px;"></td>
+<td class="l-text" style="font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
 </tr></table>
 </td></tr>
 <tr><td class="l-card" style="background:#FBF7F0;border:1px solid #C9A27E;border-top:4px solid #9E2A2B;border-radius:8px;">
@@ -528,17 +482,17 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <td class="l-pad" style="padding:32px 36px;">
 <h1 class="l-text" style="margin:0 0 20px;font-family:Georgia, 'Times New Roman', serif;font-weight:normal;font-size:26px;line-height:1.25;color:#3B2A1E;">Une passkey a été retirée</h1>
 <p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Bonjour,</p>
-<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Une passkey vient d’être retirée de votre compte Lueur. Si ce n’est pas vous, changez votre mot de passe et vérifiez vos appareils connectés.</p>
+<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Une passkey vient d’être retirée de votre compte Lueur.</p>
 <p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Si c’est bien vous, vous n’avez rien à faire.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 16px;"><tr>
 <td class="l-callout" style="background:#E8DCC6;border-left:4px solid #9E2A2B;border-radius:4px;padding:14px 18px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:16px;line-height:1.5;color:#3B2A1E;">
 <strong class="l-text" style="display:block;margin:0 0 4px;color:#3B2A1E;">Ce n’est pas vous ?</strong>
-<span class="l-text" style="color:#3B2A1E;">Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.</span>
+<span class="l-text" style="color:#3B2A1E;">Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.</span>
 </td></tr></table>
 <p class="l-muted" style="margin:24px 0 0;font-family:Georgia, 'Times New Roman', serif;font-style:italic;font-size:17px;color:#76573A;">L’équipe Lueur</p>
 </td></tr></table>
 </td></tr>
-<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.</td></tr>
+<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
@@ -548,16 +502,16 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
   "subject": "Lueur : passkey retirée",
   "text": "Bonjour,
 
-Une passkey vient d’être retirée de votre compte Lueur. Si ce n’est pas vous, changez votre mot de passe et vérifiez vos appareils connectés.
+Une passkey vient d’être retirée de votre compte Lueur.
 
 Si c’est bien vous, vous n’avez rien à faire.
 
-Ce n’est pas vous ? Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.
+Ce n’est pas vous ? Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.
 
 L’équipe Lueur
 
 -- 
-Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.",
+Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.",
 }
 `;
 
@@ -585,13 +539,8 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
 <tr><td style="padding:0 4px 16px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="36" height="36" align="center" valign="middle" style="width:36px;height:36px;background:#9E2A2B;border-radius:9px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="7" height="20" style="width:7px;height:20px;background:#7E2021;border:1px solid #C9A27E;border-right:0;border-radius:2px 0 0 2px;font-size:0;line-height:0;">&nbsp;</td>
-<td width="9" height="20" style="width:9px;height:20px;background:#F6EFE3;border-radius:0 2px 2px 0;font-size:0;line-height:0;">&nbsp;</td>
-</tr></table>
-</td>
-<td class="l-text" style="padding-left:10px;font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
+<td width="36" height="36" valign="middle" style="width:36px;height:36px;padding-right:10px;"><img src="cid:logo@lueur.photo" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:9px;"></td>
+<td class="l-text" style="font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
 </tr></table>
 </td></tr>
 <tr><td class="l-card" style="background:#FBF7F0;border:1px solid #C9A27E;border-top:4px solid #9E2A2B;border-radius:8px;">
@@ -604,12 +553,12 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 16px;"><tr>
 <td class="l-callout" style="background:#E8DCC6;border-left:4px solid #9E2A2B;border-radius:4px;padding:14px 18px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:16px;line-height:1.5;color:#3B2A1E;">
 <strong class="l-text" style="display:block;margin:0 0 4px;color:#3B2A1E;">Ce n’est pas vous ?</strong>
-<span class="l-text" style="color:#3B2A1E;">Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.</span>
+<span class="l-text" style="color:#3B2A1E;">Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.</span>
 </td></tr></table>
 <p class="l-muted" style="margin:24px 0 0;font-family:Georgia, 'Times New Roman', serif;font-style:italic;font-size:17px;color:#76573A;">L’équipe Lueur</p>
 </td></tr></table>
 </td></tr>
-<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.</td></tr>
+<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
@@ -623,12 +572,12 @@ Tous les appareils connectés à votre compte Lueur viennent d’être déconnec
 
 Si c’est bien vous, vous n’avez rien à faire.
 
-Ce n’est pas vous ? Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.
+Ce n’est pas vous ? Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.
 
 L’équipe Lueur
 
 -- 
-Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.",
+Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.",
 }
 `;
 
@@ -656,13 +605,8 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
 <tr><td style="padding:0 4px 16px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="36" height="36" align="center" valign="middle" style="width:36px;height:36px;background:#9E2A2B;border-radius:9px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="7" height="20" style="width:7px;height:20px;background:#7E2021;border:1px solid #C9A27E;border-right:0;border-radius:2px 0 0 2px;font-size:0;line-height:0;">&nbsp;</td>
-<td width="9" height="20" style="width:9px;height:20px;background:#F6EFE3;border-radius:0 2px 2px 0;font-size:0;line-height:0;">&nbsp;</td>
-</tr></table>
-</td>
-<td class="l-text" style="padding-left:10px;font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
+<td width="36" height="36" valign="middle" style="width:36px;height:36px;padding-right:10px;"><img src="cid:logo@lueur.photo" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:9px;"></td>
+<td class="l-text" style="font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
 </tr></table>
 </td></tr>
 <tr><td class="l-card" style="background:#FBF7F0;border:1px solid #C9A27E;border-top:4px solid #9E2A2B;border-radius:8px;">
@@ -670,17 +614,17 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <td class="l-pad" style="padding:32px 36px;">
 <h1 class="l-text" style="margin:0 0 20px;font-family:Georgia, 'Times New Roman', serif;font-weight:normal;font-size:26px;line-height:1.25;color:#3B2A1E;">Création de vos clés recommencée</h1>
 <p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Bonjour,</p>
-<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">La création des clés de votre compte Lueur vient d’être recommencée depuis un lien envoyé à cette adresse. Les clés créées auparavant, jamais utilisées, ont été effacées.</p>
+<p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">La création des clés de votre compte Lueur vient d’être recommencée, à partir d’un lien envoyé à cette adresse. Les anciennes clés, qui n’avaient jamais servi, ont été effacées.</p>
 <p class="l-text" style="margin:0 0 16px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;line-height:1.55;color:#3B2A1E;">Si c’est bien vous, vous n’avez rien à faire.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 16px;"><tr>
 <td class="l-callout" style="background:#E8DCC6;border-left:4px solid #9E2A2B;border-radius:4px;padding:14px 18px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:16px;line-height:1.5;color:#3B2A1E;">
 <strong class="l-text" style="display:block;margin:0 0 4px;color:#3B2A1E;">Ce n’est pas vous ?</strong>
-<span class="l-text" style="color:#3B2A1E;">Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.</span>
+<span class="l-text" style="color:#3B2A1E;">Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.</span>
 </td></tr></table>
 <p class="l-muted" style="margin:24px 0 0;font-family:Georgia, 'Times New Roman', serif;font-style:italic;font-size:17px;color:#76573A;">L’équipe Lueur</p>
 </td></tr></table>
 </td></tr>
-<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.</td></tr>
+<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
@@ -690,16 +634,16 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
   "subject": "Lueur : création de vos clés recommencée",
   "text": "Bonjour,
 
-La création des clés de votre compte Lueur vient d’être recommencée depuis un lien envoyé à cette adresse. Les clés créées auparavant, jamais utilisées, ont été effacées.
+La création des clés de votre compte Lueur vient d’être recommencée, à partir d’un lien envoyé à cette adresse. Les anciennes clés, qui n’avaient jamais servi, ont été effacées.
 
 Si c’est bien vous, vous n’avez rien à faire.
 
-Ce n’est pas vous ? Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.
+Ce n’est pas vous ? Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.
 
 L’équipe Lueur
 
 -- 
-Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.",
+Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.",
 }
 `;
 
@@ -727,13 +671,8 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
 <tr><td style="padding:0 4px 16px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="36" height="36" align="center" valign="middle" style="width:36px;height:36px;background:#9E2A2B;border-radius:9px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="7" height="20" style="width:7px;height:20px;background:#7E2021;border:1px solid #C9A27E;border-right:0;border-radius:2px 0 0 2px;font-size:0;line-height:0;">&nbsp;</td>
-<td width="9" height="20" style="width:9px;height:20px;background:#F6EFE3;border-radius:0 2px 2px 0;font-size:0;line-height:0;">&nbsp;</td>
-</tr></table>
-</td>
-<td class="l-text" style="padding-left:10px;font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
+<td width="36" height="36" valign="middle" style="width:36px;height:36px;padding-right:10px;"><img src="cid:logo@lueur.photo" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:9px;"></td>
+<td class="l-text" style="font-family:Georgia, 'Times New Roman', serif;font-size:26px;line-height:36px;color:#3B2A1E;">Lueur</td>
 </tr></table>
 </td></tr>
 <tr><td class="l-card" style="background:#FBF7F0;border:1px solid #C9A27E;border-top:4px solid #9E2A2B;border-radius:8px;">
@@ -746,12 +685,12 @@ body{margin:0;padding:0;-webkit-text-size-adjust:100%;}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 16px;"><tr>
 <td class="l-callout" style="background:#E8DCC6;border-left:4px solid #9E2A2B;border-radius:4px;padding:14px 18px;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:16px;line-height:1.5;color:#3B2A1E;">
 <strong class="l-text" style="display:block;margin:0 0 4px;color:#3B2A1E;">Ce n’est pas vous ?</strong>
-<span class="l-text" style="color:#3B2A1E;">Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.</span>
+<span class="l-text" style="color:#3B2A1E;">Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.</span>
 </td></tr></table>
 <p class="l-muted" style="margin:24px 0 0;font-family:Georgia, 'Times New Roman', serif;font-style:italic;font-size:17px;color:#76573A;">L’équipe Lueur</p>
 </td></tr></table>
 </td></tr>
-<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.</td></tr>
+<tr><td class="l-muted" style="padding:20px 8px 0;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.5;color:#76573A;">Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
@@ -765,11 +704,11 @@ Une application de validation en deux étapes avait été ajoutée à votre comp
 
 Si c’est bien vous, vous n’avez rien à faire.
 
-Ce n’est pas vous ? Ouvrez Lueur en tapant vous-même son adresse dans votre navigateur, changez votre mot de passe et vérifiez vos appareils connectés.
+Ce n’est pas vous ? Changez votre mot de passe depuis Lueur et vérifiez vos appareils connectés.
 
 L’équipe Lueur
 
 -- 
-Email automatique de Lueur, calendrier photo chiffré de bout en bout. Lueur ne vous demandera jamais votre mot de passe ni votre phrase de récupération par email.",
+Lueur, le calendrier photo chiffré de bout en bout. Nos alertes de sécurité ne contiennent jamais de lien, et nous ne vous demanderons jamais votre mot de passe ni votre phrase de récupération.",
 }
 `;

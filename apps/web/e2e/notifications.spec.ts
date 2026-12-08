@@ -13,8 +13,9 @@
  *   case s'ouvre AUJOURD'HUI dans leur fuseau effectif ; deux appels
  *   SIMULTANÉS de la route, puis un troisième : la destinataire reçoit UN
  *   SEUL email « Lueur : une case s’est ouverte », sans titre, pseudo, lien
- *   ni identifiant ; une seule réservation en base ; l'expéditrice n'est pas
- *   notifiée ;
+ *   ni identifiant ; pour seule image le logo, joint au message (partie
+ *   intégrée `cid:`, PNG), aucune autre source d'image ; une seule
+ *   réservation en base ; l'expéditrice n'est pas notifiée ;
  * - préférence (D4) : « Réglages > Notifications » atteinte depuis
  *   « /espace », case décochée puis enregistrée → `profiles.notify_by_email`
  *   faux en base, état conservé au rechargement, AUCUN email ni réservation
@@ -82,6 +83,11 @@ import { addPhotosToDay, closeDay } from './support/day-editor';
 const DISPATCH_PATH = '/api/internal/notifications/dispatch';
 /** Sujet fixe de l'email (security-mailer.ts). */
 const SUBJECT = 'Lueur : une case s’est ouverte';
+/**
+ * Identifiant de contenu du logo joint aux emails du site (même valeur que
+ * `EMAIL_LOGO_CID` ; les e2e n'importent pas le code du serveur).
+ */
+const LOGO_CID = 'logo@lueur.photo';
 /** Titre du calendrier : ne doit jamais apparaître dans l'email. */
 const TITLE = 'Avent de Noémie';
 /** Page des préférences. */
@@ -399,8 +405,23 @@ test.describe('email du jour de révélation', () => {
       expect(part).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/i);
       expect(part).not.toMatch(/\d/);
     }
-    expect(email.html).not.toMatch(/https?:|www\.|href|<a\b|src=|<img\b|url\(/i);
+    // Seule image : le logo joint au message (ADR 0041). Une seule balise, dont
+    // la source est exactement `cid:logo@lueur.photo` ; hors de cette balise,
+    // ni lien, ni adresse, ni autre source d'image.
+    const images = email.html.match(/<img\b[^>]*>/gi) ?? [];
+    expect(images).toHaveLength(1);
+    expect(email.html.match(/src="[^"]*"/gi)).toEqual([`src="cid:${LOGO_CID}"`]);
+    const htmlWithoutLogo = email.html.replace(images[0] ?? '', '');
+    expect(htmlWithoutLogo).not.toMatch(
+      /https?:|www\.|href|<a\b|src=|srcset|cid:|<img\b|url\(|background=|background-image/i,
+    );
     expect(email.html).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/i);
+    // La partie intégrée correspondante voyage dans le message : PNG, nom
+    // neutre, même cid ; aucune autre pièce jointe.
+    expect(email.inline).toEqual([
+      { fileName: 'lueur.png', contentType: 'image/png', contentId: LOGO_CID },
+    ]);
+    expect(email.attachments).toEqual([]);
     // Toutes les valeurs interdites restent cherchées dans le HTML brut (un
     // attribut pourrait en porter une, invisible dans le texte affiché) ; seuls
     // les chiffres, présents dans le CSS, sont limités au texte visible.
@@ -419,7 +440,8 @@ test.describe('email du jour de révélation', () => {
     ]) {
       expect(email.html).not.toContain(forbidden);
     }
-    expect(email.text).toContain('Une case de l’un de vos calendriers s’est ouverte aujourd’hui');
+    expect(email.text).toContain('Une case de l’un de vos calendriers vient de s’ouvrir.');
+    expect(email.text).not.toMatch(/tapant vous-même|son adresse dans votre navigateur/i);
     // Gabarit commun (ADR 0041) : HTML mis en forme et version texte dans le même message.
     expect(email.html).toContain('<meta name="color-scheme" content="light dark">');
     expect(visibleEmailText(email.html)).toContain('Une case s’est ouverte aujourd’hui');
