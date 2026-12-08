@@ -39,7 +39,10 @@ import { newTestEmail } from '../support/local-stack';
 /**
  * Image officielle de ZAP, canal `stable`, épinglée par l'empreinte de son
  * index multi-plateforme (règle 9 ; construite le 2026-11-29, ADR 0043, D2).
- * Mise à jour : relire les notes de version, puis remplacer l'empreinte.
+ * Dependabot ne suit pas cette empreinte (ni Dockerfile ni workflow) : elle
+ * est révisée à la main à chaque revue de sécurité, en reprenant la dernière
+ * image `stable` âgée d'au moins 7 jours, après lecture de ses notes de
+ * version.
  */
 const ZAP_IMAGE =
   'ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c';

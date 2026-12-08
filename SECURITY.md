@@ -25,8 +25,10 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > ADR 0029 ; pastille sans chiffre et email du jour de révélation en secours du push, ADR 0030).
 > Une alpha tourne depuis le 2026-12-01 sur lueur.photo avec deux personnes (ADR 0025) : des
 > données réelles y sont traitées. Les alertes sur comportements anormaux sont en place (8c-1,
-> ADR 0040) ; restent à mettre en place avant la bêta : procédure d'incident (8c-2), scan ZAP et
-> tests de charge (8d), limite de débit à la passerelle (ADR 0039, D3), sauvegardes quotidiennes
+> ADR 0040) et la procédure d'incident est écrite (8c-2, `docs/securite/incident.md`) ; le scan
+> dynamique OWASP ZAP tourne en CI (8d-1, ADR 0043) ; restent à mettre en place avant la bêta :
+> tests de charge et revue de sécurité (8d),
+> limite de débit à la passerelle (ADR 0039, D3), sauvegardes quotidiennes
 > chiffrées et restauration testée (voir « Conditions de mise en ligne de la bêta » dans les
 > limites assumées). Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
@@ -154,6 +156,27 @@ zizmor, `pnpm audit`, dependency-review ([ADR 0002](docs/adr/0002-versions-et-ch
 n'importe **aucun paquet distant** (voir
 [Révélation et livraison des fichiers](#révélation-et-livraison-des-fichiers-étape-6)).
 
+**Scan dynamique OWASP ZAP** (en place, étape 8d-1, [ADR 0043](docs/adr/0043-scan-zap.md)) — job
+`zap` de la CI, bloquant :
+
+- cible : la copie de l'application démarrée par la CI (build de production, pile Supabase
+  locale), **jamais la production** ; image officielle de ZAP épinglée par empreinte, lancée en
+  `-silent` ;
+- plan versionné (`apps/web/zap/plan.yaml`) : exploration sans soumission de formulaire, scan
+  passif puis actif ; pages connectées scannées avec la session d'un compte de test jetable
+  (code 200 exigé, session vérifiée encore valide à la fin), pages publiques sans session ;
+- **critère bloquant** : aucune alerte de risque **élevé ou moyen** ; les alertes faibles restent
+  dans le rapport (artefact de 14 jours, sans le niveau informatif, le dépôt étant public) ;
+- une alerte jugée fausse ou acceptée est déclassée **une par une** dans le job `alertFilter` du
+  plan, avec sa justification en commentaire et, si besoin, une ligne ici ; jamais par une
+  exclusion large. Seule alerte déclassée : 10202 « Absence of Anti-CSRF Tokens » sur les
+  formulaires des actions serveur (voir « Protection CSRF des actions serveur » dans
+  [Authentification web](#authentification-web)) ;
+- non couverts par ZAP : les actions serveur (POST `Next-Action`), les appels directs à Supabase
+  et les routes dynamiques d'un calendrier ou de médias (le compte de test n'a ni calendrier ni
+  photo) ; ils restent couverts par les tests d'autorisation (e2e et pgTAP), un jeu de données de
+  scan est prévu en 8d-3.
+
 **Développement agentique** (en place) — hooks Claude Code qui refusent l'accès aux fichiers de
 secrets et demandent une confirmation humaine avant toute commande destructrice ; sous-agent de
 relecture de sécurité en lecture seule ([.claude/README.md](.claude/README.md)).
@@ -177,7 +200,8 @@ l'un d'eux est importé par un composant client.
   refresh token), et impossibles à déposer depuis un sous-domaine voisin grâce au préfixe
   `__Host-` ;
 - SameSite=Lax parce qu'un lien reçu par email ouvre une navigation de premier niveau ; les
-  actions serveur restent protégées du CSRF par le contrôle d'origine de Next.js ;
+  actions serveur restent protégées du CSRF par le contrôle d'origine de Next.js (voir
+  ci-dessous) ;
 - **cookie d'appareil connu** `__Host-lueur-device` (httpOnly, Secure, SameSite=Strict, 90 jours),
   posé après une connexion réussie : authentifié par BLAKE2b à clé, lié à l'empreinte de l'email
   du compte, comparé à temps constant (`timingSafeEqual`). Il exempte cet appareil du verrou par
@@ -189,6 +213,30 @@ l'un d'eux est importé par un composant client.
 vérificateur étant dans un cookie de ce navigateur. Un lien intercepté (boîte mail compromise,
 journal d'un proxy) ne s'ouvre pas ailleurs. La destination après le lien est prise dans une liste
 fermée : aucune redirection ouverte.
+
+**Protection CSRF des actions serveur** (en place ; prouvée depuis l'étape 8d-1,
+[ADR 0043](docs/adr/0043-scan-zap.md), D4) : toute mutation passe par une action serveur de
+Next.js, sans jeton anti-CSRF ; aucun formulaire POST n'est écrit à la main.
+
+- Next.js refuse une action dont l'en-tête `Origin` désigne un autre hôte que celui de la requête,
+  ou vaut `null` (iframe isolée, page `data:`, certaines redirections) ; aucune origine
+  supplémentaire n'est autorisée (`serverActions.allowedOrigins` non défini) ;
+- les cookies de session sont `SameSite=Lax` : un POST intersite ne les porte pas ;
+- le test e2e `apps/web/e2e/server-actions-csrf.spec.ts` le prouve sur les deux chemins d'envoi,
+  avec JavaScript (`fetch` et en-tête `Next-Action`) et sans JavaScript (formulaire multipart
+  natif) : la requête capturée, rejouée avec la session depuis une autre origine ou avec
+  `Origin: null`, est refusée sans rien modifier ; la même, rejouée depuis la bonne origine, est
+  acceptée (témoin) ;
+- une requête **sans** `Origin` est acceptée par Next.js (avec un avertissement) : un navigateur
+  envoie toujours `Origin` sur un POST d'une autre origine, et le cookie `SameSite=Lax`
+  n'accompagnerait pas un POST intersite. Accepté ;
+- c'est pourquoi l'alerte ZAP 10202 « Absence of Anti-CSRF Tokens » est déclassée, pour ces seuls
+  formulaires (balise exacte `action="" encType="multipart/form-data" method="POST"`), dans
+  `apps/web/zap/plan.yaml`. Le filtre ne regarde que la balise : un formulaire écrit à la main
+  avec la même balise serait aussi déclassé, d'où la règle ci-dessus ;
+- les routes HTTP (`/api/…`) n'ont pas cette protection native : elles ont leur propre contrôle
+  d'origine (`server/http/same-origin.ts`, voir
+  [Calendriers et photos programmées](#calendriers-et-photos-programmées)).
 
 **Verrouillage progressif** :
 
@@ -2099,14 +2147,15 @@ Supabase Cloud** (étape 9).
   - **sauvegardes quotidiennes chiffrées** de la base et **restauration testée** (specs,
     « Infrastructure ») : reportées « avant la bêta » par Thibaut le 2026-12-07 ; l'alpha n'a
     donc ni sauvegarde organisée par Lueur ni restauration éprouvée ;
-  - procédure d'incident écrite (8c-2), scan ZAP et tests de charge (8d).
+  - tests de charge et revue de sécurité (8d) ; la procédure d'incident est écrite (8c-2) ; le scan ZAP
+    tourne en CI depuis 8d-1 (ADR 0043), contre la copie de la CI et non contre la production.
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
   accidents mais ne résiste pas à un contournement volontaire.
 
 ## Réponse aux incidents
 
-Procédure détaillée à rédiger avant la bêta (étape 8c-2, `docs/securite/incident.md`, déjà cité
-par l'email d'alerte d'exploitation de 8c-1). Principes retenus :
+Procédure détaillée : `docs/securite/incident.md` (étape 8c-2), citée par l'email d'alerte
+d'exploitation de 8c-1. Principes retenus :
 
 1. Contenir : révoquer les jetons et clés concernés, couper l'accès en cause.
 2. Évaluer l'impact, en s'appuyant sur `audit_log`.

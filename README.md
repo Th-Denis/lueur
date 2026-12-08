@@ -48,7 +48,8 @@ ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
 - Node.js 26 LTS (version exacte dans [.nvmrc](.nvmrc))
 - pnpm 12 (version exacte dans le champ `packageManager` de [package.json](package.json))
-- Docker, pour la base Supabase locale. La CLI Supabase est installée par `pnpm install`, en
+- Docker, pour la base Supabase locale et pour le scan OWASP ZAP (image officielle épinglée,
+  téléchargée au premier lancement). La CLI Supabase est installée par `pnpm install`, en
   version figée : rien d'autre à installer.
 
 ## Démarrage
@@ -347,6 +348,20 @@ déclencheurs du planificateur en même temps) en cas de doute : voir [SECURITY.
 | `pnpm db:test`                | Tests de la base (pgTAP) : garde-fous de schéma, RLS, fonctions                                                         |
 | `pnpm db:lint`                | Lint du schéma (`public`, `private`, `audit`)                                                                           |
 | `pnpm db:check-rollbacks`     | Vérifie que chaque migration a un retour arrière exact                                                                  |
+
+Scan dynamique OWASP ZAP ([ADR 0043](docs/adr/0043-scan-zap.md)), lancé par le job `zap` de la
+CI contre la copie locale de l'application, jamais contre la production :
+
+| Commande                            | Rôle                                                                                                                                                                               |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm --filter @lueur/web test:zap` | Crée un compte de test, lance ZAP (Docker) sur le build de production et échoue s'il reste une alerte de risque élevé ou moyen ; rapports JSON et HTML dans `apps/web/zap/report/` |
+
+Prérequis : la pile Supabase locale démarrée (`pnpm db:start`). Le scan dure une vingtaine de
+minutes. Il utilise `docker run --network host` pour joindre l'application sur `127.0.0.1` :
+prévu pour Linux (le runner de la CI), non garanti avec Docker Desktop sous Windows ou macOS. En CI, la durée des jetons est portée à une heure
+dans la copie de `supabase/config.jsonc` du job : en local, un scan qui dépasse 15 minutes perd sa
+session et échoue (contrôle final du test). Toute alerte acceptée se déclasse une par une, avec sa
+justification, dans `apps/web/zap/plan.yaml` (job `alertFilter`).
 
 Nouvelle migration : `pnpm exec supabase migration new <nom>`, plus son retour arrière dans
 `supabase/rollbacks/` (voir [DATA_MODEL.md](docs/DATA_MODEL.md)).

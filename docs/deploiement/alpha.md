@@ -133,8 +133,9 @@ nouvelle version se déploie de la même façon.
 
 - Instance partagée avec d'autres projets : la configuration du site (clé `service_role`
   comprise) est lisible par root sur cette instance.
-- Pas de supervision ni d'alerte (8c), pas de scan ZAP ni de test de charge (8d), pas de textes
-  juridiques.
+- Supervision par alertes en place (8c-1, ADR 0040), procédure d'incident écrite (8c-2) ; pas de
+  test de charge (8d), pas de textes juridiques. Le scan OWASP ZAP (8d-1, ADR 0043) vise la copie
+  de l'application démarrée par la CI, jamais cette instance.
 - Infrastructure hors Terraform.
 - Sauvegardes : celles de ton plan Supabase (le plan gratuit n'en garantit pas) : n'utilise que
   des photos que tu peux perdre.

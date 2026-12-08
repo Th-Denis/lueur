@@ -47,6 +47,15 @@ Le plan (`apps/web/zap/plan.yaml`, Automation Framework de ZAP) est relu comme d
 - le cookie de session n'est ajouté (règle `replacer`) qu'aux pages connectées et aux routes de
   médias : les pages publiques (connexion, inscription, mot de passe oublié) sont scannées sans
   session, comme un visiteur ;
+- ZAP ne remplace pas les variables d'environnement dans les règles du job `replacer` (premier
+  passage en CI : la session n'était jamais envoyée). Le plan versionné porte donc deux marqueurs,
+  `__LUEUR_ZAP_ORIGIN__` et `__LUEUR_ZAP_COOKIE__`, que le test remplace avant le scan ; le plan
+  complété est écrit dans `apps/web/zap/run/` (ignoré par git, jamais publié comme artefact,
+  effacé après le scan). Le test échoue si un marqueur manque ou reste, sans jamais afficher le
+  cookie dans le journal public de la CI ;
+- les pages connectées connues sont demandées d'abord (job `requestor`) avec un code **200
+  exigé** : une session absente ou expirée (redirection vers `/connexion`) fait échouer le plan au
+  lieu de laisser passer un scan « vert » des seules pages publiques ;
 - **exploration** : spider classique, à partir d'une liste de pages connues, **sans soumettre de
   formulaire** (`postForm: false`). Pourquoi : les formulaires de Next.js déclenchent des actions
   serveur même sans JavaScript (déconnexion de tous les appareils, suppression d'un calendrier…) ;
@@ -81,9 +90,21 @@ réelle est le contrôle de l'en-tête `Origin` par Next.js et les cookies `Same
 la balise : un formulaire POST écrit à la main avec la même balise serait aussi déclassé, d'où la
 règle de faire passer toute mutation par une action serveur.
 
+## Alternatives écartées
+
+- **Scan actif de lueur.photo** : risques sur la production partagée, données parasites, quotas de
+  Supabase Cloud.
+- **Action GitHub `zaproxy/action-full-scan`** : elle télécharge l'image par son étiquette (non
+  épinglée) et n'accepte pas facilement une session authentifiée ; le plan d'automatisation fait la
+  même chose, versionné et relu.
+- **Authentification gérée par ZAP (navigateur intégré)** : l'inscription de Lueur crée des clés
+  dans le navigateur (libsodium) et passe par un email de confirmation ; Playwright sait déjà le
+  faire (`e2e/support/auth-flows.ts`).
+
 ## Conséquences
 
-- La CI gagne un job d'environ 20 minutes, en parallèle des autres. Il est bloquant (règle 8).
+- La CI gagne un job d'environ 20 minutes (plafond du job : 45 minutes ; plafond du test :
+  30 minutes), en parallèle des autres. Il est bloquant (règle 8).
 - Couvert : en-têtes de sécurité, cookies, injections et réflexions sur les paramètres des pages et
   des routes GET, divulgation d'informations, redirections, pages d'erreur.
 - **Non couvert par ZAP** : les actions serveur de Next.js (requêtes POST avec l'en-tête
@@ -96,14 +117,3 @@ règle de faire passer toute mutation par une action serveur.
   par les tests d'autorisation ; un jeu de données de scan (calendrier, case révélée et non
   révélée) est à ajouter en 8d-3.
 - Le rapport ne contient que des données de test (compte jetable, pile locale).
-
-## Alternatives écartées
-
-- **Scan actif de lueur.photo** : risques sur la production partagée, données parasites, quotas de
-  Supabase Cloud.
-- **Action GitHub `zaproxy/action-full-scan`** : elle télécharge l'image par son étiquette (non
-  épinglée) et n'accepte pas facilement une session authentifiée ; le plan d'automatisation fait la
-  même chose, versionné et relu.
-- **Authentification gérée par ZAP (navigateur intégré)** : l'inscription de Lueur crée des clés
-  dans le navigateur (libsodium) et passe par un email de confirmation ; Playwright sait déjà le
-  faire (`e2e/support/auth-flows.ts`).
