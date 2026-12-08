@@ -1,0 +1,113 @@
+# Plan d'automatisation OWASP ZAP (étape 8d-1, ADR 0043).
+#
+# Lancé par apps/web/e2e/zap/zap-scan.zap.ts dans l'image officielle de ZAP,
+# contre la copie de l'application démarrée par la CI (build de production et
+# pile Supabase locale) : jamais contre la production.
+#
+# Variables d'environnement fournies par le test :
+#   LUEUR_ZAP_TARGET  origine de l'application (http://127.0.0.1:3100) ;
+#   LUEUR_ZAP_COOKIE  en-tête Cookie de la session du compte de test jetable.
+#
+# Pourquoi aucune soumission de formulaire (`postForm: false`) : les
+# formulaires de Next.js déclenchent des actions serveur même sans JavaScript
+# (déconnexion de tous les appareils, suppression d'un calendrier…) ; la
+# session de test tomberait en cours de scan (ADR 0043, D3).
+#
+# Critère bloquant (ADR 0043, D4) : aucune alerte de risque élevé ou moyen dans
+# le rapport. Toute alerte acceptée est rétrogradée dans le job `alertFilter`
+# ci-dessous, une par une, avec sa justification.
+env:
+  contexts:
+    - name: lueur
+      urls:
+        - ${LUEUR_ZAP_TARGET}/
+      includePaths:
+        - ${LUEUR_ZAP_TARGET}/.*
+      excludePaths:
+        # Fichiers statiques du build (hachés, sans paramètre ni logique).
+        - ${LUEUR_ZAP_TARGET}/_next/static/.*
+        - ${LUEUR_ZAP_TARGET}/_next/image.*
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+
+jobs:
+  # Session du compte de test, ajoutée seulement aux pages connectées et aux
+  # routes de médias : les pages publiques sont vues comme par un visiteur.
+  - type: replacer
+    parameters:
+      deleteAllRules: true
+    rules:
+      - description: Session du compte de test
+        url: ^${LUEUR_ZAP_TARGET}/(calendriers|contacts|espace|recus|reglages|api/item-).*
+        matchType: req_header
+        matchString: Cookie
+        matchRegex: false
+        replacementString: ${LUEUR_ZAP_COOKIE}
+        tokenProcessing: false
+
+  # Alertes acceptées : aucune pour l'instant. Format d'une entrée :
+  #   - ruleId: 10000          # nom de la règle
+  #     newRisk: Low           # ou 'False Positive'
+  #     url: ...               # le plus précis possible
+  #     # Justification : …
+  - type: alertFilter
+    parameters:
+      deleteGlobalAlerts: true
+    alertFilters: []
+
+  - type: requestor
+    requests:
+      - url: ${LUEUR_ZAP_TARGET}/
+      - url: ${LUEUR_ZAP_TARGET}/connexion
+      - url: ${LUEUR_ZAP_TARGET}/connexion/lien
+      - url: ${LUEUR_ZAP_TARGET}/inscription
+      - url: ${LUEUR_ZAP_TARGET}/mot-de-passe/oubli
+      - url: ${LUEUR_ZAP_TARGET}/calendriers
+      - url: ${LUEUR_ZAP_TARGET}/contacts
+      - url: ${LUEUR_ZAP_TARGET}/espace
+      - url: ${LUEUR_ZAP_TARGET}/recus
+      - url: ${LUEUR_ZAP_TARGET}/reglages/appareils
+      - url: ${LUEUR_ZAP_TARGET}/reglages/notifications
+      - url: ${LUEUR_ZAP_TARGET}/reglages/securite
+
+  - type: spider
+    parameters:
+      context: lueur
+      maxDuration: 3
+      postForm: false
+      logoutAvoidance: true
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+
+  - type: activeScan
+    parameters:
+      context: lueur
+      maxScanDurationInMins: 12
+      maxRuleDurationInMins: 3
+    policyDefinition:
+      defaultStrength: Medium
+      defaultThreshold: Medium
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 2
+
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk/report
+      reportFile: zap-report
+    risks: [high, medium, low, info]
+    confidences: [low, medium, high, confirmed]
+
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: /zap/wrk/report
+      reportFile: zap-report
+    risks: [high, medium, low, info]
+    confidences: [low, medium, high, confirmed]

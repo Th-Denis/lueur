@@ -15,6 +15,8 @@ coverage/
 # Tests
 playwright-report/
 test-results/
+# Rapports du scan OWASP ZAP (ADR 0043), artefact de la CI.
+apps/web/zap/report/
 
 # Supabase local
 supabase/.branches/
