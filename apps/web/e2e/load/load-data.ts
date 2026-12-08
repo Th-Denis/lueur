@@ -12,12 +12,14 @@
  * les e2e). Le serveur ne déchiffre rien : une copie de la clé enveloppée du
  * modèle suffit pour que la révélation se comporte exactement comme pour lui.
  *
- * Pourquoi `session_replication_role = replica` le temps de la copie : les
- * triggers imposent un ordre et des preuves (appareil vérifié par un défi
- * signé, contact par invitation acceptée) qu'une copie n'a pas à rejouer.
- * Ce mode n'existe que pour la transaction de copie, dans la base locale de
- * la CI ; contraintes CHECK, NOT NULL et UNIQUE restent vérifiées. Chaque
- * copie est ensuite validée par une vraie révélation (voir le harnais).
+ * Pourquoi suspendre les triggers applicatifs (`DISABLE TRIGGER USER`) des
+ * six tables copiées, le temps de la seule transaction de copie : ils
+ * imposent un ordre et des preuves (appareil vérifié par un défi signé,
+ * contact par invitation acceptée) qu'une copie n'a pas à rejouer. Les clés
+ * étrangères (triggers système) et les contraintes CHECK, NOT NULL et UNIQUE
+ * restent vérifiées ; la transaction réactive les triggers avant de valider.
+ * Base locale de la CI seulement. Chaque copie est ensuite validée par une
+ * vraie révélation (voir le harnais).
  *
  * Sécurité : clé `service_role` de DÉVELOPPEMENT de la pile locale (lue par
  * `supabase status`), jamais une clé réelle ; aucune de ces fonctions ne
@@ -152,7 +154,6 @@ do $clone$
 declare
   v_device uuid := private.uuid_generate_v7();
 begin
-  perform set_config('session_replication_role', 'replica', true);
   insert into public.profiles
     select (jsonb_populate_record(p, jsonb_build_object(
       'user_id', '${n}', 'pseudo', '${clone.pseudo}', 'key_bootstrap_session_id', null))).*
@@ -188,6 +189,32 @@ end
 $clone$;`;
 }
 
+/** Tables copiées, dans l'ordre des clés étrangères. */
+const CLONED_TABLES = [
+  'public.profiles',
+  'public.devices',
+  'public.user_keys',
+  'public.contacts',
+  'public.calendar_recipients',
+  'public.item_keys',
+] as const;
+
+/**
+ * Exécute un lot de copies dans une transaction, triggers applicatifs des
+ * tables copiées suspendus puis réactivés avant la validation.
+ *
+ * Pourquoi `postgres` suffit : il possède ces tables (migrations) ; il n'est
+ * pas superutilisateur dans Supabase, d'où ce choix plutôt que
+ * `session_replication_role`, qui suspendrait aussi les clés étrangères.
+ *
+ * @param blocks - Blocs SQL produits par `cloneSql`.
+ */
+function runCloneBatch(blocks: readonly string[]): void {
+  const toggle = (state: 'disable' | 'enable'): string[] =>
+    CLONED_TABLES.map((table) => `alter table ${table} ${state} trigger user;`);
+  runSql(['begin;', ...toggle('disable'), ...blocks, ...toggle('enable'), 'commit;'].join('\n'));
+}
+
 /**
  * Fabrique `count` destinataires à partir du modèle.
  *
@@ -221,12 +248,12 @@ export async function cloneRecipients(options: {
     // Par lots : un argument de ligne de commande est borné (128 Kio sous
     // Linux) et chaque bloc fait environ 2 Kio.
     if (pending.length === 20) {
-      runSql(pending.join('\n'));
+      runCloneBatch(pending);
       pending = [];
     }
   }
   if (pending.length > 0) {
-    runSql(pending.join('\n'));
+    runCloneBatch(pending);
   }
   return clones;
 }
