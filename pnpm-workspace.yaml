@@ -100,15 +100,6 @@ engineStrict: true
 # Correctif de sécurité urgent : exception nominative et justifiée dans
 # minimumReleaseAgeExclude, à retirer une fois le délai écoulé.
 minimumReleaseAge: 10080
-minimumReleaseAgeExclude:
-  # GHSA de minimatch « Proto Key Bypasses Cache-Key Weighting » (faible,
-  # voir « overrides ») : la seule version corrigée, 11.0.10, a été publiée le
-  # 2026-11-30. Diff relu le 2026-12-05 : copie des options sans prototype
-  # (Object.create(null)) et clé de cache calculée même sans options ; le
-  # reste ne touche que des commentaires de couverture ; aucune dépendance ni
-  # script d'installation nouveaux. Exception autorisée par Thibaut le
-  # 2026-12-05. À retirer après le 2026-12-07.
-  - minimatch@11.0.10
 
 # Interdit aux dépendances indirectes de venir d'une source « exotique »
 # (dépôt git, URL d'archive) : tout doit venir du registre npm, vérifiable.
