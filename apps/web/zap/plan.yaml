@@ -53,15 +53,22 @@ jobs:
         replacementString: __LUEUR_ZAP_COOKIE__
         tokenProcessing: false
 
-  # Alertes acceptées : aucune pour l'instant. Format d'une entrée :
-  #   - ruleId: 10000          # nom de la règle
-  #     newRisk: Low           # ou 'False Positive'
-  #     url: ...               # le plus précis possible
-  #     # Justification : …
+  # Alertes acceptées, une par une, chacune justifiée (ADR 0043, D4).
   - type: alertFilter
     parameters:
       deleteGlobalAlerts: true
-    alertFilters: []
+    alertFilters:
+      # « Absence of Anti-CSRF Tokens » sur les formulaires des actions
+      # serveur de Next.js, reconnaissables à leur balise exacte (action vide,
+      # multipart, champs $ACTION_*). Protection réelle : Next.js refuse toute
+      # action dont l'en-tête Origin ne désigne pas l'hôte de la requête, et
+      # les cookies de session sont SameSite=Lax. Prouvé par le test e2e
+      # e2e/server-actions-csrf.spec.ts (rejeu depuis une autre origine
+      # refusé, rien n'est modifié). Tout autre formulaire reste signalé.
+      - ruleId: 10202
+        newRisk: False Positive
+        evidence: '<form class="[^"]*" action="" encType="multipart/form-data" method="POST">'
+        evidenceRegex: true
 
   # Pages connues. Les pages connectées doivent répondre 200 : une session
   # absente ou expirée (redirection vers /connexion) fait échouer le plan au
