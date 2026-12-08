@@ -385,21 +385,23 @@ se copient à la main (voir [docs/deploiement/alpha.md](docs/deploiement/alpha.m
 
 ## Organisation
 
-| Dossier                  | Rôle                                                                  |
-| ------------------------ | --------------------------------------------------------------------- |
-| `apps/web`               | Site web responsive (Next.js, App Router, Tailwind 4)                 |
-| `apps/mobile`            | Application mobile (Expo), squelette développé après la bêta          |
-| `packages/crypto`        | Toute la cryptographie, et uniquement là                              |
-| `packages/core`          | Types, schémas de validation, erreurs métier, client API              |
-| `packages/design-tokens` | Jetons de design partagés web et mobile : couleurs, polices, arrondis |
-| `supabase`               | Configuration locale, migrations, retours arrière, tests              |
-| `supabase/functions`     | Edge Functions : point d'entrée Deno, code testé dans `_shared`       |
-| `supabase/templates`     | Modèles d'emails de Supabase Auth, générés (ADR 0041)                 |
+| Dossier                  | Rôle                                                                             |
+| ------------------------ | -------------------------------------------------------------------------------- |
+| `apps/web`               | Site web responsive (Next.js, App Router, Tailwind 4)                            |
+| `apps/mobile`            | Application mobile (Expo), squelette développé après la bêta                     |
+| `packages/crypto`        | Toute la cryptographie, et uniquement là                                         |
+| `packages/core`          | Types, schémas de validation, erreurs métier, client API                         |
+| `packages/design-tokens` | Jetons de design partagés web et mobile : couleurs, polices, arrondis, mouvement |
+| `supabase`               | Configuration locale, migrations, retours arrière, tests                         |
+| `supabase/functions`     | Edge Functions : point d'entrée Deno, code testé dans `_shared`                  |
+| `supabase/templates`     | Modèles d'emails de Supabase Auth, générés (ADR 0041)                            |
 
 Design system (détail dans [packages/design-tokens/README.md](packages/design-tokens/README.md),
 [ADR 0014](docs/adr/0014-design-system-piste-a.md)) : les composants n'utilisent que les rôles de
 couleur des jetons (`bg-surface`, `text-text-muted`…), la palette par défaut de Tailwind est
-retirée, et les polices (Fraunces, Nunito) sont auto-hébergées.
+retirée, et les polices (Fraunces, Nunito) sont auto-hébergées. Durées et courbes des animations
+viennent des jetons de mouvement (`--duration-*`, `--ease-*`,
+[ADR 0042](docs/adr/0042-transitions-visionneuse.md)).
 
 Dans `apps/web/src` : pages dans `app/` (dont `globals.css`, styles de base et classes
 historiques restylées avec les jetons ; pages connectées dans le groupe de routes `app/(app)/`,

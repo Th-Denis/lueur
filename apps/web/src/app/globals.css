@@ -245,9 +245,10 @@
   }
 
   /* Porte ouvrable : carton kraft avec un ruban rouge sapin.
-     La durée de la transition (0,7 s) doit rester égale au délai avant
-     l'affichage de la photo dans slot-door.tsx (`DOOR_OPENING_MS`) : la photo
-     n'apparaît qu'une fois la porte pivotée. */
+     La durée de la transition (`--duration-slow`) est le délai avant
+     l'affichage de la photo dans slot-door.tsx (`DOOR_OPENING_MS`) : même
+     jeton (`motion.durationsMs.slow`, ADR 0042). La photo n'apparaît qu'une
+     fois la porte pivotée. */
   .advent-door__leaf {
     box-sizing: border-box;
     width: 100%;
@@ -263,8 +264,21 @@
     cursor: pointer;
     transform-origin: left center;
     transition:
-      transform 0.7s ease-in-out,
-      opacity 0.7s ease-in-out;
+      transform var(--duration-slow) var(--ease-in-out),
+      opacity var(--duration-slow) var(--ease-in-out);
+  }
+
+  /* Téléchargement et déchiffrement en cours (ADR 0042) : la porte
+     « respire », sans rien montrer de la photo. */
+  .advent-door__leaf--loading {
+    animation: door-breathe 1.2s var(--ease-in-out) infinite;
+  }
+
+  @keyframes door-breathe {
+    50% {
+      transform: scale(0.97);
+      filter: brightness(0.92);
+    }
   }
 
   /* Numéro et action posés sur une étiquette, au-dessus du ruban. */
@@ -298,9 +312,11 @@
     outline-offset: 2px;
   }
 
-  /* La porte pivote sur sa charnière gauche. */
+  /* La porte pivote sur sa charnière gauche, et s'efface en fin de course :
+     dans la visionneuse, son cadre devient ensuite le Polaroid (ADR 0042). */
   .advent-door__leaf--opening {
     transform: rotateY(-100deg);
+    opacity: 0;
   }
 
   .advent-door__thumbnail {
@@ -395,12 +411,18 @@
   /* Mouvement réduit : plus de pivot ni d'envol, un simple fondu. */
   @media (prefers-reduced-motion: reduce) {
     .advent-door__leaf {
-      transition: opacity 0.3s linear;
+      transition: opacity var(--duration-slow) linear;
     }
 
     .advent-door__leaf--opening {
       transform: none;
       opacity: 0;
+    }
+
+    /* Pas de respiration : la porte reste immobile, un peu pâlie. */
+    .advent-door__leaf--loading {
+      animation: none;
+      opacity: 0.7;
     }
 
     .polaroid {
@@ -2038,6 +2060,189 @@
     .day-viewer .viewer-photo,
     .day-viewer .viewer-divider {
       max-width: 36rem;
+    }
+  }
+
+  /* --- Transitions de la visionneuse (ADR 0042) --------------------------- */
+
+  /* Ouverture : la visionneuse grandit depuis la case touchée (origine posée
+     par day-viewer.tsx avant `showModal`), en CSS seul (`@starting-style`).
+     Fermeture : fondu bref (`day-viewer--closing`), puis `close()`. */
+  .day-viewer {
+    transform-origin: var(--viewer-origin-x, 50%) var(--viewer-origin-y, 50%);
+    transition:
+      opacity var(--duration-base) var(--ease-out),
+      transform var(--duration-base) var(--ease-out);
+  }
+
+  .day-viewer::backdrop {
+    transition: opacity var(--duration-base) var(--ease-out);
+  }
+
+  @starting-style {
+    .day-viewer[open] {
+      opacity: 0;
+      transform: scale(0.9);
+    }
+
+    .day-viewer[open]::backdrop {
+      opacity: 0;
+    }
+  }
+
+  .day-viewer.day-viewer--closing {
+    opacity: 0;
+    transform: scale(0.96);
+    transition-duration: var(--duration-fast);
+    transition-timing-function: var(--ease-in);
+  }
+
+  .day-viewer--closing::backdrop {
+    opacity: 0;
+    transition-duration: var(--duration-fast);
+  }
+
+  /* Étape affichée : elle suit le doigt pendant un balayage (décalage écrit
+     par day-viewer.tsx), puis revient en place en douceur si le geste ne
+     suffit pas. */
+  .day-viewer__step {
+    transition: translate var(--duration-base) var(--ease-out);
+  }
+
+  .day-viewer__step--dragging {
+    transition: none;
+  }
+
+  /* Scène focalisée par programme (focus rendu après un changement d'étape) :
+     elle n'est pas une commande, pas de contour sur tout l'écran. */
+  .day-viewer__stage:focus {
+    outline: none;
+  }
+
+  /* Le Polaroid entre par la View Transition (glissement ou transformation de
+     la porte) : pas de seconde animation par-dessus. Sans View Transitions
+     (ancien navigateur), il garde son apparition d'origine. */
+  .day-viewer .polaroid {
+    animation: none;
+  }
+
+  @supports not (view-transition-name: none) {
+    .day-viewer .polaroid:not(.polaroid--video) {
+      animation: polaroid-appear 0.6s ease-out;
+    }
+  }
+
+  /* Point de progression courant : il s'allonge en douceur. */
+  .viewer-dots > li {
+    transition:
+      width var(--duration-base) var(--ease-out),
+      background-color var(--duration-base) var(--ease-out);
+  }
+
+  .viewer-dots > li[aria-current='step'] {
+    width: 1.1rem;
+  }
+
+  /* Changement d'étape : la sortante part vite (`--duration-fast`, accélère),
+     l'arrivante entre en douceur (`--duration-base`, décélère), dans le sens
+     de la navigation. Classes posées par `<ViewTransition>` (viewer-motion.ts). */
+  ::view-transition-old(.viewer-step-to-left),
+  ::view-transition-old(.viewer-step-to-right) {
+    animation: var(--duration-fast) var(--ease-in) both viewer-step-out;
+  }
+
+  ::view-transition-new(.viewer-step-from-right),
+  ::view-transition-new(.viewer-step-from-left) {
+    animation: var(--duration-base) var(--ease-out) both viewer-step-in;
+  }
+
+  ::view-transition-old(.viewer-step-to-left),
+  ::view-transition-new(.viewer-step-from-left) {
+    --viewer-step-offset: -1.75rem;
+  }
+
+  ::view-transition-old(.viewer-step-to-right),
+  ::view-transition-new(.viewer-step-from-right) {
+    --viewer-step-offset: 1.75rem;
+  }
+
+  @keyframes viewer-step-out {
+    to {
+      opacity: 0;
+      transform: translateX(var(--viewer-step-offset));
+    }
+  }
+
+  @keyframes viewer-step-in {
+    from {
+      opacity: 0;
+      transform: translateX(var(--viewer-step-offset));
+    }
+  }
+
+  /* Porte → Polaroid : le cadre se déplace et s'agrandit (`--duration-slow`),
+     la photo apparaît en fondu dans le cadre, la porte s'efface. */
+  ::view-transition-group(.viewer-media-morph) {
+    animation-duration: var(--duration-slow);
+    animation-timing-function: var(--ease-out);
+  }
+
+  ::view-transition-old(.viewer-media-morph) {
+    animation: var(--duration-fast) linear both viewer-fade-out;
+  }
+
+  ::view-transition-new(.viewer-media-morph) {
+    animation: var(--duration-slow) var(--ease-out) both viewer-fade-in;
+  }
+
+  @keyframes viewer-fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes viewer-fade-out {
+    to {
+      opacity: 0;
+    }
+  }
+
+  /* Mouvement réduit : ni zoom, ni glissement, ni suivi du doigt ; des fondus
+     brefs seulement. */
+  @media (prefers-reduced-motion: reduce) {
+    .day-viewer,
+    .day-viewer.day-viewer--closing {
+      transform: none;
+    }
+
+    @starting-style {
+      .day-viewer[open] {
+        transform: none;
+      }
+    }
+
+    .day-viewer__step {
+      transition: none;
+    }
+
+    .viewer-dots > li {
+      transition: none;
+    }
+
+    ::view-transition-old(.viewer-step-to-left),
+    ::view-transition-old(.viewer-step-to-right),
+    ::view-transition-old(.viewer-media-morph) {
+      animation: var(--duration-fast) linear both viewer-fade-out;
+    }
+
+    ::view-transition-new(.viewer-step-from-right),
+    ::view-transition-new(.viewer-step-from-left),
+    ::view-transition-new(.viewer-media-morph) {
+      animation: var(--duration-fast) linear both viewer-fade-in;
+    }
+
+    ::view-transition-group(.viewer-media-morph) {
+      animation-duration: 0s;
     }
   }
 
