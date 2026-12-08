@@ -227,6 +227,9 @@ Next.js, sans jeton anti-CSRF ; aucun formulaire POST n'est écrit à la main.
   natif) : la requête capturée, rejouée avec la session depuis une autre origine ou avec
   `Origin: null`, est refusée sans rien modifier ; la même, rejouée depuis la bonne origine, est
   acceptée (témoin) ;
+- constat du test : avec `Referrer-Policy: no-referrer`, Chromium envoie `Origin: null` même pour
+  un formulaire natif du même site ; sans JavaScript, ces formulaires sont donc refusés pour tous.
+  Plus strict, sans risque ; l'application exige déjà JavaScript (clés dans le navigateur) ;
 - une requête **sans** `Origin` est acceptée par Next.js (avec un avertissement) : un navigateur
   envoie toujours `Origin` sur un POST d'une autre origine, et le cookie `SameSite=Lax`
   n'accompagnerait pas un POST intersite. Accepté ;

@@ -102,7 +102,8 @@ async function captureFormPost(
  *
  * @param page - Page dont le contexte porte les cookies de session.
  * @param request - Requête capturée par `captureFormPost`.
- * @returns L'origine légitime, les en-têtes rejoués et une fonction de rejeu.
+ * @returns L'origine envoyée par le navigateur, les en-têtes rejoués et une
+ *   fonction de rejeu.
  */
 async function replayer(
   page: Page,
@@ -116,8 +117,8 @@ async function replayer(
   const headers = Object.fromEntries(
     Object.entries(original).filter(([name]) => REPLAYED_HEADERS.includes(name.toLowerCase())),
   );
+  // Origine envoyée par le navigateur (absente : chaîne vide).
   const sameOrigin = original['origin'] ?? '';
-  expect(sameOrigin).not.toBe('');
   const replay = (origin: string): Promise<APIResponse> =>
     page.context().request.post(request.url(), {
       headers: { ...headers, origin },
@@ -153,6 +154,7 @@ test('une action serveur (fetch) rejouée depuis une autre origine est refusée'
   });
   const { sameOrigin, headers, replay } = await replayer(page, action);
   expect(headers['next-action']).toBeTruthy();
+  expect(sameOrigin).toBe(new URL(action.url()).origin);
 
   // Act + Assert : origine étrangère puis opaque → refus, rien ne change.
   for (const origin of [FOREIGN_ORIGIN, OPAQUE_ORIGIN]) {
@@ -213,7 +215,14 @@ test('un formulaire d’action serveur envoyé sans JavaScript depuis une autre 
   const submission = await captureFormPost(noJsPage, SECURITY_PAGE, async () => {
     await noJsPage.getByRole('button', { name: 'Déconnecter tous mes appareils' }).click();
   });
-  const { sameOrigin, headers, replay } = await replayer(noJsPage, submission);
+  const { sameOrigin: sentOrigin, headers, replay } = await replayer(noJsPage, submission);
+  // Constat : avec `Referrer-Policy: no-referrer` (security-headers.ts),
+  // Chromium envoie `Origin: null` même pour un formulaire du même site ;
+  // Next.js le refuse, donc sans JavaScript ces formulaires n'aboutissent pas.
+  // Plus strict, sans risque ; le témoin rejoue donc avec l'origine réelle de
+  // la page pour prouver que le rejeu est valide.
+  expect(sentOrigin).toBe(OPAQUE_ORIGIN);
+  const sameOrigin = new URL(submission.url()).origin;
   // Chemin « sans JavaScript » : aucun en-tête Next-Action, corps multipart.
   expect(headers['next-action']).toBeUndefined();
   expect(headers['content-type']).toMatch(/^multipart\/form-data/);
