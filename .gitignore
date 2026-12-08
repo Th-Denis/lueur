@@ -19,6 +19,8 @@ test-results/
 apps/web/zap/report/
 # Plan ZAP complété avec la session de test, effacé après le scan.
 apps/web/zap/run/
+apps/web/load/run/
+apps/web/load/report/
 
 # Supabase local
 supabase/.branches/

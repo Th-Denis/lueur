@@ -1,0 +1,11 @@
+{
+  // Script k6 des tests de charge (étape 8d-2, ADR 0044) : exécuté par k6, pas
+  // par Node ni par le navigateur. Configuration séparée pour ne mêler ni les
+  // types de Node ni ceux du DOM aux globales de k6 (k6-env.d.ts).
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": []
+  },
+  "include": ["*.ts"]
+}
