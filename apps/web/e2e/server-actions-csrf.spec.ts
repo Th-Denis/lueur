@@ -191,7 +191,25 @@ test('un formulaire d’action serveur envoyé sans JavaScript depuis une autre 
   });
   await assignUniqueIp(noJs);
   const noJsPage = await noJs.newPage();
+  // Pourquoi réécrire la réponse : `/reglages` a un `loading.tsx`, la page
+  // arrive donc en flux dans un bloc `<div hidden id="S:…">` que seul un
+  // script révèle. Sans JavaScript, le bouton resterait invisible. On retire
+  // uniquement l'attribut `hidden` : le formulaire est celui produit par le
+  // serveur, inchangé (un attaquant, lui, écrirait son propre formulaire).
+  await noJsPage.route(
+    (url) => url.pathname === SECURITY_PAGE,
+    async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.fallback();
+        return;
+      }
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll('<div hidden id="S:', '<div id="S:');
+      await route.fulfill({ response, body });
+    },
+  );
   await noJsPage.goto(SECURITY_PAGE);
+  await noJsPage.unrouteAll({ behavior: 'wait' });
   const submission = await captureFormPost(noJsPage, SECURITY_PAGE, async () => {
     await noJsPage.getByRole('button', { name: 'Déconnecter tous mes appareils' }).click();
   });
