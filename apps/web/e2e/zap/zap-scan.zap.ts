@@ -49,6 +49,14 @@ const ZAP_DIR = fileURLToPath(new URL('../../zap', import.meta.url));
 /** Dossier des rapports, ignoré par git, conservé comme artefact de la CI. */
 const REPORT_DIR = path.join(ZAP_DIR, 'report');
 
+/**
+ * Origine écrite en dur dans la règle `replacer` du plan (ZAP ne remplace pas
+ * les variables dans ce champ) : le test refuse de lancer le scan si
+ * l'application n'est pas à cette adresse, sinon la session ne serait jamais
+ * envoyée et la partie connectée ne serait pas scannée.
+ */
+const ZAP_SESSION_ORIGIN = 'http://127.0.0.1:3100';
+
 /** Risques bloquants dans le rapport JSON de ZAP (`riskcode`). */
 const BLOCKING_RISK_CODES = new Set(['3', '2']);
 
@@ -134,6 +142,10 @@ function blockingAlerts(report: ZapReport): string[] {
 test('scan OWASP ZAP sans alerte de risque élevé ou moyen', async ({ page, context, baseURL }) => {
   // Arrange : compte complet, appareil vérifié (comme un vrai utilisateur).
   const target = baseURL ?? 'http://127.0.0.1:3100';
+  expect(target).toBe(ZAP_SESSION_ORIGIN);
+  expect(readFileSync(path.join(ZAP_DIR, 'plan.yaml'), 'utf8')).toContain(
+    `url: ^${ZAP_SESSION_ORIGIN.replaceAll('.', String.raw`\.`)}/`,
+  );
   await assignUniqueIp(context);
   await signUpAndConfirm(page, newTestEmail('zap'));
   await choosePseudo(page, newTestPseudo('zap'));

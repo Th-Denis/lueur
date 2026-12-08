@@ -40,7 +40,10 @@ jobs:
       deleteAllRules: true
     rules:
       - description: Session du compte de test
-        url: ^${LUEUR_ZAP_TARGET}/(calendriers|contacts|espace|recus|reglages|api/item-).*
+        # Origine écrite en dur : ZAP ne remplace pas les variables dans ce
+        # champ (expression régulière). Le test vérifie qu'elle correspond à
+        # l'application démarrée (ZAP_SESSION_URL_PATTERN).
+        url: ^http://127\.0\.0\.1:3100/(calendriers|contacts|espace|recus|reglages|api/item-).*
         matchType: req_header
         matchString: Cookie
         matchRegex: false
