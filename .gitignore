@@ -19,6 +19,10 @@ test-results/
 apps/web/zap/report/
 # Plan ZAP complété avec la session de test, effacé après le scan.
 apps/web/zap/run/
+# Tests de charge (ADR 0044) : données de la passe (cookies de comptes
+# jetables, effacées après k6) et rapport, artefact de la CI.
+apps/web/load/run/
+apps/web/load/report/
 
 # Supabase local
 supabase/.branches/

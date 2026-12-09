@@ -1,0 +1,88 @@
+# Tests de charge (étape 8d-2, ADR 0044, validé par Thibaut le 2026-12-08).
+#
+# Rôle : charge la copie de l'application démarrée ici (build de production,
+# pile Supabase locale), jamais la production : 100 destinataires qui ouvrent
+# ensemble la case du jour, une rafale de connexions refusées et deux envois
+# de photos pendant le pic. Échoue sur une erreur serveur, une vérification
+# manquée ou une case livrée avant sa date ; les durées sont relevées dans le
+# rapport (artefact), sans seuil bloquant.
+#
+# Pourquoi un workflow séparé, non requis sur main : une passe dure une
+# vingtaine de minutes et ses durées dépendent de la machine de GitHub. Elle
+# tourne à la demande, chaque semaine (pour comparer les passes), et sur les
+# PR qui touchent les tests de charge eux-mêmes.
+name: Charge
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Lundi 05:17 UTC (minute décalée : moins d'attente que pile à l'heure).
+    - cron: '17 5 * * 1'
+  pull_request:
+    paths:
+      - '.github/workflows/load.yml'
+      - 'apps/web/load/**'
+      - 'apps/web/e2e/load/**'
+      - 'apps/web/playwright.load.config.ts'
+
+permissions: {}
+
+concurrency:
+  group: charge-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  load:
+    name: Tests de charge (k6)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Installer pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Installer Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Installer les dépendances
+        run: pnpm install --frozen-lockfile
+
+      - name: Installer Chromium pour Playwright
+        run: pnpm --filter @lueur/web exec playwright install --with-deps chromium
+
+      # Mêmes services que les tests e2e (Auth, API, stockage, Edge Function
+      # de révélation, emails) ; aucun secret réel, clés de développement.
+      - name: Démarrer la pile Supabase locale (Auth, API, stockage, fonctions, emails)
+        run: pnpm exec supabase start -x studio,imgproxy,logflare,vector,supavisor,realtime,postgres-meta
+
+      - name: Tests de charge (build de production)
+        run: pnpm --filter @lueur/web test:load
+
+      - name: Conserver le rapport de charge
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load-report
+          path: apps/web/load/report/
+          retention-days: 30
+          if-no-files-found: ignore
+
+      # Trace Playwright de la préparation en cas d'échec (comptes jetables de
+      # la pile locale ; aucun secret réel).
+      - name: Conserver la trace Playwright en cas d'échec
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load-playwright-traces
+          path: apps/web/test-results/
+          retention-days: 7
+          if-no-files-found: ignore

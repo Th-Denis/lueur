@@ -26,8 +26,9 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > Une alpha tourne depuis le 2026-12-01 sur lueur.photo avec deux personnes (ADR 0025) : des
 > données réelles y sont traitées. Les alertes sur comportements anormaux sont en place (8c-1,
 > ADR 0040) et la procédure d'incident est écrite (8c-2, `docs/securite/incident.md`) ; le scan
-> dynamique OWASP ZAP tourne en CI (8d-1, ADR 0043) ; restent à mettre en place avant la bêta :
-> tests de charge et revue de sécurité (8d),
+> dynamique OWASP ZAP tourne en CI (8d-1, ADR 0043), les tests de charge k6 aussi (8d-2,
+> ADR 0044, capacité dans `docs/securite/capacite.md`) ; restent à mettre en place avant la bêta :
+> revue de sécurité (8d-3), capacité au-delà des quotas du plan gratuit de Supabase Cloud,
 > limite de débit à la passerelle (ADR 0039, D3), sauvegardes quotidiennes
 > chiffrées et restauration testée (voir « Conditions de mise en ligne de la bêta » dans les
 > limites assumées). Ce modèle de menace décrit la cible ; chaque
@@ -176,6 +177,24 @@ n'importe **aucun paquet distant** (voir
   et les routes dynamiques d'un calendrier ou de médias (le compte de test n'a ni calendrier ni
   photo) ; ils restent couverts par les tests d'autorisation (e2e et pgTAP), un jeu de données de
   scan est prévu en 8d-3.
+
+**Tests de charge k6** (en place, étape 8d-2, [ADR 0044](docs/adr/0044-tests-de-charge.md)) —
+workflow `Charge`, séparé et non requis pour fusionner (à la demande, chaque lundi et sur les PR
+qui touchent ces tests) :
+
+- cible : la même copie que les e2e, **jamais la production** ; image officielle de k6 épinglée
+  par empreinte, télémétrie coupée (`K6_NO_USAGE_REPORT`) ;
+- données : comptes jetables de la pile locale ; les destinataires au-delà du modèle sont
+  recopiés en base avec la clé `service_role` **de développement** de la pile locale, triggers
+  applicatifs suspendus le temps de la seule transaction de copie (clés étrangères et
+  contraintes maintenues), puis chacun est validé par une vraie révélation avant la charge ;
+  les cookies ne passent à k6 que par un fichier monté, effacé après la passe, jamais par la
+  ligne de commande ni les journaux ; le rapport ne contient que des durées et des compteurs ;
+- **critères bloquants** : aucune réponse 5xx, toutes les vérifications réussies, case de demain
+  jamais livrée ni gelée sous charge, un seul événement de première livraison par case ouverte
+  malgré les accès simultanés, envois de l'expéditrice aboutis ;
+- capacité mesurée, quotas de Supabase Cloud et limites de l'exercice :
+  [docs/securite/capacite.md](docs/securite/capacite.md).
 
 **Développement agentique** (en place) — hooks Claude Code qui refusent l'accès aux fichiers de
 secrets et demandent une confirmation humaine avant toute commande destructrice ; sous-agent de
@@ -2150,8 +2169,22 @@ Supabase Cloud** (étape 9).
   - **sauvegardes quotidiennes chiffrées** de la base et **restauration testée** (specs,
     « Infrastructure ») : reportées « avant la bêta » par Thibaut le 2026-12-07 ; l'alpha n'a
     donc ni sauvegarde organisée par Lueur ni restauration éprouvée ;
-  - tests de charge et revue de sécurité (8d) ; la procédure d'incident est écrite (8c-2) ; le scan ZAP
-    tourne en CI depuis 8d-1 (ADR 0043), contre la copie de la CI et non contre la production.
+  - revue de sécurité (8d-3) ; la procédure d'incident est écrite (8c-2) ; le scan ZAP tourne
+    en CI depuis 8d-1 (ADR 0043) et les tests de charge depuis 8d-2 (ADR 0044), tous deux contre
+    la copie de la CI et non contre la production ;
+  - **capacité au-delà du plan gratuit de Supabase Cloud** (8d-2,
+    [docs/securite/capacite.md](docs/securite/capacite.md)) : la puissance mesurée sous charge
+    n'est pas le facteur limitant, mais la sortie de données du plan gratuit (5 Go par mois)
+    borne le service à **une centaine de destinataires actifs en décembre** (bien moins avec des
+    vidéos), et un quota atteint dégrade ou coupe le service au lieu de le facturer. Plan Pro ou
+    hébergement Scaleway à choisir avant d'ouvrir la bêta à davantage de personnes ;
+  - **protection contre l'épuisement du quota de sortie** (décision de Thibaut du 2026-12-09,
+    relecture de sécurité de 8d-2) : un compte destinataire qui télécharge ses médias en boucle
+    peut épuiser la sortie de données du mois et couper le service pour tous. Avant la bêta :
+    limite de débit sur les téléchargements (règle 13), en plus des compteurs quotidiens
+    `item_download` actuels (2 000 par compte, 3 000 par IP, trop larges pour ce risque), et
+    alerte sur la consommation de sortie de données. Risque accepté pendant l'alpha (cercle
+    restreint de personnes connues).
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
   accidents mais ne résiste pas à un contournement volontaire.
 

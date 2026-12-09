@@ -10,10 +10,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "typecheck": "next typegen && tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit && tsc --noEmit -p load",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "test:zap": "playwright test --config playwright.zap.config.ts"
+    "test:zap": "playwright test --config playwright.zap.config.ts",
+    "test:load": "playwright test --config playwright.load.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "catalog:",

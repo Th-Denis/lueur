@@ -48,8 +48,8 @@ ni le serveur ni l'équipe technique ne peuvent voir les photos.
 
 - Node.js 26 LTS (version exacte dans [.nvmrc](.nvmrc))
 - pnpm 12 (version exacte dans le champ `packageManager` de [package.json](package.json))
-- Docker, pour la base Supabase locale et pour le scan OWASP ZAP (image officielle épinglée,
-  téléchargée au premier lancement). La CLI Supabase est installée par `pnpm install`, en
+- Docker, pour la base Supabase locale, pour le scan OWASP ZAP et pour les tests de charge k6
+  (images officielles épinglées, téléchargées au premier lancement). La CLI Supabase est installée par `pnpm install`, en
   version figée : rien d'autre à installer.
 
 ## Démarrage
@@ -362,6 +362,24 @@ prévu pour Linux (le runner de la CI), non garanti avec Docker Desktop sous Win
 dans la copie de `supabase/config.jsonc` du job : en local, un scan qui dépasse 15 minutes perd sa
 session et échoue (contrôle final du test). Toute alerte acceptée se déclasse une par une, avec sa
 justification, dans `apps/web/zap/plan.yaml` (job `alertFilter`).
+
+Tests de charge k6 ([ADR 0044](docs/adr/0044-tests-de-charge.md)), lancés par le workflow
+`Charge` de la CI contre la copie locale de l'application, jamais contre la production ;
+capacité mesurée et quotas dans [docs/securite/capacite.md](docs/securite/capacite.md) :
+
+| Commande                             | Rôle                                                                                                                                                                                                                       |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm --filter @lueur/web test:load` | Prépare une expéditrice, 4 calendriers et 100 destinataires, lance k6 (Docker) sur le build de production pendant deux envois de photos ; échoue sur une réponse 5xx, une vérification manquée ou une case livrée trop tôt |
+
+Prérequis : Docker et la pile Supabase locale démarrée (`pnpm db:start`). Comme pour ZAP, k6
+tourne en `docker run --network host` pour joindre l'application sur `127.0.0.1` : prévu pour
+Linux (le runner de la CI), non garanti avec Docker Desktop sous Windows ou macOS. Une passe
+complète dure une vingtaine de minutes ; pour un essai local plus court, réduire le nombre de
+destinataires avec la variable `LUEUR_LOAD_RECIPIENTS` (par exemple
+`LUEUR_LOAD_RECIPIENTS=8 pnpm --filter @lueur/web test:load`, au moins 5 : le destinataire
+modèle et une copie par calendrier, sinon un calendrier n'est ouvert par personne et le contrôle
+du gel échoue). Rapport (durées et compteurs seulement, aucune donnée ni
+cookie) dans `apps/web/load/report/report.md`, résumé brut de k6 dans `summary.json` à côté.
 
 Nouvelle migration : `pnpm exec supabase migration new <nom>`, plus son retour arrière dans
 `supabase/rollbacks/` (voir [DATA_MODEL.md](docs/DATA_MODEL.md)).

@@ -48,6 +48,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0041](0041-emails-mis-en-forme.md)                         | Emails mis en forme, gabarit commun                                            | Accepté                                                       |
 | [0042](0042-transitions-visionneuse.md)                     | Transitions douces de la visionneuse, ouverture seule d'une case déjà vue      | Accepté                                                       |
 | [0043](0043-scan-zap.md)                                    | Scan dynamique OWASP ZAP en CI (étape 8d-1)                                    | Accepté                                                       |
+| [0044](0044-tests-de-charge.md)                             | Tests de charge k6 de la copie de la CI (étape 8d-2)                           | Accepté                                                       |
 
 ## Modèle
 
