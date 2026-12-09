@@ -35,6 +35,10 @@ interface RecipientSession {
   readonly cookie: string;
   /** Adresse simulée (X-Forwarded-For), propre à ce destinataire. */
   readonly ip: string;
+  /** Calendrier dont il est destinataire et ses deux photos. */
+  readonly calendarId: string;
+  readonly openItemId: string;
+  readonly futureItemId: string;
 }
 
 /** Action de connexion capturée par le harnais, à rejouer telle quelle. */
@@ -48,9 +52,6 @@ interface CapturedAction {
 /** Contenu de `run/data.json`. */
 interface LoadData {
   readonly baseUrl: string;
-  readonly calendarId: string;
-  readonly openItemId: string;
-  readonly futureItemId: string;
   readonly recipients: readonly RecipientSession[];
   readonly signIn: CapturedAction;
   readonly iterations: number;
@@ -166,7 +167,7 @@ export function adventMorning(): void {
     // `/recus/{id}` ne fait que rediriger vers la vue unifiée : on demande
     // directement la page affichée.
     http.get(
-      `${base}/recus?calendrier=${data.calendarId}`,
+      `${base}/recus?calendrier=${recipient.calendarId}`,
       asRecipient(recipient, 'calendar_page'),
     ),
     durations.calendarPage,
@@ -175,7 +176,7 @@ export function adventMorning(): void {
   );
   record(
     http.get(
-      `${base}/api/item-reveal/${data.openItemId}/thumbnail`,
+      `${base}/api/item-reveal/${recipient.openItemId}/thumbnail`,
       asRecipient(recipient, 'reveal_thumbnail'),
     ),
     durations.revealThumbnail,
@@ -184,7 +185,7 @@ export function adventMorning(): void {
   );
   record(
     http.get(
-      `${base}/api/item-reveal/${data.openItemId}/photo`,
+      `${base}/api/item-reveal/${recipient.openItemId}/photo`,
       asRecipient(recipient, 'reveal_photo'),
     ),
     durations.revealPhoto,
@@ -193,7 +194,7 @@ export function adventMorning(): void {
   );
   record(
     http.get(
-      `${base}/api/item-reveal/${data.futureItemId}/thumbnail`,
+      `${base}/api/item-reveal/${recipient.futureItemId}/thumbnail`,
       asRecipient(recipient, 'reveal_too_early'),
     ),
     durations.revealTooEarly,

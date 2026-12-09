@@ -46,9 +46,9 @@ Un harnais Playwright (`apps/web/e2e/load/load-test.load.ts`, configuration
 `playwright.load.config.ts`, hors de la suite e2e grâce au suffixe `.load.ts`) :
 
 1. crée par le **vrai parcours** une expéditrice et un destinataire modèle (inscription, clés,
-   appareil vérifié, contact, ajout au calendrier) et envoie deux photos : 2020 (ouverte pour tout
+   appareil vérifié, contact, ajout au calendrier) et, dans chacun des 4 calendriers, envoie deux photos : 2020 (ouverte pour tout
    fuseau) et 2099 (fermée pour tout fuseau), comme les e2e de la révélation ;
-2. fabrique les 99 autres destinataires (`load-data.ts`) : pour chacun, un vrai compte Supabase Auth
+2. fabrique les 99 autres destinataires (`load-data.ts`), répartis à tour de rôle sur 4 calendriers : pour chacun, un vrai compte Supabase Auth
    (API d'administration de la pile locale) et une vraie session par mot de passe, dont le cookie
    est produit par `@supabase/ssr`, le client du site ; puis une copie, en base, des lignes du
    modèle (profil, appareil vérifié lié à cette session, jeu de clés aux clés publiques aléatoires,
@@ -76,7 +76,9 @@ effacé après la passe, jamais par la ligne de commande ni les journaux.
 ### D4. Scénarios et volumes
 
 - **Matin de l'Avent** (`advent_morning`) : **100 destinataires** simultanés, environ cinq fois ce
-  qu'une bêta entre amis devrait connaître. Chacun, trois fois de suite (pause de 1 à 3 s) : liste
+  qu'une bêta entre amis devrait connaître. Ils se répartissent sur **4 calendriers** de la même expéditrice
+  (25 environ chacun) : un calendrier compte au plus 30 destinataires (`CALENDAR_MAX_RECIPIENTS`),
+  limite que la copie respecte bien qu'elle suspende le trigger qui l'impose. Chacun, trois fois de suite (pause de 1 à 3 s) : liste
   des calendriers reçus, calendrier, aperçu puis photo de la case ouverte, et tentative sur la case
   de demain. Une adresse simulée par destinataire (`X-Forwarded-For`, plage de documentation
   RFC 5737) : les limites par IP s'appliquent comme pour de vraies personnes.
@@ -93,7 +95,7 @@ Bloquants (le workflow échoue) :
 - une seule réponse 5xx ;
 - une vérification manquée (statut inattendu, y compris une redirection vers la connexion) ;
 - la case de demain livrée (statut autre que 404) ou gelée (`first_delivered_at` renseigné) ;
-- plus d'un événement `item_first_delivered` pour la case ouverte, malgré les accès simultanés ;
+- plus d'un événement `item_first_delivered` pour la case ouverte d'un calendrier, malgré les accès simultanés ;
 - un envoi de l'expéditrice qui n'aboutit pas.
 
 Relevés sans bloquer : médiane, p95, p99 et maximum de chaque étape, nombre de requêtes et durée

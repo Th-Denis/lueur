@@ -27,6 +27,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { CALENDAR_MAX_RECIPIENTS } from '@lueur/core';
 import { expect, test, type Request } from '@playwright/test';
 
 import { openOtherDevice, readAccessToken, sessionIdentity } from '../support/auth-flows';
@@ -75,6 +76,21 @@ const REPORT_DIR = path.join(LOAD_DIR, 'report');
  * qu'une bêta entre amis devrait connaître. Réglable pour un essai local.
  */
 const RECIPIENTS = Number(process.env['LUEUR_LOAD_RECIPIENTS'] ?? '100');
+
+/**
+ * Calendriers de l'expéditrice. Un calendrier compte au plus
+ * `CALENDAR_MAX_RECIPIENTS` (30) destinataires : 100 destinataires se
+ * répartissent en 4 calendriers de 25, comme plusieurs familles un matin
+ * de l'Avent.
+ */
+const CALENDARS = 4;
+
+/** Calendrier préparé : ses deux photos. */
+interface CalendarUnderLoad {
+  readonly calendarId: string;
+  readonly openItemId: string;
+  readonly futureItemId: string;
+}
 
 /** Passages de chaque destinataire sur la case du jour. */
 const ITERATIONS = 3;
@@ -231,65 +247,85 @@ test('pic du matin de l’Avent et rafale de connexions, sans erreur serveur', a
   browser,
   baseURL,
 }) => {
-  // Deux comptes réels (Argon2id), deux envois, copies, k6 : délai large.
+  // Deux comptes réels (Argon2id), dix envois, copies, k6 : délai large.
   test.setTimeout(25 * 60_000);
   const target = baseURL ?? '';
   expect(target).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
 
-  // Arrange 1 : expéditrice, destinataire modèle, contact, calendrier.
+  // Arrange 1 : expéditrice, destinataire modèle, contact.
   const sender = await createVerifiedAccount(page, 'charge-a');
   const templateDevice = await openOtherDevice(browser, baseURL);
   const templatePseudo = await createVerifiedAccount(templateDevice.page, 'charge-b');
   await becomeContacts(templateDevice.page, page, sender, templatePseudo);
-  const calendarId = await createCalendar(page, 'Calendrier de charge');
-
-  // Arrange 2 : photo ouverte (2020) et photo fermée (2099) pour tout
-  // fuseau, envoyées avant tout destinataire.
-  await sendPhotoForDay(page, 40, '2020-12-01T00:00');
-  await sendPhotoForDay(page, 200, '2099-12-02T08:00');
-  await closeDay(page);
-  const [openItemId = '', futureItemId = ''] = sqlRows(
-    `select id from public.items where calendar_id = '${sqlUuid(calendarId)}'
-       order by reveal_local, id;`,
-  ).map(sqlUuid);
-  await addRecipient(page, templatePseudo);
   const senderId = sessionIdentity(await readAccessToken(page.context())).userId;
   const templateId = sessionIdentity(await readAccessToken(templateDevice.context)).userId;
-  await expect
-    .poll(
-      () =>
-        sqlRows(
-          `select count(*) from public.item_keys
-            where recipient_id = '${sqlUuid(templateId)}' and item_id in ('${openItemId}', '${futureItemId}');`,
-        ),
-      { timeout: 20_000 },
-    )
-    .toEqual(['2']);
 
-  // Arrange 3 : copies du modèle (RECIPIENTS au total, modèle compris).
+  // Arrange 2 : CALENDARS calendriers, chacun avec une photo ouverte (2020)
+  // et une photo fermée (2099) pour tout fuseau, envoyées avant tout
+  // destinataire, puis le modèle comme destinataire.
+  const calendars: CalendarUnderLoad[] = [];
+  for (let index = 0; index < CALENDARS; index += 1) {
+    const calendarId = await createCalendar(page, `Calendrier de charge ${String(index + 1)}`);
+    await sendPhotoForDay(page, 40 + index * 20, '2020-12-01T00:00');
+    await sendPhotoForDay(page, 200 + index * 20, '2099-12-02T08:00');
+    await closeDay(page);
+    const [openItemId = '', futureItemId = ''] = sqlRows(
+      `select id from public.items where calendar_id = '${sqlUuid(calendarId)}'
+         order by reveal_local, id;`,
+    ).map(sqlUuid);
+    await addRecipient(page, templatePseudo);
+    await expect
+      .poll(
+        () =>
+          sqlRows(
+            `select count(*) from public.item_keys
+              where recipient_id = '${sqlUuid(templateId)}'
+                and item_id in ('${openItemId}', '${futureItemId}');`,
+          ),
+        { timeout: 20_000 },
+      )
+      .toEqual(['2']);
+    calendars.push({ calendarId, openItemId, futureItemId });
+  }
+
+  // Arrange 3 : copies du modèle (RECIPIENTS au total, modèle compris),
+  // réparties à tour de rôle sur les calendriers. Le modèle est destinataire
+  // de tous les calendriers ; dans k6, il joue le n° 0 (premier calendrier).
   const clones = await cloneRecipients({
     templateId,
     senderId,
-    calendarId,
+    calendarIds: calendars.map((calendar) => calendar.calendarId),
     count: RECIPIENTS - 1,
   });
   const templateCookie = (await templateDevice.context.cookies())
     .map((cookie) => `${cookie.name}=${cookie.value}`)
     .join('; ');
-  const recipients = [templateCookie, ...clones.map((clone) => clone.cookie)].map(
-    (cookie, index) => ({
+  const recipients = [
+    { cookie: templateCookie, calendarIndex: 0 },
+    ...clones.map((clone) => ({ cookie: clone.cookie, calendarIndex: clone.calendarIndex })),
+  ].map(({ cookie, calendarIndex }, index) => {
+    const calendar = calendars[calendarIndex];
+    if (calendar === undefined) {
+      throw new Error('Calendrier inconnu.');
+    }
+    return {
       cookie,
       // Adresses de documentation (RFC 5737) : une par destinataire, pour
       // que les limites par IP s'appliquent comme pour de vraies personnes.
       ip: `203.0.113.${String((index % 250) + 1)}`,
-    }),
-  );
+      ...calendar,
+    };
+  });
   expect(recipients).toHaveLength(RECIPIENTS);
+  for (const calendar of calendars) {
+    const count = recipients.filter((r) => r.calendarId === calendar.calendarId).length;
+    expect(count, 'destinataires par calendrier').toBeLessThanOrEqual(CALENDAR_MAX_RECIPIENTS);
+  }
 
-  // Contrôle des copies : chacune obtient l'aperçu de la case ouverte. Une
+  // Contrôle des copies : chacune obtient l'aperçu de sa case ouverte. Une
   // copie mal faite échouerait ici, avant la charge, avec un message clair.
   for (const [index, recipient] of recipients.entries()) {
-    const response = await fetch(`${target}/api/item-reveal/${openItemId}/thumbnail`, {
+    const response = await fetch(`${target}/api/item-reveal/${recipient.openItemId}/thumbnail`, {
       headers: { Cookie: recipient.cookie, 'X-Forwarded-For': recipient.ip },
       redirect: 'manual',
     });
@@ -325,9 +361,6 @@ test('pic du matin de l’Avent et rafale de connexions, sans erreur serveur', a
     path.join(RUN_DIR, 'data.json'),
     JSON.stringify({
       baseUrl: target,
-      calendarId,
-      openItemId,
-      futureItemId,
       recipients,
       signIn,
       iterations: ITERATIONS,
@@ -336,10 +369,14 @@ test('pic du matin de l’Avent et rafale de connexions, sans erreur serveur', a
     { mode: 0o644 },
   );
 
-  // La page de l'expéditrice a été chargée avec le seul destinataire
-  // modèle : sans rechargement, le serveur refuserait l'envoi (« le
-  // calendrier a changé entre-temps »), comme pour une vraie personne.
-  await page.reload();
+  // Envois pendant le pic : premier calendrier, page rechargée après les
+  // copies (sinon le serveur refuserait l'envoi, « le calendrier a changé
+  // entre-temps », comme pour une vraie personne).
+  const [uploadCalendar] = calendars;
+  if (uploadCalendar === undefined) {
+    throw new Error('Aucun calendrier.');
+  }
+  await page.goto(`/calendriers/${uploadCalendar.calendarId}`);
 
   // Act : k6, et pendant le pic deux envois de l'expéditrice.
   let exitCode: number;
@@ -406,24 +443,29 @@ test('pic du matin de l’Avent et rafale de connexions, sans erreur serveur', a
   expect(serverErrors).toBe(0);
   expect(exitCode, 'code de sortie de k6').toBe(0);
 
-  // Assert 2 : la photo de demain n'a jamais été livrée ni gelée ; la photo
-  // ouverte a un seul événement de première livraison malgré les accès
-  // simultanés.
-  const [future = ''] = sqlRows(
-    `select (first_delivered_at is null)::text from public.items where id = '${futureItemId}';`,
-  );
-  expect(future, 'photo de demain jamais livrée').toBe('true');
-  expect(
-    sqlRows(
-      `select count(*) from audit.audit_log
-        where action = 'item_first_delivered' and target_id = '${openItemId}';`,
-    ),
-  ).toEqual(['1']);
+  // Assert 2 : dans chaque calendrier, la photo de demain n'a jamais été
+  // livrée ni gelée ; la photo ouverte a un seul événement de première
+  // livraison malgré les accès simultanés.
+  for (const calendar of calendars) {
+    const [future = ''] = sqlRows(
+      `select (first_delivered_at is null)::text from public.items
+        where id = '${calendar.futureItemId}';`,
+    );
+    expect(future, 'photo de demain jamais livrée').toBe('true');
+    expect(
+      sqlRows(
+        `select count(*) from audit.audit_log
+          where action = 'item_first_delivered' and target_id = '${calendar.openItemId}';`,
+      ),
+    ).toEqual(['1']);
+  }
 
   // Assert 3 : les deux envois de l'expéditrice ont abouti pendant le pic.
   expect(uploadDurations).toHaveLength(2);
   expect(
-    sqlRows(`select count(*) from public.items where calendar_id = '${sqlUuid(calendarId)}';`),
+    sqlRows(
+      `select count(*) from public.items where calendar_id = '${sqlUuid(uploadCalendar.calendarId)}';`,
+    ),
   ).toEqual(['4']);
   await templateDevice.context.close();
 });

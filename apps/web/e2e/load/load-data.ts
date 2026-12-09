@@ -54,6 +54,8 @@ function localKeys(): { anonKey: string; serviceRoleKey: string } {
 export interface ClonedRecipient {
   readonly userId: string;
   readonly cookie: string;
+  /** Rang du calendrier dont il est destinataire (dans `calendarIds`). */
+  readonly calendarIndex: number;
 }
 
 /**
@@ -218,13 +220,17 @@ function runCloneBatch(blocks: readonly string[]): void {
 /**
  * Fabrique `count` destinataires à partir du modèle.
  *
- * @param options - Modèle, expéditrice, calendrier et nombre de copies.
+ * Chaque copie devient destinataire d'un seul calendrier, à tour de rôle :
+ * la limite de destinataires par calendrier (`CALENDAR_MAX_RECIPIENTS`),
+ * imposée par un trigger suspendu pendant la copie, reste ainsi respectée.
+ *
+ * @param options - Modèle, expéditrice, calendriers et nombre de copies.
  * @returns Les destinataires, avec l'en-tête Cookie de leur session.
  */
 export async function cloneRecipients(options: {
   readonly templateId: string;
   readonly senderId: string;
-  readonly calendarId: string;
+  readonly calendarIds: readonly string[];
   readonly count: number;
 }): Promise<ClonedRecipient[]> {
   const { anonKey, serviceRoleKey } = localKeys();
@@ -237,14 +243,15 @@ export async function cloneRecipients(options: {
     const email = `charge-${run}-${String(index)}@example.test`;
     const userId = await createConfirmedUser(email, serviceRoleKey);
     const { cookie, sessionId } = await signInForCookie(email, anonKey);
+    const calendarIndex = index % options.calendarIds.length;
     pending.push(
-      cloneSql(options.templateId, options.senderId, options.calendarId, {
+      cloneSql(options.templateId, options.senderId, options.calendarIds[calendarIndex] ?? '', {
         userId,
         sessionId,
         pseudo: `ch-${run}-${String(index)}`,
       }),
     );
-    clones.push({ userId, cookie });
+    clones.push({ userId, cookie, calendarIndex });
     // Par lots : un argument de ligne de commande est borné (128 Kio sous
     // Linux) et chaque bloc fait environ 2 Kio.
     if (pending.length === 20) {
