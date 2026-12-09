@@ -82,6 +82,10 @@ Conséquences :
   sur le plan gratuit, beaucoup moins avec des vidéos (une vidéo de 50 Mio vue deux fois par
   25 personnes consomme à elle seule 2,5 Go). Pour la bêta, passer au plan Pro (250 Go) ou à
   l'hébergement Scaleway prévu après la bêta, où la sortie du stockage objet est facturée à part.
+- La même limite est un levier de déni de service : un compte destinataire qui télécharge en
+  boucle peut l'épuiser. Risque accepté pendant l'alpha ; limite de débit sur les
+  téléchargements et alerte sur la sortie de données exigées avant la bêta (SECURITY.md,
+  « Conditions de mise en ligne de la bêta »).
 - Le stockage suit : une trentaine de calendriers de photos, quelques-uns s'ils contiennent des
   vidéos.
 - La puissance mesurée en section 1 n'est pas le facteur limitant à l'échelle d'une bêta entre amis.

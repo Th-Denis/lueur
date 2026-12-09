@@ -2177,7 +2177,14 @@ Supabase Cloud** (étape 9).
     n'est pas le facteur limitant, mais la sortie de données du plan gratuit (5 Go par mois)
     borne le service à **une centaine de destinataires actifs en décembre** (bien moins avec des
     vidéos), et un quota atteint dégrade ou coupe le service au lieu de le facturer. Plan Pro ou
-    hébergement Scaleway à choisir avant d'ouvrir la bêta à davantage de personnes.
+    hébergement Scaleway à choisir avant d'ouvrir la bêta à davantage de personnes ;
+  - **protection contre l'épuisement du quota de sortie** (décision de Thibaut du 2026-12-09,
+    relecture de sécurité de 8d-2) : un compte destinataire qui télécharge ses médias en boucle
+    peut épuiser la sortie de données du mois et couper le service pour tous. Avant la bêta :
+    limite de débit sur les téléchargements (règle 13), en plus des compteurs quotidiens
+    `item_download` actuels (2 000 par compte, 3 000 par IP, trop larges pour ce risque), et
+    alerte sur la consommation de sortie de données. Risque accepté pendant l'alpha (cercle
+    restreint de personnes connues).
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
   accidents mais ne résiste pas à un contournement volontaire.
 
