@@ -13,9 +13,6 @@
 /** Numéro de l'utilisateur virtuel (VU), à partir de 1. */
 declare const __VU: number;
 
-/** Numéro de l'itération en cours pour ce VU, à partir de 0. */
-declare const __ITER: number;
-
 /** Variables d'environnement passées à k6 (`-e NOM=valeur`). */
 declare const __ENV: Readonly<Record<string, string | undefined>>;
 

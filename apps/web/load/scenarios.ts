@@ -35,9 +35,11 @@ interface RecipientSession {
   readonly cookie: string;
   /** Adresse simulée (X-Forwarded-For), propre à ce destinataire. */
   readonly ip: string;
-  /** Calendrier dont il est destinataire et ses deux photos. */
+  /** Calendrier dont il est destinataire (un seul par destinataire). */
   readonly calendarId: string;
+  /** Photo de 2020, ouverte pour tout fuseau. */
   readonly openItemId: string;
+  /** Photo de 2099, fermée pour tout fuseau (« case de demain »). */
   readonly futureItemId: string;
 }
 
@@ -54,7 +56,9 @@ interface LoadData {
   readonly baseUrl: string;
   readonly recipients: readonly RecipientSession[];
   readonly signIn: CapturedAction;
+  /** Passages de chaque destinataire sur la case du jour (3). */
   readonly iterations: number;
+  /** Connexions refusées par seconde pendant la rafale de 30 s (10). */
   readonly signInRate: number;
 }
 
@@ -78,6 +82,19 @@ const durations = {
 /** Réponses 5xx, toutes étapes confondues : une seule fait échouer le test. */
 const serverErrors = new Counter('lueur_server_errors');
 
+/**
+ * Options k6 : scénarios, seuils bloquants et statistiques du résumé.
+ *
+ * - `advent_morning` en `per-vu-iterations` : un VU par destinataire, tous
+ *   lancés ensemble, chacun pour `iterations` passages ; `maxDuration`
+ *   borne une passe bloquée sans fausser la mesure (3 passages tiennent en
+ *   moins d'une minute sur la CI).
+ * - `sign_in_burst` en `constant-arrival-rate` : le débit est imposé quelle
+ *   que soit la durée des réponses, ce qui reproduit une rafale extérieure ;
+ *   `maxVUs` laisse k6 ajouter des VU si le serveur ralentit.
+ * - Seuils : un seul échec de vérification ou une seule 5xx font sortir k6
+ *   avec le code 99, lu par le harnais.
+ */
 export const options = {
   // Les pages renvoient vers /connexion si la session tombe : on veut voir
   // la redirection (statut 3xx), pas la page de connexion.
@@ -208,14 +225,21 @@ export function adventMorning(): void {
 /**
  * Rafale de connexions refusées, chacune depuis une adresse différente.
  *
+ * L'action capturée par le harnais (compte inexistant) est rejouée telle
+ * quelle : même corps, mêmes en-têtes Next.js, seule l'adresse simulée
+ * change.
+ *
  * L'action serveur répond 200 même pour un refus (le message est dans le
  * flux de rendu) : le critère est l'absence d'erreur serveur.
  */
 export function signInBurst(): void {
-  // Adresse de documentation (RFC 5737, 198.51.100.0/24 étendu par octet) :
-  // jamais une vraie adresse, et différente à chaque itération.
-  const sequence = __VU * 1000 + __ITER;
-  const ip = `198.51.${String(Math.floor(sequence / 250) % 250)}.${String((sequence % 250) + 1)}`;
+  // Adresse simulée, différente pour chaque connexion de la rafale, pour
+  // que la limite par IP ne la regroupe pas. Uniquement des plages de
+  // documentation (RFC 5737) : 192.0.2.0/24 puis 198.51.100.0/24, soit 508
+  // adresses pour environ 300 connexions (203.0.113.0/24 sert aux
+  // destinataires).
+  const slot = exec.scenario.iterationInTest % 508;
+  const ip = slot < 254 ? `192.0.2.${String(slot + 1)}` : `198.51.100.${String(slot - 253)}`;
   const response = http.post(data.signIn.url, signInBody, {
     headers: { ...data.signIn.headers, 'X-Forwarded-For': ip },
     responseType: 'none',

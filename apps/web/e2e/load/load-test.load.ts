@@ -2,18 +2,28 @@
  * Tests de charge de Lueur (étape 8d-2, ADR 0044).
  *
  * Rôle : harnais Playwright qui
- * 1. crée par le vrai parcours une expéditrice, un destinataire modèle, un
- *    calendrier et deux photos (2020 : ouverte ; 2099 : fermée) ;
- * 2. fabrique les autres destinataires par copie du modèle (`load-data.ts`)
- *    et vérifie que chacun obtient bien la photo ouverte ;
+ * 1. crée par le vrai parcours une expéditrice, un destinataire modèle et
+ *    4 calendriers, chacun avec deux photos (2020 : ouverte ; 2099 : fermée,
+ *    pour tout fuseau) et le modèle pour destinataire ;
+ * 2. fabrique les autres destinataires par copie du modèle (`load-data.ts`),
+ *    répartis à tour de rôle sur les calendriers (au plus 30 chacun), et
+ *    vérifie que chacun obtient bien l'aperçu de sa case ouverte ;
  * 3. capture, sans l'envoyer, une action de connexion refusée (compte
  *    inexistant), rejouée en rafale par k6 ;
  * 4. lance k6 (image officielle épinglée) sur `load/scenarios.ts`, pendant
- *    que l'expéditrice envoie deux photos par l'interface ;
+ *    que l'expéditrice envoie deux photos par l'interface dans le premier
+ *    calendrier ;
  * 5. vérifie les critères : seuils k6 tenus (aucune 5xx, toutes les
- *    vérifications réussies), photo de demain jamais livrée ni gelée, un seul
- *    événement de première livraison, envois de l'expéditrice aboutis ;
- * 6. écrit le rapport `load/report/report.md` (artefact de la CI).
+ *    vérifications réussies), dans chaque calendrier photo de demain jamais
+ *    livrée ni gelée et un seul événement de première livraison pour la
+ *    photo ouverte, envois de l'expéditrice aboutis ;
+ * 6. écrit le rapport `load/report/report.md` (artefact de la CI), avant
+ *    les assertions pour qu'il reste disponible en cas d'échec.
+ *
+ * Lancement : `pnpm --filter @lueur/web test:load`, pile Supabase locale
+ * démarrée ; Linux seulement (`docker run --network host`). La variable
+ * `LUEUR_LOAD_RECIPIENTS` réduit le nombre de destinataires pour un essai
+ * local (5 au moins, voir `RECIPIENTS`).
  *
  * Cible : la copie de l'application démarrée par la configuration Playwright
  * (build de production, pile Supabase locale), jamais la production.
@@ -73,15 +83,21 @@ const REPORT_DIR = path.join(LOAD_DIR, 'report');
 
 /**
  * Nombre de destinataires simultanés (ADR 0044, D4) : environ cinq fois ce
- * qu'une bêta entre amis devrait connaître. Réglable pour un essai local.
+ * qu'une bêta entre amis devrait connaître. Réglable pour un essai local
+ * par `LUEUR_LOAD_RECIPIENTS`, avec au moins `CALENDARS + 1` destinataires :
+ * le modèle joue le premier calendrier et les copies sont réparties à tour
+ * de rôle à partir du premier ; en dessous, un calendrier n'est ouvert par
+ * personne et le contrôle du gel (un seul événement de première livraison)
+ * échoue.
  */
 const RECIPIENTS = Number(process.env['LUEUR_LOAD_RECIPIENTS'] ?? '100');
 
 /**
  * Calendriers de l'expéditrice. Un calendrier compte au plus
  * `CALENDAR_MAX_RECIPIENTS` (30) destinataires : 100 destinataires se
- * répartissent en 4 calendriers de 25, comme plusieurs familles un matin
- * de l'Avent.
+ * répartissent en 4 calendriers d'environ 25 (26, 26, 26 et 25 en comptant
+ * le modèle, destinataire des quatre), comme plusieurs familles un matin de
+ * l'Avent.
  */
 const CALENDARS = 4;
 
@@ -108,10 +124,16 @@ const UPLOAD_TIMEOUT_MS = 120_000;
 /**
  * Envoie une photo par l'édition de son jour et attend « prête ».
  *
+ * La durée mesurée va du dépôt du fichier dans l'interface à l'affichage du
+ * statut « prête » : préparation, chiffrement, enveloppement pour chaque
+ * destinataire et dépôt compris, comme pour une vraie personne.
+ *
  * @param page - Page du calendrier de l'expéditrice.
  * @param hue - Teinte de l'image de test.
  * @param when - Date et heure `AAAA-MM-JJTHH:MM`.
  * @returns La durée de l'envoi, en millisecondes.
+ * @throws Échec d'assertion Playwright si l'envoi n'est pas « prêt » sous
+ *   `UPLOAD_TIMEOUT_MS`.
  */
 async function timedUpload(
   page: Parameters<typeof makeJpegWithExif>[0],
@@ -185,8 +207,16 @@ function runK6(): Promise<number> {
         '--rm',
         '--network',
         'host',
+        // Durcissement : scénarios et données en lecture seule, seul le
+        // dossier du rapport est inscriptible ; aucun privilège noyau.
+        '--cap-drop',
+        'ALL',
+        '--security-opt',
+        'no-new-privileges',
         '-v',
-        `${LOAD_DIR}:/load:rw`,
+        `${LOAD_DIR}:/load:ro`,
+        '-v',
+        `${REPORT_DIR}:/load/report:rw`,
         '-e',
         'K6_NO_USAGE_REPORT=true',
         '-w',
@@ -207,6 +237,11 @@ function runK6(): Promise<number> {
 
 /**
  * Capture l'action de connexion d'un compte inexistant, sans l'envoyer.
+ *
+ * Pourquoi ne garder que ces en-têtes : ce sont ceux dont Next.js a besoin
+ * pour router l'action serveur (`next-action`, arbre du routeur) et pour son
+ * contrôle d'origine (`origin`) ; les autres (cookies du visiteur, empreinte
+ * du navigateur) n'ont rien à faire dans `run/data.json`.
  *
  * @param request - Requête capturée.
  * @returns L'adresse, les en-têtes utiles (origine comprise) et le corps.
@@ -349,26 +384,6 @@ test('pic du matin de l’Avent et rafale de connexions, sans erreur serveur', a
   const signIn = await describeAction(signInRequest);
   await visitor.context.close();
 
-  // Données de la passe, lisibles par l'utilisateur du conteneur k6.
-  rmSync(RUN_DIR, { recursive: true, force: true });
-  mkdirSync(RUN_DIR, { recursive: true });
-  rmSync(REPORT_DIR, { recursive: true, force: true });
-  mkdirSync(REPORT_DIR, { recursive: true });
-  // Pourquoi 777 : k6 tourne sous un autre utilisateur dans son conteneur et
-  // doit écrire son résumé ; dossier de la CI, sans donnée réelle.
-  chmodSync(REPORT_DIR, 0o777);
-  writeFileSync(
-    path.join(RUN_DIR, 'data.json'),
-    JSON.stringify({
-      baseUrl: target,
-      recipients,
-      signIn,
-      iterations: ITERATIONS,
-      signInRate: SIGN_IN_RATE,
-    }),
-    { mode: 0o644 },
-  );
-
   // Envois pendant le pic : premier calendrier, page rechargée après les
   // copies (sinon le serveur refuserait l'envoi, « le calendrier a changé
   // entre-temps », comme pour une vraie personne).
@@ -378,10 +393,31 @@ test('pic du matin de l’Avent et rafale de connexions, sans erreur serveur', a
   }
   await page.goto(`/calendriers/${uploadCalendar.calendarId}`);
 
-  // Act : k6, et pendant le pic deux envois de l'expéditrice.
+  // Données de la passe, lisibles par l'utilisateur du conteneur k6.
+  rmSync(RUN_DIR, { recursive: true, force: true });
+  mkdirSync(RUN_DIR, { recursive: true });
+  rmSync(REPORT_DIR, { recursive: true, force: true });
+  mkdirSync(REPORT_DIR, { recursive: true });
+  // Pourquoi 777 : k6 tourne sous un autre utilisateur dans son conteneur et
+  // doit écrire son résumé ; dossier de la CI, sans donnée réelle.
+  chmodSync(REPORT_DIR, 0o777);
+
+  // Act : k6, et pendant le pic deux envois de l'expéditrice. Le fichier des
+  // sessions est écrit dans le `try` : il est effacé quoi qu'il arrive.
   let exitCode: number;
   const uploadDurations: number[] = [];
   try {
+    writeFileSync(
+      path.join(RUN_DIR, 'data.json'),
+      JSON.stringify({
+        baseUrl: target,
+        recipients,
+        signIn,
+        iterations: ITERATIONS,
+        signInRate: SIGN_IN_RATE,
+      }),
+      { mode: 0o644 },
+    );
     const k6 = runK6();
     for (const [hue, when] of [
       [100, '2099-12-03T08:00'],

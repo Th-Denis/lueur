@@ -85,8 +85,10 @@ effacé après la passe, jamais par la ligne de commande ni les journaux.
 - **Rafale de connexions** (`sign_in_burst`), en même temps : 10 connexions refusées par seconde
   pendant 30 s (compte inexistant, action serveur capturée puis rejouée), chacune depuis une
   adresse différente.
-- **Expéditrice pendant le pic** : deux photos envoyées par l'interface pendant que k6 tourne ;
-  chacune est enveloppée pour les 100 destinataires.
+- **Expéditrice pendant le pic** : deux photos envoyées par l'interface, dans le premier
+  calendrier, pendant que k6 tourne ; chacune est enveloppée pour les destinataires de ce
+  calendrier (26 avec le destinataire modèle). Délai de 120 s par envoi, au-delà il est jugé en
+  échec.
 
 ### D5. Critères
 

@@ -18,6 +18,8 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
+  // Préparation (deux comptes réels, dix envois, 99 copies) puis k6 : une
+  // vingtaine de minutes sur la CI, sous le délai du job (40 min).
   timeout: 25 * 60_000,
   reporter: 'list',
 });

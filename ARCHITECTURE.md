@@ -1928,5 +1928,20 @@ dev` ne fournit pas ce secret : la route interne y reste désactivée sauf varia
 | `security.yml` | gitleaks, Semgrep, actionlint, zizmor, revue des dépendances                                                                                                                                                                                                                                                                                                                                                                                       |
 | `codeql.yml`   | CodeQL `security-extended` (TypeScript et workflows)                                                                                                                                                                                                                                                                                                                                                                                               |
 
+Workflow **`Charge`** (`load.yml`, étape 8d-2, [ADR 0044](docs/adr/0044-tests-de-charge.md)) :
+tests de charge k6 contre la même copie que les e2e (build de production, pile Supabase locale),
+jamais contre la production. Un harnais Playwright (`apps/web/e2e/load/load-test.load.ts`,
+configuration `playwright.load.config.ts`) crée par le vrai parcours une expéditrice, un
+destinataire modèle et 4 calendriers, recopie en base les autres destinataires
+(`load-data.ts`, 100 au total, environ 25 par calendrier), puis lance k6 (image Docker épinglée
+par empreinte) sur `apps/web/load/scenarios.ts` : 3 passages par destinataire sur la case du jour,
+rafale de 10 connexions refusées par seconde pendant 30 s, et deux envois de photos par
+l'expéditrice pendant le pic. Bloquant pour lui-même (réponse 5xx, vérification manquée, case de
+demain livrée ou gelée, gel multiple, envoi en échec) mais **séparé et non requis** pour
+fusionner : il tourne à la demande (`workflow_dispatch`), chaque lundi (comparaison des passes)
+et sur les PR qui touchent les tests de charge eux-mêmes. Les durées, relevées sans seuil, sont
+dans l'artefact `load-report` ; leur lecture et les quotas de Supabase Cloud sont dans
+[docs/securite/capacite.md](docs/securite/capacite.md).
+
 En local, les hooks Claude Code formatent, lintent et typent chaque fichier modifié et lancent les
 tests concernés avant la fin d'une tâche ([.claude/README.md](.claude/README.md)).

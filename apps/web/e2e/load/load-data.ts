@@ -18,7 +18,7 @@
  * contact par invitation acceptée) qu'une copie n'a pas à rejouer. Les clés
  * étrangères (triggers système) et les contraintes CHECK, NOT NULL et UNIQUE
  * restent vérifiées ; la transaction réactive les triggers avant de valider.
- * Base locale de la CI seulement. Chaque copie est ensuite validée par une
+ * Base locale seulement (CI ou poste de développement). Chaque copie est ensuite validée par une
  * vraie révélation (voir le harnais).
  *
  * Sécurité : clé `service_role` de DÉVELOPPEMENT de la pile locale (lue par
@@ -40,7 +40,14 @@ import { runSql, sqlUuid } from '../support/photo-flows';
 /** Nom du cookie de session de l'application (src/server/supabase/clients.ts). */
 const SESSION_COOKIE_NAME = '__Host-lueur-session';
 
-/** Clés de développement de la pile locale. */
+/**
+ * Clés de développement de la pile locale (celles de `supabase status`).
+ *
+ * @returns La clé publique et la clé `service_role` de développement.
+ * @throws {Error} si la pile locale n'est pas démarrée
+ *   (`localSupabaseEnvironment`), ou échec d'assertion Playwright si l'une
+ *   des clés est vide.
+ */
 function localKeys(): { anonKey: string; serviceRoleKey: string } {
   const environment = localSupabaseEnvironment({ siteUrl: 'http://127.0.0.1' });
   const anonKey = environment['SUPABASE_ANON_KEY'] ?? '';
@@ -118,7 +125,8 @@ async function signInForCookie(
   const accessToken = data.session?.access_token ?? '';
   const sessionId = sqlUuid(String(decodeJwtPayload(accessToken)['session_id']));
   const cookie = [...jar].map(([name, value]) => `${name}=${value}`).join('; ');
-  expect(cookie, 'cookie de session posé').toContain(SESSION_COOKIE_NAME);
+  // Booléen plutôt que `toContain` : un échec afficherait sinon le cookie.
+  expect(cookie.includes(SESSION_COOKIE_NAME), 'cookie de session posé').toBe(true);
   return { cookie, sessionId };
 }
 

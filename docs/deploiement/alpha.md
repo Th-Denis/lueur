@@ -133,9 +133,14 @@ nouvelle version se déploie de la même façon.
 
 - Instance partagée avec d'autres projets : la configuration du site (clé `service_role`
   comprise) est lisible par root sur cette instance.
-- Supervision par alertes en place (8c-1, ADR 0040), procédure d'incident écrite (8c-2) ; pas de
-  test de charge (8d), pas de textes juridiques. Le scan OWASP ZAP (8d-1, ADR 0043) vise la copie
-  de l'application démarrée par la CI, jamais cette instance.
+- Supervision par alertes en place (8c-1, ADR 0040), procédure d'incident écrite (8c-2) ; revue
+  de sécurité (8d-3) à faire, pas de textes juridiques. Le scan OWASP ZAP (8d-1, ADR 0043) et les
+  tests de charge k6 (8d-2, ADR 0044) visent la copie de l'application démarrée par la CI, jamais
+  cette instance : aucune charge n'a été mesurée sur lueur.photo.
+- Quotas du plan gratuit de Supabase Cloud : la sortie de données (5 Go par mois) suffit pour une
+  centaine de destinataires actifs en décembre, bien moins avec des vidéos ; un quota atteint
+  dégrade ou coupe le service (calcul dans
+  [docs/securite/capacite.md](../securite/capacite.md)).
 - Infrastructure hors Terraform.
 - Sauvegardes : celles de ton plan Supabase (le plan gratuit n'en garantit pas) : n'utilise que
   des photos que tu peux perdre.

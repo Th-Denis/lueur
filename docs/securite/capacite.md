@@ -28,7 +28,8 @@ passages (liste, calendrier, aperçu, photo, tentative sur la case de demain), p
 - 1 795 requêtes en 30 s environ ; **aucune réponse 5xx** ; 1 795 vérifications réussies sur 1 795.
 - La case de demain a été refusée 300 fois sur 300 ; elle n'a jamais été livrée ni gelée.
 - Un seul événement de première livraison par case ouverte, malgré les accès simultanés.
-- Envois de l'expéditrice pendant le pic (photo chiffrée pour 25 destinataires) : 11 s et 8 s.
+- Envois de l'expéditrice pendant le pic (premier calendrier, photo enveloppée pour ses
+  26 destinataires, modèle compris ; délai de 120 s) : 11 s et 8 s.
 
 **Constat** : la liste des calendriers reçus est l'étape la plus lente sous charge (p95 à 4,4 s,
 deux fois le calendrier lui-même). C'est la première page vue le matin ; piste d'optimisation à
