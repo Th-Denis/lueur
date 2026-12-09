@@ -163,7 +163,12 @@ export function adventMorning(): void {
     200,
   );
   record(
-    http.get(`${base}/recus/${data.calendarId}`, asRecipient(recipient, 'calendar_page')),
+    // `/recus/{id}` ne fait que rediriger vers la vue unifiée : on demande
+    // directement la page affichée.
+    http.get(
+      `${base}/recus?calendrier=${data.calendarId}`,
+      asRecipient(recipient, 'calendar_page'),
+    ),
     durations.calendarPage,
     'calendrier reçu : 200',
     200,

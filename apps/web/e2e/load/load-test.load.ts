@@ -336,6 +336,11 @@ test('pic du matin de l’Avent et rafale de connexions, sans erreur serveur', a
     { mode: 0o644 },
   );
 
+  // La page de l'expéditrice a été chargée avec le seul destinataire
+  // modèle : sans rechargement, le serveur refuserait l'envoi (« le
+  // calendrier a changé entre-temps »), comme pour une vraie personne.
+  await page.reload();
+
   // Act : k6, et pendant le pic deux envois de l'expéditrice.
   let exitCode: number;
   const uploadDurations: number[] = [];
