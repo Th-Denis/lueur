@@ -830,10 +830,9 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
       }
       // Les clés obtenues doivent être celles du jeu actif du compte : une
       // ancienne enveloppe resservie ne passe pas (relecture 0032, N4).
-      // Limite (relecture PR 3, N4, en suivi) : les clés publiques comparées
-      // sont celles stockées dans l'enveloppe, pas recalculées depuis les
-      // clés privées ; à corriger dans `restorePasskeyKeyBackup`
-      // (packages/crypto).
+      // Ces clés publiques sont cohérentes avec les clés privées :
+      // `restorePasskeyKeyBackup` le vérifie (relecture PR 3, N4, et
+      // ADR 0047 PR B, N5 : `assertKeyPairsConsistent`).
       if (
         bytesToHex(keys.signing.publicKey) !== bytesToHex(signingPublicKey) ||
         bytesToHex(keys.encryption.publicKey) !== bytesToHex(encryptionPublicKey)

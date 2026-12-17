@@ -618,6 +618,14 @@ IP, email « nouvel appareil »). Sur le nouvel appareil, l'écran « Retrouver 
   sont effacées et rien n'est enregistré. Ce contrôle n'arrête pas un serveur malveillant (il
   fournit aussi ces clés publiques : c'est le code qui le trahit) ; il attrape une enveloppe
   incohérente (bogue, ancien jeu).
+- **Cohérence des clés reçues** (relecture de la PR B, N5 ; aussi N4 de la PR 3 de l'ADR 0032) :
+  les trois restaurations (`restoreKeyBackup` par la phrase, `restorePasskeyKeyBackup`,
+  `openDeviceTransfer`) vérifient, dans `packages/crypto` (`assertKeyPairsConsistent`), que
+  chaque clé publique reçue est bien celle de sa clé privée : clé Ed25519 recalculée depuis sa
+  graine (`crypto_sign_seed_keypair`), clé X25519 prouvée par un aller-retour `crypto_box_seal`
+  puis `crypto_box_seal_open` (`crypto_scalarmult_base` manque à `react-native-libsodium`).
+  Sinon `DECRYPTION_FAILED` et les clés privées sont effacées : une source boguée ou
+  malveillante ne peut plus faire vérifier un appareil incapable de déchiffrer.
 - **Web seulement** : `react-native-libsodium` 1.7.0 n'expose pas `crypto_kx` ; le backend mobile
   déclare `keyExchangeAvailable: false` et le module refuse le transfert (ADR 0047, D5).
 - **Contenu du QR code** (`packages/core/src/devices/device-transfer.ts`) :
@@ -2124,8 +2132,9 @@ Supabase Cloud** (étape 9).
   email « nouvel appareil ») ; la passkey n'ouvre donc pas de second budget. Le navigateur refuse
   une passkey dont le `userHandle` n'est pas le compte de la session, avant toute remise. Limites
   en suivi : le RP ID est le nom d'hôte de la page (à fixer par configuration si le site devient
-  joignable sous un autre nom), et les clés publiques comparées après déchiffrement sont celles
-  de l'enveloppe, pas recalculées depuis les clés privées (N4, PR `packages/crypto` à venir).
+  joignable sous un autre nom). Les clés publiques comparées après déchiffrement sont celles de
+  l'enveloppe, mais leur cohérence avec les clés privées est vérifiée (N4, corrigé : voir
+  « Cohérence des clés reçues »).
 - **Ajout d'un appareil par QR code (ADR 0047) : hameçonnage façon Signal** : un tiers qui
   connaît le mot de passe (et le code TOTP si la MFA est active) peut ouvrir une session, afficher
   son QR code et en envoyer une capture au titulaire en lui demandant de « scanner pour

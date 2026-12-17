@@ -44,7 +44,7 @@ import {
   SIGN_PUBLIC_KEY_BYTES,
 } from './constants';
 import { CryptoError, guardRandom, guardSodium } from './errors';
-import { assertUserKeyPairs, type UserKeyPairs } from './keys';
+import { assertKeyPairsConsistent, assertUserKeyPairs, type UserKeyPairs } from './keys';
 import type { SodiumBackend } from './sodium/sodium-backend';
 
 /** Bits d'index par mot : 2 048 = 2^11 mots, donc un tirage exactement uniforme. */
@@ -519,5 +519,14 @@ export function restoreKeyBackup(
     },
   };
   sodium.wipe(plaintext);
+  // Clés publiques recontrôlées depuis les clés privées (relecture de
+  // sécurité de l'ADR 0047, PR B, N5) ; clés privées effacées sinon.
+  try {
+    assertKeyPairsConsistent(sodium, keys);
+  } catch (error) {
+    sodium.wipe(keys.encryption.privateKey);
+    sodium.wipe(keys.signing.privateKey);
+    throw error;
+  }
   return keys;
 }

@@ -172,7 +172,9 @@ describe('sauvegarde par passkey', () => {
     });
 
     const sizes = wipe.mock.calls.map(([buffer]) => buffer.length).sort((a, b) => a - b);
-    expect(sizes).toEqual([32, 128]);
+    // Clé dérivée (32), clair (128), puis le contrôle de cohérence : graine
+    // Ed25519 (32) et clé privée recalculée (64).
+    expect(sizes).toEqual([32, 32, 64, 128]);
     wipe.mockRestore();
   });
 
