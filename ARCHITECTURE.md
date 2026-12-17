@@ -197,10 +197,11 @@ flowchart TD
   API --> Title["calendar-title.ts<br/>sealCalendarTitle · openCalendarTitle"]
   API --> Reaction["item-reaction.ts<br/>sealItemReaction · openItemReaction<br/>signItemReactionRemoval · verifyItemReactionRemoval"]
   API --> Keys["keys.ts · fingerprint.ts · recovery.ts"]
+  API --> Transfer["device-transfer.ts (ADR 0047)<br/>crypto_kx · BLAKE2b · XChaCha20-Poly1305"]
   Item --> Media["media.ts<br/>XChaCha20-Poly1305"]
   Item --> Wrap["key-wrapping.ts<br/>crypto_box_seal"]
   Item --> Sig["signature.ts<br/>Ed25519"]
-  Media & Wrap & Sig & Keys & Title & Reaction --> Backend["SodiumBackend<br/>(intersection web / mobile)"]
+  Media & Wrap & Sig & Keys & Title & Reaction & Transfer --> Backend["SodiumBackend<br/>(intersection web / mobile)"]
   Backend --> WebLib["backend.ts<br/>libsodium-wrappers-sumo (WebAssembly)"]
   Backend --> NativeLib["backend.native.ts<br/>react-native-libsodium (JSI)"]
 ```
@@ -258,6 +259,20 @@ Points d'entrée du paquet, chacun réservé à son environnement :
 - `device-challenge.ts` (3c-1) construit le message canonique du défi de vérification
   (`lueur/device-challenge/v1`, compte, session, défi), le signe sur l'appareil et le vérifie sur
   le serveur ([ADR 0011](docs/adr/0011-cles-web-coffre-local-et-defi-signe.md)).
+- `device-transfer.ts` ([ADR 0047](docs/adr/0047-ajout-appareil-par-qr-code.md), PR A) transfère
+  les clés privées d'un appareil vérifié vers un nouvel appareil par QR code : paires éphémères et
+  clés de session `crypto_kx` (source « client », cible « serveur » au sens de libsodium), clé de
+  l'enveloppe et code de confirmation à 6 chiffres tirés par BLAKE2b à clé du **secret** de
+  session et de la transcription (`lueur/device-transfer/v1`, compte, transfert, clé de la source,
+  clé de la cible), enveloppe v1 de 169 octets en XChaCha20-Poly1305 avec la transcription en
+  données associées. Fonctions exposées par `LueurCrypto` : `createDeviceTransferKeyPair`,
+  `joinDeviceTransferAsSource`, `deviceTransferSessionForTarget`, `sealDeviceTransfer`,
+  `openDeviceTransfer`, `wipeDeviceTransferSession`. L'interface `SodiumBackend` gagne
+  `kxKeyPair`, `kxSeedKeyPair` (vecteurs de test seulement), `kxClientSessionKeys` et
+  `kxServerSessionKeys`, présentes dans `libsodium-wrappers-sumo` mais absentes de
+  `react-native-libsodium` 1.7.0 : le backend mobile déclare `keyExchangeAvailable: false` et le
+  transfert est réservé au web (ADR 0047, D5). Vecteurs figés dans
+  `conformance/device-transfer-vectors.ts` ; sur mobile, la suite de conformité vérifie le refus. Aucune primitive hors libsodium.
 - Exceptions étroites à la règle 2, toutes dans ce paquet : nonce CSP par
   `crypto.getRandomValues` (ADR 0004), SHA-1 de Have I Been Pwned par `node:crypto` (ADR 0009),
   AES-GCM de WebCrypto pour le coffre local (`web/key-vault.ts`, ADR 0011), seul WebCrypto
@@ -867,6 +882,63 @@ sequenceDiagram
   P->>P: déchiffrement, comparaison des clés publiques, effacement PRF
   P->>V: clés actives
   P->>S: défi, puis signature Ed25519
+```
+
+### Ajout d'un appareil par QR code (ADR 0047, PR A)
+
+Décisions : [ADR 0047](docs/adr/0047-ajout-appareil-par-qr-code.md). Troisième façon d'obtenir
+les clés sur un nouvel appareil, sans phrase ni passkey, quand un appareil déjà vérifié du compte
+est à portée de main. La **PR A** livre la cryptographie et la base ; l'interface web, les actions
+serveur (validation Zod, compteur par IP, email « nouvel appareil ») et les tests e2e viendront
+avec la **PR B** : aucun écran ne permet encore ce parcours.
+
+- **Code** : `packages/crypto/src/device-transfer.ts` (voir
+  [Paquet `@lueur/crypto`](#paquet-lueurcrypto-étape-2)) ; table `public.device_transfers` et
+  fonctions décrites dans
+  [DATA_MODEL.md](docs/DATA_MODEL.md#transferts-entre-appareils-par-qr-code-adr-0047).
+- **Fonctions SQL** (`SECURITY DEFINER`, `service_role` seulement, compte et session tirés du JWT
+  vérifié par l'action serveur) :
+  - `public.start_device_transfer` : la cible (appareil non vérifié) ouvre le transfert avec sa
+    clé publique éphémère ; validité de 5 minutes, transferts précédents de l'appareil supprimés ;
+  - `public.join_device_transfer` : la source (appareil vérifié) rejoint avec la clé de la cible
+    lue dans le QR code (égalité exigée) et sa propre clé éphémère ; une seule jonction ;
+  - `public.poll_device_transfer` : lecture de l'état (clé de la source, déposé, relevé), jamais
+    l'enveloppe ;
+  - `public.seal_device_transfer` : la source dépose l'enveloppe (169 octets) pour le jeu de clés
+    actif ; un seul dépôt ;
+  - `public.deliver_device_transfer` : la cible relève l'enveloppe, comptée dans le budget commun
+    `key_backup_delivery` (5 par 24 h et par compte), journalisée (`device_transfer_delivered`),
+    puis effacée de la ligne ;
+  - `public.cancel_device_transfer` : la cible ou la source supprime le transfert ;
+  - `private.purge_device_transfers`, appelée par `public.run_maintenance_purges` : purge horaire
+    des transferts expirés ou relevés.
+- **Compteur** `device_transfer` : ouvertures et jonctions, 10 par heure et par compte tenu en
+  base ; 30 par heure et par IP, à compter par l'action serveur (PR B).
+
+```mermaid
+sequenceDiagram
+  participant C as Cible (nouvel appareil)
+  participant S as Serveur (actions + Postgres)
+  participant O as Source (appareil vérifié)
+  C->>C: crypto_kx_keypair (paire éphémère)
+  C->>S: start_device_transfer (clé publique cible)
+  S-->>C: transfer_id, expires_at (5 min)
+  C->>C: QR code (transfer_id + clé publique cible)
+  O->>C: scan du QR code (hors serveur)
+  O->>O: paire éphémère, clés de session, clé + code à 6 chiffres
+  O->>S: join_device_transfer (clé cible du QR, clé publique source)
+  S-->>O: nom, plateforme et date d'ajout de la cible
+  C->>S: poll_device_transfer
+  S-->>C: clé publique source
+  C->>C: clés de session, clé + code à 6 chiffres
+  Note over C,O: l'utilisateur compare les deux codes
+  O->>O: XChaCha20-Poly1305 (clés privées, transcription)
+  O->>S: seal_device_transfer (enveloppe, jeu de clés actif)
+  C->>S: poll_device_transfer (déposé ?)
+  C->>S: deliver_device_transfer (budget commun, audit)
+  S-->>C: enveloppe (effacée de la base)
+  C->>C: déchiffrement, coffre local
+  C->>S: défi, puis signature Ed25519 (mark_device_verified)
 ```
 
 ### Reprise d'une inscription abandonnée (étapes 3c-2 et 8b-2)
@@ -1941,6 +2013,15 @@ limites : [SECURITY.md](SECURITY.md#supervision-et-alertes-étape-8c-1).
   D2) : `statement_timeout` de 3 s pour `anon` et de 8 s pour `authenticated`, fixés par la
   migration `20261216090000` (valeurs de l'image Supabase, désormais écrites dans le dépôt pour
   l'auto-hébergement) ; une requête qui s'emballe est annulée au lieu d'occuper une connexion.
+- Transferts entre appareils par QR code
+  ([ADR 0047](docs/adr/0047-ajout-appareil-par-qr-code.md), PR A) : table
+  `public.device_transfers` (RLS activée, aucune politique ni aucun droit pour les rôles de
+  l'API), clé candidate `devices (user_id, id)` pour ses clés étrangères composites, six fonctions
+  `public` réservées à `service_role` (`start`, `join`, `poll`, `seal`, `deliver` et
+  `cancel_device_transfer`), purge dans `public.run_maintenance_purges` (nouvelle colonne
+  `device_transfers`), opération de compteur `device_transfer` et événement d'audit
+  `device_transfer_delivered`. Voir
+  [Ajout d'un appareil par QR code](#ajout-dun-appareil-par-qr-code-adr-0047-pr-a).
 - Garde-fous automatiques et retours arrière vérifiés : voir [DATA_MODEL.md](docs/DATA_MODEL.md).
 
 ## Flux principaux (prévus)

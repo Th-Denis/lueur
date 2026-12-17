@@ -107,6 +107,10 @@ export const DOMAIN = {
   // Retrait signé d'une réaction (tombe) : étiquette distincte, une tombe ne
   // peut jamais passer pour une réaction.
   itemReactionRemoval: 'lueur/item-reaction-removal/v1',
+  // ADR 0047 : transfert des clés d'un appareil vérifié vers un nouvel
+  // appareil (crypto_kx). Étiquette distincte : une enveloppe de transfert ne
+  // peut passer ni pour une sauvegarde par phrase ni pour une par passkey.
+  deviceTransfer: 'lueur/device-transfer/v1',
 } as const;
 
 /**

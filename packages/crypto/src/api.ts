@@ -58,6 +58,14 @@ import {
   signItemReactionRemoval,
   verifyItemReactionRemoval,
 } from './item-reaction';
+import {
+  createDeviceTransferKeyPair,
+  deviceTransferSessionForTarget,
+  joinDeviceTransferAsSource,
+  openDeviceTransfer,
+  sealDeviceTransfer,
+  wipeDeviceTransferSession,
+} from './device-transfer';
 import { generateUserKeyPairs, getPublicKeys } from './keys';
 import { createPasskeyKeyBackup, restorePasskeyKeyBackup } from './passkey-backup';
 import {
@@ -120,6 +128,18 @@ export interface LueurCrypto {
   readonly createPasskeyKeyBackup: Bound<typeof createPasskeyKeyBackup>;
   /** Restaure les clés privées avec la sortie PRF d'une passkey (ADR 0032). */
   readonly restorePasskeyKeyBackup: Bound<typeof restorePasskeyKeyBackup>;
+  /** Tire la paire éphémère du nouvel appareil (transfert par QR, ADR 0047). */
+  readonly createDeviceTransferKeyPair: Bound<typeof createDeviceTransferKeyPair>;
+  /** Établit la session de l'appareil vérifié après lecture du QR (ADR 0047). */
+  readonly joinDeviceTransferAsSource: Bound<typeof joinDeviceTransferAsSource>;
+  /** Établit la session du nouvel appareil (ADR 0047). */
+  readonly deviceTransferSessionForTarget: Bound<typeof deviceTransferSessionForTarget>;
+  /** Chiffre les clés privées pour le nouvel appareil (ADR 0047). */
+  readonly sealDeviceTransfer: Bound<typeof sealDeviceTransfer>;
+  /** Déchiffre les clés privées reçues (ADR 0047). */
+  readonly openDeviceTransfer: Bound<typeof openDeviceTransfer>;
+  /** Efface le secret d'une session de transfert (ADR 0047). */
+  readonly wipeDeviceTransferSession: Bound<typeof wipeDeviceTransferSession>;
   /** Signe le défi de vérification de l'appareil (étape 3c-1). */
   readonly signDeviceChallenge: Bound<typeof signDeviceChallenge>;
   /** Signe la vérification des clés d'un contact (étape 4c). */
@@ -190,6 +210,14 @@ export function createLueurCrypto(sodium: SodiumBackend): LueurCrypto {
     restoreKeyBackup: (...args) => restoreKeyBackup(sodium, ...args),
     createPasskeyKeyBackup: (...args) => createPasskeyKeyBackup(sodium, ...args),
     restorePasskeyKeyBackup: (...args) => restorePasskeyKeyBackup(sodium, ...args),
+    createDeviceTransferKeyPair: () => createDeviceTransferKeyPair(sodium),
+    joinDeviceTransferAsSource: (...args) => joinDeviceTransferAsSource(sodium, ...args),
+    deviceTransferSessionForTarget: (...args) => deviceTransferSessionForTarget(sodium, ...args),
+    sealDeviceTransfer: (...args) => sealDeviceTransfer(sodium, ...args),
+    openDeviceTransfer: (...args) => openDeviceTransfer(sodium, ...args),
+    wipeDeviceTransferSession: (...args) => {
+      wipeDeviceTransferSession(sodium, ...args);
+    },
     signDeviceChallenge: (...args) => signDeviceChallenge(sodium, ...args),
     signContactVerification: (...args) => signContactVerification(sodium, ...args),
     verifyContactVerification: (...args) => verifyContactVerification(sodium, ...args),

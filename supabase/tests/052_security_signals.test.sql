@@ -285,8 +285,10 @@ select is(
 select is(
   pg_get_function_result('public.run_maintenance_purges()'::regprocedure),
   'TABLE(audit_events bigint, auth_attempts bigint, released_pseudos bigint, contact_invitations bigint, '
-  'contact_invitation_cooldowns bigint, calendars bigint, pending_items bigint, security_signal_counts bigint)',
-  'run_maintenance_purges : colonne security_signal_counts ajoutée en dernier');
+  'contact_invitation_cooldowns bigint, calendars bigint, pending_items bigint, security_signal_counts bigint, '
+  'device_transfers bigint)',
+  'run_maintenance_purges : colonne security_signal_counts ajoutée après pending_items (device_transfers, '
+  'ADR 0047, en dernier depuis la migration 20261218090000)');
 select ok(
   pg_get_functiondef('public.claim_security_alerts(text[])'::regprocedure)
     ~ 'on conflict on constraint security_alert_state_pkey\s+do update set last_sent_at = excluded\.last_sent_at\s+where s\.last_sent_at <= now\(\) - interval ''6 hours''',

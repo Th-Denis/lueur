@@ -8,9 +8,12 @@ ni le serveur ni l'équipe technique ne peuvent voir les photos.
 > [ADR 0025](docs/adr/0025-hebergement-alpha.md)) ; les points propres à la bêta (8c, 8d,
 > juridique) viennent après. En cours : interface « application mobile » (navigation
 > persistante, boutons-icônes, logo, installation sur l'écran d'accueil ;
-> [ADR 0028](docs/adr/0028-interface-app-mobile.md)). En cours : kit de secours obligatoire à
-> l'inscription, qui remplace le « Plus tard » ([ADR 0046](docs/adr/0046-kit-de-secours.md)),
-> après la passkey proposée par défaut ([ADR 0045](docs/adr/0045-passkey-par-defaut.md)).
+> [ADR 0028](docs/adr/0028-interface-app-mobile.md)). En cours : ajout d'un appareil par QR code
+> depuis un appareil déjà vérifié ([ADR 0047](docs/adr/0047-ajout-appareil-par-qr-code.md) ;
+> PR A : cryptographie et base, l'interface viendra avec la PR B). Terminés : kit de secours
+> obligatoire à l'inscription, qui remplace le « Plus tard » (PR #70,
+> [ADR 0046](docs/adr/0046-kit-de-secours.md)), après la passkey proposée par défaut (PR #69,
+> [ADR 0045](docs/adr/0045-passkey-par-defaut.md)).
 > Terminée (PR #31) : phrase de récupération
 > expliquée et notable « plus tard » (gardée chiffrée dans le coffre local jusqu'à ce qu'elle soit
 > notée, bandeau de rappel, page `/espace/phrase` ;

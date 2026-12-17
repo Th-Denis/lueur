@@ -51,6 +51,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0044](0044-tests-de-charge.md)                             | Tests de charge k6 de la copie de la CI (étape 8d-2)                           | Accepté                                                       |
 | [0045](0045-passkey-par-defaut.md)                          | Passkey proposée par défaut à l'inscription, phrase en secours                 | Accepté (D2 à D4 remplacées par 0046)                         |
 | [0046](0046-kit-de-secours.md)                              | Kit de secours obligatoire à l'inscription, fin du « Plus tard »               | Accepté                                                       |
+| [0047](0047-ajout-appareil-par-qr-code.md)                  | Ajout d'un appareil par QR code depuis un appareil vérifié                     | Accepté                                                       |
 
 ## Modèle
 

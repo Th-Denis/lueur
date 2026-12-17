@@ -577,6 +577,61 @@ effacées) :
 - choix A (Thibaut) : aucun premier facteur récent n'est exigé en plus pour la remise ; la phrase
   (132 bits, Argon2id) reste la vraie preuve, et la remise est bornée et journalisée.
 
+**Ajout d'un appareil par QR code** ([ADR 0047](docs/adr/0047-ajout-appareil-par-qr-code.md)) :
+un appareil déjà vérifié du compte transmet les clés privées à un nouvel appareil, sans phrase ni
+passkey. **PR A seulement** : la cryptographie (`packages/crypto/src/device-transfer.ts`) et la
+base (table et fonctions) sont en place ; l'interface web et les actions serveur (validation Zod,
+compteur par IP, email « nouvel appareil ») viendront avec la PR B. Aucun écran ne permet encore
+ce parcours.
+
+- **Protocole** (libsodium seulement, règle 2) : la **cible** (nouvel appareil connecté, non
+  vérifié) tire une paire éphémère X25519 (`crypto_kx_keypair`) et affiche un QR code avec
+  l'identifiant du transfert et sa clé publique ; la **source** (appareil vérifié) le scanne, ce
+  qui lui donne la clé de la cible **sans passer par le serveur**, tire sa propre paire éphémère
+  et publie sa clé publique. Chaque côté calcule les clés de session `crypto_kx`, puis, par
+  BLAKE2b à clé (`crypto_generichash`) appliqué au secret de session et à la transcription
+  (`lueur/device-transfer/v1`, compte, transfert, clé de la source, clé de la cible), une clé de
+  chiffrement et un **code de confirmation à 6 chiffres** affiché sur les deux écrans. La source
+  ne chiffre les clés privées (XChaCha20-Poly1305, transcription en données associées, enveloppe
+  v1 de 169 octets) qu'après confirmation par l'utilisateur que les codes sont identiques.
+  **La cible exige elle aussi cette confirmation avant de relever et d'ouvrir l'enveloppe** : c'est
+  elle que le code protège (une enveloppe forgée par un serveur qui aurait substitué la clé de la
+  source s'ouvrirait sinon sans erreur) ; en cas de désaccord, elle annule sans consommer de
+  remise. La base ne peut pas le vérifier : l'interface de la PR B l'impose, un e2e le teste.
+- **Web seulement** : `react-native-libsodium` 1.7.0 n'expose pas `crypto_kx` ; le backend mobile
+  déclare `keyExchangeAvailable: false` et le module refuse le transfert (ADR 0047, D5).
+- **Pourquoi le code est tiré du secret de session** : la clé de la source arrive à la cible par
+  le serveur. Un serveur qui y substituerait la sienne ferait calculer à la cible un autre secret,
+  donc un autre code ; ne connaissant pas le secret de la vraie session, il ne peut pas chercher
+  une clé qui donne le même code. Une substitution n'aboutit qu'une fois sur un million, et chaque
+  essai coûte un nouveau transfert visible. La clé de la cible, elle, ne peut pas être substituée
+  sans altérer le QR code.
+- **Ce que voit le serveur** : les deux clés publiques éphémères, l'enveloppe chiffrée, les dates
+  et l'identité des deux appareils du compte ; **jamais** une clé privée, une clé de session, la
+  clé dérivée ni le code (règle 1). Les clés privées éphémères et les secrets de session ne
+  quittent pas la mémoire des appareils et sont effacés (`sodium.wipe`) dès que possible.
+- **Table `public.device_transfers`** : RLS activée **sans aucune politique** et aucun droit pour
+  `anon`, `authenticated` ni `service_role` ; lecture et écriture uniquement par six fonctions
+  `SECURITY DEFINER` réservées à `service_role` (`start`, `join`, `poll`, `seal`, `deliver` et
+  `cancel_device_transfer`), compte et session tirés du JWT vérifié par l'action serveur. La base
+  impose les rôles (cible non vérifiée, source vérifiée du même compte, appareils non révoqués,
+  par clés étrangères composites et à partir de la session), les tailles exactes, une durée de vie
+  de **5 minutes** et l'**usage unique** (une jonction, un dépôt, une relève). La jonction exige la
+  clé de la cible lue dans le QR code. Un transfert inconnu, d'un autre compte, expiré, déjà
+  rejoint ou présenté avec une autre clé reçoit la même réponse (aucune énumération, règle 12).
+  L'enveloppe est **effacée de la ligne à la relève** ; la purge horaire de maintenance supprime
+  les transferts expirés ou relevés.
+- **Budget commun des remises** : la relève (`deliver_device_transfer`) consomme le compteur
+  `key_backup_delivery` du compte (**5 par 24 h**, partagé avec la phrase et la passkey) ;
+  multiplier les moyens ne multiplie pas les remises. Elle n'aboutit que si le jeu de clés actif
+  est toujours celui du dépôt.
+- **Compteur `device_transfer`** : ouvertures et jonctions, **10 par heure et par compte**, tenu
+  en base (verrou d'une heure doublé à chaque récidive, plafonné à 24 h) ; le compteur par IP
+  (30 par heure) sera appliqué par l'action serveur de la PR B.
+- **Journal** : la relève écrit `device_transfer_delivered` (cible : l'appareil qui reçoit les
+  clés), sans clé publique ni enveloppe. L'email d'alerte « nouvel appareil », sans contenu, sera
+  envoyé par l'action serveur de la PR B, comme pour les autres remises.
+
 **Inscription abandonnée ou usurpée** (3c-2, assouplie en 8b-2 ; aucun appareil jamais vérifié) :
 
 - la publication refusée (`bootstrap_closed`), ou le bouton « Je n'ai jamais créé de phrase »,
@@ -626,8 +681,9 @@ bloquer la connexion du titulaire par lien. Désormais :
 - une fois connecté par lien, le titulaire change son mot de passe, ce qui ferme les autres
   sessions (`secure_password_change`) et libère leurs places.
 
-**Emails « nouvel appareil »** : ils ne partent qu'à la remise de la sauvegarde par la phrase, qui
-est le vrai ajout d'un appareil. La vérification d'une nouvelle session par le coffre du même
+**Emails « nouvel appareil »** : ils ne partent qu'à la remise de la sauvegarde par la phrase ou
+par une passkey (ADR 0032), qui est le vrai ajout d'un appareil, et partiront aussi à la relève
+d'un transfert par QR code quand l'action serveur de la PR B de l'ADR 0047 existera. La vérification d'une nouvelle session par le coffre du même
 navigateur n'est que journalisée (`device_verified`), sans email. Comme les autres emails du
 serveur web, un échec SMTP ne bloque jamais l'opération (`security_mail_unavailable`, sans
 adresse).
@@ -1713,7 +1769,10 @@ jusqu'à 25 actifs, ADR 0024, D2) ; une demande de changement de fuseau par heur
 gel de 30 jours de l'ancien pseudo (y compris pour un compte supprimé) ; publication des clés,
 défis de vérification des appareils et reprise d'une inscription abandonnée comptés par
 `device_verification` (3c-1, 3c-2) ; remises de la sauvegarde comptées par `key_backup_delivery`
-(par IP dans l'action serveur, par compte en base, 3c-2) ; réauthentifications des réglages des
+(par IP dans l'action serveur, par compte en base, 3c-2 ; budget commun à la phrase, à la passkey
+et, depuis l'ADR 0047, à la relève d'un transfert entre appareils) ; ouvertures et jonctions d'un
+transfert entre appareils par QR code comptées par `device_transfer` (10 par heure et par compte
+en base ; par IP dans l'action serveur de la PR B, ADR 0047) ; réauthentifications des réglages des
 appareils comptées sur `sign_in` et, si MFA, `mfa_verify`, comme une connexion (3d) ;
 téléchargements des fichiers chiffrés comptés par `item_download`, refus compris (par compte en
 base, par IP dans la route web, étape 6) ; changements des préférences de notification comptés
@@ -2029,12 +2088,34 @@ Supabase Cloud** (étape 9).
   en suivi : le RP ID est le nom d'hôte de la page (à fixer par configuration si le site devient
   joignable sous un autre nom), et les clés publiques comparées après déchiffrement sont celles
   de l'enveloppe, pas recalculées depuis les clés privées (N4, PR `packages/crypto` à venir).
+- **Ajout d'un appareil par QR code (ADR 0047) : hameçonnage façon Signal** : un tiers qui
+  connaît le mot de passe (et le code TOTP si la MFA est active) peut ouvrir une session, afficher
+  son QR code et en envoyer une capture au titulaire en lui demandant de « scanner pour
+  vérifier ». Si le titulaire scanne depuis un appareil vérifié et confirme, le tiers reçoit les
+  clés privées. Atténuations prévues dans l'interface de la PR B : l'écran de la source dira
+  clairement qu'il ajoute un appareil au compte, affichera la date de création de l'appareil
+  cible et exigera la comparaison des codes, que le tiers devrait aussi faire transmettre ; email
+  « nouvel appareil » et liste des appareils pour constater et révoquer. De même, qui contrôle un
+  appareil vérifié déverrouillé peut lier un nouvel appareil, comme il peut déjà lire les photos.
+- **Ajout d'un appareil par QR code : déni de service par épuisement du budget** : la relève
+  partage le budget de 5 remises par 24 h et par compte avec la phrase et la passkey. Une session
+  qui contrôle un appareil vérifié et une cible pourrait épuiser ce budget et bloquer pendant 24 h
+  toute restauration du titulaire, quel que soit le moyen. Accepté : un budget séparé ouvrirait
+  une voie de plus pour obtenir les clés, et l'attaquant doit déjà tenir un appareil vérifié ; les
+  remises sont journalisées et (PR B) annoncées par email.
+- **Ajout d'un appareil par QR code : enveloppe non relevée** : une enveloppe déposée mais jamais
+  relevée (transfert expiré ou abandonné) reste dans la base jusqu'à la purge horaire, au plus
+  environ une heure après l'expiration. Aucune fonction ne la lit après l'expiration, et elle
+  reste illisible pour le serveur : seule la clé privée éphémère de la cible, restée dans sa
+  mémoire, permet de dériver la clé qui l'ouvre.
 - **Nouvelle session dans le même navigateur sans email** : sa vérification automatique par le
   coffre n'est que journalisée (`device_verified`) ; l'email « nouvel appareil » ne part qu'à la
   restauration par la phrase (3c-2) ou par une passkey (ADR 0032).
 - **Phrase perdue sur un nouveau navigateur** : sans la phrase (ni passkey enregistrée, ADR 0032),
   les clés sont irrécupérables (chiffrement de bout en bout). Seul un appareil déjà vérifié pourra en ajouter un autre
-  (jumelage par QR code, étape 10, décision de Thibaut du 2026-11-28, rappelée dans l'ADR 0012).
+  (jumelage par QR code, décision de Thibaut du 2026-11-28, rappelée dans l'ADR 0012 ; cryptographie
+  et base en place depuis l'[ADR 0047](docs/adr/0047-ajout-appareil-par-qr-code.md), PR A,
+  interface à venir avec la PR B).
   La reprise par lien magique n'est possible que si aucun appareil n'a jamais été vérifié : elle
   ne sert pas à retrouver des clés perdues.
 - **Email « nouvel appareil » jamais bloquant** (choix B, précisé par la relecture 3c-2, N1) : il

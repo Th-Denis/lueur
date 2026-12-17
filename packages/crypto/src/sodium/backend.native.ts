@@ -8,7 +8,9 @@
  * Particularités de la version mobile, imposées par la bibliothèque (1.7.0) :
  * - les données associées de l'AEAD doivent être une chaîne ;
  * - `memzero` n'existe pas : effacement au mieux par remplissage de zéros ;
- * - `crypto_secretstream_*` n'existe pas (d'où l'AEAD en un bloc, ADR 0007).
+ * - `crypto_secretstream_*` n'existe pas (d'où l'AEAD en un bloc, ADR 0007) ;
+ * - `crypto_kx_*` n'existe pas : transfert entre appareils réservé au web
+ *   (ADR 0047).
  *
  * La bibliothèque reprend les noms et l'ordre des paramètres de
  * libsodium-wrappers : chaque méthode ci-dessous est l'équivalent exact de
@@ -24,6 +26,16 @@
 import * as sodium from 'react-native-libsodium';
 
 import type { SodiumBackend } from './sodium-backend';
+
+/**
+ * Remplace les méthodes `crypto_kx` absentes de la version native.
+ *
+ * @returns Ne retourne jamais.
+ * @throws {Error} toujours : `crypto_kx` indisponible sur mobile (ADR 0047).
+ */
+function keyExchangeUnavailable(): never {
+  throw new Error('crypto_kx indisponible dans react-native-libsodium.');
+}
 
 /**
  * Construit l'adaptateur natif.
@@ -49,6 +61,17 @@ function createNativeBackend(): SodiumBackend {
       const { publicKey, privateKey } = sodium.crypto_box_seed_keypair(seed);
       return { publicKey, privateKey };
     },
+
+    // crypto_kx_* : absent de react-native-libsodium 1.7.0 en natif (ni dans
+    // lib.native.ts ni dans le code C++). Le transfert entre appareils est
+    // réservé au web (ADR 0047) : ces méthodes lèvent une erreur explicite,
+    // convertie en CryptoError par device-transfer.ts, qui teste d'abord
+    // keyExchangeAvailable.
+    keyExchangeAvailable: false,
+    kxKeyPair: keyExchangeUnavailable,
+    kxSeedKeyPair: keyExchangeUnavailable,
+    kxClientSessionKeys: keyExchangeUnavailable,
+    kxServerSessionKeys: keyExchangeUnavailable,
 
     // crypto_sign_keypair : https://doc.libsodium.org/public-key_cryptography/public-key_signatures
     signKeyPair: () => {
