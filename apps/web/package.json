@@ -24,6 +24,7 @@
     "@lueur/design-tokens": "workspace:*",
     "@supabase/ssr": "catalog:",
     "@supabase/supabase-js": "catalog:",
+    "jsqr": "catalog:",
     "next": "catalog:",
     "nodemailer": "catalog:",
     "react": "catalog:",

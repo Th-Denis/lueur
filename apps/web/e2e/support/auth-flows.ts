@@ -126,9 +126,10 @@ export const RESTORE_PHRASE_LABEL = 'Phrase de récupération';
  *
  * Passkey par défaut (ADR 0045) : elle est proposée si le navigateur annonce
  * un authentificateur de l'appareil (Windows Hello sur un poste de
- * développement, authentificateur virtuel). Les suites qui passent par ici
- * testent la phrase : on la choisit. Les parcours par passkey sont dans
- * e2e/passkey-signup.spec.ts.
+ * développement, authentificateur virtuel) ; on continue sans. Puis le kit de
+ * secours est demandé (ADR 0046) : on choisit de noter les 12 mots, parcours
+ * que testent les suites qui passent par ici. Les parcours par passkey et par
+ * kit sont dans e2e/passkey-signup.spec.ts et e2e/recovery-kit.spec.ts.
  *
  * @param page - Page Playwright (sur /bienvenue/cles).
  * @returns Les 12 mots affichés.
@@ -136,15 +137,17 @@ export const RESTORE_PHRASE_LABEL = 'Phrase de récupération';
 export async function createKeysShowingPhrase(page: Page): Promise<Locator> {
   await page.getByRole('button', { name: 'Créer mes clés' }).click();
   // Argon2id (64 Mio) dans un Web Worker : quelques secondes.
-  const words = page.locator('.recovery-phrase li');
-  const usePhrase = page.getByRole('button', {
-    name: 'Utiliser une phrase de récupération à la place',
+  const withoutPasskey = page.getByRole('button', { name: 'Continuer sans passkey' });
+  const writeWords = page.getByRole('button', {
+    name: 'Je préfère noter les 12 mots à la main',
   });
-  await expect(words.first().or(usePhrase)).toBeVisible({ timeout: 30_000 });
-  if (await usePhrase.isVisible()) {
-    await usePhrase.click();
+  await expect(writeWords.or(withoutPasskey)).toBeVisible({ timeout: 30_000 });
+  if (await withoutPasskey.isVisible()) {
+    await withoutPasskey.click();
   }
-  await expect(words).toHaveCount(12, { timeout: 30_000 });
+  await writeWords.click();
+  const words = page.locator('.recovery-phrase li');
+  await expect(words).toHaveCount(12);
   return words;
 }
 

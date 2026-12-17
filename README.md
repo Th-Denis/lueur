@@ -8,10 +8,14 @@ ni le serveur ni l'équipe technique ne peuvent voir les photos.
 > [ADR 0025](docs/adr/0025-hebergement-alpha.md)) ; les points propres à la bêta (8c, 8d,
 > juridique) viennent après. En cours : interface « application mobile » (navigation
 > persistante, boutons-icônes, logo, installation sur l'écran d'accueil ;
-> [ADR 0028](docs/adr/0028-interface-app-mobile.md)). Terminée (PR #31) : phrase de récupération
+> [ADR 0028](docs/adr/0028-interface-app-mobile.md)). En cours : kit de secours obligatoire à
+> l'inscription, qui remplace le « Plus tard » ([ADR 0046](docs/adr/0046-kit-de-secours.md)),
+> après la passkey proposée par défaut ([ADR 0045](docs/adr/0045-passkey-par-defaut.md)).
+> Terminée (PR #31) : phrase de récupération
 > expliquée et notable « plus tard » (gardée chiffrée dans le coffre local jusqu'à ce qu'elle soit
 > notée, bandeau de rappel, page `/espace/phrase` ;
-> [ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md)). Terminée
+> [ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md) ; « Plus tard » retiré par
+> l'ADR 0046). Terminée
 > (PR #28) : vue unifiée des calendriers reçus (`/recus`, grille du
 > mois, filtres, visionneuse avec intercalaires) et grille du mois pour ses propres calendriers,
 > 5 photos par jour au plus, plafond imposé par la base
@@ -67,10 +71,11 @@ sur un réseau partagé non fiable.
 
 Pages principales du site en local : `/inscription`, `/connexion`, `/connexion/verification`
 (étape de validation en deux étapes), `/bienvenue` (choix du pseudo), `/bienvenue/cles`
-(création des clés, phrase de récupération, vérification de l'appareil, ou restauration par la
-phrase sur un nouvel appareil), `/bienvenue/reprise` (reprise d'une inscription abandonnée, par
-le lien reçu par email), `/espace`, `/espace/phrase` (phrase de récupération notée « plus
-tard », ADR 0027), `/reglages/securite` (validation en deux étapes, codes de
+(création des clés, passkey, kit de secours ou phrase de récupération, vérification de
+l'appareil, ou restauration par la passkey, le kit ou la phrase sur un nouvel appareil),
+`/bienvenue/reprise` (reprise d'une inscription abandonnée, par le lien reçu par email),
+`/espace`, `/espace/phrase` (phrase de récupération gardée « plus tard » par un compte créé
+avant l'ADR 0046, ADR 0027), `/reglages/securite` (validation en deux étapes, codes de
 secours, mot de passe, déconnexion de tous les appareils), `/reglages/notifications` (activer
 les notifications web push de cet appareil, en premier depuis l'ADR 0030, puis recevoir ou non
 l'email de secours du jour où une case s'ouvre, depuis un appareil vérifié) et `/reglages/appareils` (appareils
@@ -295,16 +300,17 @@ refuser la configuration). `pnpm dev` ne la définit pas ; les tests e2e
 (`apps/web/e2e/maintenance.spec.ts`) utilisent une adresse factice lue dans Mailpit.
 
 Parcours d'une inscription : `/inscription` → lien de confirmation reçu par email (dans Mailpit)
-→ `/bienvenue` (pseudo) → `/bienvenue/cles` (12 mots à noter, 3 à ressaisir, ou « Plus tard »)
-→ `/espace`. Avec « Plus tard » ([ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md)),
-la phrase reste chiffrée dans le coffre local de ce navigateur, jamais envoyée au serveur : un
-bandeau « Notez votre phrase de récupération » la rappelle dans l'espace, les calendriers, les
-reçus et les contacts, et mène à `/espace/phrase` (affichage, ressaisie de 3 mots, puis
-effacement de la phrase du coffre). Perdre ce navigateur avant de l'avoir notée fait perdre
-l'accès aux photos (sauf autre appareil déjà vérifié). Les
-clés privées restent dans le navigateur (IndexedDB) ; dans un autre navigateur, `/bienvenue/cles`
-demande la phrase de 12 mots et y restaure les clés (un email « nouvel appareil » part alors dans
-Mailpit). Passé une heure après la confirmation de l'email sans avoir créé ses clés, ou si des
+→ `/bienvenue` (pseudo) → `/bienvenue/cles` (passkey proposée si l'appareil la gère,
+[ADR 0045](docs/adr/0045-passkey-par-defaut.md) ; puis **kit de secours obligatoire**, PDF des
+12 mots et d'un QR code créé dans le navigateur et téléchargé sur un ordinateur, ou bien 12 mots
+notés à la main et 3 à ressaisir ; [ADR 0046](docs/adr/0046-kit-de-secours.md)) → `/espace`. Il
+n'y a plus de « Plus tard » : la phrase n'est jamais gardée sur l'appareil ni envoyée au serveur.
+La page `/espace/phrase` et le bandeau « Notez votre phrase de récupération »
+([ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md)) ne servent plus qu'aux comptes
+créés avant l'ADR 0046 dont la phrase attend encore dans le coffre local. Les clés privées
+restent dans le navigateur (IndexedDB) ; dans un autre navigateur, `/bienvenue/cles` propose la
+passkey, « Scanner mon kit » (QR code lu par la caméra, sans rien envoyer) ou la saisie des
+12 mots, et y restaure les clés (un email « nouvel appareil » part alors dans Mailpit). Passé une heure après la confirmation de l'email sans avoir créé ses clés, ou si des
 clés inconnues ont été publiées (bouton « Je n'ai jamais créé de phrase »), la page propose un
 lien de reprise envoyé par email, qui mène à `/bienvenue/reprise` ; depuis 8b-2, la reprise
 fonctionne aussi pendant cette heure, tant qu'aucun appareil n'a été vérifié. La génération et la

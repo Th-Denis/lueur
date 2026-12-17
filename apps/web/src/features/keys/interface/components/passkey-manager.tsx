@@ -15,15 +15,13 @@
  * Retrait en deux temps (confirmation), comme tout retrait d'un moyen de
  * récupération. Un email d'alerte sans contenu suit chaque ajout et retrait.
  *
- * ADR 0045 :
- * - une passkey synchronisée ajoutée ici pose la préférence locale qui
- *   adoucit le rappel de la phrase ; une liste sans passkey pour le jeu
- *   actif (vide, ou passkeys à réenregistrer) la retire (relecture N2) ;
- * - la DERNIÈRE passkey du jeu actif ne se retire pas tant que la phrase
- *   attend encore d'être notée dans le coffre de ce navigateur : sinon le
- *   compte n'aurait plus aucun secours. Garde d'interface seulement (le
- *   serveur ne sait pas si la phrase est notée) : sur un autre appareil,
- *   la confirmation prévient sans bloquer.
+ * ADR 0045, garde maintenue par l'ADR 0046 (D4) : la DERNIÈRE passkey du jeu
+ * actif ne se retire pas tant qu'une phrase « plus tard » attend encore
+ * d'être notée dans le coffre de ce navigateur (comptes créés avant
+ * l'ADR 0046 : aucun parcours n'en écrit plus) ; sinon le compte n'aurait
+ * plus aucun secours. Garde d'interface seulement (le serveur ne sait pas si
+ * la phrase est notée) : sur un autre appareil, la confirmation prévient sans
+ * bloquer.
  */
 import { bytesToBase64Url, passkeyBackupInputSchema } from '@lueur/core';
 import { loadLueurCrypto, passkeyPrfInput } from '@lueur/crypto';
@@ -42,7 +40,6 @@ import {
   type PasskeyActionResult,
   type PasskeyListResult,
 } from '../passkey-actions';
-import { setSyncedPasskey } from '../passkey-sync-preference';
 import { createPasskeyWithPrf, passkeyLikelySupported } from '../passkey-webauthn';
 import type { PasskeyBackupSummary } from '../../application/passkey-backups';
 import { RECOVERY_PHRASE_PAGE } from './recovery-phrase-reminder';
@@ -110,24 +107,15 @@ export function PasskeyManager({ userId, pseudo }: PasskeyManagerProps): ReactNo
   // Retrait de la dernière passkey refusé : la phrase n'est pas notée.
   const [needsPhrase, setNeedsPhrase] = useState(false);
 
-  const applyList = useCallback(
-    (result: PasskeyListResult) => {
-      if (result.status === 'ok') {
-        setPasskeys(result.passkeys);
-        if (!result.passkeys.some((passkey) => passkey.forActiveKeySet)) {
-          // Plus aucune passkey pour le jeu actif (aucune, ou toutes périmées
-          // après une rotation, relecture ADR 0045, N2) : le rappel de la
-          // phrase redevient insistant.
-          setSyncedPasskey(userId, false);
-        }
-      } else {
-        // Liste illisible : rien d'affiché (pas « aucune passkey », peut-être faux).
-        setPasskeys(null);
-        setMessage({ text: MESSAGES[result.reason], error: true });
-      }
-    },
-    [userId],
-  );
+  const applyList = useCallback((result: PasskeyListResult) => {
+    if (result.status === 'ok') {
+      setPasskeys(result.passkeys);
+    } else {
+      // Liste illisible : rien d'affiché (pas « aucune passkey », peut-être faux).
+      setPasskeys(null);
+      setMessage({ text: MESSAGES[result.reason], error: true });
+    }
+  }, []);
   const refresh = async (): Promise<void> => {
     applyList(await listPasskeyBackupsAction());
   };
@@ -191,9 +179,6 @@ export function PasskeyManager({ userId, pseudo }: PasskeyManagerProps): ReactNo
       }
       const result = await registerPasskeyBackupAction(input);
       if (result.status === 'ok') {
-        if (created.backedUp) {
-          setSyncedPasskey(userId, true);
-        }
         setMessage({ text: 'Passkey ajoutée.', error: false });
         await refresh();
       } else {

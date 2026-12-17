@@ -21,7 +21,8 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > maintenance planifiée en place, étape 8a ; plafond commun des alertes de sécurité et email
 > d'invitation différé en place, étape 8b-1 ; reprise pendant l'heure d'amorçage et connexion
 > prouvée par email hors limite des nouveaux appareils en place, étape 8b-2 ; phrase de
-> récupération notable « plus tard », ADR 0027 ; service worker de navigation et page hors ligne,
+> récupération notable « plus tard », ADR 0027, remplacée par le kit de secours obligatoire,
+> ADR 0046 ; service worker de navigation et page hors ligne,
 > ADR 0029 ; pastille sans chiffre et email du jour de révélation en secours du push, ADR 0030).
 > Une alpha tourne depuis le 2026-12-01 sur lueur.photo avec deux personnes (ADR 0025) : des
 > données réelles y sont traitées. Les alertes sur comportements anormaux sont en place (8c-1,
@@ -444,34 +445,39 @@ reprise d'une inscription abandonnée, alerte du premier jeu usurpé). Décision
   (adresse et corps) ne contient un des 12 mots de la phrase ;
 - la phrase est précédée de son explication (à quoi elle sert, et que Lueur ne peut pas la
   retrouver) puis confirmée par la ressaisie de **3 mots** tirés par libsodium, sans biais
-  (`pickRecoveryPhraseCheck`) ; tant qu'ils ne correspondent pas, rien n'est publié, sauf si
-  l'utilisateur choisit « Plus tard » (voir ci-dessous) ;
-- **phrase notée « plus tard »** ([ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md)) :
-  le bouton « Plus tard » termine l'inscription sans ressaisie. La sauvegarde chiffrée publiée est
-  la même (même phrase) ; la phrase est gardée, chiffrée, dans l'emplacement « phrase à noter » du
-  coffre local de cet appareil (voir plus bas), **jamais envoyée au serveur**. Un bandeau
-  « Notez votre phrase de récupération » s'affiche dans l'espace, les calendriers, les reçus et
-  les contacts tant que cet emplacement existe ; il mène à `/espace/phrase` (mêmes gardes que
-  l'espace : session à jour avec l'étape MFA, appareil vérifié), qui affiche la phrase, demande la
-  ressaisie de 3 mots, puis **efface** l'emplacement. Vérifié en e2e
-  (`apps/web/e2e/keys-later.spec.ts`) : aucun mot ne part vers le serveur ni n'est copié dans
-  `localStorage` ou `sessionStorage` ;
+  (`pickRecoveryPhraseCheck`) ; tant qu'ils ne correspondent pas, rien n'est publié ;
+- **kit de secours obligatoire** ([ADR 0046](docs/adr/0046-kit-de-secours.md)) : à l'inscription,
+  avec ou sans passkey, l'utilisateur enregistre un PDF créé **dans le navigateur**
+  (`buildRecoveryKitPdf`, `packages/core`) qui porte le pseudo, la date, les 12 mots et un QR code
+  des 12 mots ; il est remis par le partage du système (appareil tactile) ou un téléchargement
+  (blob local, URL révoquée aussitôt), puis le tampon est effacé. Aucun identifiant de compte, email
+  ou URL dans le kit. « Continuer » n'apparaît qu'une fois le kit remis ; l'alternative est la
+  phrase notée et ressaisie. **Plus de « Plus tard »** : la phrase n'est jamais écrite sur
+  l'appareil ; après la publication, l'emplacement « phrase à noter » est vidé d'une éventuelle
+  phrase périmée. Vérifié en e2e (`apps/web/e2e/recovery-kit.spec.ts`) : aucun mot du kit ne part
+  vers le serveur (tel quel, encodé, sans accents) ni n'est copié dans `localStorage` ou
+  `sessionStorage`. Le kit est aussi sensible que la phrase (même risque que le papier) ;
+- **« Scanner mon kit »** (ADR 0046, D3) : à la restauration, la caméra (`getUserMedia`, après
+  accord) lit le QR code sur l'appareil ; le décodeur `jsqr` n'est chargé qu'après l'accord ; le
+  texte lu est validé (12 mots en minuscules, longueur bornée) puis suit le chemin de la phrase
+  saisie ; images effacées après lecture, caméra coupée dès la phrase lue ou à la fermeture ; aucune
+  image ni aucun mot ne quitte l'appareil ;
+- **phrase notée « plus tard »** des comptes créés avant l'ADR 0046
+  ([ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md)) : sur les appareils qui en gardent
+  une, chiffrée dans l'emplacement « phrase à noter » du coffre local (voir plus bas), un bandeau
+  « Notez votre phrase de récupération » s'affiche dans l'espace et les rubriques ; il mène à
+  `/espace/phrase` (mêmes gardes que l'espace : session à jour avec l'étape MFA, appareil vérifié),
+  qui propose le kit ou la ressaisie de 3 mots, puis **efface** l'emplacement. La dernière passkey
+  ne se retire pas tant qu'une telle phrase attend sur cet appareil (garde d'interface) ;
 - **passkey par défaut** ([ADR 0045](docs/adr/0045-passkey-par-defaut.md)) : si l'appareil gère
-  les passkeys, l'écran « Protégez vos clés avec une passkey » remplace celui de la phrase. La
-  passkey est créée dans le geste, les clés privées chiffrées aussitôt avec la sortie PRF (effacée
-  juste après, jamais envoyée : vérifié en e2e, `apps/web/e2e/passkey-signup.spec.ts`), puis la
-  phrase est mise de côté comme « Plus tard », les clés publiées, l'appareil vérifié et
-  l'enveloppe enregistrée par l'action habituelle (appareil vérifié, débit limité, audit, email
-  d'alerte). La phrase n'est dispensée que si la passkey est synchronisée (indicateurs WebAuthn BE
-  et BS, lus côté navigateur, non vérifiés par le serveur : ils ne choisissent qu'un parcours,
-  aucun accès n'en dépend) ; sinon, ou si l'enregistrement échoue, la page de la phrase s'ouvre.
-  Avec une passkey synchronisée, le bandeau des rubriques devient un rappel discret dans les
-  réglages : préférence `localStorage` non secrète (`lueur-passkey-synced:<userId>`), retirée dès
-  qu'aucune passkey ne couvre plus le jeu de clés actif, et dont l'absence ou l'illisibilité
-  ramène le rappel insistant. Une passkey créée dont la sortie PRF n'a pas pu être lue
-  (`prf_unread`) mène à la phrase sans inviter à réessayer (pas de seconde passkey orpheline).
-  La dernière passkey ne se retire pas tant que la phrase attend d'être notée sur cet appareil
-  (garde d'interface, pas un contrôle serveur) ;
+  les passkeys, l'écran « Protégez vos clés avec une passkey » précède le kit. La passkey est créée
+  dans le geste, les clés privées chiffrées aussitôt avec la sortie PRF (effacée juste après,
+  jamais envoyée : vérifié en e2e, `apps/web/e2e/passkey-signup.spec.ts`), l'enveloppe gardée en
+  mémoire, puis, après le kit, les clés publiées, l'appareil vérifié et l'enveloppe enregistrée par
+  l'action habituelle (appareil vérifié, débit limité, audit, email d'alerte). Un échec de cet
+  enregistrement n'empêche pas d'entrer (le kit est déjà remis). Une passkey créée dont la sortie
+  PRF n'a pas pu être lue (`prf_unread`) mène au kit sans inviter à réessayer (pas de seconde
+  passkey orpheline) ;
 - les clés privées en mémoire de la page sont effacées (`wipe`) une fois la vérification de
   l'appareil terminée (voir la limite « Effacement de la mémoire »).
 
@@ -1995,13 +2001,18 @@ Supabase Cloud** (étape 9).
   la MFA est active) obtient, dans ce navigateur, un appareil vérifié sans la phrase de
   récupération. C'est le prix de la commodité sur un appareil personnel ; l'option efface le
   coffre avant la déconnexion.
-- **Phrase notée « plus tard » et navigateur perdu**
-  ([ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md)) : tant que la phrase n'a pas été
-  notée, elle n'existe que dans le coffre de ce navigateur. Perdre ce navigateur (appareil perdu,
-  données du site effacées, option « appareil partagé » cochée) avant de l'avoir notée fait perdre
-  l'accès aux photos, sauf si un autre appareil est déjà vérifié. Risque assumé pour l'alpha ; le
-  bandeau le rappelle à chaque visite. Décision : une **sauvegarde par passkey** (WebAuthn PRF),
-  qui supprimerait les mots, fait l'objet de l'[ADR 0032](docs/adr/0032-sauvegarde-des-cles-par-passkey.md).
+- **Phrase notée « plus tard » et navigateur perdu** (comptes créés avant l'ADR 0046 seulement ;
+  [ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md)) : tant que la phrase n'a pas été
+  notée ou enregistrée dans un kit, elle n'existe que dans le coffre de ce navigateur. Perdre ce
+  navigateur avant fait perdre l'accès aux photos, sauf si un autre appareil est déjà vérifié ou
+  qu'une passkey couvre le jeu de clés. Le bandeau le rappelle à chaque visite. Depuis
+  l'[ADR 0046](docs/adr/0046-kit-de-secours.md), aucun nouveau compte n'est dans ce cas.
+- **Kit de secours (ADR 0046) : un document aussi sensible que la phrase** : qui trouve le PDF (ou
+  sa copie synchronisée par l'utilisateur dans iCloud Drive, Google Drive…) peut ouvrir la
+  sauvegarde chiffrée, s'il a aussi accès au compte (mot de passe, et code TOTP si la MFA est
+  active). Même risque que le papier de la phrase ; les conseils du kit et de l'écran le disent.
+  Le kit ne porte ni email ni identifiant de compte. Le PDF existe un instant en mémoire de la page
+  (tampon effacé après la remise) puis dans le fichier remis, hors du contrôle de Lueur.
 - **Sauvegarde par passkey (ADR 0032) : la sécurité du fournisseur de synchronisation compte** :
   la passkey est synchronisée par le trousseau iCloud ou le gestionnaire de mots de passe Google.
   Quiconque prend le contrôle de ce compte iCloud ou Google (ou d'un appareil déverrouillé qui y

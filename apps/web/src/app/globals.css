@@ -1410,6 +1410,23 @@
     font-size: 1.1rem;
   }
 
+  /* Lecteur du QR code du kit de secours (ADR 0046) : aperçu carré, borné,
+     pour viser le QR sans occuper tout l'écran. */
+  .kit-scanner {
+    display: grid;
+    gap: 0.5rem;
+    justify-items: center;
+    margin: 1rem 0;
+  }
+
+  .kit-scanner__video {
+    width: min(100%, 20rem);
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: var(--radius-md);
+    background: #000;
+  }
+
   /* Rappel de la phrase notée « plus tard » (ADR 0027) : encadré sobre, bord
      gauche à la couleur d'accent, pour être vu sans alarmer. */
   .recovery-reminder {

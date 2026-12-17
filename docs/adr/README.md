@@ -31,7 +31,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0024](0024-recuperation-preuve-email.md)                   | Récupération : la preuve par email passe les limites d'un tiers (étape 8b-2)   | Accepté                                                       |
 | [0025](0025-hebergement-alpha.md)                           | Hébergement de l'alpha : l'instance existante et Supabase Cloud                | Accepté                                                       |
 | [0026](0026-vue-recue-unifiee.md)                           | Vue unifiée des calendriers reçus et gestion en grille du mois                 | Accepté (modifié par 0038, D1 ; complété par 0042)            |
-| [0027](0027-phrase-de-recuperation-plus-tard.md)            | Phrase de récupération : expliquée, et notable « plus tard »                   | Accepté                                                       |
+| [0027](0027-phrase-de-recuperation-plus-tard.md)            | Phrase de récupération : expliquée, et notable « plus tard »                   | Accepté (D2 remplacée par 0046)                               |
 | [0028](0028-interface-app-mobile.md)                        | Interface « application mobile » : navigation, boutons-icônes, logo            | Accepté (D6 modifiée par 0029)                                |
 | [0029](0029-service-worker-installation-hors-ligne.md)      | Service worker : installation en un geste et page hors ligne                   | Accepté                                                       |
 | [0030](0030-pastille-et-push-en-priorite.md)                | Pastille sur l'icône et notifications de l'app en priorité                     | Accepté                                                       |
@@ -49,7 +49,8 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0042](0042-transitions-visionneuse.md)                     | Transitions douces de la visionneuse, ouverture seule d'une case déjà vue      | Accepté                                                       |
 | [0043](0043-scan-zap.md)                                    | Scan dynamique OWASP ZAP en CI (étape 8d-1)                                    | Accepté                                                       |
 | [0044](0044-tests-de-charge.md)                             | Tests de charge k6 de la copie de la CI (étape 8d-2)                           | Accepté                                                       |
-| [0045](0045-passkey-par-defaut.md)                          | Passkey proposée par défaut à l'inscription, phrase en secours                 | Accepté                                                       |
+| [0045](0045-passkey-par-defaut.md)                          | Passkey proposée par défaut à l'inscription, phrase en secours                 | Accepté (D2 à D4 remplacées par 0046)                         |
+| [0046](0046-kit-de-secours.md)                              | Kit de secours obligatoire à l'inscription, fin du « Plus tard »               | Accepté                                                       |
 
 ## Modèle
 

@@ -2,8 +2,10 @@
  * Affichage de la phrase de récupération et champs de ressaisie (ADR 0011,
  * ADR 0027).
  *
- * Partagés par la création des clés (« /bienvenue/cles ») et par la page de
- * la phrase notée plus tard (« /espace/phrase ») : même explication (D1 de
+ * Partagés par la création des clés (« /bienvenue/cles », choix « noter les
+ * 12 mots à la main » de l'ADR 0046) et par la page de la phrase gardée
+ * « plus tard » (« /espace/phrase », comptes créés avant l'ADR 0046) : même
+ * explication (D1 de
  * l'ADR 0027), même liste, mêmes champs, donc les mêmes repères pour
  * l'utilisateur et pour les tests e2e (`.recovery-phrase li`,
  * « Mot n° … »).
