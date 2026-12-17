@@ -5,7 +5,8 @@
 --      composites en cascade, clé candidate devices_user_id_id_key, RLS sans
 --      politique, aucun droit) ; fonctions SECURITY DEFINER, search_path vide,
 --      volatilité, EXECUTE pour service_role seulement ; règles et liste
---      fermée de device_transfer ; événement refusé par record_auth_event ;
+--      fermée de device_transfer et de device_transfer_poll (migration
+--      20261219090000) ; événement refusé par record_auth_event ;
 --      colonne device_transfers de run_maintenance_purges ;
 --   2. aucun accès direct : anon et authenticated ne lisent ni n'écrivent la
 --      table et n'appellent aucune fonction ;
@@ -47,7 +48,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(134);
+select plan(136);
 
 -- -----------------------------------------------------------------------------
 -- Arrange (propriétaire de la base)
@@ -328,6 +329,23 @@ select ok(
     and not private.server_auth_attempt_is_allowed('device_transfer', 'ip', true)
     and not private.server_auth_attempt_is_allowed('device_transfer', 'identifier', true),
   'liste fermée : device_transfer par IP en comptage seulement (le compteur par compte est tenu en base)');
+
+-- Migration 20261219090000 (PR B) : compteur dédié aux interrogations et
+-- annulations, par IP seulement (environ 150 interrogations par transfert).
+select results_eq(
+  $$ select p.max_attempts, p.window_length, p.base_lockout, p.max_lockout
+     from unnest(array['identifier', 'ip']::private.auth_attempt_subject[]) with ordinality as k (kind, n),
+          private.auth_attempt_policy('device_transfer_poll', k.kind) as p
+     order by k.n $$,
+  $$ values (600, interval '1 hour', interval '15 minutes', interval '1 hour'),
+            (600, interval '1 hour', interval '15 minutes', interval '1 hour') $$,
+  'device_transfer_poll : 600 par heure et par IP, verrou de 15 min doublé, plafond 1 h (règle par compte aux mêmes valeurs, non atteinte)');
+select ok(
+  private.server_auth_attempt_is_allowed('device_transfer_poll', 'ip', false)
+    and not private.server_auth_attempt_is_allowed('device_transfer_poll', 'identifier', false)
+    and not private.server_auth_attempt_is_allowed('device_transfer_poll', 'ip', true)
+    and not private.server_auth_attempt_is_allowed('device_transfer_poll', 'identifier', true),
+  'liste fermée : device_transfer_poll par IP en comptage seulement, jamais effacé, jamais par compte');
 
 set local role service_role;
 select is(

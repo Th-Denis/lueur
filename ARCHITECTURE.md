@@ -177,9 +177,11 @@ Dépendances externes ajoutées par l'[ADR 0046](docs/adr/0046-kit-de-secours.md
 D6), même catalogue :
 
 - `uqr` 0.1.3 (dépendance de `@lueur/core`, MIT, aucune dépendance indirecte) : encodage du QR
-  code du kit en matrice de modules, sans DOM ni API Web, pour que le mobile partage le module ;
+  code du kit en matrice de modules, sans DOM ni API Web, pour que le mobile partage le module
+  (réutilisé depuis l'ADR 0047 pour le QR code d'un transfert entre appareils) ;
 - `jsqr` 1.4.0 (dépendance du web, Apache-2.0, aucune dépendance indirecte) : décodage du QR code
-  depuis les pixels de la caméra (« Scanner mon kit »), chargé à la demande après l'accord de la
+  depuis les pixels de la caméra (« Scanner mon kit », puis, depuis l'ADR 0047, scan du QR code
+  d'un nouvel appareil), chargé à la demande après l'accord de la
   caméra. Choisi plutôt que `BarcodeDetector`, absent de Firefox et de Safari sur ordinateur.
 
 ## Paquet `@lueur/crypto` (étape 2)
@@ -415,7 +417,10 @@ l'[ADR 0046](docs/adr/0046-kit-de-secours.md), le PDF du kit de secours est cré
 `packages/core/src/recovery-kit/` (`recovery-kit.ts` : PDF d'une page écrit à la main, QR code
 encodé par `uqr` ; `cp1252.ts` : encodage Windows-1252 des textes), sans API de plateforme pour
 servir aussi au mobile ; la remise du fichier et la lecture du QR par la caméra restent dans
-`features/keys`. Le contrôle
+`features/keys`. Depuis l'[ADR 0047](docs/adr/0047-ajout-appareil-par-qr-code.md) (PR B), le
+texte et la matrice du QR code d'un transfert entre appareils, son parseur et les schémas Zod
+des six actions serveur sont dans `packages/core/src/devices/device-transfer.ts` (aucune
+cryptographie, matrice par `uqr`), pour que le mobile affiche et lise le même QR code. Le contrôle
 d'origine des routes serveur est dans `server/http/same-origin.ts`. En 6, la livraison des
 fichiers chiffrés s'ajoute à `features/calendars` (`application/item-reveal.ts`,
 `application/download-limit.ts`, `infrastructure/edge-revealer.ts`) ; la décision d'accès reste
@@ -529,8 +534,20 @@ comparaison à temps constant, 404 vide identique) est sorti de la route des not
   `phraseFromKitQr`, fonction pure : 12 mots en minuscules, 400 caractères au plus) ; remise du
   PDF à l'utilisateur (`interface/recovery-kit-save.ts`, `saveRecoveryKit` : partage du système
   sur un appareil tactile, téléchargement par une adresse `blob:` révoquée aussitôt ailleurs) ;
-  lecteur « Scanner mon kit » (`interface/components/recovery-kit-scanner.tsx`, caméra arrière et
-  `jsqr`). Voir [Kit de secours](#kit-de-secours-adr-0046).
+  lecteur « Scanner mon kit » (caméra arrière et `jsqr`). Voir
+  [Kit de secours](#kit-de-secours-adr-0046).
+- Depuis l'[ADR 0047](docs/adr/0047-ajout-appareil-par-qr-code.md) (PR B), toujours dans
+  `features/keys` : cas d'usage des transferts entre appareils (`application/device-transfers.ts`,
+  doublures `application/device-transfer-doubles.ts`), magasin
+  (`infrastructure/supabase-device-transfers.ts`), six actions serveur
+  (`interface/device-transfer-actions.ts`), composition (`createDeviceTransferDependencies` dans
+  `interface/composition.ts`) et trois composants : `device-transfer-target.tsx`,
+  `device-transfer-source.tsx` et `qr-code-image.tsx` (QR code en SVG). Le lecteur de la caméra,
+  d'abord écrit pour le kit, est devenu générique : `interface/components/qr-code-scanner.tsx`
+  (ex-`recovery-kit-scanner.tsx`) exporte `QrCodeScanner`, paramétré par une fonction `decode`,
+  partagé par « Scanner mon kit » (`RecoveryKitScanner`, désormais une fine enveloppe) et par
+  l'ajout d'un appareil. Voir
+  [Ajout d'un appareil par QR code](#ajout-dun-appareil-par-qr-code-adr-0047).
 - Depuis 5a, les pages sont stylées par le design system (voir
   [Design system](#design-system-étape-5a)) ; leur structure et leurs classes n'ont pas changé.
 - Depuis l'[ADR 0028](docs/adr/0028-interface-app-mobile.md), en plus du tableau : les pages
@@ -727,8 +744,9 @@ action serveur ni table n'est ajoutée, ni la phrase ni le PDF ne passent par Lu
 - **Comptes créés avant** : la page `/espace/phrase` propose aussi le kit (voir
   [Phrase gardée par les comptes créés avant l'ADR 0046](#phrase-gardée-par-les-comptes-créés-avant-ladr-0046-adr-0027)).
 - **« Scanner mon kit »** (écran de restauration de `/bienvenue/cles`, proposé si
-  `getUserMedia` existe en contexte sécurisé) : `RecoveryKitScanner`
-  (`features/keys/interface/components/recovery-kit-scanner.tsx`) ouvre la caméra arrière, lit
+  `getUserMedia` existe en contexte sécurisé) : `RecoveryKitScanner`, enveloppe du lecteur
+  générique `QrCodeScanner` (`features/keys/interface/components/qr-code-scanner.tsx`, partagé
+  avec l'ajout d'un appareil par QR code depuis l'ADR 0047), ouvre la caméra arrière, lit
   toutes les 250 ms une image réduite (640 px au plus) avec `jsqr`, chargé à la demande après
   l'accord de la caméra, et efface chaque image lue. `phraseFromKitQr`
   (`features/keys/application/recovery-kit-scan.ts`) ne retient qu'un texte de 12 mots en
@@ -884,18 +902,49 @@ sequenceDiagram
   P->>S: défi, puis signature Ed25519
 ```
 
-### Ajout d'un appareil par QR code (ADR 0047, PR A)
+### Ajout d'un appareil par QR code (ADR 0047)
 
 Décisions : [ADR 0047](docs/adr/0047-ajout-appareil-par-qr-code.md). Troisième façon d'obtenir
 les clés sur un nouvel appareil, sans phrase ni passkey, quand un appareil déjà vérifié du compte
-est à portée de main. La **PR A** livre la cryptographie et la base ; l'interface web, les actions
-serveur (validation Zod, compteur par IP, email « nouvel appareil ») et les tests e2e viendront
-avec la **PR B** : aucun écran ne permet encore ce parcours.
+est à portée de main. La **PR A** a livré la cryptographie et la base, la **PR B** l'interface
+web, les actions serveur et le test e2e. **Web seulement** : le mobile attend que
+`react-native-libsodium` expose `crypto_kx` (ADR 0047, D5).
 
 - **Code** : `packages/crypto/src/device-transfer.ts` (voir
-  [Paquet `@lueur/crypto`](#paquet-lueurcrypto-étape-2)) ; table `public.device_transfers` et
-  fonctions décrites dans
+  [Paquet `@lueur/crypto`](#paquet-lueurcrypto-étape-2)) ; `packages/core/src/devices/device-transfer.ts`
+  (texte `LUEUR-T1:<transfert>:<clé publique base64url>`, données publiques seulement ; matrice
+  par `uqr`, correction d'erreur M ; parseur qui ignore tout autre QR code ; schémas Zod des six
+  actions) ; table `public.device_transfers` et fonctions décrites dans
   [DATA_MODEL.md](docs/DATA_MODEL.md#transferts-entre-appareils-par-qr-code-adr-0047).
+- **Web** (`apps/web/src/features/keys`, couches habituelles) :
+  - `application/device-transfers.ts` : six cas d'usage ; chacun vérifie la session (et l'étape
+    MFA), réserve son compteur par IP, appelle la base et traduit sa réponse en issue fermée ;
+  - `infrastructure/supabase-device-transfers.ts` : appels RPC `service_role`, SQLSTATE traduits,
+    formes renvoyées revalidées (tailles des clés et de l'enveloppe) ;
+  - `interface/device-transfer-actions.ts` : six actions serveur (`start`, `join`, `poll`,
+    `seal`, `deliver` et `cancelDeviceTransferAction`), entrées revalidées par Zod, résultats
+    fermés, rien de journalisé ; `interface/composition.ts` : `createDeviceTransferDependencies` ;
+  - `interface/components/device-transfer-target.tsx` (nouvel appareil, écran « Retrouver vos
+    clés » de `KeySetup`, bouton « Utiliser un appareil déjà connecté ») : paire éphémère, QR code
+    SVG (`qr-code-image.tsx`), interrogation toutes les 2 s, code à 6 chiffres ; la relève n'a
+    lieu **qu'après** « Les codes sont identiques » sur cet appareil (condition B1 de la relecture
+    de la PR A), « Les codes sont différents » annule sans rien relever ; contrôle de cohérence
+    des clés publiques reçues avec le jeu actif ; secrets effacés en fin de parcours, à
+    l'annulation et au démontage ;
+  - `interface/components/device-transfer-source.tsx` (appareil vérifié, Réglages, Appareils
+    connectés, « Ajouter un appareil ») : scan par `QrCodeScanner` (`qr-code-scanner.tsx`),
+    jonction, avertissement contre l'hameçonnage avec le nom et la date de connexion de
+    l'appareil, comparaison du code, chiffrement des clés du coffre et dépôt.
+- **Compteurs par IP** (actions serveur) : `device_transfer` (30 par heure) pour l'ouverture et
+  la jonction ; `device_transfer_poll` (600 par heure, migration `20261219090000`) pour
+  l'interrogation, le dépôt et l'annulation ; `key_backup_delivery` (20 par 24 h) pour la relève.
+- **Alerte** : après chaque relève réussie, email `device_transfer_delivered` (texte fixe, non
+  plafonné par `security_email`, comme `key_backup_delivered`), par `sendSecurityAlert`.
+- **Maintenance** : `PURGE_COUNTERS` (`features/maintenance/infrastructure/supabase-maintenance.ts`)
+  inclut `device_transfers`, rapporté par la purge horaire.
+- **Test e2e** : `apps/web/e2e/device-transfer.spec.ts`, deux navigateurs du même compte, caméra
+  simulée (vidéo Y4M du QR code) : même code sur les deux écrans, aucune remise (aucun email)
+  avant la confirmation sur la cible, clés reçues après, « différents » annule.
 - **Fonctions SQL** (`SECURITY DEFINER`, `service_role` seulement, compte et session tirés du JWT
   vérifié par l'action serveur) :
   - `public.start_device_transfer` : la cible (appareil non vérifié) ouvre le transfert avec sa
@@ -935,9 +984,11 @@ sequenceDiagram
   O->>O: XChaCha20-Poly1305 (clés privées, transcription)
   O->>S: seal_device_transfer (enveloppe, jeu de clés actif)
   C->>S: poll_device_transfer (déposé ?)
+  Note over C: relève seulement après « Les codes sont identiques » sur la cible (B1)
   C->>S: deliver_device_transfer (budget commun, audit)
-  S-->>C: enveloppe (effacée de la base)
-  C->>C: déchiffrement, coffre local
+  S->>S: email device_transfer_delivered
+  S-->>C: enveloppe (effacée de la base) + clés publiques du jeu actif
+  C->>C: déchiffrement, contrôle des clés publiques, coffre local
   C->>S: défi, puis signature Ed25519 (mark_device_verified)
 ```
 
@@ -2021,7 +2072,8 @@ limites : [SECURITY.md](SECURITY.md#supervision-et-alertes-étape-8c-1).
   `cancel_device_transfer`), purge dans `public.run_maintenance_purges` (nouvelle colonne
   `device_transfers`), opération de compteur `device_transfer` et événement d'audit
   `device_transfer_delivered`. Voir
-  [Ajout d'un appareil par QR code](#ajout-dun-appareil-par-qr-code-adr-0047-pr-a).
+  [Ajout d'un appareil par QR code](#ajout-dun-appareil-par-qr-code-adr-0047). Depuis la PR B :
+  opération de compteur `device_transfer_poll` (migration `20261219090000`, par IP seulement).
 - Garde-fous automatiques et retours arrière vérifiés : voir [DATA_MODEL.md](docs/DATA_MODEL.md).
 
 ## Flux principaux (prévus)

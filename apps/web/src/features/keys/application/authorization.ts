@@ -38,7 +38,11 @@ export type KeyOperationCounter =
   | 'device_verification'
   | 'key_backup_delivery'
   // Ajout et retrait d'une passkey (ADR 0032) : par IP ici, par compte en base.
-  | 'passkey_backup_change';
+  | 'passkey_backup_change'
+  // Ajout d'un appareil par QR code (ADR 0047) : par IP ici ; ouvertures et
+  // jonctions aussi par compte en base.
+  | 'device_transfer'
+  | 'device_transfer_poll';
 
 /**
  * Session vérifiée et étape MFA satisfaite, sans réserver de tentative.

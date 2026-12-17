@@ -207,6 +207,80 @@ export type Database = {
           },
         ];
       };
+      device_transfers: {
+        Row: {
+          created_at: string;
+          delivered_at: string | null;
+          envelope: string | null;
+          expires_at: string;
+          id: string;
+          joined_at: string | null;
+          sealed_at: string | null;
+          source_device_id: string | null;
+          source_public_key: string | null;
+          target_device_id: string;
+          target_public_key: string;
+          updated_at: string;
+          user_id: string;
+          user_key_id: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          delivered_at?: string | null;
+          envelope?: string | null;
+          expires_at: string;
+          id?: string;
+          joined_at?: string | null;
+          sealed_at?: string | null;
+          source_device_id?: string | null;
+          source_public_key?: string | null;
+          target_device_id: string;
+          target_public_key: string;
+          updated_at?: string;
+          user_id: string;
+          user_key_id?: string | null;
+        };
+        Update: {
+          created_at?: string;
+          delivered_at?: string | null;
+          envelope?: string | null;
+          expires_at?: string;
+          id?: string;
+          joined_at?: string | null;
+          sealed_at?: string | null;
+          source_device_id?: string | null;
+          source_public_key?: string | null;
+          target_device_id?: string;
+          target_public_key?: string;
+          updated_at?: string;
+          user_id?: string;
+          user_key_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'device_transfers_user_id_source_device_id_fkey';
+            columns: ['user_id', 'source_device_id'];
+            isOneToOne: false;
+            referencedRelation: 'devices';
+            referencedColumns: ['user_id', 'id'];
+          },
+          {
+            foreignKeyName: 'device_transfers_user_id_target_device_id_fkey';
+            columns: ['user_id', 'target_device_id'];
+            isOneToOne: false;
+            referencedRelation: 'devices';
+            referencedColumns: ['user_id', 'id'];
+          },
+          {
+            foreignKeyName: 'device_transfers_user_id_user_key_id_fkey';
+            columns: ['user_id', 'user_key_id'];
+            isOneToOne: false;
+            referencedRelation: 'user_keys';
+            referencedColumns: ['user_id', 'id'];
+          },
+        ];
+      };
       devices: {
         Row: {
           created_at: string;
@@ -670,6 +744,10 @@ export type Database = {
           reveal_local: string;
         }[];
       };
+      cancel_device_transfer: {
+        Args: { p_session_id: string; p_transfer_id: string; p_user_id: string };
+        Returns: boolean;
+      };
       claim_due_invitation_emails: {
         Args: { p_limit: number };
         Returns: {
@@ -755,6 +833,13 @@ export type Database = {
         };
         Returns: undefined;
       };
+      deliver_device_transfer: {
+        Args: { p_session_id: string; p_transfer_id: string; p_user_id: string };
+        Returns: {
+          envelope: string;
+          user_key_id: string;
+        }[];
+      };
       deliver_key_backup: {
         Args: { p_session_id: string; p_user_id: string };
         Returns: {
@@ -774,6 +859,21 @@ export type Database = {
       issue_device_challenge: {
         Args: { p_challenge: string; p_session_id: string; p_user_id: string };
         Returns: undefined;
+      };
+      join_device_transfer: {
+        Args: {
+          p_session_id: string;
+          p_source_public_key: string;
+          p_target_public_key: string;
+          p_transfer_id: string;
+          p_user_id: string;
+        };
+        Returns: {
+          expires_at: string;
+          target_device_created_at: string;
+          target_device_name: string;
+          target_device_platform: Database['public']['Enums']['device_platform'];
+        }[];
       };
       list_orphan_media: {
         Args: { p_limit: number };
@@ -801,6 +901,15 @@ export type Database = {
       mark_items_seen: {
         Args: { p_item_ids: string[]; p_session_id: string; p_user_id: string };
         Returns: undefined;
+      };
+      poll_device_transfer: {
+        Args: { p_session_id: string; p_transfer_id: string; p_user_id: string };
+        Returns: {
+          delivered: boolean;
+          expires_at: string;
+          sealed: boolean;
+          source_public_key: string;
+        }[];
       };
       push_endpoints_for: {
         Args: { p_user_ids: string[] };
@@ -916,10 +1025,21 @@ export type Database = {
           calendars: number;
           contact_invitation_cooldowns: number;
           contact_invitations: number;
+          device_transfers: number;
           pending_items: number;
           released_pseudos: number;
           security_signal_counts: number;
         }[];
+      };
+      seal_device_transfer: {
+        Args: {
+          p_envelope: string;
+          p_session_id: string;
+          p_transfer_id: string;
+          p_user_id: string;
+          p_user_key_id: string;
+        };
+        Returns: undefined;
       };
       send_contact_invitation: {
         Args: {
@@ -973,6 +1093,13 @@ export type Database = {
       set_pseudo: {
         Args: { p_pseudo: string; p_session_id?: string; p_user_id: string };
         Returns: undefined;
+      };
+      start_device_transfer: {
+        Args: { p_session_id: string; p_target_public_key: string; p_user_id: string };
+        Returns: {
+          expires_at: string;
+          transfer_id: string;
+        }[];
       };
       unknown_verified_mfa_factors: { Args: { p_user_id: string }; Returns: string[] };
     };

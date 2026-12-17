@@ -43,6 +43,11 @@
  * PRF ne quitte pas le navigateur ; seul l'identifiant de la passkey part au
  * serveur, et seulement si elle appartient à CE compte (`userHandle`).
  *
+ * Nouvel appareil, depuis un appareil déjà vérifié (ADR 0047) : « Utiliser un
+ * appareil déjà connecté » ouvre `DeviceTransferTarget` (QR code, comparaison
+ * du code à 6 chiffres) ; les clés reçues, déjà ouvertes et contrôlées par ce
+ * composant, vont au coffre puis au défi signé, comme après la phrase.
+ *
  * Délai de mise en place dépassé (3c-2) : proposition d'un lien de reprise,
  * envoyé à l'adresse du compte, qui mène à « /bienvenue/reprise ».
  *
@@ -79,7 +84,8 @@ import { deliverPasskeyBackupAction, registerPasskeyBackupAction } from '../pass
 import { createPasskeyWithPrf, passkeyLikelySupported, readPasskeyPrf } from '../passkey-webauthn';
 import { saveRecoveryKit } from '../recovery-kit-save';
 import type { WorkerResponse } from '../key-generation.worker';
-import { kitScanLikelyAvailable, RecoveryKitScanner } from './recovery-kit-scanner';
+import { DeviceTransferTarget } from './device-transfer-target';
+import { cameraScanLikelyAvailable, RecoveryKitScanner } from './qr-code-scanner';
 import { RecoveryPhraseWords, RecoveryWordFields } from './recovery-phrase-view';
 
 /** Propriétés du composant. */
@@ -319,8 +325,10 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
   // « Scanner mon kit » (ADR 0046) : proposé si la caméra est accessible.
   // Lu au premier rendu du navigateur : l'écran de restauration n'apparaît
   // qu'après la lecture du coffre, jamais dans le rendu du serveur.
-  const [scanOffered] = useState(() => kitScanLikelyAvailable());
+  const [scanOffered] = useState(() => cameraScanLikelyAvailable());
   const [scanning, setScanning] = useState(false);
+  // Ajout par QR code depuis un appareil déjà vérifié (ADR 0047, PR B).
+  const [transferring, setTransferring] = useState(false);
   useEffect(() => {
     void passkeyLikelySupported().then(setPasskeyOffered);
   }, []);
@@ -851,6 +859,24 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
   }
 
   /**
+   * Clés reçues d'un autre appareil par QR code, déjà ouvertes et
+   * vérifiées par `DeviceTransferTarget` : rangées dans le coffre, puis
+   * vérification de l'appareil (qui efface la copie en mémoire).
+   *
+   * @param keys - Clés du compte.
+   */
+  async function receiveTransferredKeys(keys: UserKeyPairs): Promise<void> {
+    try {
+      await (await openBrowserKeyVault()).save(userId, keys);
+    } catch {
+      await wipeKeys(keys);
+      setStep({ name: 'failed', message: REASON_MESSAGES.unavailable });
+      return;
+    }
+    await finish(keys);
+  }
+
+  /**
    * « Je n'ai jamais créé de phrase » : alerte le titulaire (clés publiées
    * par quelqu'un d'autre ?), puis propose le lien de reprise.
    */
@@ -1047,6 +1073,17 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
         </form>
       );
     case 'restore_needed':
+      if (transferring) {
+        return (
+          <DeviceTransferTarget
+            userId={userId}
+            onKeys={receiveTransferredKeys}
+            onClose={() => {
+              setTransferring(false);
+            }}
+          />
+        );
+      }
       return (
         <form
           className="auth-form"
@@ -1057,13 +1094,25 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
         >
           <p>
             Votre compte a déjà des clés, mais ce navigateur ne les a pas encore. Retrouvez-les avec
-            votre passkey, en scannant votre kit de secours, ou en saisissant les 12 mots de votre
-            phrase de récupération. Rien de cela n’est envoyé à Lueur.
+            un appareil déjà connecté, avec votre passkey, en scannant votre kit de secours, ou en
+            saisissant les 12 mots de votre phrase de récupération. Rien de cela n’est envoyé à
+            Lueur.
           </p>
+          <button
+            type="button"
+            className="button-block"
+            onClick={() => {
+              setRestoreError(null);
+              setScanning(false);
+              setTransferring(true);
+            }}
+          >
+            Utiliser un appareil déjà connecté
+          </button>
           {passkeyOffered ? (
             <button
               type="button"
-              className="button-block"
+              className="button-secondary button-block"
               onClick={() => {
                 void restoreWithPasskey();
               }}
@@ -1083,7 +1132,7 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
           ) : scanOffered ? (
             <button
               type="button"
-              className={passkeyOffered ? 'button-secondary button-block' : 'button-block'}
+              className="button-secondary button-block"
               onClick={() => {
                 setRestoreError(null);
                 setScanning(true);
@@ -1104,10 +1153,7 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
               required
             />
           </div>
-          <button
-            type="submit"
-            className={passkeyOffered || scanOffered ? 'button-secondary' : undefined}
-          >
+          <button type="submit" className="button-secondary">
             Retrouver mes clés avec ma phrase
           </button>
           <button

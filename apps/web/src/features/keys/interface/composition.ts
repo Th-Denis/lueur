@@ -16,12 +16,14 @@ import {
   createUserSupabaseClient,
 } from '../../../server/supabase/clients';
 import { createAuthDependencies } from '../../auth/interface/composition';
+import type { DeviceTransferDependencies } from '../application/device-transfers';
 import type { PasskeyDependencies } from '../application/passkey-backups';
 import type { KeyDependencies } from '../application/ports';
 import {
   createSupabaseDeviceVerification,
   createSupabaseKeyRepository,
 } from '../infrastructure/supabase-keys';
+import { createSupabaseDeviceTransferStore } from '../infrastructure/supabase-device-transfers';
 import { createSupabasePasskeyStore } from '../infrastructure/supabase-passkeys';
 
 /**
@@ -53,6 +55,24 @@ export async function createPasskeyDependencies(): Promise<PasskeyDependencies> 
     passkeys: createSupabasePasskeyStore(
       createServiceSupabaseClient(),
       await createUserSupabaseClient(),
+    ),
+  };
+}
+
+/**
+ * Dépendances de l'ajout d'un appareil par QR code (ADR 0047) : celles des
+ * clés, plus le magasin des transferts (fonctions service_role).
+ *
+ * @returns Les dépendances.
+ * @throws {ServerConfigurationError} si la configuration est invalide.
+ */
+export async function createDeviceTransferDependencies(): Promise<DeviceTransferDependencies> {
+  const serviceClient = createServiceSupabaseClient();
+  return {
+    ...(await createKeyDependencies()),
+    transfers: createSupabaseDeviceTransferStore(
+      serviceClient,
+      createSupabasePasskeyStore(serviceClient, await createUserSupabaseClient()),
     ),
   };
 }

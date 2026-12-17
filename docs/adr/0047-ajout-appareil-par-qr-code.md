@@ -3,8 +3,10 @@
 - Statut : accepté (plan validé par Thibaut le 2026-12-17 : « Oui, lance la PR A avec tes
   recommandations » ; détails décidés par Claude). Met en œuvre l'« ajout d'un nouvel appareil :
   validation depuis un appareil existant » de SPECS §7 bis. Complète les ADR 0007 et 0011
-  (sauvegarde par phrase, clés web), 0032 (passkey) et 0046 (kit de secours). PR A : cryptographie
-  et base ; PR B : interface web.
+  (sauvegarde par phrase, clés web), 0032 (passkey) et 0046 (kit de secours). Mis en œuvre sur le
+  web : PR A (cryptographie et base), puis PR B (interface web et actions serveur, décision de
+  Thibaut : « Lance la PR B avec tes recommandations »), voir
+  [Mise en œuvre (PR B)](#mise-en-œuvre-pr-b).
 - Date : 2026-12-17
 
 ## Contexte
@@ -63,7 +65,7 @@ risque rien : elle chiffre pour la vraie clé de la cible, lue dans le QR code, 
 appareil peut ouvrir. La cible, elle, ouvrirait sans broncher une enveloppe forgée par un serveur
 qui aurait substitué sa clé à celle de la source, et rangerait alors des clés connues de lui
 (relecture de sécurité de la PR A, constat B1). L'interface (PR B) bloque donc la relève derrière
-« Les codes sont identiques » sur la cible, avec un test e2e dédié. La confirmation sur la source
+« Les codes sont identiques » sur la cible, et un test e2e dédié le prouve. La confirmation sur la source
 sert l'ergonomie et l'alerte contre l'hameçonnage.
 
 ### D3. Serveur : relais limité, jamais de secret
@@ -78,8 +80,8 @@ de cible reçoit la même réponse (aucune énumération).
 
 La relève compte dans le **budget commun des remises** (`key_backup_delivery`, 5 par 24 h et par
 compte, avec la phrase et la passkey), et l'enveloppe n'est remise que si le jeu de clés actif est
-toujours celui du moment du dépôt. Elle est journalisée (audit, sans contenu) ; l'action serveur de
-la PR B enverra l'email d'alerte « nouvel appareil » sans contenu, comme les autres remises.
+toujours celui du moment du dépôt. Elle est journalisée (audit, sans contenu) ; l'action serveur
+de relève envoie l'email d'alerte « nouvel appareil » sans contenu, comme les autres remises.
 
 ### D4. Cryptographie
 
@@ -122,8 +124,44 @@ elle reviendrait à assembler un échange de clés maison (règle 2).
   déjà lire les photos ; l'email d'alerte et la liste des appareils permettent de le voir et de
   révoquer.
 - Hameçonnage : un tiers qui connaît le mot de passe pourrait envoyer une capture de son QR code en
-  demandant de « scanner pour vérifier ». L'interface de la source (PR B) dira clairement qu'elle
-  ajoute un appareil au compte, affichera la date de création de l'appareil cible et exigera la
-  comparaison des codes, que le tiers devrait aussi transmettre.
+  demandant de « scanner pour vérifier ». L'interface de la source dit clairement qu'elle ajoute
+  un appareil au compte, affiche le nom et la date de connexion de l'appareil cible et exige la
+  comparaison des codes, que le tiers devrait aussi transmettre (textes ci-dessous).
 - Le module n'utilise aucune API Web ; le mobile le réutilisera tel quel une fois `crypto_kx`
   disponible dans sa libsodium (D5).
+
+## Mise en œuvre (PR B)
+
+Précisions apportées par la PR B, sans changer les décisions ci-dessus :
+
+- **QR code** (`packages/core/src/devices/device-transfer.ts`) : texte versionné
+  `LUEUR-T1:<transfert>:<clé publique base64url>`, données publiques seulement, sans adresse ni
+  URL ; matrice par `uqr` (correction d'erreur M) ; le parseur ignore tout autre QR code. Les
+  schémas Zod des six actions serveur y sont aussi, pour le futur client mobile.
+- **Compteur `device_transfer_poll`** (migration `20261219090000`) : la cible interroge le
+  transfert toutes les 2 s, soit environ 150 appels par transfert, que `device_transfer` (30 par
+  heure et par IP) ne peut pas absorber sans affaiblir la limite des ouvertures. Compteur dédié,
+  par IP seulement, 600 par heure (verrou de 15 minutes doublé, plafonné à 1 h, comme
+  `item_view`), pour l'interrogation, le dépôt et l'annulation. L'ouverture et la jonction restent
+  sur `device_transfer` (30 par heure et par IP), la relève sur `key_backup_delivery` par IP.
+- **Alerte dédiée `device_transfer_delivered`** plutôt que `key_backup_delivered` : le texte de
+  cette dernière dit que la sauvegarde ne s'ouvre qu'avec la phrase, ce qui serait faux ici.
+  Envoyée après chaque relève réussie (« Un appareil de votre compte Lueur vient d'en ajouter un
+  nouveau en scannant son QR code »), elle échappe au plafond `security_email` comme
+  `key_backup_delivered` : chaque remise est déjà bornée en base par le budget commun.
+- **Textes de l'écran de la source contre l'hameçonnage** : après la jonction et avant la
+  comparaison, « Vous allez donner à « nom », connecté le …, un accès complet à votre compte et à
+  vos photos. Ne continuez que si c'est votre appareil et qu'il est devant vous. Si quelqu'un vous
+  a envoyé ce QR code, arrêtez. » Le nom et la date viennent de la base, pas du QR code.
+- **Contrôle de cohérence sur la cible** : après ouverture de l'enveloppe, les clés publiques des
+  clés reçues doivent être celles du jeu actif renvoyé par la relève ; sinon les clés privées
+  ouvertes sont effacées et rien n'est enregistré. Il n'arrête pas un serveur malveillant (qui
+  fournit aussi ces clés publiques : c'est le code qui le trahit, D2) ; il attrape une enveloppe
+  incohérente (bogue, ancien jeu).
+- **Secrets effacés** : sur la cible, la clé privée éphémère dès la session établie, la session à
+  la fin, à l'annulation ou au démontage de l'écran (le transfert est alors annulé) ; sur la
+  source, la copie des clés privées lue dans le coffre dès le scellement, la session au dépôt, à
+  l'annulation ou au démontage.
+- **Test e2e** (`apps/web/e2e/device-transfer.spec.ts`) : deux navigateurs, caméra simulée ; il
+  prouve qu'aucune remise n'a lieu avant la confirmation sur la cible (aucun email de remise tant
+  qu'elle n'a pas confirmé, même enveloppe déposée) et que « Les codes sont différents » annule.

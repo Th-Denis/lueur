@@ -105,6 +105,7 @@ const NOTICES: readonly SecurityNotice[] = [
   'key_set_conflict',
   'passkey_added',
   'passkey_removed',
+  'device_transfer_delivered',
   'device_revoked',
   'contact_invitation_received',
   'item_opened_today',
@@ -271,6 +272,7 @@ describe('composeSecurityEmail', () => {
     ['device_revoked', 'Lueur : appareil déconnecté'],
     ['passkey_added', 'Lueur : passkey ajoutée'],
     ['passkey_removed', 'Lueur : passkey retirée'],
+    ['device_transfer_delivered', 'Lueur : appareil ajouté par QR code'],
   ] as const)('donne à %s le sujet fixe %j (attendu par les tests e2e)', (notice, subject) => {
     expect(composeSecurityEmail(notice).subject).toBe(subject);
   });
@@ -282,6 +284,7 @@ describe('composeSecurityEmail', () => {
     'device_revoked',
     'passkey_added',
     'passkey_removed',
+    'device_transfer_delivered',
   ] as const)(
     'ne révèle pour %s ni phrase, ni clé, ni sauvegarde, ni code, ni identifiant de passkey (règle 10)',
     (notice) => {
@@ -306,6 +309,19 @@ describe('composeSecurityEmail', () => {
       expect(part).not.toMatch(/\bà\s+[A-Z][a-zé]+/);
     }
     expect(text).toContain('Un appareil a été déconnecté de votre compte Lueur');
+  });
+
+  it('ne nomme pour device_transfer_delivered ni l’appareil ajouté, ni sa plateforme, ni un lieu (règle 10)', () => {
+    // Act
+    const { subject, text, html } = composeSecurityEmail('device_transfer_delivered');
+
+    // Assert : texte fixe ; le nom de l'appareil est montré dans l'app, jamais par email.
+    for (const part of [subject, text, visibleText(html)]) {
+      expect(part).not.toMatch(
+        /chrome|firefox|safari|edge|windows|linux|mac|android|ios|iphone|web\b/i,
+      );
+      expect(part).not.toMatch(/\bà\s+[A-Z][a-zé]+/);
+    }
   });
 
   it('donne à contact_invitation_received le sujet fixe attendu par les tests e2e', () => {

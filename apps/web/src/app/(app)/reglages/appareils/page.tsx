@@ -1,6 +1,7 @@
 /**
  * Page « Appareils connectés » (réglages, étape 3d) : liste des appareils du
- * compte et déconnexion d'un autre appareil.
+ * compte, déconnexion d'un autre appareil, et ajout d'un appareil par QR
+ * code (ADR 0047).
  *
  * Gardes : session (et étape MFA) exigée, puis jeu de clés publié et appareil
  * vérifié (sinon renvoi vers « /bienvenue/cles ») : la RLS ne montre les
@@ -20,6 +21,7 @@ import {
   type DeviceListItem,
 } from '../../../../features/devices/interface/components/device-list';
 import { createDeviceDependencies } from '../../../../features/devices/interface/composition';
+import { DeviceTransferSource } from '../../../../features/keys/interface/components/device-transfer-source';
 import { requireReadyPage } from '../../../../features/keys/interface/page-guards';
 import { startEarly } from '../../../../server/start-early';
 import { PageHeader } from '../../../../ui/page-header';
@@ -66,7 +68,7 @@ export default async function DevicesSettingsPage(): Promise<ReactNode> {
   // d'exigence de pseudo sur cette page.
   // Données demandées pendant la garde, lues seulement après elle (ADR 0034).
   const devices = startEarly(listAccountDevices(await createDeviceDependencies()));
-  const { mfa } = await requireReadyPage({ requirePseudo: false });
+  const { mfa, session } = await requireReadyPage({ requirePseudo: false });
   const result = await devices;
   if (result.outcome !== 'listed') {
     // La page a déjà vérifié la session et la MFA : tout autre refus est une
@@ -92,6 +94,9 @@ export default async function DevicesSettingsPage(): Promise<ReactNode> {
         ils perdent l’accès tout de suite, et un email vous le confirme.
       </p>
       <DeviceList devices={items} mfaEnabled={mfa.knownFactorId !== null} />
+      {/* Ajout d'un appareil par QR code (ADR 0047) : la page n'est servie
+          qu'à un appareil vérifié, seul autorisé à transmettre les clés. */}
+      <DeviceTransferSource userId={session.userId} />
     </main>
   );
 }

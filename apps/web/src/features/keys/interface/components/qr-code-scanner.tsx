@@ -1,18 +1,18 @@
 'use client';
 
 /**
- * « Scanner mon kit » (ADR 0046) : lecture, par la caméra, du QR code du kit
- * de secours, sur l'écran de restauration d'un nouvel appareil.
+ * Lecture d'un QR code par la caméra, partagée par « Scanner mon kit »
+ * (ADR 0046) et par l'ajout d'un appareil par QR code (ADR 0047).
  *
  * Fonctionnement : la caméra arrière filme ; quatre fois par seconde, une
  * image réduite (640 px au plus) est lue par jsQR, chargé à la demande. Dès
- * qu'un QR a la forme d'une phrase de Lueur (`phraseFromKitQr`), la caméra
- * est coupée et la phrase remise à l'appelant, qui la vérifie comme une
- * phrase saisie (Worker de restauration).
+ * qu'un QR a la forme attendue (fonction `decode` de l'appelant : phrase du
+ * kit, transfert d'appareil), la caméra est coupée et la valeur décodée
+ * remise à l'appelant.
  *
- * Confidentialité (règle 1) : les images et la phrase restent dans la page ;
- * rien n'est enregistré, envoyé ni journalisé. Un autre QR est ignoré sans
- * être affiché. La caméra est coupée à la fermeture (voyant éteint).
+ * Confidentialité (règle 1) : les images et le texte lu restent dans la
+ * page ; rien n'est enregistré, envoyé ni journalisé. Un autre QR est ignoré
+ * sans être affiché. La caméra est coupée à la fermeture (voyant éteint).
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
@@ -25,11 +25,14 @@ const MAX_SCAN_SIDE = 640;
 
 /**
  * Indique si le navigateur sait ouvrir la caméra (contexte sécurisé, API
- * présente). La permission n'est demandée qu'à l'ouverture.
+ * présente). La permission n'est demandée qu'à l'ouverture. Le nom date du
+ * kit de secours (ADR 0046) ; la fonction sert aussi à l'ajout d'un appareil
+ * par QR code (ADR 0047).
  *
- * @returns `true` si « Scanner mon kit » peut être proposé.
+ * @returns `true` si un scan par la caméra (« Scanner mon kit », « Scanner le
+ *   QR code du nouvel appareil ») peut être proposé.
  */
-export function kitScanLikelyAvailable(): boolean {
+export function cameraScanLikelyAvailable(): boolean {
   return (
     typeof window !== 'undefined' &&
     window.isSecureContext &&
@@ -43,45 +46,67 @@ export function kitScanLikelyAvailable(): boolean {
  * Message d'un échec d'ouverture de la caméra (liste fermée, sans détail).
  *
  * @param error - Erreur de `getUserMedia`.
+ * @param fallback - Ce que l'utilisateur peut faire sans caméra (en
+ *   minuscule, terminé par un point).
  * @returns Le message affiché.
  */
-function cameraErrorMessage(error: unknown): string {
+function cameraErrorMessage(error: unknown, fallback: string): string {
   const name = error instanceof DOMException ? error.name : '';
   if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return 'Lueur n’a pas accès à l’appareil photo. Autorisez-le, ou saisissez les 12 mots de votre kit.';
+    return `Lueur n’a pas accès à l’appareil photo. Autorisez-le, ou ${fallback}`;
   }
+  const capitalized = fallback.charAt(0).toUpperCase() + fallback.slice(1);
   if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-    return 'Aucun appareil photo n’est disponible. Saisissez les 12 mots de votre kit.';
+    return `Aucun appareil photo n’est disponible. ${capitalized}`;
   }
-  return 'L’appareil photo n’a pas pu s’ouvrir. Saisissez les 12 mots de votre kit.';
+  return `L’appareil photo n’a pas pu s’ouvrir. ${capitalized}`;
 }
 
-/** Propriétés du lecteur. */
-export interface RecoveryKitScannerProps {
-  /** Phrase lue dans un QR de kit (12 mots séparés par une espace). */
-  readonly onPhrase: (phrase: string) => void;
+/** Propriétés du lecteur générique. */
+export interface QrCodeScannerProps<Value> {
+  /** Décode le texte d'un QR ; `null` pour l'ignorer et continuer à scanner. */
+  readonly decode: (text: string | null) => Value | null;
+  /** Valeur décodée du premier QR reconnu (la caméra est déjà coupée). */
+  readonly onResult: (value: Value) => void;
   /** Fermeture sans lecture. */
   readonly onClose: () => void;
+  /** Nom du groupe pour les lecteurs d'écran. */
+  readonly label: string;
+  /** Consigne sous l'aperçu. */
+  readonly hint: string;
+  /** Solution sans caméra, en minuscule, terminée par un point. */
+  readonly fallback: string;
 }
 
 /**
- * Lecteur du QR code du kit de secours.
+ * Lecteur de QR code par la caméra.
  *
- * @param props - Voir `RecoveryKitScannerProps`.
+ * @param props - Voir `QrCodeScannerProps`.
  * @returns Le lecteur (aperçu de la caméra et bouton de fermeture).
  * @example
  * ```tsx
- * <RecoveryKitScanner onPhrase={restore} onClose={() => setScanning(false)} />
+ * <QrCodeScanner decode={parseDeviceTransferQr} onResult={join} onClose={close} label="…" hint="…" fallback="…" />
  * ```
  */
-export function RecoveryKitScanner({ onPhrase, onClose }: RecoveryKitScannerProps): ReactNode {
+export function QrCodeScanner<Value>({
+  decode,
+  onResult,
+  onClose,
+  label,
+  hint,
+  fallback,
+}: QrCodeScannerProps<Value>): ReactNode {
   const video = useRef<HTMLVideoElement>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  // Rappel le plus récent, lu par la boucle sans la relancer.
-  const onPhraseRef = useRef(onPhrase);
+  // Rappels les plus récents, lus par la boucle sans la relancer.
+  const onResultRef = useRef(onResult);
+  const decodeRef = useRef(decode);
+  const fallbackRef = useRef(fallback);
   useEffect(() => {
-    onPhraseRef.current = onPhrase;
-  }, [onPhrase]);
+    onResultRef.current = onResult;
+    decodeRef.current = decode;
+    fallbackRef.current = fallback;
+  }, [onResult, decode, fallback]);
 
   useEffect(() => {
     // Objet muté par le nettoyage : la boucle s'arrête si le lecteur se ferme.
@@ -121,7 +146,7 @@ export function RecoveryKitScanner({ onPhrase, onClose }: RecoveryKitScannerProp
           }
           if (element.videoWidth > 0) {
             let image: ImageData | null = null;
-            let phrase: string | null;
+            let value: Value | null;
             try {
               const ratio = Math.min(
                 1,
@@ -131,7 +156,7 @@ export function RecoveryKitScanner({ onPhrase, onClose }: RecoveryKitScannerProp
               canvas.height = Math.round(element.videoHeight * ratio);
               context.drawImage(element, 0, 0, canvas.width, canvas.height);
               image = context.getImageData(0, 0, canvas.width, canvas.height);
-              phrase = phraseFromKitQr(
+              value = decodeRef.current(
                 jsQR(image.data, image.width, image.height, { inversionAttempts: 'dontInvert' })
                   ?.data ?? null,
               );
@@ -140,16 +165,16 @@ export function RecoveryKitScanner({ onPhrase, onClose }: RecoveryKitScannerProp
               // minuteur) : caméra coupée et message, jamais une caméra
               // allumée sans explication (relecture ADR 0046, N2).
               stop();
-              setFailure(cameraErrorMessage(error));
+              setFailure(cameraErrorMessage(error, fallbackRef.current));
               return;
             } finally {
               // L'image lue est effacée, réussie ou non : elle peut montrer le kit.
               image?.data.fill(0);
               context.clearRect(0, 0, canvas.width, canvas.height);
             }
-            if (phrase !== null) {
+            if (value !== null) {
               stop();
-              onPhraseRef.current(phrase);
+              onResultRef.current(value);
               return;
             }
           }
@@ -158,14 +183,14 @@ export function RecoveryKitScanner({ onPhrase, onClose }: RecoveryKitScannerProp
         scan();
       } catch (error) {
         stop();
-        setFailure(cameraErrorMessage(error));
+        setFailure(cameraErrorMessage(error, fallbackRef.current));
       }
     })();
     return stop;
   }, []);
 
   return (
-    <div className="kit-scanner" role="group" aria-label="Scanner mon kit de secours">
+    <div className="kit-scanner" role="group" aria-label={label}>
       {failure === null ? (
         <>
           <video
@@ -175,7 +200,7 @@ export function RecoveryKitScanner({ onPhrase, onClose }: RecoveryKitScannerProp
             muted
             aria-label="Aperçu de l’appareil photo"
           />
-          <p className="auth-form__hint">Placez le QR code de votre kit dans le cadre.</p>
+          <p className="auth-form__hint">{hint}</p>
         </>
       ) : (
         <p className="auth-form__message auth-form__message--error" role="alert">
@@ -186,5 +211,38 @@ export function RecoveryKitScanner({ onPhrase, onClose }: RecoveryKitScannerProp
         Fermer l’appareil photo
       </button>
     </div>
+  );
+}
+
+/** Propriétés du lecteur du kit. */
+export interface RecoveryKitScannerProps {
+  /** Phrase lue dans un QR de kit (12 mots séparés par une espace). */
+  readonly onPhrase: (phrase: string) => void;
+  /** Fermeture sans lecture. */
+  readonly onClose: () => void;
+}
+
+/**
+ * « Scanner mon kit » (ADR 0046) : lecteur du QR code du kit de secours, sur
+ * l'écran de restauration d'un nouvel appareil. La phrase lue est vérifiée
+ * par l'appelant comme une phrase saisie (Worker de restauration).
+ *
+ * @param props - Voir `RecoveryKitScannerProps`.
+ * @returns Le lecteur.
+ * @example
+ * ```tsx
+ * <RecoveryKitScanner onPhrase={restore} onClose={() => setScanning(false)} />
+ * ```
+ */
+export function RecoveryKitScanner({ onPhrase, onClose }: RecoveryKitScannerProps): ReactNode {
+  return (
+    <QrCodeScanner
+      decode={phraseFromKitQr}
+      onResult={onPhrase}
+      onClose={onClose}
+      label="Scanner mon kit de secours"
+      hint="Placez le QR code de votre kit dans le cadre."
+      fallback="saisissez les 12 mots de votre kit."
+    />
   );
 }
