@@ -12,7 +12,13 @@
  * test fait confiance au proxy (`LUEUR_TRUST_PROXY=true`).
  */
 import { randomBytes } from '@noble/hashes/utils.js';
-import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import {
+  expect,
+  type Browser,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from '@playwright/test';
 
 import {
   decodeJwtPayload,
@@ -115,6 +121,34 @@ export async function submitPseudo(page: Page, pseudo: string): Promise<void> {
 export const RESTORE_PHRASE_LABEL = 'Phrase de récupération';
 
 /**
+ * Lance la création des clés (« Créer mes clés ») et attend l'affichage des
+ * 12 mots de la phrase.
+ *
+ * Passkey par défaut (ADR 0045) : elle est proposée si le navigateur annonce
+ * un authentificateur de l'appareil (Windows Hello sur un poste de
+ * développement, authentificateur virtuel). Les suites qui passent par ici
+ * testent la phrase : on la choisit. Les parcours par passkey sont dans
+ * e2e/passkey-signup.spec.ts.
+ *
+ * @param page - Page Playwright (sur /bienvenue/cles).
+ * @returns Les 12 mots affichés.
+ */
+export async function createKeysShowingPhrase(page: Page): Promise<Locator> {
+  await page.getByRole('button', { name: 'Créer mes clés' }).click();
+  // Argon2id (64 Mio) dans un Web Worker : quelques secondes.
+  const words = page.locator('.recovery-phrase li');
+  const usePhrase = page.getByRole('button', {
+    name: 'Utiliser une phrase de récupération à la place',
+  });
+  await expect(words.first().or(usePhrase)).toBeVisible({ timeout: 30_000 });
+  if (await usePhrase.isVisible()) {
+    await usePhrase.click();
+  }
+  await expect(words).toHaveCount(12, { timeout: 30_000 });
+  return words;
+}
+
+/**
  * Crée les clés du compte sur /bienvenue/cles jusqu'à l'envoi de la
  * ressaisie (génération, lecture de la phrase, ressaisie des 3 mots
  * demandés), SANS attendre la vérification de l'appareil.
@@ -127,10 +161,7 @@ export const RESTORE_PHRASE_LABEL = 'Phrase de récupération';
  */
 export async function submitNewKeys(page: Page): Promise<string[]> {
   await expect(page).toHaveURL(/\/bienvenue\/cles$/);
-  await page.getByRole('button', { name: 'Créer mes clés' }).click();
-  // Argon2id (64 Mio) dans un Web Worker : quelques secondes.
-  const words = page.locator('.recovery-phrase li');
-  await expect(words).toHaveCount(12, { timeout: 30_000 });
+  const words = await createKeysShowingPhrase(page);
   const phrase = await words.allTextContents();
   await page.getByRole('button', { name: 'J’ai noté ma phrase' }).click();
   for (const field of await page.getByLabel(/^Mot n° \d+$/).all()) {

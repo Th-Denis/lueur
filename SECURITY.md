@@ -456,6 +456,22 @@ reprise d'une inscription abandonnée, alerte du premier jeu usurpé). Décision
   ressaisie de 3 mots, puis **efface** l'emplacement. Vérifié en e2e
   (`apps/web/e2e/keys-later.spec.ts`) : aucun mot ne part vers le serveur ni n'est copié dans
   `localStorage` ou `sessionStorage` ;
+- **passkey par défaut** ([ADR 0045](docs/adr/0045-passkey-par-defaut.md)) : si l'appareil gère
+  les passkeys, l'écran « Protégez vos clés avec une passkey » remplace celui de la phrase. La
+  passkey est créée dans le geste, les clés privées chiffrées aussitôt avec la sortie PRF (effacée
+  juste après, jamais envoyée : vérifié en e2e, `apps/web/e2e/passkey-signup.spec.ts`), puis la
+  phrase est mise de côté comme « Plus tard », les clés publiées, l'appareil vérifié et
+  l'enveloppe enregistrée par l'action habituelle (appareil vérifié, débit limité, audit, email
+  d'alerte). La phrase n'est dispensée que si la passkey est synchronisée (indicateurs WebAuthn BE
+  et BS, lus côté navigateur, non vérifiés par le serveur : ils ne choisissent qu'un parcours,
+  aucun accès n'en dépend) ; sinon, ou si l'enregistrement échoue, la page de la phrase s'ouvre.
+  Avec une passkey synchronisée, le bandeau des rubriques devient un rappel discret dans les
+  réglages : préférence `localStorage` non secrète (`lueur-passkey-synced:<userId>`), retirée dès
+  qu'aucune passkey ne couvre plus le jeu de clés actif, et dont l'absence ou l'illisibilité
+  ramène le rappel insistant. Une passkey créée dont la sortie PRF n'a pas pu être lue
+  (`prf_unread`) mène à la phrase sans inviter à réessayer (pas de seconde passkey orpheline).
+  La dernière passkey ne se retire pas tant que la phrase attend d'être notée sur cet appareil
+  (garde d'interface, pas un contrôle serveur) ;
 - les clés privées en mémoire de la page sont effacées (`wipe`) une fois la vérification de
   l'appareil terminée (voir la limite « Effacement de la mémoire »).
 

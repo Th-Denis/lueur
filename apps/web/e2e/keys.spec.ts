@@ -24,6 +24,7 @@ import { localSupabaseEnvironment } from '../scripts/local-supabase-config.mjs';
 import {
   assignUniqueIp,
   attemptSignIn,
+  createKeysShowingPhrase,
   newTestPseudo,
   openOtherDevice,
   readAccessToken,
@@ -95,9 +96,7 @@ test.describe('mise en place des clés', () => {
       }
     });
 
-    await page.getByRole('button', { name: 'Créer mes clés' }).click();
-    const items = page.locator('.recovery-phrase li');
-    await expect(items).toHaveCount(12, { timeout: 30_000 });
+    const items = await createKeysShowingPhrase(page);
     const phrase = await items.allTextContents();
     await page.getByRole('button', { name: 'J’ai noté ma phrase' }).click();
 

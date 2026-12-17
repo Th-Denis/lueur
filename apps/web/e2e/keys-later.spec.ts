@@ -30,6 +30,7 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   assignUniqueIp,
   attemptSignIn,
+  createKeysShowingPhrase,
   hasPendingPhraseSlot,
   newTestPseudo,
   openOtherDevice,
@@ -79,9 +80,7 @@ async function reachKeySetup(page: Page): Promise<string> {
  * @returns Les 12 mots de la phrase.
  */
 async function setUpKeysLater(page: Page): Promise<string[]> {
-  await page.getByRole('button', { name: 'Créer mes clés' }).click();
-  const words = page.locator('.recovery-phrase li');
-  await expect(words).toHaveCount(12, { timeout: 30_000 });
+  const words = await createKeysShowingPhrase(page);
   const phrase = await words.allTextContents();
   await page.getByRole('button', { name: 'J’ai noté ma phrase' }).click();
   await page.getByRole('button', { name: 'Plus tard' }).click();
@@ -160,9 +159,7 @@ test.describe('phrase de récupération notée plus tard (ADR 0027)', () => {
 
     // Arrange : l'explication précède les mots, puis « Plus tard » à la
     // place de la ressaisie.
-    await page.getByRole('button', { name: 'Créer mes clés' }).click();
-    const words = page.locator('.recovery-phrase li');
-    await expect(words).toHaveCount(12, { timeout: 30_000 });
+    const words = await createKeysShowingPhrase(page);
     await expect(page.getByText(PURPOSE)).toBeVisible();
     const phrase = await words.allTextContents();
     await page.getByRole('button', { name: 'J’ai noté ma phrase' }).click();

@@ -16,7 +16,8 @@
  * ADR 0027 : un bandeau rappelle de noter la phrase de récupération tant que
  * le coffre de ce navigateur en garde une « à noter plus tard » ; il mène à
  * « /espace/phrase ». Même bandeau sur les calendriers, les reçus et les
- * contacts.
+ * contacts. Si une passkey synchronisée protège déjà les clés (ADR 0045), il
+ * devient un rappel discret, affiché ici seulement.
  *
  * ADR 0032 : une carte suggère d'ajouter une passkey tant que le compte n'en
  * a aucune. La liste est lue côté serveur par `PasskeySuggestionLoader`, dans
@@ -54,7 +55,7 @@ export default async function SpacePage(): Promise<ReactNode> {
   return (
     <main className="auth-page">
       <PageHeader title={`Bonjour ${pseudo}`} />
-      <RecoveryPhraseReminder userId={session.userId} />
+      <RecoveryPhraseReminder userId={session.userId} place="settings" />
       {/* App installée sur iPhone sans les clés de Safari (ADR 0031). */}
       <CopiedSessionCheck userId={session.userId} />
       {/* Proposition d'ajouter une passkey (ADR 0032, D4), en flux. */}

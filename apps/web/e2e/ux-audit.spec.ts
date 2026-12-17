@@ -27,7 +27,12 @@ import { join } from 'node:path';
 
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
-import { assignUniqueIp, newTestPseudo, submitPseudo } from './support/auth-flows';
+import {
+  assignUniqueIp,
+  createKeysShowingPhrase,
+  newTestPseudo,
+  submitPseudo,
+} from './support/auth-flows';
 import {
   addPhotosToDay,
   confirmPendingPhotos,
@@ -204,9 +209,7 @@ test('audit UX : parcours complet en 375 px', async ({ page, context, browser, b
   await submitPseudo(page, alice);
   await expect(page).toHaveURL(/\/bienvenue\/cles$/);
   await shot(page, 'cles-intro');
-  await page.getByRole('button', { name: 'Créer mes clés' }).click();
-  const words = page.locator('.recovery-phrase li');
-  await expect(words).toHaveCount(12, { timeout: 30_000 });
+  const words = await createKeysShowingPhrase(page);
   const phrase = await words.allTextContents();
   await shot(page, 'cles-phrase');
   await page.getByRole('button', { name: 'J’ai noté ma phrase' }).click();

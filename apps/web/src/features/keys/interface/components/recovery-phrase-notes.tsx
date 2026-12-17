@@ -18,6 +18,10 @@
  * - sans clés actives à comparer, ou illisible : message propre, et RIEN
  *   n'est effacé (on ne détruit pas ce qu'on ne peut pas juger inutile).
  *
+ * Arrivée depuis l'inscription par passkey (ADR 0045, `reason`) : une phrase
+ * d'explication précède la phrase (passkey liée à l'appareil, ou passkey non
+ * enregistrée).
+ *
  * Règle 1 : la phrase ne quitte jamais le navigateur ; ce composant
  * n'appelle aucune action serveur, ne journalise rien et ne copie rien dans
  * `localStorage` ni `sessionStorage`.
@@ -27,13 +31,24 @@ import { openBrowserKeyVault } from '@lueur/crypto/web';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 
 import { checkedWordsMatch } from '../../application/recovery-phrase-check';
+import type { PhraseAfterPasskeyReason } from '../phrase-after-passkey';
 import { RecoveryPhraseWords, RecoveryWordFields } from './recovery-phrase-view';
 
 /** Propriétés du composant. */
 export interface RecoveryPhraseNotesProps {
   /** Compte de la session (identifiant, pas un secret). */
   readonly userId: string;
+  /** Raison d'arriver ici après une passkey (ADR 0045), ou `null`. */
+  readonly reason?: PhraseAfterPasskeyReason | null;
 }
+
+/** Explications de l'arrivée après une passkey (ADR 0045). */
+const REASON_TEXTS: Readonly<Record<PhraseAfterPasskeyReason, string>> = {
+  'passkey-locale':
+    'Votre passkey est enregistrée, mais elle reste sur cet appareil : elle ne vous aiderait pas si vous le perdiez. Notez aussi cette phrase.',
+  'passkey-echec':
+    'Votre passkey n’a pas pu être enregistrée. Notez cette phrase : c’est elle qui protège vos photos. Vous pourrez réessayer la passkey dans Réglages → Sécurité.',
+};
 
 /** Phrase relue et positions à ressaisir. */
 interface LoadedPhrase {
@@ -111,7 +126,10 @@ async function loadPhrase(userId: string): Promise<LoadOutcome> {
  * <RecoveryPhraseNotes userId={session.userId} />
  * ```
  */
-export function RecoveryPhraseNotes({ userId }: RecoveryPhraseNotesProps): ReactNode {
+export function RecoveryPhraseNotes({
+  userId,
+  reason = null,
+}: RecoveryPhraseNotesProps): ReactNode {
   const [step, setStep] = useState<Step>({ name: 'loading' });
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const idPrefix = useId();
@@ -192,6 +210,7 @@ export function RecoveryPhraseNotes({ userId }: RecoveryPhraseNotesProps): React
       return (
         <section aria-labelledby={`${idPrefix}-phrase`}>
           <h2 id={`${idPrefix}-phrase`}>Votre phrase de récupération</h2>
+          {reason === null ? null : <p role="note">{REASON_TEXTS[reason]}</p>}
           <RecoveryPhraseWords words={step.phrase.words} />
           <button
             type="button"

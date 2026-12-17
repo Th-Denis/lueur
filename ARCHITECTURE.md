@@ -721,6 +721,17 @@ clés, chiffrée par la sortie PRF (WebAuthn) d'une passkey ; la phrase reste to
   d'alerte sans contenu à chaque ajout et à chaque retrait effectif. Sur `/espace`,
   `PasskeySuggestionLoader` (serveur, dans un `<Suspense>`) affiche la carte « Ajoutez une
   passkey » tant que le compte n'en a aucune.
+- **Inscription, passkey par défaut** ([ADR 0045](docs/adr/0045-passkey-par-defaut.md)) : si
+  l'appareil gère les passkeys, `KeySetup` affiche « Protégez vos clés avec une passkey » au lieu
+  de la phrase. Au clic : création de la passkey, chiffrement des clés avec la sortie PRF, phrase
+  mise de côté « plus tard », publication, vérification de l'appareil, puis enregistrement de
+  l'enveloppe. Passkey synchronisée (indicateurs BE/BS, `authenticator-flags.ts`) : arrivée dans
+  l'espace, rappel de la phrase discret (préférence locale `passkey-sync-preference.ts`) ; sinon,
+  `/espace/phrase?raison=…` (`phrase-after-passkey.ts`, raison validée par Zod). Annulation : on
+  reste sur l'écran ; pas de PRF, sortie PRF non lue (`prf_unread`) ou erreur : parcours de la
+  phrase. `PasskeyManager` retire la préférence locale quand aucune passkey ne couvre plus le jeu
+  actif, et refuse le retrait de la dernière tant que la phrase attend d'être notée dans le coffre
+  de ce navigateur.
 - **Restauration** (`/bienvenue/cles`, bouton « Retrouver mes clés avec ma passkey ») :
 
 ```mermaid
