@@ -80,7 +80,7 @@ import { PendingPhotoThumb } from './pending-photo-thumb';
 import { looksLikeVideo } from '../video-processing';
 import { PhotoEditor } from './photo-editor';
 import type { OwnerThumbnails } from './use-owner-thumbnails';
-import { CloseIcon, LockIcon, TrashIcon } from '../../../../../ui/icons';
+import { CloseIcon, EyeIcon, TrashIcon } from '../../../../../ui/icons';
 import { ReactionList } from '../../../../reactions/interface/components/reaction-list';
 import type { OpenedReaction } from '../../../../reactions/interface/owner-reactions';
 
@@ -569,8 +569,8 @@ export function DayEditor({
 
         {items.some((item) => item.frozen) ? (
           <p className="auth-form__hint">
-            <LockIcon /> Les photos au cadenas sont déjà ouvertes chez un destinataire : elles ne
-            peuvent plus être remplacées ni retirées.
+            <EyeIcon /> Les photos marquées d’un œil sont déjà ouvertes chez un destinataire : elles
+            ne peuvent plus être remplacées ni retirées.
           </p>
         ) : null}
         {items.length === 0 ? (
@@ -747,7 +747,11 @@ function DayPhotoRow({
           // eslint-disable-next-line @next/next/no-img-element -- URL blob: d'une image déchiffrée
           <img src={url} alt="" />
         )}
-        {item.frozen ? <span className="photo-lock" /> : null}
+        {item.frozen ? (
+          <span className="photo-seen">
+            <EyeIcon size="0.8rem" />
+          </span>
+        ) : null}
       </span>
       {/* div et non span : la liste des réactions (ul) ne peut pas être
           dans un élément en ligne. */}

@@ -20,7 +20,7 @@
  */
 import { useEffect, type ReactNode } from 'react';
 
-import { VideoIcon } from '../../../../../ui/icons';
+import { EyeIcon, VideoIcon } from '../../../../../ui/icons';
 
 import type { OwnedItem } from '../../../application/item-ports';
 import { stackDepth } from './owner-days';
@@ -99,7 +99,7 @@ export function OwnerDayCell({ items, thumbnails, reacted = false }: OwnerDayCel
     return (
       <span className="owner-cell owner-cell--single">
         {topCard}
-        {anyFrozen ? <span className="photo-lock owner-cell__lock" /> : null}
+        {anyFrozen ? <FrozenMark /> : null}
         {reacted ? <span className="owner-cell__reaction" aria-hidden="true" /> : null}
       </span>
     );
@@ -117,8 +117,24 @@ export function OwnerDayCell({ items, thumbnails, reacted = false }: OwnerDayCel
       />
       {topCard}
       <span className="photo-stack__badge">×{items.length}</span>
-      {anyFrozen ? <span className="photo-lock owner-cell__lock" /> : null}
+      {anyFrozen ? <FrozenMark /> : null}
       {reacted ? <span className="owner-cell__reaction" aria-hidden="true" /> : null}
+    </span>
+  );
+}
+
+/**
+ * Marque « figée » d'une case : un œil (déjà vue par un destinataire, donc
+ * plus modifiable). Pourquoi un œil et non un cadenas : le cadenas dit
+ * « à venir » partout ailleurs dans l'app (ADR 0048). Décorative : l'état est
+ * dit par le libellé de la case et par l'éditeur du jour.
+ *
+ * @returns La pastille.
+ */
+function FrozenMark(): ReactNode {
+  return (
+    <span className="photo-seen owner-cell__seen" aria-hidden="true">
+      <EyeIcon size="0.8rem" />
     </span>
   );
 }

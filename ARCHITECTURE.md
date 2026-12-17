@@ -305,6 +305,10 @@ flowchart LR
   divergence et vérifie le contraste AA (4,5:1) de chaque couple texte / fond utilisé.
 - **Rôles, pas teintes** : les composants n'utilisent que les rôles (`background`, `surface`,
   `text`, `accent`, `link`…) ; la palette par défaut de Tailwind est retirée.
+- **Couleurs réservées** (ADR 0048) : les rôles de l'app (accent, lien, texte…) ne servent jamais à
+  identifier un calendrier ; les calendriers reçus ont leurs propres rôles `calendar1` à
+  `calendar4`, vérifiés distincts de tous les autres. Côté formes : rond plein rouge = « à voir »,
+  petit carré = un calendrier, cadenas = à venir, œil = déjà vue (figée).
 - **Chaîne de compilation** : Next.js passe `globals.css` à PostCSS, dont le seul greffon est
   `@tailwindcss/postcss` ; le résultat est une feuille de style statique servie par le site.
   Aucun style en ligne ni CSS-in-JS : la CSP de production (`style-src 'self' 'nonce-…'`) est

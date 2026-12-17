@@ -13,8 +13,9 @@
  * - une case porte la pastille `.day-badge` dès qu'un de ses calendriers a
  *   une photo à voir, y compris un calendrier au-delà des points dessinés ;
  *   aucune pastille pour une case seulement vue ou fermée ;
- * - le point d'un calendrier à voir est cerclé (`.day-dot--unseen`), les
- *   autres non ;
+ * - la pastille de coin est le SEUL signal « à voir » d'une case : aucune
+ *   marque de calendrier n'est cerclée ni rouge (ADR 0048, l'ancien contour
+ *   `.day-dot--unseen` a disparu) ;
  * - pastille sans chiffre (ADR 0030, D1) ;
  * - une puce de calendrier à voir porte la pastille et le texte « (photos à
  *   voir) » réservé aux lecteurs d'écran ; la pastille est décorative.
@@ -104,7 +105,7 @@ describe('DayDots : pastille de la case', () => {
     expect(countClass(renderDots(groups), 'day-badge')).toBe(0);
   });
 
-  it('cercle seulement le point du calendrier qui a une photo à voir', () => {
+  it('ne signale « à voir » que par la pastille de coin, jamais sur la marque du calendrier', () => {
     // Act
     const html = renderDots([
       group(LEA, { open: 1, unseen: 0, locked: 0 }),
@@ -112,9 +113,10 @@ describe('DayDots : pastille de la case', () => {
       group(ANA, { open: 0, unseen: 0, locked: 1 }),
     ]);
 
-    // Assert
-    expect(countClass(html, 'day-dot--unseen')).toBe(1);
-    expect(html).toMatch(/class="[^"]*calendar-color-1[^"]*day-dot--unseen/);
+    // Assert (ADR 0048) : une seule pastille, aucun contour sur les marques.
+    expect(countClass(html, 'day-badge')).toBe(1);
+    expect(countClass(html, 'new-badge')).toBe(1);
+    expect(html).not.toContain('day-dot--unseen');
   });
 
   it('pose la pastille même si le calendrier à voir est au-delà des points dessinés', () => {
@@ -131,7 +133,6 @@ describe('DayDots : pastille de la case', () => {
 
     // Assert
     expect(html).toContain('+1');
-    expect(countClass(html, 'day-dot--unseen')).toBe(0);
     expect(countClass(html, 'day-badge')).toBe(1);
   });
 });

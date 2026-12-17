@@ -20,6 +20,7 @@ import { useMemo, type ReactNode } from 'react';
 
 import type { RecipientTitleCopy } from '../title-copies';
 import { CalendarTitleText } from './calendar-title-text';
+import { calendarColors } from './received-month/received-days';
 import { KEYS_UNAVAILABLE } from './messages';
 import { useRecipientTitles, useTrustedSenders, type ReceivedOwner } from './received-trust';
 
@@ -75,6 +76,9 @@ export function ReceivedCalendarsList({
     [calendars],
   );
   const copies = useMemo(() => calendars.map((calendar) => calendar.copy), [calendars]);
+  // Même couleur que dans la grille et les filtres de « Reçus » (même
+  // attribution par identifiant) : la marque fait le lien (ADR 0048).
+  const colors = useMemo(() => calendarColors(copies.map((copy) => copy.id)), [copies]);
   const senders = useTrustedSenders(userId, owners, ownerIds);
   const titles = useRecipientTitles(userId, copies, senders);
 
@@ -98,6 +102,12 @@ export function ReceivedCalendarsList({
             return (
               <li key={copy.id} className="calendar-list__item">
                 <Link href={`/recus?calendrier=${copy.id}`}>
+                  <span
+                    className={`day-dot day-dot--open calendar-mark calendar-color-${String(
+                      colors.get(copy.id) ?? 0,
+                    )}`}
+                    aria-hidden="true"
+                  />
                   {title === undefined ? (
                     'Calendrier reçu'
                   ) : title.blocked ? (

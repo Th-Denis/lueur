@@ -63,9 +63,35 @@ function themeValue(name: string): string | undefined {
   return new RegExp(`--${name}:\\s*([^;]+);`).exec(themeCss)?.[1]?.trim();
 }
 
+/** Couleurs d'identité des calendriers (ADR 0048). */
+const CALENDAR_ROLES = ['calendar1', 'calendar2', 'calendar3', 'calendar4'] as const;
+
+/** Fonds sur lesquels une marque de calendrier est dessinée. */
+const CALENDAR_BACKGROUNDS = ['background', 'surface', 'surfaceMuted'] as const;
+
 describe('contraste', () => {
   it.each(TEXT_PAIRS)('%s sur %s atteint 4,5:1', (foreground, background) => {
     expect(contrastRatio(colors[foreground], colors[background])).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // Marques de calendrier : éléments graphiques (3:1 exigés), tenus à 4,5:1
+  // pour rester nettes sur tous les fonds, même en petit (ADR 0048).
+  it.each(CALENDAR_ROLES.flatMap((role) => CALENDAR_BACKGROUNDS.map((bg) => [role, bg] as const)))(
+    'la couleur de calendrier %s sur %s atteint 4,5:1',
+    (role, background) => {
+      expect(contrastRatio(colors[role], colors[background])).toBeGreaterThanOrEqual(4.5);
+    },
+  );
+
+  it('réserve les couleurs de l’app : aucune couleur de calendrier n’est celle d’un autre rôle', () => {
+    const calendarColors = CALENDAR_ROLES.map((role) => colors[role]);
+    const appColors = new Set(
+      Object.entries(colors)
+        .filter(([role]) => !(CALENDAR_ROLES as readonly string[]).includes(role))
+        .map(([, value]) => value),
+    );
+    expect(calendarColors.filter((value) => appColors.has(value))).toEqual([]);
+    expect(new Set(calendarColors).size).toBe(CALENDAR_ROLES.length);
   });
 
   it('calcule les valeurs de référence du W3C', () => {
@@ -87,7 +113,7 @@ describe('theme.css', () => {
   });
 
   it('ne déclare aucune couleur absente des jetons', () => {
-    const declared = [...themeCss.matchAll(/--color-([a-z-]+):\s*#/g)].map((m) => m[1]);
+    const declared = [...themeCss.matchAll(/--color-([a-z0-9-]+):\s*#/g)].map((m) => m[1]);
     expect(declared.sort()).toEqual(Object.keys(colors).map(cssName).sort());
   });
 
