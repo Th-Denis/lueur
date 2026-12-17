@@ -53,7 +53,7 @@ import {
   SIGN_PUBLIC_KEY_BYTES,
 } from './constants';
 import { CryptoError, guardRandom, guardSodium } from './errors';
-import { assertUserKeyPairs, type UserKeyPairs } from './keys';
+import { assertKeyPairsConsistent, assertUserKeyPairs, type UserKeyPairs } from './keys';
 import type { SodiumBackend, SodiumKeyPair } from './sodium/sodium-backend';
 
 /** Version du format de l'enveloppe de transfert. */
@@ -515,8 +515,15 @@ export function openDeviceTransfer(
     },
   };
   sodium.wipe(plaintext);
-  // Tailles fixées par le format contrôlé plus haut.
-  assertUserKeyPairs(keys);
+  // Clés publiques recontrôlées depuis les clés privées (relecture de
+  // sécurité de l'ADR 0047, PR B, N5) ; clés privées effacées sinon.
+  try {
+    assertKeyPairsConsistent(sodium, keys);
+  } catch (error) {
+    sodium.wipe(keys.encryption.privateKey);
+    sodium.wipe(keys.signing.privateKey);
+    throw error;
+  }
   return keys;
 }
 

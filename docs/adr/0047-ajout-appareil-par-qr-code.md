@@ -157,7 +157,9 @@ Précisions apportées par la PR B, sans changer les décisions ci-dessus :
   clés reçues doivent être celles du jeu actif renvoyé par la relève ; sinon les clés privées
   ouvertes sont effacées et rien n'est enregistré. Il n'arrête pas un serveur malveillant (qui
   fournit aussi ces clés publiques : c'est le code qui le trahit, D2) ; il attrape une enveloppe
-  incohérente (bogue, ancien jeu).
+  incohérente (bogue, ancien jeu). Suivi N5 de la relecture de la PR B, fait dans une PR
+  `packages/crypto` dédiée : `openDeviceTransfer` (comme les deux autres restaurations) vérifie
+  aussi que chaque clé publique est celle de sa clé privée (`assertKeyPairsConsistent`).
 - **Secrets effacés** : sur la cible, la clé privée éphémère dès la session établie, la session à
   la fin, à l'annulation ou au démontage de l'écran (le transfert est alors annulé) ; sur la
   source, la copie des clés privées lue dans le coffre dès le scellement, la session au dépôt, à

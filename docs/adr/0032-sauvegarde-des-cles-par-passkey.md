@@ -114,3 +114,5 @@ client malveillant ne pourrait enregistrer qu'une enveloppe inutilisable pour so
     `lueur.photo`, le fixer par configuration ; **question ouverte à Thibaut**.
   - **N4** : `restorePasskeyKeyBackup` rend les clés publiques lues dans l'enveloppe ; les
     recalculer depuis les clés privées, dans une PR `packages/crypto` signalée (règle 6).
+    **Corrigé** avec le suivi N5 de l'ADR 0047 : `assertKeyPairsConsistent` (voir SECURITY.md,
+    « Cohérence des clés reçues »).
