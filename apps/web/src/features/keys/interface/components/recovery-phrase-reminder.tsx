@@ -13,10 +13,18 @@
  * envoyé au serveur ni journalisé (règles 1 et 5). En cas d'erreur du coffre
  * (navigation privée, IndexedDB bloqué), le bandeau ne s'affiche pas : ce
  * n'est qu'un rappel, et la page de la phrase reste accessible.
+ *
+ * Passkey synchronisée créée sur ce navigateur (ADR 0045, préférence locale
+ * `passkey-sync-preference`) : la passkey protège déjà les clés, la phrase
+ * n'est plus qu'un secours supplémentaire. Le bandeau disparaît alors des
+ * pages des rubriques et ne reste, en version discrète, que dans les
+ * réglages (`place="settings"`).
  */
 import { openBrowserKeyVault } from '@lueur/crypto/web';
 import Link from 'next/link';
 import { useEffect, useId, useState, type ReactNode } from 'react';
+
+import { hasSyncedPasskey } from '../passkey-sync-preference';
 
 /** Page de la phrase notée plus tard. */
 export const RECOVERY_PHRASE_PAGE = '/espace/phrase';
@@ -25,7 +33,15 @@ export const RECOVERY_PHRASE_PAGE = '/espace/phrase';
 export interface RecoveryPhraseReminderProps {
   /** Compte de la session (identifiant, pas un secret). */
   readonly userId: string;
+  /**
+   * Emplacement : `settings` (page des réglages, où le rappel discret reste
+   * affiché) ou `page` (rubriques, par défaut).
+   */
+  readonly place?: 'settings' | 'page';
 }
+
+/** Rappel affiché : insistant, discret (passkey synchronisée), ou aucun. */
+type Reminder = 'none' | 'strong' | 'discreet';
 
 /**
  * Bandeau de rappel de la phrase à noter.
@@ -37,8 +53,11 @@ export interface RecoveryPhraseReminderProps {
  * <RecoveryPhraseReminder userId={session.userId} />
  * ```
  */
-export function RecoveryPhraseReminder({ userId }: RecoveryPhraseReminderProps): ReactNode {
-  const [pending, setPending] = useState(false);
+export function RecoveryPhraseReminder({
+  userId,
+  place = 'page',
+}: RecoveryPhraseReminderProps): ReactNode {
+  const [reminder, setReminder] = useState<Reminder>('none');
   const titleId = useId();
 
   useEffect(() => {
@@ -49,7 +68,7 @@ export function RecoveryPhraseReminder({ userId }: RecoveryPhraseReminderProps):
         const vault = await openBrowserKeyVault();
         const exists = await vault.hasPendingRecoveryPhrase(userId);
         if (!lifecycle.cancelled) {
-          setPending(exists);
+          setReminder(exists ? (hasSyncedPasskey(userId) ? 'discreet' : 'strong') : 'none');
         }
       } catch {
         // Coffre indisponible : pas de bandeau (simple rappel, voir l'en-tête).
@@ -60,8 +79,16 @@ export function RecoveryPhraseReminder({ userId }: RecoveryPhraseReminderProps):
     };
   }, [userId]);
 
-  if (!pending) {
+  if (reminder === 'none' || (reminder === 'discreet' && place !== 'settings')) {
     return null;
+  }
+  if (reminder === 'discreet') {
+    return (
+      <p className="auth-form__hint" role="note">
+        Votre passkey protège vos clés. Pour plus de sûreté, vous pouvez aussi{' '}
+        <Link href={RECOVERY_PHRASE_PAGE}>noter votre phrase de récupération</Link>.
+      </p>
+    );
   }
   return (
     <aside className="recovery-reminder" aria-labelledby={titleId}>

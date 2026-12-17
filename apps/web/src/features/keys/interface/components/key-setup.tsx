@@ -20,6 +20,24 @@
  *    n'écrase jamais les clés actives de l'appareil) ;
  * 4. signature du défi du serveur : l'appareil devient vérifié.
  *
+ * Passkey par défaut (ADR 0045) : si l'appareil gère probablement les
+ * passkeys, l'étape 2 est remplacée par « Protégez vos clés avec une
+ * passkey » (la phrase reste accessible par « Utiliser une phrase de
+ * récupération à la place »).
+ * Au geste de l'utilisateur, la passkey est créée (fenêtre système) et les
+ * clés privées sont chiffrées tout de suite avec sa sortie PRF, effacée
+ * aussitôt ; puis la phrase est mise de côté comme pour « Plus tard »
+ * (ADR 0027, D2 : elle existe toujours, en secours), les clés sont publiées,
+ * l'appareil vérifié, et l'enveloppe enregistrée. Ensuite :
+ * - passkey synchronisée (trousseau iCloud, gestionnaire Google…) : arrivée
+ *   dans l'espace, la phrase reste notable sans insister ;
+ * - passkey liée à l'appareil, ou enregistrement refusé : page de la phrase,
+ *   car la passkey seule ne survivrait pas à la perte de l'appareil.
+ * Annulation de la fenêtre système : on reste sur l'écran de la passkey
+ * (réessayer ou choisir la phrase). Pas de PRF, passkey créée mais illisible
+ * (`prf_unread`), doublon ou erreur : parcours de la phrase, inchangé.
+ * Appareil sans passkey : l'écran n'est pas proposé.
+ *
  * Nouvel appareil d'un compte qui a déjà des clés, mais pas dans le coffre
  * de ce navigateur (3c-2) : saisie de la phrase, remise de la sauvegarde
  * CHIFFRÉE par le serveur (une fois, gardée en mémoire pour les essais
@@ -41,7 +59,13 @@
  * et une signature. Rien n'est journalisé. Les clés privées en mémoire sont
  * effacées (`wipe`) dès la vérification terminée (N3).
  */
-import { base64UrlToBytes, bytesToBase64Url, bytesToHex, hexToBytes } from '@lueur/core';
+import {
+  base64UrlToBytes,
+  bytesToBase64Url,
+  bytesToHex,
+  hexToBytes,
+  passkeyBackupInputSchema,
+} from '@lueur/core';
 import { loadLueurCrypto, passkeyPrfInput, type UserKeyPairs } from '@lueur/crypto';
 import { openBrowserKeyVault } from '@lueur/crypto/web';
 import { useRouter } from 'next/navigation';
@@ -58,8 +82,10 @@ import {
   type KeyActionResult,
 } from '../actions';
 import { checkedWordsMatch } from '../../application/recovery-phrase-check';
-import { deliverPasskeyBackupAction } from '../passkey-actions';
-import { passkeyLikelySupported, readPasskeyPrf } from '../passkey-webauthn';
+import { deliverPasskeyBackupAction, registerPasskeyBackupAction } from '../passkey-actions';
+import { setSyncedPasskey } from '../passkey-sync-preference';
+import { phrasePageFor } from '../phrase-after-passkey';
+import { createPasskeyWithPrf, passkeyLikelySupported, readPasskeyPrf } from '../passkey-webauthn';
 import type { WorkerResponse } from '../key-generation.worker';
 import { RecoveryPhraseWords, RecoveryWordFields } from './recovery-phrase-view';
 
@@ -69,6 +95,8 @@ export interface KeySetupProps {
   readonly userId: string;
   /** Le compte a déjà un jeu de clés publié sur le serveur. */
   readonly serverHasKeys: boolean;
+  /** Pseudo, affiché dans le gestionnaire de passkeys (ADR 0032, D5). */
+  readonly pseudo: string;
 }
 
 /** Clés et phrase générées, en attente de confirmation. */
@@ -84,6 +112,11 @@ type Step =
   | { readonly name: 'checking' }
   | { readonly name: 'intro' }
   | { readonly name: 'generating' }
+  | {
+      readonly name: 'passkey_offer';
+      readonly generated: Generated;
+      readonly message: string | null;
+    }
   | { readonly name: 'phrase'; readonly generated: Generated }
   | { readonly name: 'confirm'; readonly generated: Generated }
   | { readonly name: 'working' }
@@ -124,6 +157,12 @@ const REASON_MESSAGES: Readonly<
  * ou à noter plus tard (ADR 0027, D2).
  */
 type PhraseChoice = 'confirmed' | 'later';
+
+/**
+ * Suite à donner une fois l'appareil vérifié, avant de quitter la page :
+ * rend l'adresse où aller (par défaut « /espace »).
+ */
+type AfterVerified = () => Promise<string>;
 
 /**
  * Efface les clés privées d'une copie en mémoire (relecture 3c-1, N3), y
@@ -235,10 +274,14 @@ async function verifyThisDevice(
  * @returns Le parcours de mise en place des clés.
  * @example
  * ```tsx
- * <KeySetup userId={session.userId} serverHasKeys={status.activeSigningPublicKey !== null} />
+ * <KeySetup
+ *   userId={session.userId}
+ *   serverHasKeys={status.activeSigningPublicKey !== null}
+ *   pseudo={pseudo}
+ * />
  * ```
  */
-export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
+export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): ReactNode {
   const router = useRouter();
   const [step, setStep] = useState<Step>({ name: 'checking' });
   const [confirmError, setConfirmError] = useState<string | null>(null);
@@ -255,11 +298,14 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
   }, []);
 
   /**
-   * Vérifie l'appareil avec les clés du coffre, puis ouvre l'espace.
+   * Vérifie l'appareil avec les clés du coffre, puis ouvre l'espace (ou la
+   * page rendue par `afterVerified`).
    *
    * @param keys - Clés du compte.
+   * @param afterVerified - Suite facultative, une fois l'appareil vérifié
+   *   (enregistrement de la passkey de l'inscription, ADR 0045).
    */
-  async function finish(keys: UserKeyPairs): Promise<void> {
+  async function finish(keys: UserKeyPairs, afterVerified?: AfterVerified): Promise<void> {
     setStep({ name: 'working' });
     let result: Awaited<ReturnType<typeof verifyThisDevice>>;
     try {
@@ -274,9 +320,10 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
       await wipeKeys(keys);
     }
     if (result.ok) {
+      const destination = afterVerified === undefined ? '/espace' : await afterVerified();
       // `replace` : la page des clés ne reste pas dans l'historique ;
       // `refresh` : la garde serveur de l'espace relit l'appareil vérifié.
-      router.replace('/espace');
+      router.replace(destination);
       router.refresh();
       return;
     }
@@ -348,25 +395,31 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
       return;
     }
     const keys = keysFrom(response);
-    setStep({
-      name: 'phrase',
-      generated: {
-        keys,
-        words: response.words,
-        checkPositions: response.checkPositions,
-        publication: {
-          encryptionPublicKey: bytesToBase64Url(keys.encryption.publicKey),
-          signingPublicKey: bytesToBase64Url(keys.signing.publicKey),
-          backupEnvelope: bytesToBase64Url(response.backupEnvelope),
-          kdfParams: {
-            algorithm: 'argon2id13',
-            opsLimit: response.kdf.opsLimit,
-            memLimitBytes: response.kdf.memLimitBytes,
-            salt: bytesToHex(response.kdf.salt),
-          },
+    // Chargée maintenant, pendant que l'utilisateur lit l'écran suivant : au
+    // clic sur « Activer la passkey », WebAuthn doit être appelé sans attente
+    // réelle, sinon Safari considère que le geste est perdu.
+    await loadLueurCrypto();
+    const generated: Generated = {
+      keys,
+      words: response.words,
+      checkPositions: response.checkPositions,
+      publication: {
+        encryptionPublicKey: bytesToBase64Url(keys.encryption.publicKey),
+        signingPublicKey: bytesToBase64Url(keys.signing.publicKey),
+        backupEnvelope: bytesToBase64Url(response.backupEnvelope),
+        kdfParams: {
+          algorithm: 'argon2id13',
+          opsLimit: response.kdf.opsLimit,
+          memLimitBytes: response.kdf.memLimitBytes,
+          salt: bytesToHex(response.kdf.salt),
         },
       },
-    });
+    };
+    setStep(
+      passkeyOffered
+        ? { name: 'passkey_offer', generated, message: null }
+        : { name: 'phrase', generated },
+    );
   }
 
   /**
@@ -412,8 +465,13 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
    *
    * @param generated - Clés et phrase générées.
    * @param choice - Phrase ressaisie (`confirmed`) ou à noter plus tard.
+   * @param afterVerified - Suite facultative une fois l'appareil vérifié.
    */
-  async function publish(generated: Generated, choice: PhraseChoice): Promise<void> {
+  async function publish(
+    generated: Generated,
+    choice: PhraseChoice,
+    afterVerified?: AfterVerified,
+  ): Promise<void> {
     setConfirmError(null);
     setStep({ name: 'working' });
     const phrase = { words: generated.words, signingPublicKey: generated.keys.signing.publicKey };
@@ -461,7 +519,96 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
       setStep({ name: 'failed', message: REASON_MESSAGES.unavailable });
       return;
     }
-    await finish(generated.keys);
+    await finish(generated.keys, afterVerified);
+  }
+
+  /**
+   * Protège les nouvelles clés par une passkey (ADR 0045), puis publie.
+   *
+   * Ordre et pourquoi :
+   * 1. création de la passkey EN PREMIER, directement dans le geste de
+   *    l'utilisateur (Safari refuse WebAuthn hors d'un geste récent) ;
+   * 2. chiffrement immédiat des clés privées avec la sortie PRF, effacée
+   *    juste après : le secret ne vit que le temps de ce calcul ;
+   * 3. publication avec la phrase mise de côté (« Plus tard », ADR 0027) :
+   *    la sauvegarde par phrase existe toujours, en secours ;
+   * 4. une fois l'appareil vérifié (le serveur n'accepte une passkey que
+   *    d'un appareil vérifié, ADR 0032, D3), enregistrement de l'enveloppe.
+   *
+   * Échecs :
+   * - annulation : on reste sur l'écran, on peut réessayer ou choisir la
+   *   phrase ; rien n'a été publié ;
+   * - pas de PRF, passkey créée mais sortie PRF non lue (`prf_unread` :
+   *   réessayer créerait une seconde passkey, relecture ADR 0045, N1),
+   *   doublon ou erreur : parcours de la phrase ; une passkey créée mais
+   *   inutilisable peut rester dans le trousseau, sans aucun effet (aucune
+   *   enveloppe ne lui correspond) ;
+   * - enregistrement refusé après la publication : page de la phrase (déjà
+   *   mise de côté), seul secours restant.
+   *
+   * @param generated - Clés et phrase générées.
+   */
+  async function protectWithPasskey(generated: Generated): Promise<void> {
+    // Déjà chargée par `generate` : promesse résolue, pas d'attente réelle.
+    const crypto = await loadLueurCrypto();
+    const created = await createPasskeyWithPrf(
+      { challenge: crypto.randomBytes(32), prfInput: passkeyPrfInput() },
+      { userId, name: pseudo },
+    );
+    if ('error' in created) {
+      if (created.error === 'cancelled') {
+        setStep({
+          name: 'passkey_offer',
+          generated,
+          message: 'Passkey non créée. Réessayez, ou utilisez une phrase de récupération.',
+        });
+        return;
+      }
+      // Pas de PRF, passkey créée mais illisible (`prf_unread` : un nouvel
+      // essai en créerait une seconde), doublon ou erreur : la phrase.
+      setStep({ name: 'phrase', generated });
+      return;
+    }
+    let input: { credentialId: string; envelope: string; signingPublicKey: string };
+    try {
+      input = {
+        credentialId: created.credentialId,
+        envelope: bytesToBase64Url(
+          crypto.createPasskeyKeyBackup({
+            keys: generated.keys,
+            prfOutput: created.prfOutput,
+            userId,
+            credentialId: created.credentialId,
+          }),
+        ),
+        signingPublicKey: bytesToBase64Url(generated.keys.signing.publicKey),
+      };
+    } catch {
+      setStep({ name: 'phrase', generated });
+      return;
+    } finally {
+      // La sortie PRF ne sert qu'à ce chiffrement (règle 1).
+      crypto.wipe(created.prfOutput);
+    }
+    // Règle 13 : même schéma que le serveur, avant l'envoi.
+    if (!passkeyBackupInputSchema.safeParse(input).success) {
+      setStep({ name: 'phrase', generated });
+      return;
+    }
+    const registration = input;
+    await publish(generated, 'later', async () => {
+      let registered = false;
+      try {
+        registered = (await registerPasskeyBackupAction(registration)).status === 'ok';
+      } catch {
+        // Réseau coupé : traité comme un refus (la phrase prend le relais).
+      }
+      if (!registered) {
+        return phrasePageFor('passkey-echec');
+      }
+      setSyncedPasskey(userId, created.backedUp);
+      return created.backedUp ? '/espace' : phrasePageFor('passkey-locale');
+    });
   }
 
   /**
@@ -686,6 +833,41 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
   }
 
   switch (step.name) {
+    case 'passkey_offer':
+      return (
+        <section aria-labelledby={`${idPrefix}-passkey`}>
+          <h2 id={`${idPrefix}-passkey`}>Protégez vos clés avec une passkey</h2>
+          <p>
+            Avec Face ID, votre empreinte ou le code de cet appareil, vous retrouverez vos photos
+            sur un nouvel appareil sans rien avoir à noter. La passkey est gardée par votre
+            trousseau iCloud ou votre gestionnaire de mots de passe ; ni elle ni vos clés ne sont
+            envoyées à Lueur.
+          </p>
+          <button
+            type="button"
+            className="button-block"
+            onClick={() => {
+              void protectWithPasskey(step.generated);
+            }}
+          >
+            Activer la passkey
+          </button>
+          <button
+            type="button"
+            className="button-ghost"
+            onClick={() => {
+              setStep({ name: 'phrase', generated: step.generated });
+            }}
+          >
+            Utiliser une phrase de récupération à la place
+          </button>
+          {step.message === null ? null : (
+            <p className="auth-form__message" role="status">
+              {step.message}
+            </p>
+          )}
+        </section>
+      );
     case 'checking':
     case 'working':
       return (
@@ -696,11 +878,21 @@ export function KeySetup({ userId, serverHasKeys }: KeySetupProps): ReactNode {
     case 'intro':
       return (
         <section>
-          <p>
-            Vos photos seront chiffrées sur vos appareils. Pour les retrouver si vous perdez cet
-            appareil, Lueur va vous donner une phrase de récupération de 12 mots. Personne d’autre
-            que vous ne la connaîtra, pas même nous : notez-la sur papier et gardez-la en lieu sûr.
-          </p>
+          {passkeyOffered ? (
+            <p>
+              Vos photos seront chiffrées sur vos appareils. Pour les retrouver si vous perdez cet
+              appareil, Lueur va vous proposer de protéger vos clés avec une passkey : Face ID,
+              votre empreinte ou le code de l’appareil. Personne d’autre que vous ne pourra s’en
+              servir, pas même nous.
+            </p>
+          ) : (
+            <p>
+              Vos photos seront chiffrées sur vos appareils. Pour les retrouver si vous perdez cet
+              appareil, Lueur va vous donner une phrase de récupération de 12 mots. Personne d’autre
+              que vous ne la connaîtra, pas même nous : notez-la sur papier et gardez-la en lieu
+              sûr.
+            </p>
+          )}
           <button
             type="button"
             onClick={() => {

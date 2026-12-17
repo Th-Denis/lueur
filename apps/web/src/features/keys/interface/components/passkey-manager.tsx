@@ -14,9 +14,21 @@
  *
  * Retrait en deux temps (confirmation), comme tout retrait d'un moyen de
  * récupération. Un email d'alerte sans contenu suit chaque ajout et retrait.
+ *
+ * ADR 0045 :
+ * - une passkey synchronisée ajoutée ici pose la préférence locale qui
+ *   adoucit le rappel de la phrase ; une liste sans passkey pour le jeu
+ *   actif (vide, ou passkeys à réenregistrer) la retire (relecture N2) ;
+ * - la DERNIÈRE passkey du jeu actif ne se retire pas tant que la phrase
+ *   attend encore d'être notée dans le coffre de ce navigateur : sinon le
+ *   compte n'aurait plus aucun secours. Garde d'interface seulement (le
+ *   serveur ne sait pas si la phrase est notée) : sur un autre appareil,
+ *   la confirmation prévient sans bloquer.
  */
 import { bytesToBase64Url, passkeyBackupInputSchema } from '@lueur/core';
 import { loadLueurCrypto, passkeyPrfInput } from '@lueur/crypto';
+import { openBrowserKeyVault } from '@lueur/crypto/web';
+import Link from 'next/link';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 
 import {
@@ -30,8 +42,10 @@ import {
   type PasskeyActionResult,
   type PasskeyListResult,
 } from '../passkey-actions';
+import { setSyncedPasskey } from '../passkey-sync-preference';
 import { createPasskeyWithPrf, passkeyLikelySupported } from '../passkey-webauthn';
 import type { PasskeyBackupSummary } from '../../application/passkey-backups';
+import { RECOVERY_PHRASE_PAGE } from './recovery-phrase-reminder';
 
 /** Propriétés du bloc. */
 interface PasskeyManagerProps {
@@ -64,6 +78,22 @@ function shortDate(iso: string): string {
 }
 
 /**
+ * Indique si la phrase attend encore d'être notée dans le coffre de ce
+ * navigateur. Coffre illisible : `false` (on ne bloque pas sur une panne ;
+ * la confirmation prévient de toute façon).
+ *
+ * @param userId - Compte de la session.
+ * @returns `true` si la phrase n'est pas encore notée.
+ */
+async function phraseStillToNote(userId: string): Promise<boolean> {
+  try {
+    return await (await openBrowserKeyVault()).hasPendingRecoveryPhrase(userId);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Bloc de gestion des passkeys.
  *
  * @param props - Compte et pseudo.
@@ -77,16 +107,27 @@ export function PasskeyManager({ userId, pseudo }: PasskeyManagerProps): ReactNo
     null,
   );
   const [confirming, setConfirming] = useState<string | null>(null);
+  // Retrait de la dernière passkey refusé : la phrase n'est pas notée.
+  const [needsPhrase, setNeedsPhrase] = useState(false);
 
-  const applyList = useCallback((result: PasskeyListResult) => {
-    if (result.status === 'ok') {
-      setPasskeys(result.passkeys);
-    } else {
-      // Liste illisible : rien d'affiché (pas « aucune passkey », peut-être faux).
-      setPasskeys(null);
-      setMessage({ text: MESSAGES[result.reason], error: true });
-    }
-  }, []);
+  const applyList = useCallback(
+    (result: PasskeyListResult) => {
+      if (result.status === 'ok') {
+        setPasskeys(result.passkeys);
+        if (!result.passkeys.some((passkey) => passkey.forActiveKeySet)) {
+          // Plus aucune passkey pour le jeu actif (aucune, ou toutes périmées
+          // après une rotation, relecture ADR 0045, N2) : le rappel de la
+          // phrase redevient insistant.
+          setSyncedPasskey(userId, false);
+        }
+      } else {
+        // Liste illisible : rien d'affiché (pas « aucune passkey », peut-être faux).
+        setPasskeys(null);
+        setMessage({ text: MESSAGES[result.reason], error: true });
+      }
+    },
+    [userId],
+  );
   const refresh = async (): Promise<void> => {
     applyList(await listPasskeyBackupsAction());
   };
@@ -115,9 +156,11 @@ export function PasskeyManager({ userId, pseudo }: PasskeyManagerProps): ReactNo
               ? 'Ajout annulé.'
               : created.error === 'already_registered'
                 ? 'Une passkey de Lueur est déjà enregistrée sur cet appareil.'
-                : created.error === 'unsupported'
-                  ? 'Cet appareil ne permet pas encore de retrouver vos clés avec une passkey (iOS 18 ou plus, ou un gestionnaire de passkeys récent). Votre phrase de récupération reste le moyen de secours.'
-                  : 'La passkey n’a pas pu être créée. Réessayez.',
+                : created.error === 'prf_unread'
+                  ? 'La passkey a été créée mais n’a pas pu être lue : elle ne servira pas. Supprimez-la de votre trousseau, puis réessayez.'
+                  : created.error === 'unsupported'
+                    ? 'Cet appareil ne permet pas encore de retrouver vos clés avec une passkey (iOS 18 ou plus, ou un gestionnaire de passkeys récent). Votre phrase de récupération reste le moyen de secours.'
+                    : 'La passkey n’a pas pu être créée. Réessayez.',
           error: created.error !== 'cancelled' && created.error !== 'already_registered',
         });
         return;
@@ -148,6 +191,9 @@ export function PasskeyManager({ userId, pseudo }: PasskeyManagerProps): ReactNo
       }
       const result = await registerPasskeyBackupAction(input);
       if (result.status === 'ok') {
+        if (created.backedUp) {
+          setSyncedPasskey(userId, true);
+        }
         setMessage({ text: 'Passkey ajoutée.', error: false });
         await refresh();
       } else {
@@ -167,10 +213,27 @@ export function PasskeyManager({ userId, pseudo }: PasskeyManagerProps): ReactNo
     }
   };
 
+  /**
+   * Indique si une passkey est la dernière utilisable (jeu de clés actif).
+   *
+   * @param credentialId - Passkey visée.
+   * @returns `true` si aucune autre passkey du jeu actif ne resterait.
+   */
+  const isLastActive = (credentialId: string): boolean =>
+    passkeys !== null &&
+    passkeys.some((passkey) => passkey.credentialId === credentialId && passkey.forActiveKeySet) &&
+    !passkeys.some((passkey) => passkey.credentialId !== credentialId && passkey.forActiveKeySet);
+
   const remove = async (credentialId: string): Promise<void> => {
     setPending(true);
     setMessage(null);
+    setNeedsPhrase(false);
     setConfirming(null);
+    if (isLastActive(credentialId) && (await phraseStillToNote(userId))) {
+      setNeedsPhrase(true);
+      setPending(false);
+      return;
+    }
     const result = await removePasskeyBackupAction({ credentialId });
     if (result.status === 'ok') {
       setMessage({ text: 'Passkey retirée.', error: false });
@@ -203,6 +266,12 @@ export function PasskeyManager({ userId, pseudo }: PasskeyManagerProps): ReactNo
               </span>
               {confirming === passkey.credentialId ? (
                 <span>
+                  {isLastActive(passkey.credentialId) ? (
+                    <span className="auth-form__hint">
+                      C’est votre dernière passkey : ensuite, seule votre phrase de récupération
+                      permettra de retrouver vos clés.{' '}
+                    </span>
+                  ) : null}
                   <button
                     type="button"
                     className="button-danger"
@@ -256,6 +325,13 @@ export function PasskeyManager({ userId, pseudo }: PasskeyManagerProps): ReactNo
           Ajouter une passkey
         </button>
       )}
+      {needsPhrase ? (
+        <p className="auth-form__message auth-form__message--error" role="alert">
+          C’est votre dernière passkey, et votre phrase de récupération n’est pas encore notée :
+          sans l’une ni l’autre, vos photos seraient perdues avec cet appareil.{' '}
+          <Link href={RECOVERY_PHRASE_PAGE}>Noter ma phrase d’abord</Link>
+        </p>
+      ) : null}
       {message === null ? null : (
         <p
           className={

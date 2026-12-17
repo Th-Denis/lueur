@@ -3,7 +3,8 @@
 - Statut : accepté (plan validé par Thibaut le 2026-12-01 ; détails décidés par Claude). Complète
   les ADR 0007 (sauvegarde par phrase), 0011 (clés web) et 0027 (phrase « plus tard »). Mis en
   œuvre par les PR 1 à 3 (D6 : ce qu'a fait la PR 3) ; deux points restent en suivi (voir
-  Conséquences).
+  Conséquences). Parcours d'inscription précisé par l'[ADR 0045](0045-passkey-par-defaut.md)
+  (passkey par défaut, phrase en secours).
 - Date : 2026-12-01
 
 ## Contexte

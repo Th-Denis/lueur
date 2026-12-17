@@ -1,7 +1,8 @@
 # 0027. Phrase de récupération : expliquée, et notable « plus tard »
 
 - Statut : accepté (demande de Thibaut du 2026-12-01, à l'essai de l'alpha ; détails décidés par
-  Claude)
+  Claude). Modifié par l'[ADR 0045](0045-passkey-par-defaut.md) : sur un appareil qui gère les
+  passkeys, la passkey est proposée d'abord et la phrase est mise de côté comme « plus tard ».
 - Date : 2026-12-01
 
 ## Contexte

@@ -9,7 +9,8 @@
  * Gardes, dans l'ordre : session (et étape MFA) exigée, pseudo choisi (sinon
  * « /bienvenue »), puis renvoi vers « /espace » si les clés sont publiées et
  * l'appareil déjà vérifié. Si l'état des clés ne peut pas être lu, la page
- * échoue (refus fermé, `KeyStatusUnavailableError`). Décisions : ADR 0011.
+ * échoue (refus fermé, `KeyStatusUnavailableError`). Décisions : ADR 0011 ;
+ * passkey proposée par défaut : ADR 0045 (le pseudo sert de nom de passkey).
  */
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
@@ -40,7 +41,11 @@ export default async function KeySetupPage(): Promise<ReactNode> {
   return (
     <main className="auth-page">
       <h1>Vos clés</h1>
-      <KeySetup userId={session.userId} serverHasKeys={status.activeSigningPublicKey !== null} />
+      <KeySetup
+        userId={session.userId}
+        serverHasKeys={status.activeSigningPublicKey !== null}
+        pseudo={pseudo}
+      />
     </main>
   );
 }
