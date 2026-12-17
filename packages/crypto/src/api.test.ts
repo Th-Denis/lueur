@@ -131,6 +131,14 @@ describe('createLueurCrypto', () => {
         'createKeyBackup',
         // ADR 0032 : sauvegarde par passkey (chiffrement authentifié complet).
         'createPasskeyKeyBackup',
+        // ADR 0047 : transfert des clés entre appareils (session, scellement,
+        // ouverture et effacement complets).
+        'createDeviceTransferKeyPair',
+        'deviceTransferSessionForTarget',
+        'joinDeviceTransferAsSource',
+        'openDeviceTransfer',
+        'sealDeviceTransfer',
+        'wipeDeviceTransferSession',
         'extendItemGrant',
         'generateRecoveryPhrase',
         'generateUserKeyPairs',
@@ -155,6 +163,31 @@ describe('createLueurCrypto', () => {
         'wipe',
       ].sort(),
     );
+  });
+
+  it('transfère les clés entre deux appareils (ADR 0047)', async () => {
+    const crypto = createLueurCrypto(await loadTestBackend());
+    const keys = crypto.generateUserKeyPairs();
+    const userId = '0190f8f6-0000-7000-8000-0000000000aa';
+    const transferId = '0190f8f6-0000-7000-8000-0000000000cc';
+    const targetKeyPair = crypto.createDeviceTransferKeyPair();
+    const source = crypto.joinDeviceTransferAsSource({
+      userId,
+      transferId,
+      targetPublicKey: targetKeyPair.publicKey,
+    });
+    const target = crypto.deviceTransferSessionForTarget({
+      userId,
+      transferId,
+      targetKeyPair,
+      sourcePublicKey: source.sourcePublicKey,
+    });
+    expect(target.confirmationCode).toBe(source.confirmationCode);
+    expect(crypto.openDeviceTransfer(target, crypto.sealDeviceTransfer(source, keys))).toEqual(
+      keys,
+    );
+    crypto.wipeDeviceTransferSession(source);
+    expect(source.key.every((byte) => byte === 0)).toBe(true);
   });
 
   it('le point d’entrée du paquet n’exporte aucune fonction élémentaire', () => {

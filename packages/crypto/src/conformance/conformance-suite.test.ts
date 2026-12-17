@@ -18,6 +18,12 @@ describe('suite de conformité', () => {
     expect(report.checks.length).toBeGreaterThanOrEqual(12);
   });
 
+  it('sans crypto_kx (mobile), vérifie le refus explicite du transfert (ADR 0047)', async () => {
+    const sodium = await loadTestBackend();
+    const report = runConformanceSuiteWith({ ...sodium, keyExchangeAvailable: false });
+    expect(report.checks.filter((result) => !result.passed)).toEqual([]);
+  });
+
   it('détecte une implémentation qui diverge', async () => {
     // Arrange : implémentation dont BLAKE2b renvoie des octets faux.
     const sodium = await loadTestBackend();

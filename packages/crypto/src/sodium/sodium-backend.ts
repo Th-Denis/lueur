@@ -30,6 +30,14 @@ export interface SodiumKeyPair {
   readonly privateKey: Uint8Array;
 }
 
+/** Clés de session issues d'un échange `crypto_kx`. */
+export interface SodiumSessionKeys {
+  /** Clé de réception (32 octets) : égale à la clé d'émission du pair. */
+  readonly sharedRx: Uint8Array;
+  /** Clé d'émission (32 octets) : égale à la clé de réception du pair. */
+  readonly sharedTx: Uint8Array;
+}
+
 /**
  * Fonctions libsodium disponibles sur toutes les plateformes de Lueur.
  *
@@ -40,6 +48,14 @@ export interface SodiumKeyPair {
 export interface SodiumBackend {
   /** Nom de l'implémentation, pour les rapports de conformité (jamais secret). */
   readonly name: 'libsodium-wrappers-sumo' | 'react-native-libsodium';
+
+  /**
+   * `true` si `crypto_kx` est disponible (méthodes `kx*`). Faux sur mobile :
+   * `react-native-libsodium` 1.7.0 ne l'expose pas en natif, le transfert entre
+   * appareils est donc réservé au web jusqu'à une version qui l'expose
+   * (ADR 0047, décision de Thibaut du 2026-12-17).
+   */
+  readonly keyExchangeAvailable: boolean;
 
   /**
    * Octets aléatoires issus du générateur sécurisé du système.
@@ -69,6 +85,60 @@ export interface SodiumBackend {
    * @returns La paire dérivée, toujours la même pour une graine donnée.
    */
   boxSeedKeyPair(seed: Uint8Array): SodiumKeyPair;
+
+  /**
+   * Paire de clés éphémère pour l'échange de clés (X25519), ADR 0047 :
+   * transfert des clés entre deux appareils.
+   * libsodium : `crypto_kx_keypair`
+   * (https://doc.libsodium.org/key_exchange).
+   *
+   * @returns Clé publique (32 octets) et clé privée (32 octets).
+   */
+  kxKeyPair(): SodiumKeyPair;
+
+  /**
+   * Paire de clés d'échange déterministe, dérivée d'une graine de 32 octets.
+   * Utilisée uniquement par les tests (vecteurs reproductibles).
+   * libsodium : `crypto_kx_seed_keypair`.
+   *
+   * @param seed - Graine de 32 octets.
+   * @returns La paire dérivée.
+   */
+  kxSeedKeyPair(seed: Uint8Array): SodiumKeyPair;
+
+  /**
+   * Clés de session du côté « client » de l'échange.
+   * libsodium : `crypto_kx_client_session_keys` (BLAKE2b-512 du secret X25519
+   * partagé et des deux clés publiques) ; lève une exception si la clé
+   * publique du pair est invalide.
+   *
+   * @param clientPublicKey - Clé publique du client (32 octets).
+   * @param clientPrivateKey - Clé privée du client (32 octets).
+   * @param serverPublicKey - Clé publique du serveur (32 octets).
+   * @returns Les clés de réception et d'émission, à effacer après usage.
+   */
+  kxClientSessionKeys(
+    clientPublicKey: Uint8Array,
+    clientPrivateKey: Uint8Array,
+    serverPublicKey: Uint8Array,
+  ): SodiumSessionKeys;
+
+  /**
+   * Clés de session du côté « serveur » de l'échange (rôle protocolaire, pas
+   * le serveur de Lueur).
+   * libsodium : `crypto_kx_server_session_keys` ; lève une exception si la clé
+   * publique du pair est invalide.
+   *
+   * @param serverPublicKey - Clé publique du serveur (32 octets).
+   * @param serverPrivateKey - Clé privée du serveur (32 octets).
+   * @param clientPublicKey - Clé publique du client (32 octets).
+   * @returns Les clés de réception et d'émission, à effacer après usage.
+   */
+  kxServerSessionKeys(
+    serverPublicKey: Uint8Array,
+    serverPrivateKey: Uint8Array,
+    clientPublicKey: Uint8Array,
+  ): SodiumSessionKeys;
 
   /**
    * Paire de clés Ed25519 aléatoire, pour la signature.

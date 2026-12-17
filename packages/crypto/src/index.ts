@@ -56,6 +56,17 @@ export {
   type CreatePasskeyKeyBackupInput,
   type RestorePasskeyKeyBackupInput,
 } from './passkey-backup';
+// Transfert des clés entre appareils par QR code (ADR 0047) : tailles
+// publiques et types ; les opérations passent par `LueurCrypto`.
+export {
+  DEVICE_TRANSFER_CODE_DIGITS,
+  DEVICE_TRANSFER_ENVELOPE_BYTES,
+  DEVICE_TRANSFER_PUBLIC_KEY_BYTES,
+  type DeviceTransferRole,
+  type DeviceTransferSession,
+  type JoinDeviceTransferInput,
+  type TargetDeviceTransferInput,
+} from './device-transfer';
 export type { KeyFingerprint, UserIdentity } from './fingerprint';
 export type {
   ItemRecipient,

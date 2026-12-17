@@ -40,6 +40,9 @@ function createWebBackend(): SodiumBackend {
   return {
     name: 'libsodium-wrappers-sumo',
 
+    // crypto_kx présent dans libsodium-wrappers-sumo (ADR 0047).
+    keyExchangeAvailable: true,
+
     // randombytes_buf : https://doc.libsodium.org/generating_random_data
     randomBytes: (length) => sodium.randombytes_buf(length),
 
@@ -55,6 +58,38 @@ function createWebBackend(): SodiumBackend {
     boxSeedKeyPair: (seed) => {
       const { publicKey, privateKey } = sodium.crypto_box_seed_keypair(seed);
       return { publicKey, privateKey };
+    },
+
+    // crypto_kx_keypair : https://doc.libsodium.org/key_exchange (ADR 0047).
+    kxKeyPair: () => {
+      const { publicKey, privateKey } = sodium.crypto_kx_keypair();
+      return { publicKey, privateKey };
+    },
+
+    // crypto_kx_seed_keypair : même page ; paire déterministe (tests).
+    kxSeedKeyPair: (seed) => {
+      const { publicKey, privateKey } = sodium.crypto_kx_seed_keypair(seed);
+      return { publicKey, privateKey };
+    },
+
+    // crypto_kx_client_session_keys : même page ; lève si la clé du pair est invalide.
+    kxClientSessionKeys: (clientPublicKey, clientPrivateKey, serverPublicKey) => {
+      const { sharedRx, sharedTx } = sodium.crypto_kx_client_session_keys(
+        clientPublicKey,
+        clientPrivateKey,
+        serverPublicKey,
+      );
+      return { sharedRx, sharedTx };
+    },
+
+    // crypto_kx_server_session_keys : même page ; lève si la clé du pair est invalide.
+    kxServerSessionKeys: (serverPublicKey, serverPrivateKey, clientPublicKey) => {
+      const { sharedRx, sharedTx } = sodium.crypto_kx_server_session_keys(
+        serverPublicKey,
+        serverPrivateKey,
+        clientPublicKey,
+      );
+      return { sharedRx, sharedTx };
     },
 
     // crypto_sign_keypair : https://doc.libsodium.org/public-key_cryptography/public-key_signatures

@@ -18,6 +18,7 @@ import { CryptoError } from '../errors';
 import type { SealedGrant } from '../item';
 import { unwrapContentKey } from '../key-wrapping';
 import type { UserKeyPairs } from '../keys';
+import { DEVICE_TRANSFER_VECTORS } from './device-transfer-vectors';
 import { decryptMedia } from '../media';
 import { signItemForRecipient, type ItemSignatureFields } from '../signature';
 import { loadSodiumBackend } from '../sodium/backend';
@@ -451,6 +452,37 @@ export function runConformanceSuiteWith(sodium: SodiumBackend): ConformanceRepor
         () => crypto.openCalendarTitle({ ...openTitle, minimumTitleRevision: 2 }),
         'STALE_REVISION',
       );
+    }),
+
+    runCheck('Transfert entre appareils (ADR 0047) : crypto_kx, code et enveloppe du web', () => {
+      if (!sodium.keyExchangeAvailable) {
+        // Mobile : crypto_kx absent de react-native-libsodium, transfert
+        // réservé au web (ADR 0047) ; seul le refus explicite est vérifié.
+        expectCryptoError(() => crypto.createDeviceTransferKeyPair(), 'OPERATION_FAILED');
+        return;
+      }
+      const vectors = DEVICE_TRANSFER_VECTORS;
+      const targetKeyPair = sodium.kxSeedKeyPair(new Uint8Array(32).fill(vectors.targetSeedByte));
+      const sourceKeyPair = sodium.kxSeedKeyPair(new Uint8Array(32).fill(vectors.sourceSeedByte));
+      check(toHex(targetKeyPair.publicKey) === vectors.targetPublicKey, 'clé kx de la cible');
+      check(toHex(sourceKeyPair.publicKey) === vectors.sourcePublicKey, 'clé kx de la source');
+      const session = crypto.deviceTransferSessionForTarget({
+        userId: INTEROP_INPUTS.recipientId,
+        transferId: vectors.transferId,
+        targetKeyPair,
+        sourcePublicKey: sourceKeyPair.publicKey,
+      });
+      check(session.confirmationCode === vectors.confirmationCode, 'code de confirmation');
+      const keys = crypto.openDeviceTransfer(session, fromHex(vectors.envelope));
+      check(
+        toHex(keys.signing.publicKey) === INTEROP_VECTORS.recipientSignPublicKey &&
+          toHex(keys.encryption.publicKey) === INTEROP_VECTORS.recipientBoxPublicKey,
+        'clés transférées différentes',
+      );
+      const tampered = fromHex(vectors.envelope);
+      flipLowestBit(tampered, 60);
+      expectCryptoError(() => crypto.openDeviceTransfer(session, tampered), 'DECRYPTION_FAILED');
+      crypto.wipeDeviceTransferSession(session);
     }),
 
     runCheck('Refus d’une phrase de récupération fausse', () => {
