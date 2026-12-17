@@ -121,7 +121,7 @@ export function RecoveryKitScanner({ onPhrase, onClose }: RecoveryKitScannerProp
           }
           if (element.videoWidth > 0) {
             let image: ImageData | null = null;
-            let phrase: string | null = null;
+            let phrase: string | null;
             try {
               const ratio = Math.min(
                 1,
