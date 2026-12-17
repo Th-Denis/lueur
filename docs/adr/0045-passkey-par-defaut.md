@@ -3,7 +3,9 @@
 - Statut : accepté (demande de Thibaut du 2026-12-17 : « proposer le système de passkey par
   défaut, et ne proposer la phrase que si la personne ne veut pas de passkey » ; parcours et règle
   de synchronisation validés le même jour ; détails décidés par Claude). Modifie l'ADR 0027
-  (phrase « plus tard ») et précise l'ADR 0032, D4 (parcours).
+  (phrase « plus tard ») et précise l'ADR 0032, D4 (parcours). Règle de synchronisation (D2 à
+  D4) remplacée par l'[ADR 0046](0046-kit-de-secours.md) : kit de secours obligatoire, plus de
+  « Plus tard ».
 - Date : 2026-12-17
 
 ## Contexte

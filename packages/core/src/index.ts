@@ -29,7 +29,9 @@
  * - `media/image-format` : format réel d'une image (signature binaire) et
  *   dimensions cibles (5c-2) ;
  * - `reactions/schemas` : contenu d'une réaction sur une photo (validé dans
- *   le navigateur avant chiffrement) et entrées de ses actions (ADR 0036).
+ *   le navigateur avant chiffrement) et entrées de ses actions (ADR 0036) ;
+ * - `recovery-kit` : PDF du kit de secours (12 mots et QR code), créé sur
+ *   l'appareil sans rien transmettre (ADR 0046).
  */
 export { DomainError } from './errors/domain-error';
 export {
@@ -226,3 +228,10 @@ export {
   type ReactionContent,
   type ReactionEmoji,
 } from './reactions/schemas';
+export {
+  buildRecoveryKitPdf,
+  RECOVERY_KIT_FILENAME,
+  recoveryKitQrMatrix,
+  recoveryKitQrText,
+  type RecoveryKitContent,
+} from './recovery-kit/recovery-kit';

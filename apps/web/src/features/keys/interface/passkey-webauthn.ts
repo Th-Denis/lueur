@@ -12,8 +12,6 @@
  */
 import { base64UrlToBytes, bytesToBase64Url, hexToBytes } from '@lueur/core';
 
-import { isCredentialBackedUp } from '../application/authenticator-flags';
-
 /** Réussite : identifiant de la passkey et sortie PRF (à effacer après usage). */
 export interface PasskeyPrf {
   /** Identifiant de la passkey (`rawId`), en base64url. */
@@ -26,12 +24,6 @@ export interface PasskeyPrf {
    * compte de la session avant de demander l'enveloppe.
    */
   readonly userHandle?: Uint8Array;
-  /**
-   * Passkey synchronisée hors de l'appareil (indicateurs BE et BS, ADR 0045) ;
-   * `false` si l'information manque. Sert au choix du parcours, jamais à un
-   * contrôle (voir `authenticator-flags.ts`).
-   */
-  readonly backedUp: boolean;
 }
 
 /**
@@ -116,24 +108,6 @@ function toFailure(error: unknown): PasskeyFailure {
 }
 
 /**
- * Lit les indicateurs de sauvegarde d'une passkey qui vient d'être créée.
- *
- * `getAuthenticatorData` manque dans de vieux navigateurs : la réponse est
- * alors `false` (choix prudent : la phrase sera demandée).
- *
- * @param response - Réponse de création.
- * @returns `true` si la passkey est synchronisée.
- */
-function creationBackedUp(response: AuthenticatorAttestationResponse): boolean {
-  const withData = response as AuthenticatorAttestationResponse & {
-    getAuthenticatorData?: () => ArrayBuffer;
-  };
-  return typeof withData.getAuthenticatorData === 'function'
-    ? isCredentialBackedUp(new Uint8Array(withData.getAuthenticatorData()))
-    : false;
-}
-
-/**
  * Indique si l'appareil peut probablement créer une passkey avec PRF.
  * Réponse prudente : `getClientCapabilities` quand il existe, sinon la seule
  * présence d'un authentificateur de l'appareil (la PRF est confirmée à la
@@ -167,8 +141,7 @@ export async function passkeyLikelySupported(): Promise<boolean> {
  * @param request - Défi et entrée PRF.
  * @param credentialId - Passkey attendue ; sans elle, l'utilisateur choisit
  *   parmi ses passkeys de Lueur (passkey découvrable).
- * @returns L'identifiant, la sortie PRF, l'état de synchronisation et le
- *   `userHandle`, ou l'échec.
+ * @returns L'identifiant, la sortie PRF et le `userHandle`, ou l'échec.
  */
 export async function readPasskeyPrf(
   request: PasskeyRequest,
@@ -203,7 +176,6 @@ export async function readPasskeyPrf(
     const response = credential.response as AuthenticatorAssertionResponse;
     const usedCredentialId = bytesToBase64Url(toBytes(credential.rawId));
     const userHandle = response.userHandle === null ? null : toBytes(response.userHandle);
-    const backedUp = isCredentialBackedUp(new Uint8Array(response.authenticatorData));
     // Copie de la sortie PRF en DERNIER : aucune ligne ne peut plus lever
     // après elle, donc aucune copie n'échappe à l'effacement de l'appelant
     // (relecture PR 3, N2).
@@ -212,7 +184,6 @@ export async function readPasskeyPrf(
     return {
       credentialId: usedCredentialId,
       prfOutput,
-      backedUp,
       ...(userHandle === null ? {} : { userHandle }),
     };
   } catch (error) {
@@ -230,11 +201,18 @@ export async function readPasskeyPrf(
  * @param account - Compte (identifiant WebAuthn) et nom affiché dans le
  *   gestionnaire de passkeys (le pseudo).
  * @param existingCredentialIds - Passkeys déjà enregistrées (à exclure).
- * @returns L'identifiant, la sortie PRF et l'état de synchronisation, ou
- *   l'échec : ceux de `PasskeyFailure`, `already_registered` (une passkey
- *   exclue existe déjà sur cet authentificateur) ou `prf_unread` (passkey
- *   créée, sortie PRF non lue : ne pas proposer de réessayer, ce qui en
- *   créerait une seconde ; relecture ADR 0045, N1).
+ * @returns L'identifiant et la sortie PRF, ou l'échec : ceux de
+ *   `PasskeyFailure`, `already_registered` (une passkey exclue existe déjà
+ *   sur cet authentificateur) ou `prf_unread` (passkey créée, sortie PRF non
+ *   lue : ne pas proposer de réessayer, ce qui en créerait une seconde ;
+ *   relecture ADR 0045, N1).
+ * @example
+ * ```ts
+ * const created = await createPasskeyWithPrf(
+ *   { challenge: crypto.randomBytes(32), prfInput: passkeyPrfInput() },
+ *   { userId, name: pseudo },
+ * );
+ * ```
  */
 export async function createPasskeyWithPrf(
   request: PasskeyRequest,
@@ -270,18 +248,18 @@ export async function createPasskeyWithPrf(
       return { error: 'cancelled' };
     }
     const credentialId = bytesToBase64Url(toBytes(credential.rawId));
-    const backedUp = creationBackedUp(credential.response as AuthenticatorAttestationResponse);
     const output = credential.getClientExtensionResults() as PrfExtensionOutput;
     const first = output.prf?.results?.first;
     if (first !== undefined) {
       const prfOutput = toBytes(first);
       wipeSource(first);
-      return { credentialId, prfOutput, backedUp };
+      return { credentialId, prfOutput };
     }
     if (output.prf?.enabled !== true) {
       return { error: 'unsupported' };
     }
-    // Seconde demande : ses propres indicateurs font foi (plus récents).
+    // PRF activée mais sans sortie à la création : seconde demande, limitée à
+    // la passkey qui vient d'être créée.
     const read = await readPasskeyPrf(request, credentialId);
     // Passkey créée mais sortie PRF non lue (annulation, geste perdu sous
     // Safari) : erreur distincte de l'annulation, pour ne pas inviter à un

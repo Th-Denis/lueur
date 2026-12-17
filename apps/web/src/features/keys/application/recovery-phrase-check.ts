@@ -4,8 +4,9 @@
  *
  * Rôle : vérifier que les mots ressaisis aux positions demandées sont bien
  * ceux de la phrase affichée. Partagée par la création des clés
- * (« /bienvenue/cles ») et par la page de la phrase notée plus tard
- * (« /espace/phrase »), pour qu'elles appliquent exactement la même règle.
+ * (« /bienvenue/cles ») et par la page de la phrase gardée « plus tard »
+ * (« /espace/phrase », comptes créés avant l'ADR 0046), pour qu'elles
+ * appliquent exactement la même règle.
  *
  * Aucune cryptographie (règle 2) : simple comparaison de texte, faite dans le
  * navigateur ; rien n'est envoyé au serveur ni journalisé (règles 1 et 5).

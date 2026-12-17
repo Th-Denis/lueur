@@ -6,44 +6,36 @@
  * Nouveau compte, étapes :
  * 1. génération, dans un Web Worker, des clés, de la phrase de récupération
  *    (12 mots) et de la sauvegarde chiffrée (Argon2id) ;
- * 2. affichage de la phrase, précédé de son explication (ADR 0027, D1), puis
- *    ressaisie de 3 mots tirés au hasard (décision de Thibaut du
- *    2026-11-29) : sans phrase notée, la perte de l'appareil rendrait les
- *    photos illisibles pour toujours. Ou bien « Plus tard » (ADR 0027, D2) :
- *    la phrase est gardée, chiffrée, dans l'emplacement « phrase à noter »
- *    du coffre local, et un bandeau la rappelle dans l'espace jusqu'à sa
- *    ressaisie (« /espace/phrase ») ;
- * 3. enregistrement des clés privées dans l'emplacement EN ATTENTE du coffre
+ * 2. passkey proposée par défaut si l'appareil la gère (ADR 0045) : au geste
+ *    de l'utilisateur, la passkey est créée (fenêtre système) et les clés
+ *    privées sont chiffrées tout de suite avec sa sortie PRF, effacée
+ *    aussitôt. L'enveloppe est gardée en mémoire et enregistrée après la
+ *    vérification de l'appareil (le serveur ne l'accepte que d'un appareil
+ *    vérifié). Annulation : on reste sur l'écran ; pas de PRF, passkey créée
+ *    mais illisible (`prf_unread`), doublon ou erreur : on continue sans ;
+ * 3. kit de secours OBLIGATOIRE (ADR 0046, décision de Thibaut du
+ *    2026-12-17, qui remplace le « Plus tard » de l'ADR 0027) : un PDF créé
+ *    dans le navigateur (12 mots et QR code), remis par le partage du
+ *    système ou téléchargé ; ou bien, au choix, la phrase notée à la main et
+ *    confirmée par la ressaisie de 3 mots tirés au hasard (décision du
+ *    2026-11-29). La phrase n'est plus jamais gardée sur l'appareil ;
+ * 4. enregistrement des clés privées dans l'emplacement EN ATTENTE du coffre
  *    local (IndexedDB, clé AES-GCM non extractable), publication des clés
  *    publiques et de la sauvegarde chiffrée, puis promotion des clés en
  *    attente en clés actives (relecture 3c-1, N1 : une publication refusée
  *    n'écrase jamais les clés actives de l'appareil) ;
- * 4. signature du défi du serveur : l'appareil devient vérifié.
- *
- * Passkey par défaut (ADR 0045) : si l'appareil gère probablement les
- * passkeys, l'étape 2 est remplacée par « Protégez vos clés avec une
- * passkey » (la phrase reste accessible par « Utiliser une phrase de
- * récupération à la place »).
- * Au geste de l'utilisateur, la passkey est créée (fenêtre système) et les
- * clés privées sont chiffrées tout de suite avec sa sortie PRF, effacée
- * aussitôt ; puis la phrase est mise de côté comme pour « Plus tard »
- * (ADR 0027, D2 : elle existe toujours, en secours), les clés sont publiées,
- * l'appareil vérifié, et l'enveloppe enregistrée. Ensuite :
- * - passkey synchronisée (trousseau iCloud, gestionnaire Google…) : arrivée
- *   dans l'espace, la phrase reste notable sans insister ;
- * - passkey liée à l'appareil, ou enregistrement refusé : page de la phrase,
- *   car la passkey seule ne survivrait pas à la perte de l'appareil.
- * Annulation de la fenêtre système : on reste sur l'écran de la passkey
- * (réessayer ou choisir la phrase). Pas de PRF, passkey créée mais illisible
- * (`prf_unread`), doublon ou erreur : parcours de la phrase, inchangé.
- * Appareil sans passkey : l'écran n'est pas proposé.
+ * 5. signature du défi du serveur : l'appareil devient vérifié ; puis, s'il
+ *    y a une passkey, enregistrement de son enveloppe (un échec n'empêche pas
+ *    d'entrer : le kit est déjà remis, et la passkey reste proposée dans
+ *    l'espace).
  *
  * Nouvel appareil d'un compte qui a déjà des clés, mais pas dans le coffre
  * de ce navigateur (3c-2) : saisie de la phrase, remise de la sauvegarde
  * CHIFFRÉE par le serveur (une fois, gardée en mémoire pour les essais
  * suivants : la base limite les remises), déchiffrement dans le Worker,
  * coffre, puis défi signé. Une phrase fausse échoue dans le Worker, sans
- * aucun échange avec le serveur.
+ * aucun échange avec le serveur. « Scanner mon kit » (ADR 0046) lit la
+ * phrase dans le QR code du kit, par la caméra, puis suit le même chemin.
  *
  * Nouvel appareil, par passkey (ADR 0032, PR 3) : si l'appareil gère
  * probablement les passkeys, « Retrouver mes clés avec ma passkey » est
@@ -61,6 +53,7 @@
  */
 import {
   base64UrlToBytes,
+  buildRecoveryKitPdf,
   bytesToBase64Url,
   bytesToHex,
   hexToBytes,
@@ -83,10 +76,10 @@ import {
 } from '../actions';
 import { checkedWordsMatch } from '../../application/recovery-phrase-check';
 import { deliverPasskeyBackupAction, registerPasskeyBackupAction } from '../passkey-actions';
-import { setSyncedPasskey } from '../passkey-sync-preference';
-import { phrasePageFor } from '../phrase-after-passkey';
 import { createPasskeyWithPrf, passkeyLikelySupported, readPasskeyPrf } from '../passkey-webauthn';
+import { saveRecoveryKit } from '../recovery-kit-save';
 import type { WorkerResponse } from '../key-generation.worker';
+import { kitScanLikelyAvailable, RecoveryKitScanner } from './recovery-kit-scanner';
 import { RecoveryPhraseWords, RecoveryWordFields } from './recovery-phrase-view';
 
 /** Propriétés du composant. */
@@ -95,7 +88,10 @@ export interface KeySetupProps {
   readonly userId: string;
   /** Le compte a déjà un jeu de clés publié sur le serveur. */
   readonly serverHasKeys: boolean;
-  /** Pseudo, affiché dans le gestionnaire de passkeys (ADR 0032, D5). */
+  /**
+   * Pseudo, affiché dans le gestionnaire de passkeys (ADR 0032, D5) et sur
+   * le kit de secours (ADR 0046).
+   */
   readonly pseudo: string;
 }
 
@@ -105,6 +101,16 @@ interface Generated {
   readonly words: readonly string[];
   readonly checkPositions: readonly number[];
   readonly publication: Record<string, unknown>;
+}
+
+/**
+ * Enveloppe de passkey prête à enregistrer après la vérification de
+ * l'appareil (chiffrée : pas un secret sans la passkey).
+ */
+interface PendingPasskey {
+  readonly credentialId: string;
+  readonly envelope: string;
+  readonly signingPublicKey: string;
 }
 
 /** Étape affichée. */
@@ -117,8 +123,23 @@ type Step =
       readonly generated: Generated;
       readonly message: string | null;
     }
-  | { readonly name: 'phrase'; readonly generated: Generated }
-  | { readonly name: 'confirm'; readonly generated: Generated }
+  | {
+      readonly name: 'kit';
+      readonly generated: Generated;
+      readonly passkey: PendingPasskey | null;
+      /** Le kit a été remis (partage terminé ou téléchargement lancé). */
+      readonly saved: boolean;
+    }
+  | {
+      readonly name: 'phrase';
+      readonly generated: Generated;
+      readonly passkey: PendingPasskey | null;
+    }
+  | {
+      readonly name: 'confirm';
+      readonly generated: Generated;
+      readonly passkey: PendingPasskey | null;
+    }
   | { readonly name: 'working' }
   | { readonly name: 'restore_needed' }
   | { readonly name: 'restoring' }
@@ -153,16 +174,18 @@ const REASON_MESSAGES: Readonly<
 };
 
 /**
- * Façon de terminer la création des clés : phrase ressaisie tout de suite,
- * ou à noter plus tard (ADR 0027, D2).
- */
-type PhraseChoice = 'confirmed' | 'later';
-
-/**
  * Suite à donner une fois l'appareil vérifié, avant de quitter la page :
  * rend l'adresse où aller (par défaut « /espace »).
  */
 type AfterVerified = () => Promise<string>;
+
+/** Réglages des passkeys, ouverts si l'enveloppe de l'inscription est refusée. */
+const PASSKEY_SETTINGS_PAGE = '/reglages/securite';
+
+/** Date du jour pour le kit de secours, par exemple « 17 décembre 2026 ». */
+function todayForKit(): string {
+  return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long' }).format(new Date());
+}
 
 /**
  * Efface les clés privées d'une copie en mémoire (relecture 3c-1, N3), y
@@ -293,6 +316,11 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
   // Retrouver ses clés avec une passkey (ADR 0032, PR 3) : proposé si
   // l'appareil sait probablement le faire ; la phrase reste toujours là.
   const [passkeyOffered, setPasskeyOffered] = useState(false);
+  // « Scanner mon kit » (ADR 0046) : proposé si la caméra est accessible.
+  // Lu au premier rendu du navigateur : l'écran de restauration n'apparaît
+  // qu'après la lecture du coffre, jamais dans le rendu du serveur.
+  const [scanOffered] = useState(() => kitScanLikelyAvailable());
+  const [scanning, setScanning] = useState(false);
   useEffect(() => {
     void passkeyLikelySupported().then(setPasskeyOffered);
   }, []);
@@ -418,7 +446,7 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
     setStep(
       passkeyOffered
         ? { name: 'passkey_offer', generated, message: null }
-        : { name: 'phrase', generated },
+        : { name: 'kit', generated, passkey: null, saved: false },
     );
   }
 
@@ -426,9 +454,14 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
    * Vérifie les mots ressaisis, puis publie (phrase notée tout de suite).
    *
    * @param generated - Clés et phrase générées.
+   * @param passkey - Enveloppe de passkey à enregistrer ensuite, ou `null`.
    * @param formData - Mots saisis (`word-<position>`).
    */
-  async function confirmAndPublish(generated: Generated, formData: FormData): Promise<void> {
+  async function confirmAndPublish(
+    generated: Generated,
+    passkey: PendingPasskey | null,
+    formData: FormData,
+  ): Promise<void> {
     const allMatch = checkedWordsMatch(generated.words, generated.checkPositions, (position) =>
       formData.get(`word-${String(position)}`),
     );
@@ -436,67 +469,84 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
       setConfirmError('Un mot ne correspond pas. Vérifiez votre phrase notée et réessayez.');
       return;
     }
-    await publish(generated, 'confirmed');
+    await publish(generated, passkey);
   }
 
   /**
-   * Enregistre les clés, publie, vérifie l'appareil.
+   * Crée le kit de secours et le remet à l'utilisateur (ADR 0046).
    *
-   * « Plus tard » (ADR 0027, D2) : la phrase est gardée dans l'emplacement
-   * « phrase à noter » du coffre AVANT la publication. Pourquoi avant : une
-   * fois la sauvegarde publiée, la phrase est le seul moyen de l'ouvrir ; si
-   * l'onglet se fermait entre la publication et l'écriture, elle serait
-   * perdue sans que l'utilisateur le sache. Cohérence en cas d'échec :
-   * - publication REFUSÉE : rien n'a été publié, la phrase ne sert à rien ;
-   *   l'emplacement revient à son état antérieur (la phrase valide d'un autre
-   *   onglet qui aurait déjà publié, sinon vide) ;
-   * - erreur imprévue (réseau coupé pendant la publication) : on ne sait pas
-   *   si la sauvegarde a été publiée ; la phrase est gardée, comme les clés en
-   *   attente. Si la publication n'a pas eu lieu, le coffre ne rend la phrase
-   *   que pour le jeu ACTIF de mêmes clés publiques : une phrase périmée n'est
-   *   jamais montrée, et la page de la phrase l'efface ;
-   * - publication réussie : la phrase est réécrite depuis la mémoire (comme
-   *   les clés, relecture 3c-1, N6), au cas où un second onglet l'aurait
-   *   remplacée entre-temps.
-   * Phrase ressaisie : rien n'est écrit dans l'emplacement ; après une
-   * publication réussie, il est seulement vidé d'une éventuelle phrase
-   * périmée (tentative abandonnée, jamais publiée puisque le serveur vient
-   * d'accepter ce jeu-ci).
+   * Le PDF est créé en mémoire puis confié au système (partage) ou au
+   * téléchargement ; la copie de la page est effacée ensuite (au mieux : le
+   * fichier remis a ses propres copies, hors de la page).
+   *
+   * @param step - Étape « kit » affichée.
+   */
+  async function saveKit(step: Extract<Step, { name: 'kit' }>): Promise<void> {
+    const pdf = buildRecoveryKitPdf({
+      pseudo,
+      createdOn: todayForKit(),
+      words: step.generated.words,
+    });
+    try {
+      const outcome = await saveRecoveryKit(pdf);
+      if (outcome !== 'cancelled') {
+        setStep({ ...step, saved: true });
+      }
+    } finally {
+      pdf.fill(0);
+    }
+  }
+
+  /**
+   * Suite donnée une fois l'appareil vérifié : enregistre l'enveloppe de la
+   * passkey de l'inscription. Un échec n'empêche pas d'entrer : le kit est
+   * déjà remis, et l'espace propose d'ajouter une passkey.
+   *
+   * @param passkey - Enveloppe à enregistrer.
+   * @returns Une suite pour `finish`, qui mène toujours à l'espace.
+   */
+  function registerAfterVerified(passkey: PendingPasskey): AfterVerified {
+    return async () => {
+      try {
+        const registered = await registerPasskeyBackupAction(passkey);
+        if (registered.status === 'error') {
+          // Enveloppe refusée par le serveur (débit, entrée, appareil) : la
+          // passkey du trousseau ne protège rien. Les réglages de sécurité
+          // montrent qu'aucune passkey n'est enregistrée et permettent d'en
+          // ajouter une (relecture ADR 0046, N4).
+          return PASSKEY_SETTINGS_PAGE;
+        }
+      } catch {
+        // Réseau coupé : la passkey sera proposée à nouveau dans l'espace.
+      }
+      return '/espace';
+    };
+  }
+
+  /**
+   * Enregistre les clés, publie, vérifie l'appareil, puis enregistre la
+   * passkey de l'inscription s'il y en a une.
+   *
+   * La phrase n'est jamais écrite sur l'appareil (ADR 0046 : le kit ou la
+   * phrase notée la remplacent). Après une publication réussie, l'emplacement
+   * « phrase à noter » est seulement vidé d'une éventuelle phrase périmée
+   * (tentative abandonnée avant l'ADR 0046, jamais publiée puisque le serveur
+   * vient d'accepter ce jeu-ci).
    *
    * @param generated - Clés et phrase générées.
-   * @param choice - Phrase ressaisie (`confirmed`) ou à noter plus tard.
-   * @param afterVerified - Suite facultative une fois l'appareil vérifié.
+   * @param passkey - Enveloppe de passkey à enregistrer ensuite, ou `null`.
    */
-  async function publish(
-    generated: Generated,
-    choice: PhraseChoice,
-    afterVerified?: AfterVerified,
-  ): Promise<void> {
+  async function publish(generated: Generated, passkey: PendingPasskey | null): Promise<void> {
     setConfirmError(null);
     setStep({ name: 'working' });
-    const phrase = { words: generated.words, signingPublicKey: generated.keys.signing.publicKey };
     try {
       const vault = await openBrowserKeyVault();
       // Coffre d'abord, dans l'emplacement en attente : si la publication
       // échoue, les clés actives éventuelles restent intactes.
       await vault.savePending(userId, generated.keys);
-      // Phrase valide déjà gardée (celle d'un autre onglet qui a publié),
-      // relue pour être remise en place si notre publication est refusée.
-      // Illisible ou périmée : rien à remettre.
-      const previousLookup =
-        choice === 'later' ? await vault.loadPendingRecoveryPhrase(userId).catch(() => null) : null;
-      const previousPhrase = previousLookup?.status === 'ok' ? previousLookup.phrase : null;
-      if (choice === 'later') {
-        await vault.savePendingRecoveryPhrase(userId, phrase);
-      }
       const published = await publishKeysAction(generated.publication);
       if (published.status === 'error') {
         await vault.discardPending(userId);
-        if (choice === 'later') {
-          await (previousPhrase === null
-            ? vault.clearPendingRecoveryPhrase(userId)
-            : vault.savePendingRecoveryPhrase(userId, previousPhrase));
-        }
         await wipeKeys(generated.keys);
         setStep(
           published.reason === 'bootstrap_closed'
@@ -510,41 +560,36 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
       // onglet aurait pu remplacer entre-temps (relecture 3c-1, N6).
       await vault.save(userId, generated.keys);
       await vault.discardPending(userId);
-      // Même raisonnement pour la phrase (voir la JSDoc).
-      await (choice === 'later'
-        ? vault.savePendingRecoveryPhrase(userId, phrase)
-        : vault.clearPendingRecoveryPhrase(userId));
+      await vault.clearPendingRecoveryPhrase(userId);
     } catch {
       await wipeKeys(generated.keys);
       setStep({ name: 'failed', message: REASON_MESSAGES.unavailable });
       return;
     }
-    await finish(generated.keys, afterVerified);
+    await finish(generated.keys, passkey === null ? undefined : registerAfterVerified(passkey));
   }
 
   /**
-   * Protège les nouvelles clés par une passkey (ADR 0045), puis publie.
+   * Protège les nouvelles clés par une passkey (ADR 0045), puis passe au kit
+   * de secours (ADR 0046).
    *
    * Ordre et pourquoi :
    * 1. création de la passkey EN PREMIER, directement dans le geste de
    *    l'utilisateur (Safari refuse WebAuthn hors d'un geste récent) ;
    * 2. chiffrement immédiat des clés privées avec la sortie PRF, effacée
    *    juste après : le secret ne vit que le temps de ce calcul ;
-   * 3. publication avec la phrase mise de côté (« Plus tard », ADR 0027) :
-   *    la sauvegarde par phrase existe toujours, en secours ;
-   * 4. une fois l'appareil vérifié (le serveur n'accepte une passkey que
-   *    d'un appareil vérifié, ADR 0032, D3), enregistrement de l'enveloppe.
+   * 3. l'enveloppe (chiffrée) attend en mémoire : elle est enregistrée après
+   *    la publication et la vérification de l'appareil (le serveur n'accepte
+   *    une passkey que d'un appareil vérifié, ADR 0032, D3).
    *
    * Échecs :
-   * - annulation : on reste sur l'écran, on peut réessayer ou choisir la
-   *   phrase ; rien n'a été publié ;
+   * - annulation : on reste sur l'écran, on peut réessayer ou continuer sans
+   *   passkey ; rien n'a été publié ;
    * - pas de PRF, passkey créée mais sortie PRF non lue (`prf_unread` :
    *   réessayer créerait une seconde passkey, relecture ADR 0045, N1),
-   *   doublon ou erreur : parcours de la phrase ; une passkey créée mais
-   *   inutilisable peut rester dans le trousseau, sans aucun effet (aucune
-   *   enveloppe ne lui correspond) ;
-   * - enregistrement refusé après la publication : page de la phrase (déjà
-   *   mise de côté), seul secours restant.
+   *   doublon ou erreur : kit de secours sans passkey ; une passkey créée
+   *   mais inutilisable peut rester dans le trousseau, sans aucun effet
+   *   (aucune enveloppe ne lui correspond).
    *
    * @param generated - Clés et phrase générées.
    */
@@ -560,13 +605,13 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
         setStep({
           name: 'passkey_offer',
           generated,
-          message: 'Passkey non créée. Réessayez, ou utilisez une phrase de récupération.',
+          message: 'Passkey non créée. Réessayez, ou continuez sans passkey.',
         });
         return;
       }
       // Pas de PRF, passkey créée mais illisible (`prf_unread` : un nouvel
-      // essai en créerait une seconde), doublon ou erreur : la phrase.
-      setStep({ name: 'phrase', generated });
+      // essai en créerait une seconde), doublon ou erreur : sans passkey.
+      setStep({ name: 'kit', generated, passkey: null, saved: false });
       return;
     }
     let input: { credentialId: string; envelope: string; signingPublicKey: string };
@@ -584,7 +629,7 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
         signingPublicKey: bytesToBase64Url(generated.keys.signing.publicKey),
       };
     } catch {
-      setStep({ name: 'phrase', generated });
+      setStep({ name: 'kit', generated, passkey: null, saved: false });
       return;
     } finally {
       // La sortie PRF ne sert qu'à ce chiffrement (règle 1).
@@ -592,23 +637,10 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
     }
     // Règle 13 : même schéma que le serveur, avant l'envoi.
     if (!passkeyBackupInputSchema.safeParse(input).success) {
-      setStep({ name: 'phrase', generated });
+      setStep({ name: 'kit', generated, passkey: null, saved: false });
       return;
     }
-    const registration = input;
-    await publish(generated, 'later', async () => {
-      let registered = false;
-      try {
-        registered = (await registerPasskeyBackupAction(registration)).status === 'ok';
-      } catch {
-        // Réseau coupé : traité comme un refus (la phrase prend le relais).
-      }
-      if (!registered) {
-        return phrasePageFor('passkey-echec');
-      }
-      setSyncedPasskey(userId, created.backedUp);
-      return created.backedUp ? '/espace' : phrasePageFor('passkey-locale');
-    });
+    setStep({ name: 'kit', generated, passkey: input, saved: false });
   }
 
   /**
@@ -625,6 +657,17 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
       setRestoreError('Saisissez les 12 mots de votre phrase de récupération.');
       return;
     }
+    await restoreWithPhrase(phrase);
+  }
+
+  /**
+   * Restaure les clés avec une phrase (saisie, ou lue dans le QR du kit),
+   * puis vérifie l'appareil.
+   *
+   * @param phrase - Les 12 mots.
+   */
+  async function restoreWithPhrase(phrase: string): Promise<void> {
+    setScanning(false);
     setRestoreError(null);
     setStep({ name: 'restoring' });
     let backup = deliveredBackup;
@@ -856,10 +899,10 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
             type="button"
             className="button-ghost"
             onClick={() => {
-              setStep({ name: 'phrase', generated: step.generated });
+              setStep({ name: 'kit', generated: step.generated, passkey: null, saved: false });
             }}
           >
-            Utiliser une phrase de récupération à la place
+            Continuer sans passkey
           </button>
           {step.message === null ? null : (
             <p className="auth-form__message" role="status">
@@ -878,21 +921,15 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
     case 'intro':
       return (
         <section>
-          {passkeyOffered ? (
-            <p>
-              Vos photos seront chiffrées sur vos appareils. Pour les retrouver si vous perdez cet
-              appareil, Lueur va vous proposer de protéger vos clés avec une passkey : Face ID,
-              votre empreinte ou le code de l’appareil. Personne d’autre que vous ne pourra s’en
-              servir, pas même nous.
-            </p>
-          ) : (
-            <p>
-              Vos photos seront chiffrées sur vos appareils. Pour les retrouver si vous perdez cet
-              appareil, Lueur va vous donner une phrase de récupération de 12 mots. Personne d’autre
-              que vous ne la connaîtra, pas même nous : notez-la sur papier et gardez-la en lieu
-              sûr.
-            </p>
-          )}
+          <p>
+            Vos photos seront chiffrées sur vos appareils. Pour les retrouver si vous perdez cet
+            appareil, Lueur va
+            {passkeyOffered
+              ? ' vous proposer une passkey (Face ID, empreinte ou code de l’appareil), puis'
+              : ''}{' '}
+            vous remettre un kit de secours à garder en lieu sûr. Personne d’autre que vous ne
+            pourra s’en servir, pas même nous.
+          </p>
           <button
             type="button"
             onClick={() => {
@@ -909,6 +946,49 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
           Création de vos clés… Cela peut prendre quelques secondes.
         </p>
       );
+    case 'kit':
+      return (
+        <section aria-labelledby={`${idPrefix}-kit`}>
+          <h2 id={`${idPrefix}-kit`}>Enregistrez votre kit de secours</h2>
+          <p>
+            Ce document contient la clé de secours de vos photos : 12 mots et un QR code. Gardez-le
+            dans vos fichiers ou imprimez-le.{' '}
+            {step.passkey === null
+              ? 'Si vous perdez cet appareil, c’est le seul moyen de retrouver vos photos.'
+              : 'Si vous perdez à la fois vos appareils et votre passkey, c’est le seul moyen de retrouver vos photos.'}{' '}
+            Lueur ne le connaît pas et ne pourra jamais vous le redonner.
+          </p>
+          <button
+            type="button"
+            className={step.saved ? 'button-secondary button-block' : 'button-block'}
+            onClick={() => {
+              void saveKit(step);
+            }}
+          >
+            {step.saved ? 'Enregistrer à nouveau' : 'Enregistrer mon kit de secours'}
+          </button>
+          {step.saved ? (
+            <button
+              type="button"
+              className="button-block"
+              onClick={() => {
+                void publish(step.generated, step.passkey);
+              }}
+            >
+              C’est fait, continuer
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="button-ghost"
+            onClick={() => {
+              setStep({ name: 'phrase', generated: step.generated, passkey: step.passkey });
+            }}
+          >
+            Je préfère noter les 12 mots à la main
+          </button>
+        </section>
+      );
     case 'phrase':
       return (
         <section aria-labelledby={`${idPrefix}-phrase`}>
@@ -917,7 +997,7 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
           <button
             type="button"
             onClick={() => {
-              setStep({ name: 'confirm', generated: step.generated });
+              setStep({ name: 'confirm', generated: step.generated, passkey: step.passkey });
             }}
           >
             J’ai noté ma phrase
@@ -930,7 +1010,7 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
           className="auth-form"
           noValidate
           action={(formData) => {
-            void confirmAndPublish(step.generated, formData);
+            void confirmAndPublish(step.generated, step.passkey, formData);
           }}
         >
           <p>Pour vérifier que votre phrase est bien notée, saisissez ces mots.</p>
@@ -940,25 +1020,25 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
             className="button-ghost"
             type="button"
             onClick={() => {
-              setStep({ name: 'phrase', generated: step.generated });
+              setStep({ name: 'phrase', generated: step.generated, passkey: step.passkey });
             }}
           >
             Revoir ma phrase
           </button>
           <button
+            className="button-ghost"
             type="button"
-            aria-describedby={`${idPrefix}-later`}
             onClick={() => {
-              void publish(step.generated, 'later');
+              setStep({
+                name: 'kit',
+                generated: step.generated,
+                passkey: step.passkey,
+                saved: false,
+              });
             }}
           >
-            Plus tard
+            Enregistrer plutôt un kit de secours
           </button>
-          <p className="auth-form__hint" id={`${idPrefix}-later`}>
-            Votre phrase restera sur cet appareil, chiffrée, jusqu’à ce que vous la notiez : un
-            rappel s’affichera dans votre espace. Si vous perdez cet appareil avant, vos photos
-            seront perdues.
-          </p>
           {confirmError === null ? null : (
             <p className="auth-form__message auth-form__message--error" role="alert">
               {confirmError}
@@ -977,8 +1057,8 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
         >
           <p>
             Votre compte a déjà des clés, mais ce navigateur ne les a pas encore. Retrouvez-les avec
-            votre passkey, ou saisissez votre phrase de récupération de 12 mots. Rien de cela n’est
-            envoyé à Lueur.
+            votre passkey, en scannant votre kit de secours, ou en saisissant les 12 mots de votre
+            phrase de récupération. Rien de cela n’est envoyé à Lueur.
           </p>
           {passkeyOffered ? (
             <button
@@ -989,6 +1069,27 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
               }}
             >
               Retrouver mes clés avec ma passkey
+            </button>
+          ) : null}
+          {scanning ? (
+            <RecoveryKitScanner
+              onPhrase={(phrase) => {
+                void restoreWithPhrase(phrase);
+              }}
+              onClose={() => {
+                setScanning(false);
+              }}
+            />
+          ) : scanOffered ? (
+            <button
+              type="button"
+              className={passkeyOffered ? 'button-secondary button-block' : 'button-block'}
+              onClick={() => {
+                setRestoreError(null);
+                setScanning(true);
+              }}
+            >
+              Scanner mon kit
             </button>
           ) : null}
           <div className="auth-form__field">
@@ -1003,7 +1104,10 @@ export function KeySetup({ userId, serverHasKeys, pseudo }: KeySetupProps): Reac
               required
             />
           </div>
-          <button type="submit" className={passkeyOffered ? 'button-secondary' : undefined}>
+          <button
+            type="submit"
+            className={passkeyOffered || scanOffered ? 'button-secondary' : undefined}
+          >
             Retrouver mes clés avec ma phrase
           </button>
           <button

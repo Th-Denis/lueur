@@ -14,34 +14,22 @@
  * (navigation privée, IndexedDB bloqué), le bandeau ne s'affiche pas : ce
  * n'est qu'un rappel, et la page de la phrase reste accessible.
  *
- * Passkey synchronisée créée sur ce navigateur (ADR 0045, préférence locale
- * `passkey-sync-preference`) : la passkey protège déjà les clés, la phrase
- * n'est plus qu'un secours supplémentaire. Le bandeau disparaît alors des
- * pages des rubriques et ne reste, en version discrète, que dans les
- * réglages (`place="settings"`).
+ * Depuis l'ADR 0046 (kit de secours obligatoire, fin du « Plus tard »),
+ * aucun parcours n'écrit plus de phrase à noter : le bandeau ne concerne que
+ * les appareils de comptes créés avant (D4).
  */
 import { openBrowserKeyVault } from '@lueur/crypto/web';
 import Link from 'next/link';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 
-import { hasSyncedPasskey } from '../passkey-sync-preference';
-
-/** Page de la phrase notée plus tard. */
+/** Page de la phrase gardée « plus tard » (comptes créés avant l'ADR 0046). */
 export const RECOVERY_PHRASE_PAGE = '/espace/phrase';
 
 /** Propriétés du bandeau. */
 export interface RecoveryPhraseReminderProps {
   /** Compte de la session (identifiant, pas un secret). */
   readonly userId: string;
-  /**
-   * Emplacement : `settings` (page des réglages, où le rappel discret reste
-   * affiché) ou `page` (rubriques, par défaut).
-   */
-  readonly place?: 'settings' | 'page';
 }
-
-/** Rappel affiché : insistant, discret (passkey synchronisée), ou aucun. */
-type Reminder = 'none' | 'strong' | 'discreet';
 
 /**
  * Bandeau de rappel de la phrase à noter.
@@ -53,11 +41,8 @@ type Reminder = 'none' | 'strong' | 'discreet';
  * <RecoveryPhraseReminder userId={session.userId} />
  * ```
  */
-export function RecoveryPhraseReminder({
-  userId,
-  place = 'page',
-}: RecoveryPhraseReminderProps): ReactNode {
-  const [reminder, setReminder] = useState<Reminder>('none');
+export function RecoveryPhraseReminder({ userId }: RecoveryPhraseReminderProps): ReactNode {
+  const [pending, setPending] = useState(false);
   const titleId = useId();
 
   useEffect(() => {
@@ -68,7 +53,7 @@ export function RecoveryPhraseReminder({
         const vault = await openBrowserKeyVault();
         const exists = await vault.hasPendingRecoveryPhrase(userId);
         if (!lifecycle.cancelled) {
-          setReminder(exists ? (hasSyncedPasskey(userId) ? 'discreet' : 'strong') : 'none');
+          setPending(exists);
         }
       } catch {
         // Coffre indisponible : pas de bandeau (simple rappel, voir l'en-tête).
@@ -79,16 +64,8 @@ export function RecoveryPhraseReminder({
     };
   }, [userId]);
 
-  if (reminder === 'none' || (reminder === 'discreet' && place !== 'settings')) {
+  if (!pending) {
     return null;
-  }
-  if (reminder === 'discreet') {
-    return (
-      <p className="auth-form__hint" role="note">
-        Votre passkey protège vos clés. Pour plus de sûreté, vous pouvez aussi{' '}
-        <Link href={RECOVERY_PHRASE_PAGE}>noter votre phrase de récupération</Link>.
-      </p>
-    );
   }
   return (
     <aside className="recovery-reminder" aria-labelledby={titleId}>
@@ -96,8 +73,8 @@ export function RecoveryPhraseReminder({
         Notez votre phrase de récupération
       </p>
       <p>
-        Elle seule permet de retrouver vos photos sur un nouvel appareil. Tant qu’elle n’est pas
-        notée, perdre cet appareil vous les ferait perdre.
+        Elle permet de retrouver vos photos sur un nouvel appareil. Tant qu’elle n’est pas notée,
+        perdre cet appareil vous les ferait perdre.
       </p>
       <p>
         <Link href={RECOVERY_PHRASE_PAGE}>Noter ma phrase maintenant</Link>

@@ -3,6 +3,8 @@
 - Statut : accepté (demande de Thibaut du 2026-12-01, à l'essai de l'alpha ; détails décidés par
   Claude). Modifié par l'[ADR 0045](0045-passkey-par-defaut.md) : sur un appareil qui gère les
   passkeys, la passkey est proposée d'abord et la phrase est mise de côté comme « plus tard ».
+  « Plus tard » (D2) supprimé par l'[ADR 0046](0046-kit-de-secours.md) : kit de secours
+  obligatoire ; la page de la phrase reste pour les comptes créés avant.
 - Date : 2026-12-01
 
 ## Contexte

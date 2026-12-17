@@ -1,7 +1,11 @@
 /**
  * Page « Votre phrase de récupération » (ADR 0027, D2) : la phrase gardée
- * « plus tard » dans le coffre local de cet appareil, à noter puis à
- * confirmer par la ressaisie de 3 mots.
+ * « plus tard » dans le coffre local de cet appareil, à enregistrer dans le
+ * kit de secours ou à noter puis à confirmer par la ressaisie de 3 mots.
+ *
+ * Pourquoi elle reste alors que le « Plus tard » a disparu (ADR 0046, D4) :
+ * les appareils de comptes créés avant l'ADR 0046 peuvent encore garder une
+ * telle phrase ; aucun nouveau compte n'arrive ici.
  *
  * Gardes, comme toute page de l'espace : session (et étape MFA : afficher la
  * phrase exige une session à jour), pseudo choisi (sinon « /bienvenue »),
@@ -9,49 +13,38 @@
  *
  * La page serveur ne transmet que l'identifiant du compte : la phrase est
  * relue, affichée et effacée dans le navigateur (règle 1), par le composant
- * client `RecoveryPhraseNotes`. Le paramètre `raison` (arrivée depuis
- * l'inscription par passkey, ADR 0045) est validé contre une liste fermée et
- * ne change qu'un texte d'explication.
+ * client `RecoveryPhraseNotes`, qui propose aussi le kit de secours (ADR 0046 ;
+ * le pseudo y est imprimé).
  */
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 
 import { RecoveryPhraseNotes } from '../../../../features/keys/interface/components/recovery-phrase-notes';
 import { requireReadyPage } from '../../../../features/keys/interface/page-guards';
-import { parsePhraseAfterPasskeyReason } from '../../../../features/keys/interface/phrase-after-passkey';
 import { PageHeader } from '../../../../ui/page-header';
 
 /** Titre de l'onglet. */
 export const metadata: Metadata = { title: 'Phrase de récupération · Lueur' };
 
-/** Propriétés de la page. */
-interface RecoveryPhrasePageProps {
-  /** Paramètres d'adresse (`raison`, facultatif). */
-  readonly searchParams: Promise<Readonly<Record<string, string | string[] | undefined>>>;
-}
-
 /**
- * Page serveur de la phrase notée plus tard.
+ * Page serveur de la phrase gardée « plus tard » (comptes créés avant
+ * l'ADR 0046).
  *
- * @param props - Paramètres d'adresse.
  * @returns La page.
  * @throws {MfaStateUnavailableError} si l'état de la MFA ne peut pas être lu.
  * @throws {KeyStatusUnavailableError} si l'état des clés ne peut pas être lu
  *   (refus fermé).
  */
-export default async function RecoveryPhrasePage({
-  searchParams,
-}: RecoveryPhrasePageProps): Promise<ReactNode> {
+export default async function RecoveryPhrasePage(): Promise<ReactNode> {
   // Session, étape MFA, pseudo, clés et appareil, lus ensemble (ADR 0034).
-  const { session } = await requireReadyPage();
-  const { raison } = await searchParams;
+  const { session, pseudo } = await requireReadyPage();
   return (
     <main className="auth-page">
       <PageHeader
         title="Phrase de récupération"
         back={{ href: '/espace', label: 'Retour aux réglages' }}
       />
-      <RecoveryPhraseNotes userId={session.userId} reason={parsePhraseAfterPasskeyReason(raison)} />
+      <RecoveryPhraseNotes userId={session.userId} pseudo={pseudo} />
     </main>
   );
 }

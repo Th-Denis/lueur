@@ -137,15 +137,11 @@ export async function createLocalhostAccount(
  *
  * @param page - Page Playwright.
  * @param hasPrf - Authentificateur avec ou sans extension PRF.
- * @param backedUp - Passkeys créées « synchronisées » (indicateurs BE et BS,
- *   ADR 0045), comme dans un trousseau iCloud ; par défaut, liées à
- *   l'appareil.
  * @returns La session CDP et l'identifiant de l'authentificateur.
  */
 export async function addVirtualAuthenticator(
   page: Page,
   hasPrf: boolean,
-  backedUp = false,
 ): Promise<{ cdp: CDPSession; authenticatorId: string }> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('WebAuthn.enable');
@@ -158,8 +154,6 @@ export async function addVirtualAuthenticator(
       isUserVerified: true,
       hasPrf,
       automaticPresenceSimulation: true,
-      defaultBackupEligibility: backedUp,
-      defaultBackupState: backedUp,
     },
   });
   return { cdp, authenticatorId };

@@ -4,7 +4,12 @@ Vue d'ensemble technique du projet. Le « pourquoi » des choix structurants est
 [ADR](docs/adr/README.md) ; le modèle de données dans [DATA_MODEL.md](docs/DATA_MODEL.md) ; la
 sécurité dans [SECURITY.md](SECURITY.md).
 
-> État : **sauvegarde des clés par passkey** en cours (ajout et gestion dans Réglages → Sécurité,
+> État : **kit de secours obligatoire à l'inscription** (PDF des 12 mots et d'un QR code créé
+> dans le navigateur, partagé ou téléchargé ; fin du « Plus tard » ; « Scanner mon kit » à la
+> restauration ; voir [ADR 0046](docs/adr/0046-kit-de-secours.md) et
+> [Kit de secours](#kit-de-secours-adr-0046)), après la **passkey proposée par défaut à
+> l'inscription** ([ADR 0045](docs/adr/0045-passkey-par-defaut.md)), après la
+> **sauvegarde des clés par passkey** (ajout et gestion dans Réglages → Sécurité,
 > restauration sur un nouvel appareil ; voir
 > [ADR 0032](docs/adr/0032-sauvegarde-des-cles-par-passkey.md) et
 > [Nouvel appareil par passkey](#nouvel-appareil-par-passkey-adr-0032)), après la
@@ -19,9 +24,10 @@ sécurité dans [SECURITY.md](SECURITY.md).
 > [ADR 0028](docs/adr/0028-interface-app-mobile.md) et
 > [Interface « application mobile »](#interface--application-mobile--adr-0028)), après la
 > **phrase de récupération notable « plus tard »** (emplacement « phrase à noter »
-> du coffre local, bandeau de rappel, page `/espace/phrase` ; voir
+> du coffre local, bandeau de rappel, page `/espace/phrase` ; « Plus tard » retiré par
+> l'ADR 0046, la page et le bandeau ne servent plus qu'aux comptes créés avant ; voir
 > [ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md) et
-> [Phrase notée « plus tard »](#phrase-notée--plus-tard--adr-0027)), après la **vue reçue
+> [Phrase gardée par les comptes créés avant l'ADR 0046](#phrase-gardée-par-les-comptes-créés-avant-ladr-0046-adr-0027)), après la **vue reçue
 > unifiée** (page `/recus` en grille du mois avec filtres et
 > visionneuse du jour, grille du propriétaire, 5 photos par jour au plus, plafond imposé par la
 > base ; voir [ADR 0026](docs/adr/0026-vue-recue-unifiee.md),
@@ -167,6 +173,15 @@ Dépendance externe ajoutée à l'étape 6
   lockfile par Vite, même version) : construit `supabase/functions/_shared/vendor/zod.js`, la
   copie de `zod` servie à l'Edge Function. Rien de Rolldown n'est livré.
 
+Dépendances externes ajoutées par l'[ADR 0046](docs/adr/0046-kit-de-secours.md) (kit de secours,
+D6), même catalogue :
+
+- `uqr` 0.1.3 (dépendance de `@lueur/core`, MIT, aucune dépendance indirecte) : encodage du QR
+  code du kit en matrice de modules, sans DOM ni API Web, pour que le mobile partage le module ;
+- `jsqr` 1.4.0 (dépendance du web, Apache-2.0, aucune dépendance indirecte) : décodage du QR code
+  depuis les pixels de la caméra (« Scanner mon kit »), chargé à la demande après l'accord de la
+  caméra. Choisi plutôt que `BarcodeDetector`, absent de Firefox et de Safari sur ordinateur.
+
 ## Paquet `@lueur/crypto` (étape 2)
 
 Détail et commandes : [packages/crypto/README.md](packages/crypto/README.md) ; décisions :
@@ -207,7 +222,7 @@ Points d'entrée du paquet, chacun réservé à son environnement :
 | --------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@lueur/crypto`             | Partout                | API `LueurCrypto` (dont `pickRecoveryPhraseCheck` et `signDeviceChallenge`, 3c-1 ; `randomBytes`, 5c-1 ; `extendItemGrant`, 5c-2), types, `CryptoError`                                                                                                                                   |
 | `@lueur/crypto/server`      | Serveur Node seulement | Pseudonymisation, cookie d'appareil, HIBP, codes de secours, anti-rejeu TOTP, tirage et vérification des défis d'appareil (3c-1), secret d'appel interne comparé à temps constant (`matchesBearerSecret`, 7b-1), jeton VAPID du web push (`createVapidSigner`, `generateVapidKeys`, 7b-2) |
-| `@lueur/crypto/web`         | Navigateur seulement   | Coffre local des clés privées (`openBrowserKeyVault` : IndexedDB, AES-GCM de WebCrypto à clé non extractable, ADR 0011), 3c-1 ; phrase à noter « plus tard » (ADR 0027)                                                                                                                   |
+| `@lueur/crypto/web`         | Navigateur seulement   | Coffre local des clés privées (`openBrowserKeyVault` : IndexedDB, AES-GCM de WebCrypto à clé non extractable, ADR 0011), 3c-1 ; phrase à noter « plus tard » (ADR 0027 ; plus écrite depuis l'ADR 0046, relue et effacée seulement)                                                       |
 | `@lueur/crypto/csp-nonce`   | Proxy Next.js          | Nonce CSP (ADR 0004)                                                                                                                                                                                                                                                                      |
 | `@lueur/crypto/conformance` | Tests                  | Suite de conformité                                                                                                                                                                                                                                                                       |
 
@@ -380,7 +395,12 @@ l'[ADR 0033](docs/adr/0033-photo-plein-ecran-et-editeur.md), les retouches avant
 `packages/core/src/media/photo-edits.ts`, selon le même partage : `@lueur/core` dit quoi dessiner,
 le canevas reste dans l'interface. Depuis l'[ADR 0037](docs/adr/0037-videos-courtes.md), la
 préparation d'une vidéo courte (format, durée, neutralisation des métadonnées) est dans
-`packages/core/src/media/video-format.ts`, fonctions pures elles aussi. Le contrôle
+`packages/core/src/media/video-format.ts`, fonctions pures elles aussi. Depuis
+l'[ADR 0046](docs/adr/0046-kit-de-secours.md), le PDF du kit de secours est créé par
+`packages/core/src/recovery-kit/` (`recovery-kit.ts` : PDF d'une page écrit à la main, QR code
+encodé par `uqr` ; `cp1252.ts` : encodage Windows-1252 des textes), sans API de plateforme pour
+servir aussi au mobile ; la remise du fichier et la lecture du QR par la caméra restent dans
+`features/keys`. Le contrôle
 d'origine des routes serveur est dans `server/http/same-origin.ts`. En 6, la livraison des
 fichiers chiffrés s'ajoute à `features/calendars` (`application/item-reveal.ts`,
 `application/download-limit.ts`, `infrastructure/edge-revealer.ts`) ; la décision d'accès reste
@@ -489,6 +509,13 @@ comparaison à temps constant, 404 vide identique) est sorti de la route des not
   liste mais la grille du propriétaire. Issue fermée `day_full` dans
   `features/calendars/application/item-ports.ts` (voir
   [Grille du propriétaire](#grille-du-propriétaire-et-édition-dun-jour-adr-0026-d4-et-d5)).
+- Depuis l'[ADR 0046](docs/adr/0046-kit-de-secours.md), en plus du tableau, dans
+  `features/keys` : reconnaissance du texte d'un QR de kit (`application/recovery-kit-scan.ts`,
+  `phraseFromKitQr`, fonction pure : 12 mots en minuscules, 400 caractères au plus) ; remise du
+  PDF à l'utilisateur (`interface/recovery-kit-save.ts`, `saveRecoveryKit` : partage du système
+  sur un appareil tactile, téléchargement par une adresse `blob:` révoquée aussitôt ailleurs) ;
+  lecteur « Scanner mon kit » (`interface/components/recovery-kit-scanner.tsx`, caméra arrière et
+  `jsqr`). Voir [Kit de secours](#kit-de-secours-adr-0046).
 - Depuis 5a, les pages sont stylées par le design system (voir
   [Design system](#design-system-étape-5a)) ; leur structure et leurs classes n'ont pas changé.
 - Depuis l'[ADR 0028](docs/adr/0028-interface-app-mobile.md), en plus du tableau : les pages
@@ -572,7 +599,7 @@ passer la session en `aal2`. Un code de secours suit le même comptage, est cons
 (`public.consume_mfa_recovery_code`) et retire le TOTP. Décisions :
 [ADR 0010](docs/adr/0010-mfa-codes-de-secours-et-alertes.md).
 
-### Parcours d'inscription complet (étapes 3b-1 et 3c-1)
+### Parcours d'inscription complet (étapes 3b-1 et 3c-1, ADR 0045 et 0046)
 
 1. **Inscription** (`/inscription`) : email et mot de passe, puis lien de confirmation reçu par
    email (`/auth/callback`), qui ouvre la session ; la fenêtre d'amorçage des clés court une
@@ -580,25 +607,38 @@ passer la session en `aal2`. Un code de secours suit le même comptage, est cons
 2. **Pseudo** (`/bienvenue`) : choix par `set_pseudo` (action serveur), puis renvoi vers
    `/espace`, dont la garde redirige vers `/bienvenue/cles` tant que l'appareil n'est pas vérifié.
 3. **Clés** (`/bienvenue/cles`, composant client `KeySetup`) :
-   - un **Web Worker** (`features/keys/interface/key-generation.worker.ts`) génère avec
-     `@lueur/crypto` les paires de clés, la phrase de 12 mots, la sauvegarde chiffrée (Argon2id)
-     et les 3 positions à ressaisir, puis transfère le résultat à la page ;
-   - la page affiche l'explication de la phrase puis ses 12 mots (`RecoveryPhraseWords`,
-     `recovery-phrase-view.tsx`), fait ressaisir 3 mots (`checkedWordsMatch`,
-     `application/recovery-phrase-check.ts`) **ou** accepte « Plus tard »
-     ([ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md)), puis enregistre les clés
-     privées dans l'emplacement **en attente** du coffre local (`@lueur/crypto/web`, IndexedDB) ;
-   - « Plus tard » : la phrase est écrite, avant la publication, dans l'emplacement
-     **« phrase à noter »** du coffre, liée à la clé publique de signature du jeu ; si la
-     publication est refusée, l'emplacement revient à son état antérieur, et si elle réussit il
-     est réécrit depuis la mémoire (cas d'un second onglet). Avec la ressaisie immédiate, cet
-     emplacement est seulement vidé d'une éventuelle phrase périmée ;
-   - action `publishKeysAction` : clés publiques et sauvegarde chiffrée écrites sous RLS
-     d'amorçage ; en cas de succès, les clés en attente deviennent actives ;
-   - action `requestChallengeAction` : défi de 32 octets lié au compte et à la session
-     (`issue_device_challenge`) ; la page le signe (`signDeviceChallenge`) ;
-   - action `verifyDeviceAction` : consommation du défi, vérification Ed25519 par la clé publique
-     active (`@lueur/crypto/server`), `mark_device_verified`.
+   - **génération** : un **Web Worker** (`features/keys/interface/key-generation.worker.ts`)
+     génère avec `@lueur/crypto` les paires de clés, la phrase de 12 mots, la sauvegarde
+     chiffrée (Argon2id) et les 3 positions à ressaisir, puis transfère le résultat à la page ;
+   - **passkey proposée** ([ADR 0045](docs/adr/0045-passkey-par-defaut.md)) si l'appareil la gère
+     probablement : « Activer la passkey » crée la passkey dans le geste de l'utilisateur,
+     chiffre aussitôt les clés privées avec sa sortie PRF (effacée juste après) et garde
+     l'**enveloppe chiffrée en mémoire**, sans rien envoyer ; annulation : on reste sur l'écran ;
+     pas de PRF, sortie PRF non lue (`prf_unread`), doublon ou erreur, ou « Continuer sans
+     passkey » : on passe au kit sans passkey (voir
+     [Nouvel appareil par passkey](#nouvel-appareil-par-passkey-adr-0032)) ;
+   - **kit de secours obligatoire** ([ADR 0046](docs/adr/0046-kit-de-secours.md)) : « Enregistrer
+     mon kit de secours » crée le PDF dans le navigateur (`buildRecoveryKitPdf` de `@lueur/core`)
+     et le remet par le partage du système ou le téléchargement (`saveRecoveryKit`) ; « C'est
+     fait, continuer » n'apparaît qu'une fois le kit remis (une annulation du partage ne compte
+     pas). Alternative : « Je préfère noter les 12 mots à la main » affiche la phrase
+     (`RecoveryPhraseWords`, `recovery-phrase-view.tsx`) puis fait ressaisir 3 mots
+     (`checkedWordsMatch`, `application/recovery-phrase-check.ts`) ; on peut revenir au kit
+     depuis la ressaisie. Il n'y a plus de « Plus tard » : la phrase n'est **jamais écrite sur
+     l'appareil** (voir [Kit de secours](#kit-de-secours-adr-0046)) ;
+   - **publication** : les clés privées vont dans l'emplacement **en attente** du coffre local
+     (`@lueur/crypto/web`, IndexedDB), puis l'action `publishKeysAction` écrit les clés publiques
+     et la sauvegarde chiffrée sous RLS d'amorçage ; en cas de succès, les clés publiées par cet
+     onglet deviennent actives et l'emplacement « phrase à noter » est seulement vidé d'une
+     éventuelle phrase périmée (tentative abandonnée avant l'ADR 0046) ;
+   - **vérification** : action `requestChallengeAction` (défi de 32 octets lié au compte et à la
+     session, `issue_device_challenge`), signé par la page (`signDeviceChallenge`), puis action
+     `verifyDeviceAction` (consommation du défi, vérification Ed25519 par la clé publique active,
+     `@lueur/crypto/server`, `mark_device_verified`) ;
+   - **enregistrement de l'enveloppe** de la passkey, s'il y en a une
+     (`registerPasskeyBackupAction`) : seulement maintenant, car le serveur n'accepte une passkey
+     que d'un appareil vérifié ; un échec n'empêche pas d'entrer (le kit est déjà remis, et
+     l'espace propose à nouveau la passkey).
 4. **Espace** (`/espace`) : accessible avec un jeu de clés publié et un appareil vérifié. La
    déconnexion propose d'effacer le coffre (« appareil partagé »).
 
@@ -606,15 +646,21 @@ passer la session en `aal2`. Un code de secours suit le même comptage, est cons
 sequenceDiagram
   participant W as Web Worker
   participant P as Page /bienvenue/cles
+  participant A as Authentificateur (trousseau)
   participant V as Coffre local (IndexedDB)
   participant S as Actions serveur
   participant D as Postgres (RLS)
   P->>W: userId
   W-->>P: clés, phrase, sauvegarde chiffrée (tampons transférés)
-  alt ressaisie immédiate
+  opt passkey acceptée (ADR 0045)
+    P->>A: navigator.credentials.create (PRF)
+    A-->>P: identifiant, sortie PRF
+    P->>P: enveloppe chiffrée gardée en mémoire, effacement PRF
+  end
+  alt kit de secours (ADR 0046)
+    P->>P: PDF créé dans le navigateur, partage ou téléchargement
+  else phrase notée à la main
     P->>P: ressaisie de 3 mots
-  else « Plus tard » (ADR 0027)
-    P->>V: phrase (emplacement « phrase à noter »)
   end
   P->>V: clés privées (emplacement en attente)
   P->>S: clés publiques + sauvegarde chiffrée
@@ -625,6 +671,9 @@ sequenceDiagram
   S-->>P: défi (compte, session)
   P->>S: signature Ed25519
   S->>D: consume_device_challenge, puis mark_device_verified
+  opt passkey acceptée
+    P->>S: registerPasskeyBackupAction (enveloppe chiffrée)
+  end
 ```
 
 Une nouvelle connexion dans le même navigateur repasse par `/bienvenue/cles`, qui vérifie la
@@ -638,27 +687,87 @@ Si un **autre** jeu de clés est déjà publié (`key_set_exists`, premier jeu p
 n'est écrit : la page alerte le titulaire, qui reçoit aussi l'email « tentative de création de
 clés », et l'événement technique `key_set_conflict` est émis (3c-2).
 
-### Phrase notée « plus tard » (ADR 0027)
+### Kit de secours (ADR 0046)
 
-Décisions : [ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md). Tout se passe dans le
-navigateur ; aucune action serveur ni table n'est ajoutée, la phrase n'est jamais envoyée.
+Décisions : [ADR 0046](docs/adr/0046-kit-de-secours.md). Tout se passe sur l'appareil ; aucune
+action serveur ni table n'est ajoutée, ni la phrase ni le PDF ne passent par Lueur.
+
+- **Création du PDF** (`packages/core/src/recovery-kit/`, exporté par `@lueur/core`) :
+  `buildRecoveryKitPdf` écrit à la main une page A4 (titre, pseudo, date du jour mise en forme
+  par l'appelant, les 12 mots numérotés sur trois colonnes, QR code, conseils), en Helvetica
+  standard et `WinAnsiEncoding` (`cp1252.ts`, aucune police embarquée), non compressé. Le QR
+  (`recoveryKitQrMatrix`, encodé par `uqr`, correction d'erreur M) ne contient que les 12 mots
+  séparés par une espace, en NFC (`recoveryKitQrText`) : ni adresse, ni identifiant de compte,
+  ni email. Aucune API de plateforme : le mobile réutilisera le module. Pourquoi sans
+  bibliothèque PDF : une page fixe tient en quelques centaines d'octets de structure, testés
+  octet par octet (table `xref`, longueur du flux).
+- **Remise** (`features/keys/interface/recovery-kit-save.ts`, `saveRecoveryKit`) : sur un
+  appareil tactile (`pointer: coarse`), feuille de partage du système (Web Share API avec
+  fichier ; une application installée sur iPhone ne sait pas télécharger un fichier créé dans
+  la page) ; ailleurs, ou si le partage échoue, téléchargement par une adresse `blob:` révoquée
+  aussitôt. Issue `shared`, `downloaded` ou `cancelled` (seule l'annulation du partage ne vaut
+  pas remise). La copie du PDF en mémoire est mise à zéro après la remise.
+- **Inscription** : étape obligatoire de `KeySetup` (voir
+  [Parcours d'inscription complet](#parcours-dinscription-complet-étapes-3b-1-et-3c-1-adr-0045-et-0046)).
+- **Comptes créés avant** : la page `/espace/phrase` propose aussi le kit (voir
+  [Phrase gardée par les comptes créés avant l'ADR 0046](#phrase-gardée-par-les-comptes-créés-avant-ladr-0046-adr-0027)).
+- **« Scanner mon kit »** (écran de restauration de `/bienvenue/cles`, proposé si
+  `getUserMedia` existe en contexte sécurisé) : `RecoveryKitScanner`
+  (`features/keys/interface/components/recovery-kit-scanner.tsx`) ouvre la caméra arrière, lit
+  toutes les 250 ms une image réduite (640 px au plus) avec `jsqr`, chargé à la demande après
+  l'accord de la caméra, et efface chaque image lue. `phraseFromKitQr`
+  (`features/keys/application/recovery-kit-scan.ts`) ne retient qu'un texte de 12 mots en
+  minuscules (400 caractères au plus) : un autre QR est ignoré sans être affiché. La caméra est
+  coupée dès la phrase lue ou à la fermeture ; la phrase suit ensuite le chemin d'une phrase
+  saisie (voir [Nouvel appareil par la phrase](#nouvel-appareil-par-la-phrase-de-récupération-étape-3c-2)).
+
+```mermaid
+sequenceDiagram
+  participant P as Page /bienvenue/cles
+  participant C as Caméra
+  participant W as Web Worker
+  participant S as Actions serveur
+  P->>C: getUserMedia (caméra arrière)
+  C-->>P: images (jamais envoyées)
+  P->>P: jsqr puis phraseFromKitQr ; image effacée
+  P->>C: arrêt de la caméra (phrase lue)
+  P->>S: deliverBackupAction
+  S-->>P: sauvegarde chiffrée
+  P->>W: phrase + sauvegarde chiffrée (Argon2id)
+  W-->>P: clés, puis coffre et défi signé
+```
+
+### Phrase gardée par les comptes créés avant l'ADR 0046 (ADR 0027)
+
+Décisions : [ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md), dont le « Plus tard »
+est remplacé par l'[ADR 0046](docs/adr/0046-kit-de-secours.md) (D4). Aucun parcours n'écrit plus
+de phrase dans le coffre ; ce qui suit ne sert qu'aux appareils de l'alpha dont la phrase,
+mise de côté « plus tard », attend encore. Tout se passe dans le navigateur ; aucune action
+serveur ni table n'est ajoutée, la phrase n'est jamais envoyée.
 
 - **Coffre local** : troisième emplacement par compte, `recovery-phrase` (clé de stockage
   `<userId>#recovery-phrase`, données associées `…|<userId>|recovery-phrase`), à côté de `active`
   et `pending`. Format v1 de 57 octets : version, clé publique de signature du jeu sauvegardé,
   puis 12 index de mots sur 2 octets (`recoveryWordIndex` / `wordAtIndex`, `src/recovery.ts`).
-  API : `savePendingRecoveryPhrase`, `loadPendingRecoveryPhrase` (rend `null` si le jeu actif de
-  l'appareil n'est pas celui de la phrase), `hasPendingRecoveryPhrase` (existence seule, sans
-  déchiffrement), `clearPendingRecoveryPhrase` ; `remove` (« appareil partagé ») l'efface aussi.
+  API : `savePendingRecoveryPhrase` (plus appelée par le web depuis l'ADR 0046),
+  `loadPendingRecoveryPhrase` (distingue phrase lisible, absente, périmée — autre jeu que les
+  clés actives — et sans clés actives à comparer), `hasPendingRecoveryPhrase` (existence seule,
+  sans déchiffrement), `clearPendingRecoveryPhrase` ; `remove` (« appareil partagé ») l'efface
+  aussi.
 - **Bandeau** `RecoveryPhraseReminder` (`features/keys/interface/components/`), affiché sur
   `/espace`, `/calendriers`, `/calendriers/[calendarId]`, `/recus` et `/contacts` tant que
   l'emplacement existe ; il mène à `/espace/phrase`. Coffre indisponible : pas de bandeau.
-- **Page `/espace/phrase`** (`app/(app)/espace/phrase/page.tsx`, mêmes gardes que l'espace : session et
-  étape MFA, pseudo, jeu publié, appareil vérifié) : le composant client `RecoveryPhraseNotes`
-  relit la phrase, l'affiche avec la même explication (`RecoveryPhraseWords`), fait ressaisir
-  3 mots tirés par libsodium (`pickRecoveryPhraseCheck`, `checkedWordsMatch`), puis efface
-  l'emplacement. Phrase périmée (autre jeu) ou illisible : l'emplacement est vidé et la page
-  indique qu'il n'y a rien à noter.
+- **Page `/espace/phrase`** (`app/(app)/espace/phrase/page.tsx`, mêmes gardes que l'espace :
+  session et étape MFA, pseudo, jeu publié, appareil vérifié) : le composant client
+  `RecoveryPhraseNotes` relit la phrase et propose d'abord le **kit de secours** (même PDF qu'à
+  l'inscription, avec le pseudo ; « C'est fait » après la remise), ou bien l'affiche avec la
+  même explication (`RecoveryPhraseWords`) et fait ressaisir 3 mots tirés par libsodium
+  (`pickRecoveryPhraseCheck`, `checkedWordsMatch`) ; dans les deux cas, l'emplacement est
+  ensuite effacé. Phrase périmée (autre jeu) : l'emplacement est vidé et la page indique qu'il
+  n'y a rien à noter. Phrase illisible ou sans clés actives à comparer : rien n'est effacé, la
+  page invite à réessayer plus tard.
+- **Garde de `PasskeyManager`** (ADR 0045, maintenue) : la dernière passkey du jeu actif ne se
+  retire pas tant qu'une telle phrase attend dans le coffre de ce navigateur.
 
 ```mermaid
 sequenceDiagram
@@ -668,15 +777,20 @@ sequenceDiagram
   B->>V: hasPendingRecoveryPhrase (existence seule)
   V-->>B: oui : lien vers /espace/phrase
   P->>V: loadPendingRecoveryPhrase (comparée au jeu actif)
-  V-->>P: 12 mots, ou null (emplacement vidé)
-  P->>P: ressaisie de 3 mots
+  V-->>P: 12 mots, ou absente (périmée : emplacement vidé)
+  alt kit de secours (ADR 0046)
+    P->>P: PDF créé dans le navigateur, remis, « C'est fait »
+  else phrase notée
+    P->>P: ressaisie de 3 mots
+  end
   P->>V: clearPendingRecoveryPhrase
 ```
 
 ### Nouvel appareil par la phrase de récupération (étape 3c-2)
 
 Dans un autre navigateur (ou après l'effacement des données du site), `/bienvenue/cles` ne trouve
-pas de clés utilisables dans le coffre et demande la phrase :
+pas de clés utilisables dans le coffre et demande la phrase, saisie ou lue dans le QR code du kit
+de secours (« Scanner mon kit », voir [Kit de secours](#kit-de-secours-adr-0046)) :
 
 1. action `deliverBackupAction` (`features/keys/application/key-recovery.ts`) : session et étape
    MFA, compteur `key_backup_delivery` par IP (20 par 24 h), état des clés, email « nouvel
@@ -721,17 +835,19 @@ clés, chiffrée par la sortie PRF (WebAuthn) d'une passkey ; la phrase reste to
   d'alerte sans contenu à chaque ajout et à chaque retrait effectif. Sur `/espace`,
   `PasskeySuggestionLoader` (serveur, dans un `<Suspense>`) affiche la carte « Ajoutez une
   passkey » tant que le compte n'en a aucune.
-- **Inscription, passkey par défaut** ([ADR 0045](docs/adr/0045-passkey-par-defaut.md)) : si
-  l'appareil gère les passkeys, `KeySetup` affiche « Protégez vos clés avec une passkey » au lieu
-  de la phrase. Au clic : création de la passkey, chiffrement des clés avec la sortie PRF, phrase
-  mise de côté « plus tard », publication, vérification de l'appareil, puis enregistrement de
-  l'enveloppe. Passkey synchronisée (indicateurs BE/BS, `authenticator-flags.ts`) : arrivée dans
-  l'espace, rappel de la phrase discret (préférence locale `passkey-sync-preference.ts`) ; sinon,
-  `/espace/phrase?raison=…` (`phrase-after-passkey.ts`, raison validée par Zod). Annulation : on
-  reste sur l'écran ; pas de PRF, sortie PRF non lue (`prf_unread`) ou erreur : parcours de la
-  phrase. `PasskeyManager` retire la préférence locale quand aucune passkey ne couvre plus le jeu
-  actif, et refuse le retrait de la dernière tant que la phrase attend d'être notée dans le coffre
-  de ce navigateur.
+- **Inscription, passkey par défaut** ([ADR 0045](docs/adr/0045-passkey-par-defaut.md), D1) :
+  si l'appareil gère les passkeys, `KeySetup` affiche « Protégez vos clés avec une passkey »
+  avant le kit de secours. Au clic : création de la passkey, chiffrement des clés avec la sortie
+  PRF, enveloppe gardée en mémoire, puis **kit de secours obligatoire**
+  ([ADR 0046](docs/adr/0046-kit-de-secours.md)), publication, vérification de l'appareil et
+  enfin enregistrement de l'enveloppe (voir
+  [Parcours d'inscription complet](#parcours-dinscription-complet-étapes-3b-1-et-3c-1-adr-0045-et-0046)).
+  Annulation : on reste sur l'écran ; pas de PRF, sortie PRF non lue (`prf_unread`), doublon ou
+  erreur : kit de secours sans passkey. La règle de synchronisation de l'ADR 0045 (D2 à D4) est
+  retirée par l'ADR 0046 (D5) : la phrase ne dépend plus de la synchronisation de la passkey.
+  `PasskeyManager` refuse le retrait de la dernière passkey du jeu actif tant qu'une phrase
+  « plus tard » d'un compte créé avant l'ADR 0046 attend d'être notée dans le coffre de ce
+  navigateur.
 - **Restauration** (`/bienvenue/cles`, bouton « Retrouver mes clés avec ma passkey ») :
 
 ```mermaid
