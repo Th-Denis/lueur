@@ -18,9 +18,7 @@
  *   kit (vidéo Y4M produite par le test à partir de la même matrice que le
  *   PDF) ; la phrase lue restaure les clés sans rien saisir.
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
 
 import { recoveryKitQrMatrix } from '@lueur/core';
 import { expect, test, type Page } from '@playwright/test';
@@ -119,9 +117,10 @@ async function writeQrVideo(words: readonly string[]): Promise<string> {
   const header = Buffer.from(
     `YUV4MPEG2 W${String(side)} H${String(side)} F10:1 Ip A1:1 C420jpeg\n`,
   );
-  const directory = join(tmpdir(), 'lueur-e2e');
-  await mkdir(directory, { recursive: true });
-  const path = join(directory, `kit-qr-${String(process.pid)}-${String(Date.now())}.y4m`);
+  // Dans le dossier de sortie propre au test (créé par Playwright), pas
+  // dans le dossier temporaire partagé du système (CodeQL : fichier
+  // temporaire non sûr).
+  const path = test.info().outputPath('kit-qr.y4m');
   await writeFile(path, Buffer.concat([header, frame, frame, frame]));
   return path;
 }
