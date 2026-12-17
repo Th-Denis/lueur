@@ -12,7 +12,9 @@
  *   `security_mail_capped`, aucune exception (l'action appelante continue) ;
  *   avec un compteur qui compte vraiment, la 6e alerte d'un type est écartée ;
  * - `key_backup_delivered` n'est jamais plafonné (N1) : aucun compteur, envoi
- *   même si le sujet est verrouillé ;
+ *   même si le sujet est verrouillé ; de même pour `passkey_added`,
+ *   `passkey_removed` (ADR 0032) et `device_transfer_delivered` (ADR 0047),
+ *   déjà bornés en base ;
  * - compteur en panne (`AttemptLimiterError`) : l'alerte part quand même
  *   (échec ouvert), `attempt_limiter_unavailable` ; toute autre erreur du
  *   compteur est propagée, sans envoi ;
@@ -362,8 +364,8 @@ describe('sendSecurityAlert : adresse introuvable (relecture 8b-1, N2)', () => {
   });
 });
 
-describe('sendSecurityAlert : alertes passkey jamais plafonnées (relecture 0032, B1)', () => {
-  it.each(['passkey_added', 'passkey_removed'] as const)(
+describe('sendSecurityAlert : alertes passkey et QR code jamais plafonnées (relecture 0032, B1 ; ADR 0047)', () => {
+  it.each(['passkey_added', 'passkey_removed', 'device_transfer_delivered'] as const)(
     '%s part sans compteur, même sujet verrouillé',
     async (alert) => {
       // Arrange

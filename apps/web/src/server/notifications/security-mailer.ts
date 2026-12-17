@@ -94,6 +94,8 @@ export type SecurityNotice =
   | 'passkey_added'
   /** Une passkey a été retirée du compte (ADR 0032, relecture N3). */
   | 'passkey_removed'
+  /** Un nouvel appareil a reçu les clés par QR code (ADR 0047). */
+  | 'device_transfer_delivered'
   /** Un appareil du compte a été déconnecté depuis les réglages (3d). */
   | 'device_revoked'
   /**
@@ -188,6 +190,12 @@ const NOTICES: Readonly<
     title: 'Une passkey a été ajoutée',
     sentence:
       'Une passkey vient d’être ajoutée à votre compte Lueur, pour retrouver vos clés sur un nouvel appareil. Si vous ne l’avez pas ajoutée, changez d’abord votre mot de passe et déconnectez les appareils que vous ne reconnaissez pas, puis retirez cette passkey dans vos réglages de sécurité.',
+  },
+  device_transfer_delivered: {
+    subject: 'Lueur : appareil ajouté par QR code',
+    title: 'Un nouvel appareil a été ajouté',
+    sentence:
+      'Un appareil de votre compte Lueur vient d’en ajouter un nouveau en scannant son QR code. Si ce n’est pas vous, déconnectez-le dans Réglages, Appareils connectés, et changez votre mot de passe.',
   },
   passkey_removed: {
     subject: 'Lueur : passkey retirée',

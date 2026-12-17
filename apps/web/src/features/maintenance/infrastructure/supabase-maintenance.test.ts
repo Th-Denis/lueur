@@ -26,7 +26,7 @@ import {
   createSupabaseOrphanMediaRemover,
 } from './supabase-maintenance';
 
-/** Ligne de compteurs complète (total : 36). */
+/** Ligne de compteurs complète (total : 45). */
 const COUNTERS = {
   audit_events: 1,
   auth_attempts: 2,
@@ -36,6 +36,7 @@ const COUNTERS = {
   calendars: 6,
   pending_items: 7,
   security_signal_counts: 8,
+  device_transfers: 9,
 };
 
 /** Chemin bien formé, de la forme écrite par la base. */
@@ -78,7 +79,7 @@ describe('createSupabaseMaintenanceStore : runPurges', () => {
     const total = await createSupabaseMaintenanceStore(client).runPurges();
 
     // Assert
-    expect(total).toBe(36);
+    expect(total).toBe(45);
     expect(rpc).toHaveBeenCalledExactlyOnceWith('run_maintenance_purges');
   });
 

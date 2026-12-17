@@ -31,6 +31,8 @@ const PURGE_COUNTERS = [
   'pending_items',
   // Tranches de refus de livraison de plus de 7 jours (8c, ADR 0040, D2).
   'security_signal_counts',
+  // Transferts entre appareils expirés ou relevés (ADR 0047).
+  'device_transfers',
 ] as const;
 
 /**

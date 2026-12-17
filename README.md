@@ -8,9 +8,10 @@ ni le serveur ni l'équipe technique ne peuvent voir les photos.
 > [ADR 0025](docs/adr/0025-hebergement-alpha.md)) ; les points propres à la bêta (8c, 8d,
 > juridique) viennent après. En cours : interface « application mobile » (navigation
 > persistante, boutons-icônes, logo, installation sur l'écran d'accueil ;
-> [ADR 0028](docs/adr/0028-interface-app-mobile.md)). En cours : ajout d'un appareil par QR code
+> [ADR 0028](docs/adr/0028-interface-app-mobile.md)). Terminés : ajout d'un appareil par QR code
 > depuis un appareil déjà vérifié ([ADR 0047](docs/adr/0047-ajout-appareil-par-qr-code.md) ;
-> PR A : cryptographie et base, l'interface viendra avec la PR B). Terminés : kit de secours
+> PR A : cryptographie et base, PR B : interface web et actions serveur ; web seulement, le
+> mobile attend que `react-native-libsodium` expose `crypto_kx`), kit de secours
 > obligatoire à l'inscription, qui remplace le « Plus tard » (PR #70,
 > [ADR 0046](docs/adr/0046-kit-de-secours.md)), après la passkey proposée par défaut (PR #69,
 > [ADR 0045](docs/adr/0045-passkey-par-defaut.md)).
@@ -312,8 +313,12 @@ La page `/espace/phrase` et le bandeau « Notez votre phrase de récupération �
 ([ADR 0027](docs/adr/0027-phrase-de-recuperation-plus-tard.md)) ne servent plus qu'aux comptes
 créés avant l'ADR 0046 dont la phrase attend encore dans le coffre local. Les clés privées
 restent dans le navigateur (IndexedDB) ; dans un autre navigateur, `/bienvenue/cles` propose la
-passkey, « Scanner mon kit » (QR code lu par la caméra, sans rien envoyer) ou la saisie des
-12 mots, et y restaure les clés (un email « nouvel appareil » part alors dans Mailpit). Passé une heure après la confirmation de l'email sans avoir créé ses clés, ou si des
+passkey, « Scanner mon kit » (QR code lu par la caméra, sans rien envoyer), la saisie des
+12 mots, ou « Utiliser un appareil déjà connecté » (QR code à scanner depuis Réglages, Appareils
+connectés, « Ajouter un appareil » d'un navigateur déjà vérifié, puis comparaison d'un code à
+6 chiffres sur les deux écrans ; [ADR 0047](docs/adr/0047-ajout-appareil-par-qr-code.md)), et y
+restaure les clés (un email « nouvel appareil » part alors dans Mailpit). Passé une heure après
+la confirmation de l'email sans avoir créé ses clés, ou si des
 clés inconnues ont été publiées (bouton « Je n'ai jamais créé de phrase »), la page propose un
 lien de reprise envoyé par email, qui mène à `/bienvenue/reprise` ; depuis 8b-2, la reprise
 fonctionne aussi pendant cette heure, tant qu'aucun appareil n'a été vérifié. La génération et la

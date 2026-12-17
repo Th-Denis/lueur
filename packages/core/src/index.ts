@@ -14,6 +14,8 @@
  *   défi signé (3c-1), appliqués par les cas d'usage du serveur (règle 13) ;
  * - `devices/schemas` : déconnexion d'un appareil et réauthentification par le
  *   mot de passe (3d) ;
+ * - `devices/device-transfer` : QR code et entrées des actions de l'ajout
+ *   d'un appareil par QR code (ADR 0047) ;
  * - `contacts/schemas` : invitation par email ou pseudo, réponse à une
  *   invitation et retrait d'un contact (4b), vérification signée des clés
  *   d'un contact (4c) ;
@@ -108,6 +110,21 @@ export {
   type DeviceRevocationInput,
   type ReauthenticationInput,
 } from './devices/schemas';
+export {
+  DEVICE_TRANSFER_QR_PREFIX,
+  deviceTransferIdSchema,
+  deviceTransferJoinInputSchema,
+  deviceTransferQrMatrix,
+  deviceTransferQrText,
+  deviceTransferRefInputSchema,
+  deviceTransferSealInputSchema,
+  deviceTransferStartInputSchema,
+  parseDeviceTransferQr,
+  type DeviceTransferJoinInput,
+  type DeviceTransferQr,
+  type DeviceTransferSealInput,
+  type DeviceTransferStartInput,
+} from './devices/device-transfer';
 export {
   CALENDAR_MAX_ITEMS,
   itemConfirmationInputSchema,

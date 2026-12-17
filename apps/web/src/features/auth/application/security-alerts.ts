@@ -6,8 +6,10 @@
  * le compteur de l'action qui la déclenche ; un tiers qui a le mot de passe
  * pouvait faire envoyer au titulaire une rafale d'emails. Ici, chaque alerte
  * consomme d'abord le compteur `security_email` du couple {compte, type} :
- * 5 par 24 h, verrou de 24 h au-delà (seuils tenus par la base). Exception :
- * `key_backup_delivered`, déjà borné en base par remise (relecture 8b-1, N1).
+ * 5 par 24 h, verrou de 24 h au-delà (seuils tenus par la base). Exceptions :
+ * les alertes de `UNCAPPED_ALERTS` (`key_backup_delivered`, `passkey_added`,
+ * `passkey_removed`, `device_transfer_delivered`), dont chaque événement est
+ * déjà borné en base (relecture 8b-1, N1).
  *
  * - Plafond atteint : l'email ne part pas, l'action continue (une alerte ne
  *   bloque jamais une action de sécurité), signalé `security_mail_capped`.
@@ -55,6 +57,9 @@ const UNCAPPED_ALERTS: ReadonlySet<SecurityAlert> = new Set([
   'key_backup_delivered',
   'passkey_added',
   'passkey_removed',
+  // Remise des clés par QR code (ADR 0047) : comme key_backup_delivered,
+  // chaque remise est déjà bornée en base (budget commun de 5 par 24 h).
+  'device_transfer_delivered',
 ]);
 
 /**
