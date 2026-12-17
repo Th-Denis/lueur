@@ -980,7 +980,6 @@ test.describe('cases vues (ADR 0038)', () => {
     const button = dayButton(beaPage, day);
     await expect(button).toHaveAccessibleName(`${day.shown} : 1 photo à voir de ${alice}`);
     await expect(button.locator('.day-badge')).toHaveCount(1);
-    await expect(button.locator('.day-dot--unseen')).toHaveCount(1);
     expect(viewCount(beaId, itemId)).toBe(0);
 
     // Act (c) : B affiche la photo.
@@ -998,7 +997,6 @@ test.describe('cases vues (ADR 0038)', () => {
     // Assert (c) : pastilles éteintes aussitôt, sans rechargement.
     await expect(button).toHaveAccessibleName(`${day.shown} : 1 photo ouverte de ${alice}`);
     await expect(button.locator('.day-badge')).toHaveCount(0);
-    await expect(button.locator('.day-dot--unseen')).toHaveCount(0);
     await expect(
       filters.getByRole('button', { name: `${TITLE} · ${alice}`, exact: true }),
     ).toBeVisible();

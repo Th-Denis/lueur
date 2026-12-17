@@ -43,6 +43,14 @@ export const palette = {
   forest: '#2F5D50',
   /** Vert foncé : survol des liens. */
   forestDark: '#22463C',
+  /** Bleu nuit : couleur de calendrier (ADR 0048). */
+  nightBlue: '#2E4F7A',
+  /** Prune : couleur de calendrier (ADR 0048). */
+  plum: '#6A3D6B',
+  /** Olive : couleur de calendrier (ADR 0048). */
+  olive: '#4F6324',
+  /** Moutarde : couleur de calendrier (ADR 0048). */
+  mustard: '#7A5600',
 } as const;
 
 /** Rôles de couleur consommés par l'interface. */
@@ -75,6 +83,17 @@ export const colors = {
   danger: palette.fir,
   /** Messages de réussite. */
   success: palette.forest,
+  /**
+   * Couleurs d'identité des calendriers reçus (ADR 0048), dans l'ordre
+   * d'attribution. Elles ne reprennent AUCUNE teinte des autres rôles : les
+   * couleurs de fonctionnement de l'app (rouge sapin « à voir » et actions,
+   * vert des liens et réussites, bruns du texte) leur sont réservées, pour
+   * qu'une marque de calendrier ne se confonde jamais avec un signal.
+   */
+  calendar1: palette.nightBlue,
+  calendar2: palette.plum,
+  calendar3: palette.olive,
+  calendar4: palette.mustard,
 } as const;
 
 /**

@@ -616,9 +616,10 @@
     background: var(--color-surface);
   }
 
-  /* Aujourd'hui : bordure épaisse rouge sapin et numéro en gras. */
+  /* Aujourd'hui : bordure épaisse brune et numéro en gras. Pas de rouge
+     (ADR 0048) : l'accent est réservé au signal « à voir ». */
   .month-grid__day--today {
-    border: 3px solid var(--color-accent);
+    border: 3px solid var(--color-text);
     color: var(--color-text);
     font-weight: 800;
   }
@@ -667,19 +668,19 @@
      piste A, tous à 4,5:1 au moins sur les fonds clairs (tokens.test.ts),
      donc au-delà des 3:1 exigés pour un élément graphique. */
   .calendar-color-0 {
-    color: var(--color-accent);
+    color: var(--color-calendar1);
   }
 
   .calendar-color-1 {
-    color: var(--color-link);
+    color: var(--color-calendar2);
   }
 
   .calendar-color-2 {
-    color: var(--color-text);
+    color: var(--color-calendar3);
   }
 
   .calendar-color-3 {
-    color: var(--color-text-muted);
+    color: var(--color-calendar4);
   }
 
   .day-dot {
@@ -688,12 +689,14 @@
     flex: none;
   }
 
-  /* Photo ouverte : point plein. */
+  /* Photo ouverte : petit carré plein à la couleur du calendrier. Carré et
+     non rond (ADR 0048) : le rond plein est réservé à la pastille « à voir »,
+     la forme dit ce que c'est, la couleur de quel calendrier. */
   .day-dot--open {
     width: 0.6rem;
     height: 0.6rem;
     background: currentcolor;
-    border-radius: 50%;
+    border-radius: 0.15rem;
   }
 
   /* Photos à venir : petit cadenas (même dessin que les portes fermées). */
@@ -721,7 +724,9 @@
 
   /* Pastille « à voir » (ADR 0038, D2) : point plein à la couleur d'accent,
      cerclé du fond pour ressortir sur une miniature ou une autre couleur.
-     Toujours décorative : le nom accessible dit « à voir ». */
+     Toujours décorative : le nom accessible dit « à voir ». Seul rond plein
+     rouge de l'app (ADR 0048) : aucune marque de calendrier ne prend ni sa
+     forme ni sa couleur. */
   .new-badge {
     display: inline-block;
     flex: none;
@@ -742,14 +747,11 @@
     right: 0.2rem;
   }
 
-  /* Point d'un calendrier qui a une photo à voir ce jour-là : cerclé, à sa
-     propre couleur. Pourquoi un contour en plus de la pastille : la pastille
-     dit « quelque chose à voir ce jour-là », le contour dit de quel
-     calendrier, sans dépendre de la couleur seule. `outline` plutôt que
-     `border` : il ne change pas la taille du point. */
-  .day-dot--unseen {
-    outline: 2px solid currentcolor;
-    outline-offset: 1px;
+  /* Marque d'un calendrier devant son titre (liste des calendriers reçus,
+     ADR 0048). */
+  .calendar-mark {
+    margin-right: 0.45rem;
+    vertical-align: 0.05em;
   }
 
   /* Puces de filtre : une rangée qui défile horizontalement sur téléphone. */
@@ -1042,51 +1044,44 @@
     transform: translate(0.2rem, -0.2rem) rotate(7deg);
   }
 
+  /* Compteur ×N : gélule neutre (ADR 0048), le rouge étant réservé à
+     « à voir ». */
   .photo-stack__badge {
     position: absolute;
     right: 0.1rem;
     bottom: 0.1rem;
     z-index: 3;
     padding: 0 0.25rem;
-    color: var(--color-on-accent);
-    background: var(--color-accent);
+    color: var(--color-text);
+    background: var(--color-surface);
     border-radius: 999px;
+    box-shadow: 0 0 0 1px var(--color-text);
     font-size: 0.7rem;
     font-weight: 800;
     line-height: 1.4;
   }
 
-  /* Cadenas « figée », dessiné en CSS comme celui des portes fermées. */
-  .photo-lock {
-    position: relative;
-    display: inline-block;
-    width: 0.6rem;
-    height: 0.45rem;
-    background: var(--color-text);
-    border-radius: 0.08rem;
+  /* Marque « figée » : œil dans une pastille claire (ADR 0048). Pourquoi un
+     œil et non plus un cadenas : le cadenas dit « à venir » (portes et
+     photos pas encore ouvertes) ; une photo figée est une photo déjà VUE. */
+  .photo-seen {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.1rem;
+    height: 1.1rem;
+    color: var(--color-text);
+    background: var(--color-surface);
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px var(--color-border);
   }
 
-  .photo-lock::before {
-    content: '';
+  .owner-cell__seen,
+  .day-photo__thumb .photo-seen {
     position: absolute;
-    bottom: 100%;
-    left: 50%;
-    box-sizing: border-box;
-    width: 0.42rem;
-    height: 0.33rem;
-    border: 0.09rem solid var(--color-text);
-    border-bottom: 0;
-    border-radius: 0.2rem 0.2rem 0 0;
-    transform: translateX(-50%);
-  }
-
-  .owner-cell__lock,
-  .day-photo__thumb .photo-lock {
-    position: absolute;
-    bottom: 0.3rem;
-    left: 0.3rem;
+    bottom: 0.2rem;
+    left: 0.2rem;
     z-index: 3;
-    outline: 0.12rem solid var(--color-surface);
   }
 
   /* Édition d'un jour (day-editor.tsx) : feuille du bas sur téléphone. */
@@ -1558,8 +1553,12 @@
     left: calc(50% + 0.45rem);
   }
 
+  /* Onglet actif : encre brune et trait en haut (ADR 0048). Pas de rouge :
+     l'accent est réservé à la pastille « à voir », qui se pose justement sur
+     un onglet. */
   .app-nav__tab[aria-current='page'] {
-    color: var(--color-accent);
+    color: var(--color-text);
+    box-shadow: inset 0 3px 0 var(--color-text);
   }
 
   /* Survol réservé aux appareils qui survolent vraiment (souris, pavé).
@@ -1568,7 +1567,7 @@
      premier onglet coloré comme l'onglet actif. */
   @media (hover: hover) {
     .app-nav__tab:hover {
-      color: var(--color-accent-hover);
+      color: var(--color-text);
     }
   }
 

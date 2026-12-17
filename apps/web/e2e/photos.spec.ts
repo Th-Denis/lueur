@@ -572,13 +572,14 @@ test.describe('gel, destinataire ajouté et clé changée', () => {
     expect(itemRows(calendarId)).toEqual([`${itemId}|1|ready`]);
     expect(await bucketNames(`${calendarId}/${itemId}/1`)).toEqual(['photo', 'thumbnail']);
 
-    // Assert (h) : la vue à jour montre la photo figée (cadenas dans la case),
-    // sans « Remplacer » ni « Retirer ».
+    // Assert (h) : la vue à jour montre la photo figée (œil dans la case,
+    // ADR 0048), sans « Remplacer » ni « Retirer ».
     await page.reload();
     await goToMonth(page, '2020-01-01');
     await expect(dayCell(page, '2020-01-01')).toHaveAccessibleName(
       '1 janvier 2020 : 1 photo, dont 1 figée',
     );
+    await expect(dayCell(page, '2020-01-01').locator('.owner-cell__seen')).toHaveCount(1);
     await openDay(page, '2020-01-01');
     await expect(photoRow(page, '1 janvier 2020').locator('.contact-list__status')).toHaveText(
       FROZEN,

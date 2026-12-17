@@ -157,6 +157,16 @@ export function LockIcon(props: IconProps): ReactNode {
   );
 }
 
+/** Œil : photo déjà vue par un destinataire, donc figée (ADR 0048). */
+export function EyeIcon(props: IconProps): ReactNode {
+  return (
+    <IconFrame {...props}>
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </IconFrame>
+  );
+}
+
 /** Bouclier coché : contact aux clés vérifiées. */
 export function ShieldCheckIcon(props: IconProps): ReactNode {
   return (

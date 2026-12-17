@@ -45,7 +45,7 @@ export function DayDots({ groups, colors }: DayDotsProps): ReactNode {
           key={group.calendarId}
           className={`day-dot calendar-color-${String(colors.get(group.calendarId) ?? 0)} ${
             group.openCount > 0 ? 'day-dot--open' : 'day-dot--locked'
-          }${group.unseenCount > 0 ? ' day-dot--unseen' : ''}`}
+          }`}
         />
       ))}
       {hidden > 0 ? <span className="day-dots__more">+{hidden}</span> : null}
