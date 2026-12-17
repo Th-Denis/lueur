@@ -11,7 +11,7 @@ packages:
   - supabase/functions/_shared
 
 catalog:
-  '@eslint/js': 9.39.5
+  '@eslint/js': 10.0.1
   # Polices de la piste A (ADR 0014), auto-hébergées : fichiers WOFF2 et une
   # feuille @font-face, aucun code exécuté, licence OFL. Évite toute requête
   # vers Google Fonts (vie privée, CSP font-src 'self').
