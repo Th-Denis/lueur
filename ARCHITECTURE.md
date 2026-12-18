@@ -71,42 +71,22 @@ sécurité dans [SECURITY.md](SECURITY.md).
 
 ## Vue d'ensemble
 
-```mermaid
-flowchart LR
-  subgraph Appareil["Appareil de l'utilisateur"]
-    Web["apps/web<br/>Next.js"]
-    Mobile["apps/mobile<br/>Expo (après la bêta)"]
-    Crypto["packages/crypto<br/>libsodium"]
-    Core["packages/core<br/>types, Zod, client API"]
-    Web --> Core
-    Web --> Crypto
-    Mobile --> Core
-    Mobile --> Crypto
-  end
+![Architecture d'ensemble de Lueur en alpha : navigateur et @lueur/crypto sur l'appareil, Caddy, site Next.js et minuteries sur l'instance Scaleway, Supabase Auth, Postgres, Edge Function reveal-item et Storage à Paris, services SMTP, Web Push et Have I Been Pwned](docs/diagrammes/architecture-ensemble.svg)
 
-  subgraph Supabase["Supabase (UE)"]
-    API["API PostgREST<br/>schéma public, RLS"]
-    Auth["Auth"]
-    Reveal["Edge Function<br/>reveal-item"]
-    DB[("Postgres<br/>public · private · audit")]
-    Storage[("Storage privé<br/>fichiers chiffrés")]
-    API --> DB
-    Reveal --> DB
-    Reveal -- "URL signée 60 s" --> Storage
-  end
-
-  Core -- "HTTPS, JWT" --> API
-  Core --> Auth
-  Core --> Reveal
-```
+Déploiement de l'alpha (commit `83fc4dd`) ; diagramme Archify dont chaque composant renvoie à son
+code source, à régénérer quand l'architecture change ([docs/diagrammes](docs/diagrammes/README.md)).
+L'application mobile (après la bêta) et `@lueur/core` n'y sont pas dessinés : le mobile utilisera
+les mêmes paquets `@lueur/crypto` et `@lueur/core` que le web.
 
 Le serveur ne reçoit que des données chiffrées sur l'appareil ; il connaît les dates et qui envoie
 à qui, jamais le contenu (règle 1 du CLAUDE.md).
 
-Ce schéma montre la cible logique. Sur le web, le navigateur ne parle jamais directement à
-Supabase (CSP `connect-src 'self'`, jetons en cookies `httpOnly`, ADR 0009) : les appels partent
-du serveur Next.js (actions serveur et routes `/api/…`), qui appelle Supabase et l'Edge Function
-au nom de l'utilisateur. L'application mobile (étape 10) appellera l'Edge Function directement.
+Sur le web, le navigateur ne parle jamais directement à Supabase (CSP `connect-src 'self'`, jetons
+en cookies `httpOnly`, ADR 0009) : les appels partent du serveur Next.js (actions serveur et routes
+`/api/…`), qui appelle Supabase et l'Edge Function au nom de l'utilisateur. L'Edge Function
+`reveal-item` décide avec la base si un fichier peut être livré et signe une URL de 60 s, que le
+site lit sans jamais la transmettre. L'application mobile (étape 10) appellera l'Edge Function
+directement.
 
 ## Organisation du dépôt
 

@@ -66,3 +66,9 @@ apps/mobile/ios/
 crash.log
 # Configuration de l'alpha (secrets) : vit sur l'instance seulement
 infra/alpha/runtime.conf
+
+# Rendus Archify (pages HTML de travail ; les SVG publiés vont dans docs/diagrammes)
+.archify/
+docs/diagrammes/*.html
+docs/diagrammes/*.json
+!docs/diagrammes/*.archify.json
