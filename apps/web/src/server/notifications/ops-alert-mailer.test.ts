@@ -6,6 +6,9 @@
  * - contenu (règles 5 et 10) : seulement les catégories réservées, leurs
  *   nombres et la fenêtre ; ni lien, ni adresse email, ni HTML ; une
  *   catégorie non réservée n'apparaît pas ;
+ * - catégorie `egress` (ADR 0051) : volumes en Mio arrondis à l'unité, avec
+ *   séparateur de milliers, jamais le nombre d'octets brut ; aucune donnée
+ *   de compte (ni identifiant, ni adresse, ni lien) ;
  * - envoi : destinataire `LUEUR_OPS_ALERT_EMAIL` (jamais un utilisateur),
  *   expéditeur `LUEUR_MAIL_FROM`, texte seul ;
  * - un transport qui lève (de façon synchrone ou non) rend `false`, sans
@@ -41,6 +44,9 @@ const CONFIGURATION: OpsAlertMailerConfiguration = {
   LUEUR_OPS_ALERT_EMAIL: 'exploitation@exemple.test',
 };
 
+/** Un mébioctet, en octets. */
+const MIB = 1_048_576;
+
 /** Signaux aux valeurs toutes distinctes et reconnaissables. */
 const SIGNALS: SecuritySignals = {
   signInFailed: 101,
@@ -49,6 +55,9 @@ const SIGNALS: SecuritySignals = {
   downloadHeavy: 404,
   downloadLocked: 505,
   accessRefused: 606,
+  // ADR 0051 : octets sur 24 h, multiples exacts du Mio.
+  deliveredBytes24h: 707 * MIB,
+  maxAccountDeliveredBytes24h: 808 * MIB,
 };
 
 /** Nombres attendus dans le texte, par catégorie. */
@@ -56,6 +65,7 @@ const NUMBERS: Record<SecurityAlertCategory, string[]> = {
   sign_in: ['101', '202', '303'],
   downloads: ['404', '505'],
   access_refused: ['606'],
+  egress: ['707 Mio', '808 Mio'],
 };
 
 /** Libellé de chaque catégorie dans le sujet. */
@@ -63,7 +73,19 @@ const SUBJECT_LABELS: Record<SecurityAlertCategory, string> = {
   sign_in: 'connexions',
   downloads: 'téléchargements',
   access_refused: 'refus d’accès',
+  egress: 'sortie de données',
 };
+
+/**
+ * Lignes de la section « Sortie de données » d'un email.
+ *
+ * @param text - Texte de l'email.
+ * @returns Les lignes de la section (puces comprises), titre exclu.
+ */
+function egressLines(text: string): string[] {
+  const section = text.split('\n\n').find((block) => block.startsWith('Sortie de données'));
+  return section === undefined ? [] : section.split('\n').slice(1);
+}
 
 /**
  * Transport factice dont `sendMail` est remplacé par une fonction donnée.
@@ -94,8 +116,10 @@ describe('composeOpsAlertEmail', () => {
     [['sign_in']],
     [['downloads']],
     [['access_refused']],
+    [['egress']],
     [['sign_in', 'access_refused']],
-    [['sign_in', 'downloads', 'access_refused']],
+    [['downloads', 'egress']],
+    [['sign_in', 'downloads', 'access_refused', 'egress']],
   ] as [SecurityAlertCategory[]][])(
     'pour %j : sujet et texte ne citent que ces catégories et leurs nombres',
     (categories) => {
@@ -123,7 +147,7 @@ describe('composeOpsAlertEmail', () => {
   it('ne contient ni lien, ni adresse email, ni balise', () => {
     // Act
     const { subject, text } = composeOpsAlertEmail(
-      ['sign_in', 'downloads', 'access_refused'],
+      ['sign_in', 'downloads', 'access_refused', 'egress'],
       SIGNALS,
     );
 
@@ -137,14 +161,87 @@ describe('composeOpsAlertEmail', () => {
 
   it('suit l’ordre des catégories reçues dans le texte', () => {
     // Act
-    const { text } = composeOpsAlertEmail(['sign_in', 'downloads', 'access_refused'], SIGNALS);
+    const { text } = composeOpsAlertEmail(
+      ['sign_in', 'downloads', 'access_refused', 'egress'],
+      SIGNALS,
+    );
 
     // Assert
-    const positions = ['Connexions', 'Téléchargements', 'Refus d’accès'].map((title) =>
-      text.indexOf(title),
+    const positions = ['Connexions', 'Téléchargements', 'Refus d’accès', 'Sortie de données'].map(
+      (title) => text.indexOf(title),
     );
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+  });
+});
+
+describe('composeOpsAlertEmail : sortie de données (ADR 0051)', () => {
+  it('écrit les deux volumes en Mio, avec un séparateur de milliers au-delà de 999', () => {
+    // Arrange : 1 Gio au total, 512 Mio pour un compte (seuils de l'alerte).
+    const signals = {
+      ...SIGNALS,
+      deliveredBytes24h: 1024 * MIB,
+      maxAccountDeliveredBytes24h: 512 * MIB,
+    };
+
+    // Act
+    const lines = egressLines(composeOpsAlertEmail(['egress'], signals).text);
+
+    // Assert : deux lignes, total puis plus gros compte ; séparateur de
+    // milliers français (espace insécable fine ou non, selon ICU).
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/24 h : 1[\s\u202f]024 Mio$/u);
+    expect(lines[1]).toMatch(/24 h : 512 Mio$/u);
+  });
+
+  it('écrit sans perte un volume au-delà de 2^32 octets', () => {
+    // Arrange : 5 Gio au total (dépassement fort).
+    const signals = { ...SIGNALS, deliveredBytes24h: 5 * 1024 * MIB };
+
+    // Act
+    const lines = egressLines(composeOpsAlertEmail(['egress'], signals).text);
+
+    // Assert
+    expect(lines[0]).toMatch(/24 h : 5[\s\u202f]120 Mio$/u);
+  });
+
+  it.each([
+    [0, '0 Mio'],
+    [MIB / 2 - 1, '0 Mio'],
+    [MIB / 2, '1 Mio'],
+    [MIB + MIB / 2 - 1, '1 Mio'],
+    [MIB + MIB / 2, '2 Mio'],
+  ])('arrondit %i octets à l’unité : %s', (bytes, expected) => {
+    // Act
+    const lines = egressLines(
+      composeOpsAlertEmail(['egress'], { ...SIGNALS, maxAccountDeliveredBytes24h: bytes }).text,
+    );
+
+    // Assert
+    expect(lines[1]).toMatch(new RegExp(`24 h : ${expected}$`, 'u'));
+  });
+
+  it('ne montre ni le nombre d’octets brut, ni identifiant, ni adresse, ni lien', () => {
+    // Arrange : volumes non multiples du Mio, reconnaissables en octets.
+    const signals = {
+      ...SIGNALS,
+      deliveredBytes24h: 1_234_567_891,
+      maxAccountDeliveredBytes24h: 987_654_321,
+    };
+
+    // Act
+    const { subject, text } = composeOpsAlertEmail(['egress'], signals);
+
+    // Assert
+    for (const content of [subject, text]) {
+      expect(content).not.toContain('1234567891');
+      expect(content).not.toContain('987654321');
+      expect(content).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/i);
+      expect(content).not.toContain('@');
+      expect(content).not.toMatch(/https?:|www\./i);
+    }
+    expect(egressLines(text)).toHaveLength(2);
+    expect(text).toContain('Aucune donnée de compte');
   });
 });
 

@@ -40,6 +40,9 @@ const PURGE_COUNTERS = [
   // isolée, et son échec (droit DELETE absent, interblocage avec GoTrue)
   // doit être signalé comme une panne, ce que fait `isCount` ci-dessous.
   'expired_sessions',
+  // Tranches horaires de volume livré sorties de la fenêtre de 24 h
+  // (ADR 0051, D1).
+  'download_volume_buckets',
 ] as const;
 
 /**

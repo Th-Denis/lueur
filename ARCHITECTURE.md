@@ -1401,8 +1401,11 @@ sequenceDiagram
    session dans le jeton.
 3. **Décision en base** : `public.authorize_item_delivery` (`service_role`) exige un appareil actif
    et vérifié et l'étape MFA (`aal2` si le compte a un facteur vérifié), consomme le compteur
-   `item_download` par compte, puis applique `private.can_access_item`. Tout refus d'accès renvoie
-   NULL (404), sans distinction et compté. Pour un destinataire, la première livraison pose
+   `item_download` par compte, refuse un compte qui a déjà atteint son quota de volume (1 Gio
+   sur 24 h glissantes, ADR 0051), puis applique `private.can_access_item`. Tout refus d'accès
+   renvoie NULL (404), sans distinction et compté. Une fois l'accès accordé, la taille vérifiée du
+   fichier demandé est ajoutée au volume du compte (`private.consume_download_volume`), refus
+   429 si elle ferait dépasser le quota. Pour un destinataire, la première livraison pose
    `items.first_delivered_at` : le gel de la photo devient définitif.
 4. **URL signée** : la fonction signe l'objet pour 60 s et ne renvoie que le chemin **relatif**
    (`/storage/v1/object/sign/item-media/…?token=…`).
@@ -1412,6 +1415,11 @@ sequenceDiagram
    41 pour le fichier principal, qui peut être une vidéo depuis l'ADR 0037 ; le navigateur
    applique ensuite la borne du type signé) ; le fichier est relayé tel quel. L'URL signée ne quitte jamais le
    serveur.
+
+Limite connue (relecture du lot C, N1, ADR 0051) : la fonction répond aussi à un compte qui
+l'appelle directement avec son jeton, qui reçoit alors le chemin signé et peut le réutiliser
+pendant 60 s sans être recompté. La réserver au serveur Next.js est une condition de la bêta
+([SECURITY.md](SECURITY.md#limites-assumées)).
 
 Le navigateur vérifie signature, révision et empreinte avant de déchiffrer (`openItemMedia`,
 depuis l'étape 7a : voir
@@ -1909,7 +1917,7 @@ sequenceDiagram
   R->>R: isAuthorizedInternalRequest (temps constant)
   Note over R: sinon : 404 vide identique, code internal_route_refused
   R->>DB: run_maintenance_purges()
-  DB->>DB: verrou consultatif ; purges existantes ; calendriers supprimés depuis 24 h (50) ; items pending depuis 24 h (1 000) ; signaux, transferts ; sessions échues (1 000, isolée, ADR 0050)
+  DB->>DB: verrou consultatif ; purges existantes ; calendriers supprimés depuis 24 h (50) ; items pending depuis 24 h (1 000) ; signaux, transferts ; sessions échues (1 000, isolée, ADR 0050) ; tranches de volume livré hors fenêtre (ADR 0051)
   DB-->>R: compteurs (aucune ligne si le verrou est tenu)
   loop au plus 10 lots, 4 minutes
     R->>DB: list_orphan_media(500)
@@ -1919,11 +1927,11 @@ sequenceDiagram
     S-->>R: objets supprimés
   end
   R->>DB: read_security_signals() (8c-1)
-  DB-->>R: une ligne d'entiers sur la dernière heure
+  DB-->>R: une ligne de nombres (dernière heure ; volume livré sur 24 h, ADR 0051)
   opt catégorie déclenchée et LUEUR_OPS_ALERT_EMAIL configurée
     R->>DB: claim_security_alerts(catégories)
     DB-->>R: catégories sans email depuis 6 h
-    R->>R: + catégories en dépassement fort (5 fois le seuil)
+    R->>R: + catégories en dépassement fort (5 fois le seuil, ou seuil fixé pour egress)
     R->>R: un email texte brut à l'adresse d'exploitation (SMTP)
   end
   R-->>C: 200 { rows, files, failed, alerts } (503 si la base ne répond pas aux purges)
@@ -1936,9 +1944,10 @@ sequenceDiagram
    gelés, invitations), puis supprime les calendriers supprimés logiquement depuis plus de 24 h
    et les items restés `pending` depuis plus de 24 h (`updated_at`), avec leurs cascades, les
    tranches de signaux de plus de 7 jours (8c-1), les transferts entre appareils expirés ou
-   relevés (ADR 0047) et, en dernier, les sessions Supabase Auth échues (30 jours d'inactivité
+   relevés (ADR 0047), les sessions Supabase Auth échues (30 jours d'inactivité
    ou 90 jours, marge de 2 heures, ADR 0050, voir
-   [Durée des sessions](SECURITY.md#durée-des-sessions-adr-0050)). Cette dernière purge est
+   [Durée des sessions](SECURITY.md#durée-des-sessions-adr-0050)) et, en dernier, les tranches de
+   volume livré sorties de la fenêtre de 24 h du quota (ADR 0051). La purge des sessions est
    isolée : son échec ne défait pas les autres, mais son compteur revient NULL et le passage est
    signalé comme une panne.
 3. **Fichiers orphelins** (D3, `removeOrphans`) : la base désigne, l'API de stockage supprime.
@@ -1963,13 +1972,17 @@ limites : [SECURITY.md](SECURITY.md#supervision-et-alertes-étape-8c-1).
 - **Signaux** (D1) : `public.read_security_signals()` (`service_role`) renvoie une ligne
   d'entiers sur la dernière heure : échecs et blocages de connexion (journal de sécurité),
   compteurs de connexion ou de téléchargement verrouillés, comptes à 1 000 téléchargements ou
-  plus sur 24 h, refus de livraison. Jamais un compte, une adresse ou une empreinte.
+  plus sur 24 h, refus de livraison ; depuis l'ADR 0051, deux volumes en octets sur 24 h
+  glissantes (total livré, plus gros volume d'un seul compte), lus dans
+  `private.download_volume_buckets`. Jamais un compte, une adresse ou une empreinte.
 - **Refus de livraison comptés anonymement** (D2) : `public.authorize_item_delivery` incrémente,
   à chaque refus, le compteur de la tranche de 5 minutes en cours
   (`private.security_signal_counts`), sans compte, sans item, sans IP ; tranches purgées après
   7 jours par la maintenance.
 - **Seuils dans le code** (D3, `features/maintenance/application/security-alerts.ts`) : la base
-  ne fournit que des nombres, la décision « alerter ou non » est testée unitairement.
+  ne fournit que des nombres, la décision « alerter ou non » est testée unitairement. Quatre
+  catégories : `sign_in`, `downloads`, `access_refused` et, depuis l'ADR 0051, `egress` (1 Gio
+  livré au total ou 512 Mio à un compte sur 24 h ; seuils forts fixés à 2 Gio et 1 Gio).
 - **Envoi** (D4) : chaque catégorie déclenchée est écrite au journal technique, puis réservée en
   base (`public.claim_security_alerts`, au plus une fois toutes les 6 h) ; les catégories
   réservées, plus celles en dépassement fort (5 fois le seuil), partent en **un** email texte
@@ -2072,6 +2085,13 @@ limites : [SECURITY.md](SECURITY.md#supervision-et-alertes-étape-8c-1).
   5 minutes) et `private.security_alert_state` (dernier email par catégorie) ;
   `public.read_security_signals` et `public.claim_security_alerts`, réservées à `service_role` ;
   `authorize_item_delivery` et la purge horaire modifiées.
+- Quota de volume livré ([ADR 0051](docs/adr/0051-quota-de-volume.md), migration
+  `20261221203045`) : table `private.download_volume_buckets` (octets autorisés par compte et par
+  tranche d'une heure, RLS sans politique, aucun droit pour les rôles de l'API, cascade avec le
+  compte), constante `private.download_volume_quota()` (1 Gio par 24 h glissantes),
+  `authorize_item_delivery` qui contrôle et ajoute le volume, deux colonnes de volume dans
+  `read_security_signals`, purge dans `run_maintenance_purges` (nouvelle colonne
+  `download_volume_buckets`) et catégorie d'alerte `egress`.
 - Délais d'exécution des rôles d'API ([ADR 0039](docs/adr/0039-anti-automatisation-lectures.md),
   D2) : `statement_timeout` de 3 s pour `anon` et de 8 s pour `authenticated`, fixés par la
   migration `20261216090000` (valeurs de l'image Supabase, désormais écrites dans le dépôt pour

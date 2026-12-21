@@ -19,7 +19,8 @@ un accès d'urgence aux consoles).
 ## 1. Ce qui déclenche cette procédure
 
 - Un email « Lueur : alerte d'exploitation » (ADR 0040, étape 8c-1) : pic d'échecs de connexion, de
-  téléchargements ou de refus d'accès avant la date.
+  téléchargements ou de refus d'accès avant la date ; ou, depuis l'ADR 0051, volume livré anormal
+  sur 24 h (catégorie « sortie de données », conduite au § 5.1).
 - Un signalement de vulnérabilité (`/.well-known/security.txt` → avis de sécurité GitHub du dépôt).
 - Un comportement observé : site modifié, secret publié par erreur (dépôt, capture, message),
   journal technique anormal (`key_set_conflict`, `internal_route_refused` en rafale…), message d'un
@@ -183,6 +184,45 @@ Questions à trancher, par écrit :
 3. **Quand** : début, découverte, fin.
 4. **Comment** : faille, secret, compte pris, sous-traitant, instance ?
 5. **Encore en cours ?** Si oui, retour au § 4.
+
+### 5.1 Alerte « sortie de données » (catégorie `egress`, ADR 0051)
+
+L'email donne deux volumes sur 24 h glissantes : le total livré à tous les comptes et le plus gros
+volume livré à un seul compte, jamais lequel. Gravité G3 par défaut (aucun contenu exposé : les
+fichiers livrés sont chiffrés et autorisés) ; le risque est l'**épuisement de la sortie du mois**,
+qui coupe le service pour tous. Agir vite : les tranches de volume sont purgées après 25 heures.
+
+À regarder, dans cet ordre :
+
+1. **Quel compte** (identifiant seulement), dans le SQL Editor, tant que les tranches existent :
+
+   ```sql
+   select user_id, sum(byte_count) as bytes
+   from private.download_volume_buckets
+   where bucket_start >= private.download_volume_window_start()
+   group by user_id
+   order by bytes desc
+   limit 5;
+   ```
+
+   Un compte au quota (1 Gio) est déjà refusé jusqu'à ce que ses tranches sortent de la fenêtre.
+   Rapprocher l'identifiant de ses calendriers reçus : un destinataire de nombreux calendriers
+   vidéo en décembre peut être légitime.
+
+2. **Plusieurs comptes ensemble** (total élevé, aucun compte proche du quota) : chercher des comptes
+   récents ou des empreintes d'IP communes dans le journal de sécurité (requêtes de
+   `incident-evaluation.sql`) ; le quota par compte ne les bloque pas.
+3. **Sortie réelle** : comparer, dans le tableau de bord Supabase (Usage → Egress), la sortie du
+   jour au volume de l'email. Une sortie **bien supérieure** au volume autorisé signale
+   l'exploitation de la limite N1 (URL signée réutilisée pendant 60 s par un appelant direct de
+   `reveal-item`, invisible du quota) : chercher dans les journaux Storage de Supabase des
+   téléchargements répétés du même objet (§ 4.5 : exporter d'abord ; ne jamais copier l'URL ni son
+   jeton, règle 11).
+
+Conduite : un compte abusif est déconnecté et bloqué (§ 4.3, blocs A et B) ; une exploitation de
+N1 en cours justifie de désactiver la fonction `reveal-item` le temps de la contenir (§ 4.1,
+« Couper le site ne coupe pas Supabase ») ; si la sortie du mois est presque épuisée sans abus,
+c'est une question de capacité (`capacite.md`), pas un incident.
 
 ## 6. Notifier
 

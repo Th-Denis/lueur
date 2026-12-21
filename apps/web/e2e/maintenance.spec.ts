@@ -20,16 +20,21 @@
  *   passage suivant répond `alerts: 1` et un email sans contenu arrive dans
  *   Mailpit à l'adresse d'exploitation (catégories et nombres seulement, ni
  *   lien, ni adresse, ni identifiant) ; un second passage ne renvoie pas
- *   d'email pour la même catégorie (plafond de 6 h).
+ *   d'email pour la même catégorie (plafond de 6 h) ;
+ * - alerte de sortie de données (lot C, ADR 0051, D2) : un compte dont le
+ *   volume livré sur 24 h est placé à 600 Mio en base (au-delà des 512 Mio
+ *   par compte) ; le passage suivant répond `alerts: 1` et un email
+ *   « sortie de données » arrive, avec les volumes en Mio seulement (ni
+ *   nombre d'octets brut, ni lien, ni adresse, ni identifiant).
  *
  * Exécution séquentielle de ce fichier (`mode: 'default'`) : seul ce
  * fichier appelle la route ; sans parallélisme interne, aucun autre passage
  * ne peut réserver l'alerte entre la remise à zéro de son état et l'appel du
  * test, ce qui rend `alerts: 1` déterministe. L'état des alertes
- * (`private.security_alert_state`, trois lignes au plus) est remis à zéro
- * pour la seule catégorie `access_refused`, par `psql` sur la pile LOCALE :
- * sans cela, une alerte envoyée par un lancement précédent de moins de 6 h
- * bloquerait le test.
+ * (`private.security_alert_state`, quatre lignes au plus) est remis à zéro
+ * pour la seule catégorie testée (`access_refused` ou `egress`), par `psql`
+ * sur la pile LOCALE : sans cela, une alerte envoyée par un lancement
+ * précédent de moins de 6 h bloquerait le test.
  *
  * Antidatage : par `psql` en superutilisateur de la pile LOCALE, dans une
  * transaction qui pose `set local session_replication_role = replica`. Cela
@@ -53,11 +58,12 @@
  * verrou consultatif. Non couvert (unitaire) : route désactivée sans
  * variable, 503 base en panne, lots, budget de durée, échecs de suppression,
  * seuils exacts des alertes et dépassement fort (security-alerts.test.ts),
- * réservation concurrente (pgTAP 052).
+ * réservation concurrente (pgTAP 052). Signaux de volume sur la fenêtre de
+ * 24 h et purge des tranches de volume : pgTAP 057.
  */
 import { expect, test, type APIRequestContext, type APIResponse } from '@playwright/test';
 
-import { assignUniqueIp } from './support/auth-flows';
+import { assignUniqueIp, readAccessToken, sessionIdentity } from './support/auth-flows';
 import {
   countEmailsWithSubject,
   NOTIFICATION_DISPATCH_SECRET,
@@ -86,6 +92,10 @@ test.describe.configure({ mode: 'default' });
 const UNKNOWN_ITEM_ID = '0190f0f0-0000-7000-8000-00000000a1e7';
 /** Fragment du sujet de l'email d'alerte des refus de livraison. */
 const ACCESS_REFUSED_SUBJECT = 'refus d’accès';
+/** Fragment du sujet de l'email d'alerte de sortie de données (ADR 0051). */
+const EGRESS_SUBJECT = 'sortie de données';
+/** Volume placé pour le compte de l'alerte egress : 600 Mio, en octets. */
+const EGRESS_ACCOUNT_BYTES = 600 * 1_048_576;
 
 test.beforeEach(async ({ context }) => {
   await assignUniqueIp(context);
@@ -355,5 +365,58 @@ test.describe('alerte sur des refus de livraison (ADR 0040)', () => {
         timeout: 5_000,
       })
       .toBe(strong ? sentBefore + 1 : sentBefore);
+  });
+});
+
+test.describe('alerte de sortie de données (ADR 0051)', () => {
+  test('un compte à 600 Mio livrés sur 24 h : alerts 1 et un email en Mio, sans donnée de compte', async ({
+    page,
+    context,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+
+    // Arrange : un compte, et l'état de la catégorie remis à zéro (voir
+    // l'en-tête).
+    await createVerifiedAccount(page, 'sortie');
+    const userId = sqlUuid(sessionIdentity(await readAccessToken(context)).userId);
+    runSql(`delete from private.security_alert_state where category = 'egress';`);
+
+    try {
+      // Arrange : 600 Mio livrés à ce compte dans l'heure en cours (au-delà
+      // du seuil de 512 Mio par compte, sous le seuil fort de 1 Gio).
+      runSql(
+        `insert into private.download_volume_buckets (user_id, bucket_start, byte_count)
+           values ('${userId}', private.download_volume_bucket_start(now()),
+                   ${String(EGRESS_ACCOUNT_BYTES)});`,
+      );
+      const before = new Date(Date.now() - 1_000);
+
+      // Act : un passage de la maintenance.
+      const counters = await expectCounters(
+        await callMaintenance(request, { authorization: AUTHORIZED }),
+      );
+
+      // Assert : un email « sortie de données » à l'adresse d'exploitation.
+      expect(counters.alerts).toBe(1);
+      const email = await waitForEmailWithSubject(OPS_ALERT_EMAIL, EGRESS_SUBJECT, {
+        after: before,
+      });
+      expect(email.subject).toContain('Lueur : alerte d’exploitation');
+      const largest =
+        /Plus gros volume livré à un seul compte sur 24 h : ([\d\s\u202f]+) Mio/u.exec(email.text);
+      expect(largest).not.toBeNull();
+      expect(Number((largest?.[1] ?? '').replace(/\D/g, ''))).toBeGreaterThanOrEqual(600);
+      expect(email.text).toMatch(/Volume livré à tous les comptes sur 24 h : [\d\s\u202f]+ Mio/u);
+      // Règles 5 et 10 : ni octets bruts, ni lien, ni adresse, ni identifiant,
+      // ni HTML.
+      expect(email.text).not.toContain(String(EGRESS_ACCOUNT_BYTES));
+      expect(email.html).toBe('');
+      expect(email.text).not.toMatch(/https?:|@|[0-9a-f]{8}-[0-9a-f]{4}/i);
+      expect(email.text).not.toContain(userId);
+    } finally {
+      // Aucun volume laissé dans les signaux des passages suivants.
+      runSql(`delete from private.download_volume_buckets where user_id = '${userId}';`);
+    }
   });
 });

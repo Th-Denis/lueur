@@ -93,6 +93,8 @@ export type TechnicalEvent =
   | 'security_alert_downloads'
   /** Alerte : pic de refus de livraison, notamment avant la date (8c, ADR 0040, D3). */
   | 'security_alert_access_refused'
+  /** Alerte : volume livré anormal sur 24 h glissantes, au total ou pour un compte (ADR 0051, D2). */
+  | 'security_alert_egress'
   /** L'email d'une alerte réservée n'a pas pu partir (8c, ADR 0040, D4). */
   | 'security_alert_mail_failed'
   /** La configuration du serveur est invalide. */

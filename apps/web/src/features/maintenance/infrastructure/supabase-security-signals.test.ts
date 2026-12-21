@@ -4,7 +4,9 @@
  *
  * Règles protégées :
  * - lecture (`read_security_signals`, sans paramètre) : exactement une ligne
- *   de six compteurs entiers positifs ou nuls ; zéro ou deux lignes, ligne
+ *   de huit compteurs entiers positifs ou nuls (six sur la dernière heure,
+ *   et deux nombres d'octets bigint sur 24 h depuis l'ADR 0051, lus sans
+ *   perte au-delà de 2^31 et 2^32) ; zéro ou deux lignes, ligne
  *   non objet, compteur négatif, flottant, textuel, NaN, null ou absent →
  *   `null` (panne, jamais une alerte calculée sur un nombre faux) ; colonnes
  *   en trop ignorées (elles ne sortent jamais de l'adaptateur) ; erreur ou
@@ -29,6 +31,10 @@ const ROW = {
   download_heavy_count: 4,
   download_locked_count: 5,
   access_refused_count: 6,
+  // bigint (ADR 0051) : PostgREST les rend en nombres JSON ; valeurs au-delà
+  // de 2^31 (et de 2^32) pour prouver qu'aucune borne d'integer ne s'applique.
+  delivered_bytes_24h: 4_294_967_297,
+  max_account_delivered_bytes_24h: 2_147_483_648,
 };
 
 /** Signaux attendus pour `ROW`. */
@@ -39,6 +45,8 @@ const SIGNALS = {
   downloadHeavy: 4,
   downloadLocked: 5,
   accessRefused: 6,
+  deliveredBytes24h: 4_294_967_297,
+  maxAccountDeliveredBytes24h: 2_147_483_648,
 };
 
 /**
@@ -55,7 +63,7 @@ function rpcClient(answer: { data: unknown; error: unknown } | Error) {
 }
 
 describe('parseSecuritySignals', () => {
-  it('rend les six signaux d’une ligne complète', () => {
+  it('rend les huit signaux d’une ligne complète', () => {
     expect(parseSecuritySignals([ROW])).toEqual(SIGNALS);
   });
 
@@ -100,6 +108,31 @@ describe('parseSecuritySignals', () => {
     ['null', null],
   ])('renvoie null pour un compteur %s', (_label, value) => {
     expect(parseSecuritySignals([{ ...ROW, access_refused_count: value }])).toBeNull();
+  });
+
+  it.each([
+    ['delivered_bytes_24h', 'négatif', -1],
+    ['delivered_bytes_24h', 'non entier', 1_073_741_824.5],
+    ['delivered_bytes_24h', 'textuel (bigint sérialisé en texte)', '4294967297'],
+    ['delivered_bytes_24h', 'hors des entiers sûrs', Number.MAX_SAFE_INTEGER + 1],
+    ['delivered_bytes_24h', 'null', null],
+    ['max_account_delivered_bytes_24h', 'négatif', -1],
+    ['max_account_delivered_bytes_24h', 'non entier', 536_870_912.25],
+    ['max_account_delivered_bytes_24h', 'textuel (bigint sérialisé en texte)', '2147483648'],
+    ['max_account_delivered_bytes_24h', 'hors des entiers sûrs', Number.MAX_SAFE_INTEGER + 1],
+    ['max_account_delivered_bytes_24h', 'null', null],
+  ])('renvoie null si %s est %s (ADR 0051)', (column, _label, value) => {
+    // Pourquoi null et pas une valeur bornée : une alerte de volume calculée
+    // sur un nombre faux tairait une sortie de données réelle.
+    expect(parseSecuritySignals([{ ...ROW, [column]: value }])).toBeNull();
+  });
+
+  it('accepte le plus grand entier sûr comme nombre d’octets', () => {
+    // Arrange
+    const row = { ...ROW, delivered_bytes_24h: Number.MAX_SAFE_INTEGER };
+
+    // Act + Assert
+    expect(parseSecuritySignals([row])?.deliveredBytes24h).toBe(Number.MAX_SAFE_INTEGER);
   });
 
   it.each(Object.keys(ROW))('renvoie null si la colonne %s est absente', (column) => {

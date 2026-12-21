@@ -55,6 +55,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0048](0048-pastilles-coherentes.md)                        | Pastilles cohérentes : la forme dit ce que c'est, la couleur de quel calendrier | Accepté                                                       |
 | [0049](0049-suppression-du-compte.md)                       | Suppression du compte depuis l'application                                      | Accepté                                                       |
 | [0050](0050-duree-des-sessions.md)                          | Durée des sessions : 30 jours d'inactivité, 90 jours au plus, imposés en base   | Accepté                                                       |
+| [0051](0051-quota-de-volume.md)                             | Quota de volume livré par compte et alerte de sortie de données                 | Accepté                                                       |
 
 ## Modèle
 

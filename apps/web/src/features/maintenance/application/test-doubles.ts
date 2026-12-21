@@ -10,6 +10,9 @@
  * Depuis l'étape 8c (ADR 0040) : doublures du contrôle des alertes (signaux,
  * réservation en base, envoi à l'adresse d'exploitation), avec le même
  * journal des appels pour vérifier que la réservation précède l'envoi.
+ *
+ * Depuis l'ADR 0051 : les signaux calmes incluent le volume livré sur 24 h
+ * (deux nombres d'octets à zéro).
  */
 import type { MaintenanceDependencies } from './maintenance';
 import type { SecuritySignals } from './ports';
@@ -105,7 +108,7 @@ export function createMaintenanceDoubles(): MaintenanceDoubles {
   };
 }
 
-/** Signaux calmes : aucun seuil atteint (ADR 0040, D3). */
+/** Signaux calmes : aucun seuil atteint (ADR 0040, D3 ; ADR 0051, D2). */
 export const QUIET_SIGNALS: SecuritySignals = {
   signInFailed: 0,
   signInThrottled: 0,
@@ -113,6 +116,8 @@ export const QUIET_SIGNALS: SecuritySignals = {
   downloadHeavy: 0,
   downloadLocked: 0,
   accessRefused: 0,
+  deliveredBytes24h: 0,
+  maxAccountDeliveredBytes24h: 0,
 };
 
 /** Doublures et réglages d'un contrôle des alertes (étape 8c, ADR 0040). */
