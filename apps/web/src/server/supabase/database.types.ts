@@ -833,6 +833,7 @@ export type Database = {
         };
         Returns: undefined;
       };
+      delete_own_account: { Args: Record<PropertyKey, never>; Returns: string };
       deliver_device_transfer: {
         Args: { p_session_id: string; p_transfer_id: string; p_user_id: string };
         Returns: {

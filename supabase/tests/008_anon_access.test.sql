@@ -20,7 +20,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(83);
+select plan(85);
 
 -- Arrange : un compte complet (profil, clés, sauvegarde, appareil), pour que
 -- chaque refus porte sur des lignes existantes et pas sur une table vide.
@@ -517,6 +517,36 @@ select set_eq(
     'private.uuid_generate_v7()'
   ],
   'authenticated n''exécute que les fonctions internes prévues (liste blanche)'
+);
+
+-- Liste blanche des fonctions de public exécutables par authenticated (les
+-- autres sont réservées à service_role). Même principe : un GRANT ajouté plus
+-- tard fait échouer ce test, pour qu'il soit relu délibérément. Seule
+-- delete_own_account est SECURITY DEFINER (ADR 0049, D1 : elle lit le compte
+-- et la session dans le JWT, sans paramètre).
+select set_eq(
+  $$ select format('%I.%I(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid))
+     from pg_proc as p
+     join pg_namespace as n on n.oid = p.pronamespace
+     where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute') $$,
+  array[
+    -- Étape 5b : enveloppe SECURITY INVOKER de private.calendar_item_slots.
+    'public.calendar_item_slots(p_calendar_id uuid)',
+    -- ADR 0038 : enveloppes SECURITY INVOKER des calendriers reçus.
+    'public.received_unseen_calendars()',
+    'public.received_status()',
+    -- ADR 0049 : suppression du compte de la requête (SECURITY DEFINER).
+    'public.delete_own_account()'
+  ],
+  'authenticated n''exécute que les fonctions de public prévues (liste blanche)'
+);
+select is(
+  (select array_agg(p.oid::regprocedure::text order by p.oid::regprocedure::text)
+   from pg_proc as p
+   where p.pronamespace = 'public'::regnamespace and p.prosecdef
+     and has_function_privilege('authenticated', p.oid, 'execute')),
+  array['delete_own_account()'],
+  'seule delete_own_account est SECURITY DEFINER parmi les fonctions de public exécutables par authenticated'
 );
 
 select * from finish();
