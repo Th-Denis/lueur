@@ -16,6 +16,7 @@
  *   mot de passe (3d) ;
  * - `devices/device-transfer` : QR code et entrées des actions de l'ajout
  *   d'un appareil par QR code (ADR 0047) ;
+ * - `account/schemas` : demande de suppression du compte (ADR 0049) ;
  * - `contacts/schemas` : invitation par email ou pseudo, réponse à une
  *   invitation et retrait d'un contact (4b), vérification signée des clés
  *   d'un contact (4c) ;
@@ -110,6 +111,12 @@ export {
   type DeviceRevocationInput,
   type ReauthenticationInput,
 } from './devices/schemas';
+export {
+  ACCOUNT_DELETION_CONFIRMATION,
+  accountDeletionConfirmationSchema,
+  accountDeletionInputSchema,
+  type AccountDeletionInput,
+} from './account/schemas';
 export {
   DEVICE_TRANSFER_QR_PREFIX,
   deviceTransferIdSchema,

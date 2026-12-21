@@ -44,6 +44,8 @@ export type TechnicalEvent =
   | 'key_set_conflict'
   /** Les appareils du compte n'ont pas pu être lus ou modifiés (3d). */
   | 'device_store_unavailable'
+  /** La suppression du compte a échoué ou a reçu une réponse inattendue (ADR 0049). */
+  | 'account_deletion_failed'
   /** La session jetable de la réauthentification n'a pas pu être fermée (3d). */
   | 'reauthentication_session_not_closed'
   /** La base a refusé une session de preuve de réauthentification (3d). */

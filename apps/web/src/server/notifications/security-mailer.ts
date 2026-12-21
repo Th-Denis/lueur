@@ -99,6 +99,11 @@ export type SecurityNotice =
   /** Un appareil du compte a été déconnecté depuis les réglages (3d). */
   | 'device_revoked'
   /**
+   * Le compte a été supprimé depuis les réglages (ADR 0049) : envoyé APRÈS la
+   * suppression, à l'adresse lue avant (le compte n'existe plus ensuite).
+   */
+  | 'account_deleted'
+  /**
    * De nouvelles invitations de contact attendent le titulaire (4b) ; envoyé
    * par le planificateur, au plus un par 24 h (8b-1, ADR 0023, D2).
    */
@@ -207,6 +212,12 @@ const NOTICES: Readonly<
     title: 'Un appareil a été déconnecté',
     sentence:
       'Un appareil a été déconnecté de votre compte Lueur depuis les réglages d’un autre appareil.',
+  },
+  account_deleted: {
+    subject: 'Lueur : compte supprimé',
+    title: 'Votre compte a été supprimé',
+    sentence:
+      'Le compte Lueur associé à cette adresse vient d’être supprimé, avec ses calendriers et ses photos. Si vous n’êtes pas à l’origine de cette suppression, contactez-nous depuis le site de Lueur.',
   },
   contact_invitation_received: {
     subject: 'Lueur : nouvelle invitation',

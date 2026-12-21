@@ -1488,6 +1488,7 @@ Valeurs de `audit.audit_action` (cible `target_id` entre parenthèses quand elle
 | Livraison (6)         | `item_first_delivered` (item ; auteur : le destinataire), une fois par item, jamais pour l'expéditeur                                                                                                          | `authorize_item_delivery` (refusé par `record_auth_event`)                                                                                                            |
 | Passkeys (ADR 0032)   | `passkey_backup_registered` (sauvegarde par passkey, remplacement compris), `passkey_backup_removed` (sauvegarde retirée), `passkey_backup_delivered` (appareil)                                               | `register_passkey_backup`, `remove_passkey_backup`, `deliver_passkey_backup` (refusés par `record_auth_event`)                                                        |
 | Transferts (ADR 0047) | `device_transfer_delivered` (appareil cible ; auteur : le compte), à la relève d'un transfert par QR code                                                                                                      | `deliver_device_transfer` (refusé par `record_auth_event`)                                                                                                            |
+| Compte (ADR 0049)     | `account_deleted` (le compte ; auteur : le compte), juste avant la suppression du compte, conservé après                                                                                                       | `delete_own_account` (refusé par `record_auth_event`)                                                                                                                 |
 
 Les valeurs d'enum de l'étape 3a ont été créées d'emblée, car une valeur ajoutée par
 `ALTER TYPE ... ADD VALUE` ne peut pas être retirée. Exception (3b-2) : `mfa_recovery_code_used`,
@@ -1600,6 +1601,12 @@ l'identique (20 valeurs), recrée les cinq fonctions des compteurs, restaure la 
 enveloppes et les commentaires de `poll_device_transfer` et `cancel_device_transfer`, et
 **refuse** de s'exécuter s'il existe un compteur `device_transfer_poll`.
 
+Exception (ADR 0049) : `account_deleted` de `audit.audit_action`, ajoutée par la migration
+`20261221090000`. Utilisée seulement dans le corps plpgsql de `public.delete_own_account` (résolu
+à l'exécution) ; hors de la liste fermée de `record_auth_event`. Le retour arrière reconstruit le
+type à l'identique (39 valeurs), recrée `record_audit_event`, et **refuse** de s'exécuter si le
+journal contient un événement `account_deleted`.
+
 ## Fonctions
 
 Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUTE` pour `PUBLIC` ni
@@ -1627,6 +1634,7 @@ Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUT
 | `public.seal_device_transfer(uuid, uuid, uuid, bytea, uuid)`                                                          | ADR 0047 : dépôt de l'enveloppe (169 octets) par la source qui a rejoint, pour le jeu actif, une seule fois (`SECURITY DEFINER`)                                                                                                                                                                                                                                                       | `service_role`                            |
 | `public.deliver_device_transfer(uuid, uuid, uuid)`                                                                    | ADR 0047 : relève par la cible, budget `key_backup_delivery` commun, enveloppe effacée (usage unique) ; journalisée (`SECURITY DEFINER`)                                                                                                                                                                                                                                               | `service_role`                            |
 | `public.cancel_device_transfer(uuid, uuid, uuid)`                                                                     | ADR 0047 : annulation (suppression) par la cible ou la source ; vrai si supprimé (`SECURITY DEFINER`)                                                                                                                                                                                                                                                                                  | `service_role`                            |
+| `public.delete_own_account()`                                                                                         | ADR 0049 : suppression du compte du JWT (aucun paramètre), appareil vérifié et authentification récente exigés, sinon `42501` ou `reauthentication_required` ; journal `account_deleted`, lignes du compte effacées de `auth.audit_log_entries` et `auth.flow_state`, puis `DELETE` de `auth.users` (cascades) ; renvoie `deleted` (`SECURITY DEFINER`)                                | `authenticated`                           |
 | `public.reset_abandoned_signup(uuid, uuid)`                                                                           | Inscription abandonnée, preuve par email sur la session, jamais vérifié, fenêtre ouverte ou échue (8b-2) ; conserve l'appareil de la session de preuve (3c-2) (`SECURITY DEFINER`)                                                                                                                                                                                                     | `service_role`                            |
 | `private.user_keys_set_publisher()`                                                                                   | Trigger `BEFORE INSERT` de `user_keys` : appareil publieur et date imposés (`SECURITY DEFINER`)                                                                                                                                                                                                                                                                                        | Aucun (trigger)                           |
 | `public.mark_device_verified(uuid, uuid)`                                                                             | Seul point d'écriture de `verified_at`, appareil résolu par `p_session_id` ; P0002 ; idempotente (`SECURITY DEFINER`)                                                                                                                                                                                                                                                                  | `service_role`                            |
@@ -2693,6 +2701,87 @@ returning` ; deux passages simultanés se sérialisent sur la ligne et le second
 | `read_security_signals` | (aucun argument)                                                                                                    | (rôle sans `EXECUTE`) | toujours une ligne ; lecture seule           |
 | `claim_security_alerts` | tableau NULL, vide, de plus de 3 éléments, multidimensionnel, avec un NULL ou une catégorie inconnue (casse exacte) | (rôle sans `EXECUTE`) | ensemble vide si rien n'est dû ; idempotente |
 
+### Suppression du compte (ADR 0049)
+
+Migration `20261221090000`, [ADR 0049](adr/0049-suppression-du-compte.md). Le site appelle
+`supabase.rpc('delete_own_account')` avec le **client utilisateur** (jeton de l'utilisateur,
+jamais `service_role`), après avoir fait ressaisir le mot de passe (et le code TOTP) et enregistré
+une preuve de réauthentification pour la session (`record_session_reauthentication`).
+
+- `delete_own_account() returns text` : `SECURITY DEFINER`, `VOLATILE`, `search_path = ''`,
+  **aucun paramètre** (le compte et la session sont lus dans le JWT : aucune référence d'objet à
+  falsifier), `EXECUTE` pour `authenticated` **seulement** (ni `anon`, ni `service_role`, ni
+  `PUBLIC`). Première fonction `SECURITY DEFINER` de `public` exécutable par `authenticated`,
+  tenue par la liste blanche du test `008`. Dans l'ordre :
+  1. `auth.uid()` NULL : `42501` « opération non autorisée » ;
+  2. verrou consultatif de transaction `hashtextextended('account_deletion:' || uid, 0)` :
+     deux demandes simultanées du même compte se sérialisent ; la seconde refait les contrôles
+     sur l'état validé (sa session n'existe plus : `42501`, aucun second événement). Pris avant
+     les contrôles 3 et 4 pour cette raison (ADR 0049, D1) ;
+  3. `private.current_session_is_active_device()` faux (session inconnue, échue, d'un autre
+     compte, sans appareil, appareil non vérifié ou révoqué) : `42501`, même message ;
+  4. `private.request_is_recently_authenticated()` faux (premier facteur de plus de 10 minutes
+     par `amr` et sans preuve de réauthentification **de cette session**, ou `aal1` avec un
+     facteur MFA vérifié) : renvoie `reauthentication_required`, **rien n'est changé** ;
+  5. `record_audit_event('account_deleted', uid, uid)` ;
+  6. effacement des lignes du compte dans les tables de GoTrue **sans clé étrangère** (adresse lue
+     dans `auth.users`, ligne verrouillée, avant la suppression) :
+     - `auth.audit_log_entries` (payload `json` : email dans `actor_username` et
+       `traits.user_email`, IP dans `ip_address`) : `payload->>'actor_id'` ou
+       `payload->'traits'->>'user_id'` égal au compte, ou `actor_username` ou
+       `traits.user_email` égal à son adresse, sans casse. Pourquoi : ni la cascade ni l'API
+       d'administration ne les effacent, et la politique de confidentialité promet qu'il ne reste
+       que notre journal, sans email ;
+     - `auth.flow_state` : `user_id` ou `linking_target_id` égal au compte ;
+  7. `DELETE FROM auth.users` du compte ; nombre de lignes différent de 1 : `42501` et tout est
+     annulé ; sinon renvoie `deleted`.
+
+  `request_is_recently_authenticated` est `SECURITY INVOKER` sans `EXECUTE` pour les rôles de
+  l'API : appelée depuis le corps `SECURITY DEFINER`, elle s'exécute avec les droits du
+  propriétaire (`postgres`), comme depuis le trigger des appareils ; `auth.jwt()` lit toujours les
+  claims de la requête.
+
+  **Droits sur les tables de GoTrue** : en local (image Supabase, comme l'auto-hébergement),
+  `postgres` a `SELECT` et `DELETE` sur `auth.users`, `auth.audit_log_entries` et
+  `auth.flow_state` (droits de l'image, vérifiés par `054`, avec le contrat des colonnes utilisées).
+  **Hypothèse** pour Supabase Cloud : mêmes droits ; à vérifier en lecture seule avant le
+  déploiement (`has_table_privilege('postgres', …, 'delete')`). Un droit manquant ferait échouer
+  la fonction en entier (`42501`, rien de supprimé), jamais en silence. Le parcours `DELETE` de
+  `audit_log_entries` est séquentiel (aucun index sur le payload, table de GoTrue) : à surveiller
+  si ce journal grossit (délai de 8 s de `authenticated`).
+
+**Cascades** (une seule instruction, vérifiée par `054_account_deletion`) :
+
+| Depuis            | Supprimé                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth.users`      | `auth.sessions` (→ `mfa_amr_claims`, `refresh_tokens`, `private.device_challenges`, `private.session_reauthentications`), `auth.identities`, `auth.mfa_factors` (→ `private.mfa_enrollments` → `mfa_recovery_codes`), `private.mfa_totp_codes_used`, `public.profiles`                                                                                                                                                                                                    |
+| `public.profiles` | `devices` (→ `device_transfers`), `user_keys` (→ `user_key_backups`, `user_key_passkey_backups`), `contacts` et `contact_invitations` **dans les deux sens**, `calendars` (→ `calendar_recipients`, `items` → `item_keys`, `item_reactions`, `item_views`), ses `item_keys`, `item_reactions` et `item_views` sur les items des autres, `private.push_subscriptions`, `notification_claims`, `contact_invitation_cooldowns` (deux sens), `contact_invitation_email_state` |
+| `public.contacts` | ses lignes de destinataire dans les calendriers des autres (clé composite) ; le trigger `remove_item_keys` efface les clés, réactions et vues de **ce** destinataire seulement                                                                                                                                                                                                                                                                                            |
+
+- **Gel des items** (`items.apply_rules`, `BEFORE DELETE`) : ne bloque pas, car
+  `item_is_open_for_any_recipient` exige un calendrier non supprimé, et la cascade part de la
+  suppression du calendrier (déjà visible) : les items livrés et gelés partent avec lui.
+- **Appareils** (`devices.apply_rules`, `BEFORE UPDATE`) : l'action `ON DELETE SET NULL` de
+  `devices_session_id_fkey` (sessions supprimées avant les appareils) est admise par la branche
+  « session désignée qui n'existe plus » ; les appareils révoqués ont déjà `session_id` NULL.
+- **Clés étrangères `NO ACTION`** (`user_keys_published_by_device_id_fkey`,
+  `contacts_contact_id_verified_key_id_fkey`) : vérifiées en fin d'instruction, quand les lignes
+  qui référencent sont elles-mêmes supprimées par la cascade.
+- **Conservé** : `audit.audit_log` (notre journal, sans clé étrangère : `account_deleted` et les événements
+  antérieurs, purgés à 1 an), `private.released_pseudos` (pseudo gelé 30 jours par le trigger
+  `release_pseudo`), `private.auth_attempts` (empreintes à clé, purgées à 24 h). Les fichiers du
+  bucket `item-media` des items disparus sont désignés par `list_orphan_media` et supprimés par la
+  maintenance horaire (ADR 0049, D4).
+- Données des **autres comptes** : intactes, hors leurs liens avec le compte supprimé (contacts,
+  invitations et délais avec lui, sa ligne de destinataire et ses clés, réactions et vues dans
+  leurs calendriers, et ce qu'ils avaient reçu de lui : clés, réactions et vues sur ses items).
+
+| Résultat                    | Cas                                                                                                                         |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `deleted`                   | compte supprimé                                                                                                             |
+| `reauthentication_required` | authentification trop ancienne, preuve d'une autre session, `aal1` avec MFA vérifiée ; aucun changement, aucun journal      |
+| `42501`                     | pas de compte dans le JWT ; session sans appareil actif et vérifié du compte ; rôle sans `EXECUTE` (`anon`, `service_role`) |
+
 ## Conventions (vérifiées automatiquement)
 
 Les règles ci-dessous sont contrôlées sur **toute** table ou fonction, présente ou future, des
@@ -2806,6 +2895,7 @@ dans le dépôt, et non plus seulement par l'image Supabase, pour que l'auto-hé
 | `20261217090000` | `security_signals`                | Enum `private.security_signal` et table `private.security_signal_counts` (compteurs anonymes par tranche de 5 minutes, clé naturelle, purgés après 7 jours), `private.count_security_signal` ; `authorize_item_delivery` compte chaque refus d'accès (corps de 20261201090000 inchangé par ailleurs) ; `private.purge_security_signal_counts` et colonne `security_signal_counts` de `run_maintenance_purges` (`DROP` puis `CREATE`) ; `read_security_signals` et `claim_security_alerts` (service_role), enum `private.security_alert_category` et table `private.security_alert_state` (au plus un email par catégorie toutes les 6 h) ; retour arrière sans garde (compteurs et état perdus) (8c-1, ADR 0040)                                                                       |
 | `20261218090000` | `device_transfers`                | Table `public.device_transfers` (transferts des clés entre appareils par QR code, ADR 0047 : clés publiques éphémères, enveloppe effacée à la relève, 5 minutes, clés étrangères composites, RLS sans politique ni droit), clé candidate `devices_user_id_id_key`, six fonctions `service_role` (`start`, `join`, `poll`, `seal`, `deliver`, `cancel_device_transfer`), valeurs `device_transfer_delivered` de `audit.audit_action` et `device_transfer` de `private.auth_attempt_action` (10 par heure et par compte, 30 par heure et par IP), relève comptée sur `key_backup_delivery`, `private.purge_device_transfers` et colonne `device_transfers` de `run_maintenance_purges`                                                                                                   |
 | `20261219090000` | `device_transfer_poll_counter`    | Valeur `device_transfer_poll` de `private.auth_attempt_action` (interrogations et annulations d'un transfert entre appareils : 600 par heure et par IP, verrou de 15 min doublé, plafond 1 h ; règle par compte déclarée, non atteinte), couple `('device_transfer_poll', 'ip')` de la liste fermée en comptage seulement, commentaires de `poll_device_transfer` et `cancel_device_transfer` ; retour arrière avec reconstruction de l'enum, refusé s'il reste un compteur `device_transfer_poll` (ADR 0047, PR B)                                                                                                                                                                                                                                                                    |
+| `20261221090000` | `account_deletion`                | Valeur `account_deleted` de `audit.audit_action` ; fonction `public.delete_own_account()` (`SECURITY DEFINER`, `EXECUTE` pour `authenticated` seulement : appareil vérifié, authentification récente, verrou par compte, journal, effacement des lignes du compte dans `auth.audit_log_entries` et `auth.flow_state`, puis `DELETE` de `auth.users` et cascades), aucune table ni politique modifiée ; retour arrière avec reconstruction de l'enum, refusé s'il reste un événement `account_deleted` (ADR 0049)                                                                                                                                                                                                                                                                       |
 
 ## Contraintes du format cryptographique
 
