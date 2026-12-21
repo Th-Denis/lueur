@@ -27,6 +27,17 @@ updates:
       # restent dans des PR séparées, à relire individuellement.
       minor-and-patch:
         update-types: [minor, patch]
+    # Majeures d'Expo ignorées jusqu'au lancement de l'application mobile
+    # (étape 10, après la bêta web ; accord de Thibaut du 2026-12-21). Pourquoi :
+    # un SDK Expo se monte d'un bloc (expo, expo-router, expo-* et React Native),
+    # alors que Dependabot propose chaque paquet seul, ce qui mélange deux SDK
+    # dans le lockfile. Les mineures et correctifs restent suivis. À retirer au
+    # début de l'étape 10, avec la montée du SDK faite à la main.
+    ignore:
+      - dependency-name: 'expo'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'expo-*'
+        update-types: ['version-update:semver-major']
     commit-message:
       prefix: 'chore(deps)'
 
