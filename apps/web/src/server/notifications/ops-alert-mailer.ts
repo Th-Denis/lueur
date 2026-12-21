@@ -3,7 +3,8 @@
  *
  * Destinataire : `LUEUR_OPS_ALERT_EMAIL`, l'adresse de l'équipe qui exploite
  * Lueur, jamais celle d'un utilisateur. Contenu : les catégories déclenchées,
- * leurs nombres et la fenêtre (« dernière heure »). Rien d'autre : ni compte,
+ * leurs nombres et la fenêtre (« dernière heure », ou 24 heures pour la
+ * sortie de données, ADR 0051). Rien d'autre : ni compte,
  * ni email, ni adresse IP, ni empreinte, ni lien (règles 5 et 10). La base ne
  * fournit d'ailleurs que des nombres (D1).
  *
@@ -19,6 +20,18 @@ import type { Transporter } from 'nodemailer';
 import type { OpsAlertMailer, SecuritySignals } from '../../features/maintenance/application/ports';
 import type { SecurityAlertCategory } from '../../features/maintenance/application/security-alerts';
 import { createSmtpTransport, type MailerConfiguration } from './security-mailer';
+
+/**
+ * Octets en mébioctets arrondis à l'unité : un nombre lisible, sans autre
+ * précision utile pour une alerte (les seuils `egress` sont des multiples de
+ * 512 Mio, ADR 0051).
+ *
+ * @param bytes - Nombre d'octets.
+ * @returns Par exemple « 1 024 Mio ».
+ */
+function formatMebibytes(bytes: number): string {
+  return `${Math.round(bytes / (1024 * 1024)).toLocaleString('fr-FR')} Mio`;
+}
 
 /** Libellé et lignes chiffrées de chaque catégorie (textes fixes). */
 const CATEGORY_LINES: Readonly<
@@ -45,6 +58,13 @@ const CATEGORY_LINES: Readonly<
       `Refus de livraison (case pas encore ouverte, autre compte, photo inconnue) : ${String(signals.accessRefused)}`,
     ],
   },
+  egress: {
+    title: 'Sortie de données',
+    lines: (signals) => [
+      `Volume livré à tous les comptes sur 24 h : ${formatMebibytes(signals.deliveredBytes24h)}`,
+      `Plus gros volume livré à un seul compte sur 24 h : ${formatMebibytes(signals.maxAccountDeliveredBytes24h)}`,
+    ],
+  },
 };
 
 /**
@@ -52,7 +72,7 @@ const CATEGORY_LINES: Readonly<
  *
  * @param categories - Catégories à signaler (réservées, ou en dépassement
  *   fort), dans l'ordre d'affichage.
- * @param signals - Nombres de la dernière heure.
+ * @param signals - Nombres de la dernière heure (24 h pour le volume livré).
  * @returns Sujet et texte brut. Pourquoi pas de HTML : un email d'exploitation
  *   n'a pas besoin de mise en forme, et le texte seul ne peut rien injecter.
  * @example
@@ -73,10 +93,10 @@ export function composeOpsAlertEmail(
       .map((category) => CATEGORY_LINES[category].title.toLowerCase())
       .join(', ')})`,
     text: [
-      'Comportement anormal détecté sur la dernière heure (ADR 0040).',
+      'Comportement anormal détecté sur la dernière heure, ou sur 24 heures pour la sortie de données (ADR 0040, ADR 0051).',
       ...sections,
       'Aucune donnée de compte n’est jointe. Suivre la procédure d’incident (docs/securite/incident.md) pour enquêter dans le journal de sécurité.',
-      'Prochaine alerte de la même catégorie : pas avant 6 heures, sauf dépassement fort (5 fois le seuil), signalé à chaque passage horaire.',
+      'Prochaine alerte de la même catégorie : pas avant 6 heures, sauf dépassement fort (5 fois le seuil ; pour la sortie de données, 2 Gio au total ou un compte à son quota de 1 Gio), signalé à chaque passage horaire.',
     ].join('\n\n'),
   };
 }

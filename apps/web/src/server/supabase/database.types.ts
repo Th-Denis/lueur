@@ -923,8 +923,10 @@ export type Database = {
         Args: Record<PropertyKey, never>;
         Returns: {
           access_refused_count: number;
+          delivered_bytes_24h: number;
           download_heavy_count: number;
           download_locked_count: number;
+          max_account_delivered_bytes_24h: number;
           sign_in_failed_count: number;
           sign_in_locked_count: number;
           sign_in_throttled_count: number;
@@ -1027,6 +1029,7 @@ export type Database = {
           contact_invitation_cooldowns: number;
           contact_invitations: number;
           device_transfers: number;
+          download_volume_buckets: number;
           expired_sessions: number;
           pending_items: number;
           released_pseudos: number;

@@ -222,8 +222,9 @@ select is(
   enum_range(null::private.security_signal)::text[], array['item_access_refused'],
   'private.security_signal : item_access_refused seulement');
 select is(
-  enum_range(null::private.security_alert_category)::text[], array['sign_in', 'downloads', 'access_refused'],
-  'private.security_alert_category : sign_in, downloads, access_refused');
+  enum_range(null::private.security_alert_category)::text[], array['sign_in', 'downloads', 'access_refused', 'egress'],
+  'private.security_alert_category : sign_in, downloads, access_refused (egress ajoutée par la migration '
+  '20261221203045, ADR 0051)');
 select col_is_pk('private', 'security_signal_counts', array['signal', 'bucket_start'],
   'security_signal_counts : clé primaire naturelle (signal, bucket_start)');
 select col_is_pk('private', 'security_alert_state', array['category'],
@@ -277,8 +278,10 @@ select ok(
 select is(
   pg_get_function_result('public.read_security_signals()'::regprocedure),
   'TABLE(sign_in_failed_count integer, sign_in_throttled_count integer, sign_in_locked_count integer, '
-  'download_heavy_count integer, download_locked_count integer, access_refused_count integer)',
-  'read_security_signals renvoie six entiers nommés');
+  'download_heavy_count integer, download_locked_count integer, access_refused_count integer, '
+  'delivered_bytes_24h bigint, max_account_delivered_bytes_24h bigint)',
+  'read_security_signals renvoie six entiers nommés (puis deux bigint de volume, ADR 0051, migration '
+  '20261221203045)');
 select is(
   pg_get_function_result('public.claim_security_alerts(text[])'::regprocedure), 'SETOF text',
   'claim_security_alerts renvoie un ensemble de textes');
@@ -286,10 +289,10 @@ select is(
   pg_get_function_result('public.run_maintenance_purges()'::regprocedure),
   'TABLE(audit_events bigint, auth_attempts bigint, released_pseudos bigint, contact_invitations bigint, '
   'contact_invitation_cooldowns bigint, calendars bigint, pending_items bigint, security_signal_counts bigint, '
-  'device_transfers bigint, expired_sessions bigint)',
+  'device_transfers bigint, expired_sessions bigint, download_volume_buckets bigint)',
   'run_maintenance_purges : colonne security_signal_counts ajoutée après pending_items (puis device_transfers, '
-  'ADR 0047, migration 20261218090000, et expired_sessions, ADR 0050, en dernier depuis la migration '
-  '20261221100000)');
+  'ADR 0047, migration 20261218090000, expired_sessions, ADR 0050, migration 20261221100000, et '
+  'download_volume_buckets, ADR 0051, en dernier depuis la migration 20261221203045)');
 select ok(
   pg_get_functiondef('public.claim_security_alerts(text[])'::regprocedure)
     ~ 'on conflict on constraint security_alert_state_pkey\s+do update set last_sent_at = excluded\.last_sent_at\s+where s\.last_sent_at <= now\(\) - interval ''6 hours''',
@@ -538,8 +541,8 @@ select throws_ok($$ select * from public.claim_security_alerts(null) $$, '22023'
 select throws_ok($$ select * from public.claim_security_alerts('{}'::text[]) $$, '22023', null,
   'claim_security_alerts(tableau vide) : 22023');
 select throws_ok(
-  $$ select * from public.claim_security_alerts(array['sign_in', 'downloads', 'access_refused', 'sign_in']) $$,
-  '22023', null, 'claim_security_alerts(plus de 3 éléments) : 22023');
+  $$ select * from public.claim_security_alerts(array['sign_in', 'downloads', 'access_refused', 'egress', 'sign_in']) $$,
+  '22023', null, 'claim_security_alerts(plus de 4 éléments, ADR 0051) : 22023');
 select throws_ok($$ select * from public.claim_security_alerts(array['sign_in', 'unknown']) $$, '22023', null,
   'claim_security_alerts(catégorie inconnue) : 22023');
 select throws_ok($$ select * from public.claim_security_alerts(array['SIGN_IN']) $$, '22023', null,

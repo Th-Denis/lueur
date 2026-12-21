@@ -128,6 +128,12 @@ allowBuilds:
 # Correctifs de sécurité de dépendances indirectes. Chaque entrée est justifiée
 # et à retirer dès que le paquet parent embarque lui-même la version corrigée.
 overrides:
+  # GHSA-rwwr-mcmf-whxp (haute : récursion non bornée dans l'analyse des plist
+  # binaires) : plist 3.1.1, tiré par simple-plist (xcode, @expo/config-plugins),
+  # outil de préparation des builds natifs d'Expo, jamais livré dans le site ni
+  # dans l'app. La 5.0.1 corrige ; elle passe en module ES mais garde parse et
+  # build, que simple-plist appelle (vérifié par un aller-retour le 2026-12-21).
+  'simple-plist>plist': 5.0.1
   # GHSA-g3hv-75wg-m249 (déni de service, modéré) : @expo/fingerprint 58
   # dépend de minimatch ^10.2.6, vulnérable ; la 11.0.10 est corrigée et garde
   # la même API. Outil de build uniquement, jamais livré dans l'app.

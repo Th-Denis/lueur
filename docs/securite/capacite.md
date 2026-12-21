@@ -85,7 +85,23 @@ Conséquences :
 - La même limite est un levier de déni de service : un compte destinataire qui télécharge en
   boucle peut l'épuiser. Risque accepté pendant l'alpha ; limite de débit sur les
   téléchargements et alerte sur la sortie de données exigées avant la bêta (SECURITY.md,
-  « Conditions de mise en ligne de la bêta »).
+  « Conditions de mise en ligne de la bêta »). Réponses en place depuis le 2026-12-21
+  ([ADR 0051](../adr/0051-quota-de-volume.md), lot C de la revue 8d-3) :
+  - **quota de volume par compte** : 1 Gio livré par 24 heures glissantes, refusé au-delà comme
+    le quota de fichiers. Un seul compte ne peut donc consommer qu'environ un cinquième de la
+    sortie mensuelle du plan gratuit par jour, contre près de 100 Gio avec le seul compteur de
+    2 000 fichiers ;
+  - **alerte `egress`** à l'adresse d'exploitation : 1 Gio livré au total sur 24 h (le plan
+    gratuit en permet environ 170 Mio par jour en moyenne) ou 512 Mio pour un seul compte ;
+    relancée à chaque passage horaire au-delà de 2 Gio au total ou d'un compte au quota.
+    Plusieurs comptes ensemble sont signalés, pas bloqués.
+
+  Restent : la limite par IP à la passerelle (lot D) et la réserve N1 : un compte qui appelle
+  directement l'Edge Function de révélation reçoit un chemin signé réutilisable pendant 60 s,
+  sans limite de téléchargements parallèles, et contourne le quota comme l'alerte. Réserver la
+  fonction au serveur du site est une condition de la bêta. Les volumes comptés sont ceux des
+  autorisations (taille des fichiers), pas la sortie facturée par Supabase.
+
 - Le stockage suit : une trentaine de calendriers de photos, quelques-uns s'ils contiennent des
   vidéos.
 - La puissance mesurée en section 1 n'est pas le facteur limitant à l'échelle d'une bêta entre amis.

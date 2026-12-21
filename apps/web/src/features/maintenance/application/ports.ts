@@ -8,7 +8,8 @@
  * suivant (une heure plus tard) reprend là où celui-ci s'est arrêté.
  *
  * Depuis l'étape 8c (ADR 0040) : signaux de sécurité et alertes à
- * l'adresse d'exploitation.
+ * l'adresse d'exploitation ; depuis le lot C (ADR 0051), volume livré sur
+ * 24 h dans ces signaux.
  */
 import type { SecurityAlertCategory } from './security-alerts';
 
@@ -48,8 +49,9 @@ export interface OrphanMediaRemover {
 }
 
 /**
- * Signaux de sécurité de la dernière heure (étape 8c, ADR 0040, D1) : des
- * nombres seulement, aucun compte, aucune adresse, aucune empreinte.
+ * Signaux de sécurité (étape 8c, ADR 0040, D1) : des nombres seulement,
+ * aucun compte, aucune adresse, aucune empreinte. Fenêtre de la dernière
+ * heure, sauf les deux volumes livrés, sur 24 h glissantes (ADR 0051, D2).
  */
 export interface SecuritySignals {
   /** Échecs de connexion (journal de sécurité, `sign_in_failed`). */
@@ -64,12 +66,25 @@ export interface SecuritySignals {
   readonly downloadLocked: number;
   /** Refus de livraison (case pas encore ouverte, autre compte, item inconnu). */
   readonly accessRefused: number;
+  /**
+   * Octets livrés à tous les comptes sur les 24 dernières heures (ADR 0051,
+   * D2). Pourquoi 24 h et non la dernière heure : la sortie de données se
+   * mesure à la journée ; une heure chargée ne dit rien du mois.
+   */
+  readonly deliveredBytes24h: number;
+  /**
+   * Plus gros volume livré à un seul compte sur 24 h (octets ; 0 si aucun).
+   * Le compte lui-même n'est jamais renvoyé : l'enquête se fait en base
+   * (procédure d'incident).
+   */
+  readonly maxAccountDeliveredBytes24h: number;
 }
 
 /** Base de données : signaux de sécurité et réservation des alertes. */
 export interface SecuritySignalStore {
   /**
-   * Lit les signaux de la dernière heure (`public.read_security_signals`).
+   * Lit les signaux (`public.read_security_signals`) : dernière heure, et
+   * 24 h glissantes pour le volume livré.
    *
    * @returns Les nombres, ou `null` si la base ne répond pas ou répond une
    *   forme inattendue.
@@ -80,7 +95,7 @@ export interface SecuritySignalStore {
    * ne renvoie que les catégories qui n'ont pas eu d'email depuis 6 h, et
    * note l'envoi avant qu'il ait lieu.
    *
-   * @param categories - Catégories déclenchées (1 à 3, sans doublon).
+   * @param categories - Catégories déclenchées (1 à 4, sans doublon).
    * @returns Les catégories réservées, ou `null` si la base ne répond pas.
    */
   claimAlerts(categories: readonly SecurityAlertCategory[]): Promise<readonly string[] | null>;
@@ -94,7 +109,8 @@ export interface OpsAlertMailer {
    * @param categories - Catégories à signaler (réservées en base, ou en
    *   dépassement fort malgré un email de moins de 6 h, N3), dans l'ordre
    *   d'affichage.
-   * @param signals - Nombres de la dernière heure (seule donnée variable).
+   * @param signals - Nombres de la dernière heure, 24 h pour le volume livré
+   *   (seule donnée variable).
    * @returns `false` si l'envoi a échoué.
    */
   send(categories: readonly SecurityAlertCategory[], signals: SecuritySignals): Promise<boolean>;

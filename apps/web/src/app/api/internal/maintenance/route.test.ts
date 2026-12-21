@@ -22,7 +22,8 @@
  * - ni le secret ni un nom de fichier dans le journal technique ;
  * - alertes (8c, ADR 0040) : contrôlées après la maintenance, même quand
  *   elle répond 503 (la réponse reste 503 vide) ; `alerts` vaut 1 quand un
- *   email est parti ; une panne des signaux, ou un assemblage des
+ *   email est parti (dont `egress`, ADR 0051, sans aucun volume dans la
+ *   réponse) ; une panne des signaux, ou un assemblage des
  *   dépendances qui lève, ne change pas la réponse et écrit
  *   `security_signals_unavailable` ; aucune alerte contrôlée pour une
  *   requête refusée.
@@ -288,6 +289,22 @@ describe('POST /api/internal/maintenance : alertes sur comportements anormaux (A
     expect(alerts.sent.map((mail) => mail.categories)).toEqual([['access_refused']]);
     // La maintenance est passée avant le contrôle (purges en premier).
     expect(doubles.calls[0]).toBe('store.runPurges');
+  });
+
+  it('envoie une alerte egress à 1 Gio livré sur 24 h, sans aucun volume dans la réponse', async () => {
+    // Arrange : seuil exact du volume total (ADR 0051, D2), en octets.
+    alerts.settings.signals = { ...QUIET_SIGNALS, deliveredBytes24h: 1_073_741_824 };
+
+    // Act
+    const response = await POST(request(`Bearer ${SECRET}`));
+
+    // Assert : mêmes quatre clés qu'avant, l'alerte est partie.
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(JSON.parse(body)).toEqual({ rows: 0, files: 0, failed: 0, alerts: 1 });
+    expect(body).not.toContain('1073741824');
+    expect(alerts.sent.map((mail) => mail.categories)).toEqual([['egress']]);
+    expect(technicalEvents()).toContain('security_alert_egress');
   });
 
   it('répond alerts: 0 quand l’email d’alerte échoue, sans changer le statut', async () => {

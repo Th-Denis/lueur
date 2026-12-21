@@ -6,7 +6,8 @@
  *
  * 1. la base renvoie des nombres sur la dernière heure (échecs de connexion,
  *    compteurs verrouillés, comptes qui téléchargent beaucoup, refus de
- *    livraison), jamais un compte, une adresse ou une empreinte (D1) ;
+ *    livraison) et sur 24 h glissantes (volume livré au total et au plus gros
+ *    compte, ADR 0051), jamais un compte, une adresse ou une empreinte (D1) ;
  * 2. ce module les compare aux seuils de l'ADR (D3) et en tire des
  *    catégories déclenchées ;
  * 3. chaque catégorie déclenchée est signalée au journal technique, puis
@@ -29,14 +30,23 @@ import {
 import type { OpsAlertMailer, SecuritySignals, SecuritySignalStore } from './ports';
 
 /** Catégories d'alerte, dans l'ordre d'affichage (liste fermée, D3). */
-export const SECURITY_ALERT_CATEGORIES = ['sign_in', 'downloads', 'access_refused'] as const;
+export const SECURITY_ALERT_CATEGORIES = [
+  'sign_in',
+  'downloads',
+  'access_refused',
+  'egress',
+] as const;
+
+/** Un mébioctet, pour écrire les seuils de volume lisiblement. */
+const MEBIBYTE = 1024 * 1024;
 
 /** Catégorie d'alerte. */
 export type SecurityAlertCategory = (typeof SECURITY_ALERT_CATEGORIES)[number];
 
 /**
- * Seuils de déclenchement (ADR 0040, D3), sur la dernière heure. Une
- * catégorie est déclenchée dès qu'UN de ses signaux atteint son seuil.
+ * Seuils de déclenchement (ADR 0040, D3), sur la dernière heure, sauf
+ * `egress` sur 24 h glissantes (ADR 0051, D2). Une catégorie est déclenchée
+ * dès qu'UN de ses signaux atteint son seuil.
  *
  * Pourquoi ces valeurs (alpha et bêta, quelques dizaines de comptes) : un
  * utilisateur qui se trompe de mot de passe, ou qui regarde tout un
@@ -49,6 +59,10 @@ export const SECURITY_ALERT_THRESHOLDS: Readonly<
   sign_in: { signInFailed: 50, signInThrottled: 20, signInLocked: 5 },
   downloads: { downloadHeavy: 1, downloadLocked: 1 },
   access_refused: { accessRefused: 20 },
+  // ADR 0051, D2 : sur 24 h glissantes. 1 Gio au total annonce un mois au-delà
+  // de la sortie du plan gratuit (environ 170 Mio par jour en moyenne) ; un
+  // compte à 512 Mio a consommé la moitié de son quota de volume.
+  egress: { deliveredBytes24h: 1024 * MEBIBYTE, maxAccountDeliveredBytes24h: 512 * MEBIBYTE },
 };
 
 /**
@@ -58,15 +72,62 @@ export const SECURITY_ALERT_THRESHOLDS: Readonly<
  * Pourquoi : sans cela, un attaquant pourrait déclencher exprès une
  * catégorie (20 refus sur des items inconnus) pour occuper le créneau de
  * 6 h, puis lancer la vraie attaque sans qu'aucun email ne parte. Le passage
- * étant horaire, ce rappel envoie au plus un email par heure.
+ * étant horaire, ce rappel envoie au plus un email par heure. Certaines
+ * catégories ont un seuil fort fixé à la main (`STRONG_OVERSHOOT_THRESHOLDS`).
  */
 export const STRONG_OVERSHOOT_FACTOR = 5;
+
+/**
+ * Seuils de dépassement fort fixés à la main, quand « 5 fois le seuil » serait
+ * inatteignable ou trop tardif (relecture de sécurité du lot C, N2).
+ *
+ * Pourquoi pour `egress` : un compte ne peut pas dépasser son quota de 1 Gio
+ * (5 × 512 Mio ne serait jamais atteint), et 5 Gio au total, c'est déjà toute
+ * la sortie du mois. Sans ces valeurs, un attaquant qui occupe le créneau de
+ * 6 h avec un seul compte à 512 Mio ferait ensuite sortir plusieurs gibioctets
+ * sans nouvel email. Un compte au quota (1 Gio) ou 2 Gio au total relancent
+ * donc l'alerte à chaque passage horaire. Un compte peut atteindre 1 Gio pile
+ * (le quota permet de l'atteindre, pas de le dépasser) : le seuil fort par
+ * compte reste atteignable.
+ *
+ * Les catégories absentes de cette table gardent `STRONG_OVERSHOOT_FACTOR`
+ * fois leur seuil (voir `strongThreshold`).
+ */
+export const STRONG_OVERSHOOT_THRESHOLDS: Readonly<
+  Partial<Record<SecurityAlertCategory, Readonly<Partial<Record<keyof SecuritySignals, number>>>>>
+> = {
+  egress: { deliveredBytes24h: 2048 * MEBIBYTE, maxAccountDeliveredBytes24h: 1024 * MEBIBYTE },
+};
+
+/**
+ * Seuil de dépassement fort d'un signal : la valeur fixée à la main si elle
+ * existe, sinon `STRONG_OVERSHOOT_FACTOR` fois le seuil.
+ *
+ * @param category - Catégorie du signal.
+ * @param signal - Signal, champ de `SecuritySignals`.
+ * @param threshold - Seuil ordinaire du signal (`SECURITY_ALERT_THRESHOLDS`).
+ * @returns Le seuil de dépassement fort, dans la même unité que le signal
+ *   (nombre d'événements, ou octets pour `egress`).
+ * @example
+ * ```ts
+ * strongThreshold('access_refused', 'accessRefused', 20); // 100 (5 × 20)
+ * strongThreshold('egress', 'maxAccountDeliveredBytes24h', 512 * 1024 * 1024); // 1 Gio (fixé)
+ * ```
+ */
+export function strongThreshold(
+  category: SecurityAlertCategory,
+  signal: keyof SecuritySignals,
+  threshold: number,
+): number {
+  return STRONG_OVERSHOOT_THRESHOLDS[category]?.[signal] ?? threshold * STRONG_OVERSHOOT_FACTOR;
+}
 
 /** Code du journal technique de chaque catégorie. */
 const CATEGORY_EVENTS: Readonly<Record<SecurityAlertCategory, TechnicalEvent>> = {
   sign_in: 'security_alert_sign_in',
   downloads: 'security_alert_downloads',
   access_refused: 'security_alert_access_refused',
+  egress: 'security_alert_egress',
 };
 
 /** Dépendances du contrôle des alertes. */
@@ -88,7 +149,7 @@ export interface SecurityAlertOutcome {
 /**
  * Catégories déclenchées par des signaux.
  *
- * @param signals - Nombres de la dernière heure.
+ * @param signals - Nombres de la dernière heure (24 h pour le volume livré).
  * @returns Les catégories dont au moins un signal atteint son seuil, dans
  *   l'ordre de `SECURITY_ALERT_CATEGORIES`.
  * @example
@@ -105,10 +166,11 @@ export function triggeredCategories(signals: SecuritySignals): SecurityAlertCate
 }
 
 /**
- * Catégories en dépassement fort : au moins un signal à
- * `STRONG_OVERSHOOT_FACTOR` fois son seuil.
+ * Catégories en dépassement fort : au moins un signal à son seuil fort
+ * (`strongThreshold` : valeur fixée à la main, sinon
+ * `STRONG_OVERSHOOT_FACTOR` fois le seuil).
  *
- * @param signals - Nombres de la dernière heure.
+ * @param signals - Nombres de la dernière heure (24 h pour le volume livré).
  * @returns Les catégories concernées, dans l'ordre d'affichage.
  * @example
  * ```ts
@@ -119,7 +181,8 @@ export function stronglyTriggeredCategories(signals: SecuritySignals): SecurityA
   return SECURITY_ALERT_CATEGORIES.filter((category) =>
     Object.entries(SECURITY_ALERT_THRESHOLDS[category]).some(
       ([signal, threshold]) =>
-        signals[signal as keyof SecuritySignals] >= threshold * STRONG_OVERSHOOT_FACTOR,
+        signals[signal as keyof SecuritySignals] >=
+        strongThreshold(category, signal as keyof SecuritySignals, threshold),
     ),
   );
 }

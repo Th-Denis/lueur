@@ -187,8 +187,9 @@ select is(
   pg_get_function_result('public.run_maintenance_purges()'::regprocedure),
   'TABLE(audit_events bigint, auth_attempts bigint, released_pseudos bigint, contact_invitations bigint, '
   'contact_invitation_cooldowns bigint, calendars bigint, pending_items bigint, security_signal_counts bigint, '
-  'device_transfers bigint, expired_sessions bigint)',
-  'run_maintenance_purges : colonne expired_sessions ajoutée en dernier');
+  'device_transfers bigint, expired_sessions bigint, download_volume_buckets bigint)',
+  'run_maintenance_purges : colonne expired_sessions ajoutée après device_transfers (download_volume_buckets, '
+  'ADR 0051, en dernier depuis la migration 20261221203045)');
 select ok(
   has_table_privilege('postgres', 'auth.sessions', 'delete')
     and has_table_privilege('postgres', 'auth.refresh_tokens', 'delete')

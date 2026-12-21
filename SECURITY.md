@@ -29,7 +29,9 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > ADR 0040) et la procédure d'incident est écrite (8c-2, `docs/securite/incident.md`) ; le scan
 > dynamique OWASP ZAP tourne en CI (8d-1, ADR 0043), les tests de charge k6 aussi (8d-2,
 > ADR 0044, capacité dans `docs/securite/capacite.md`) ; restent à mettre en place avant la bêta :
-> revue de sécurité (8d-3), capacité au-delà des quotas du plan gratuit de Supabase Cloud,
+> revue de sécurité (8d-3 : lots A à C traités, ADR 0049 à 0051 ; lots D et E à faire),
+> capacité au-delà des quotas du plan gratuit de Supabase Cloud, Edge Function de révélation
+> réservée au serveur du site (N1, ADR 0051),
 > limite de débit à la passerelle (ADR 0039, D3), sauvegardes quotidiennes
 > chiffrées et restauration testée (voir « Conditions de mise en ligne de la bêta » dans les
 > limites assumées). Ce modèle de menace décrit la cible ; chaque
@@ -1238,7 +1240,10 @@ parcours : [ARCHITECTURE.md](ARCHITECTURE.md#révélation-des-fichiers-chiffrés
   expéditeur ou destinataire actuel avec sa clé, et heure **du serveur** au moins égale à
   l'instant `reveal_local` lu dans son fuseau **effectif**. L'URL signée vaut **60 s** et ne vise
   que l'objet de la révision actuelle. Le web passe par sa route `GET /api/item-reveal/…`, le
-  mobile appellera la fonction directement : une seule porte pour tous les clients.
+  mobile appellera la fonction directement : une seule porte pour tous les clients. Aujourd'hui,
+  tout compte peut aussi appeler la fonction directement avec son jeton et recevoir le chemin
+  signé (limite élevée N1 du lot C) : la réserver au serveur du site est une condition de mise
+  en ligne de la bêta (voir [Limites assumées](#limites-assumées)).
 - **Aucun oracle** : item inconnu, d'un autre calendrier, pas encore ouvert, destinataire retiré
   donnent tous la même réponse (NULL en base, 404 pour la fonction et la route). Réponses sans
   corps ni détail (règle 5), `Cache-Control: no-store`, aucun en-tête CORS sur la fonction.
@@ -1273,6 +1278,22 @@ parcours : [ARCHITECTURE.md](ARCHITECTURE.md#révélation-des-fichiers-chiffrés
   verrouillé reçoit la même réponse quel que soit l'item. Depuis 8c-1 (ADR 0040, D2), chaque refus
   incrémente aussi un compteur **anonyme** par tranche de 5 minutes (ni compte, ni item, ni IP),
   lu par les alertes d'exploitation (voir « Supervision et alertes »).
+- **Quota de volume par compte** (lot C de la revue 8d-3, ASVS 2.4.1 et 15.2.2 ;
+  [ADR 0051](docs/adr/0051-quota-de-volume.md), en place depuis le 2026-12-21) : en plus du nombre
+  de fichiers, `authorize_item_delivery` borne le **volume** livré à un compte à **1 Gio par
+  24 heures glissantes** (`private.download_volume_quota()`, seule définition). Chaque livraison
+  accordée ajoute la taille vérifiée du fichier demandé (`items.photo_size` ou
+  `items.thumbnail_size`, contrôlée contre le stockage à la confirmation de l'envoi) au compte, par
+  tranches d'une heure (`private.download_volume_buckets`, aucun droit pour les rôles de l'API,
+  purgée après 25 h, effacée avec le compte) ; l'aperçu de l'expéditeur compte aussi. Un compte
+  déjà au quota est refusé **avant** le contrôle d'accès, quel que soit l'item (aucun oracle) ;
+  une livraison qui ferait dépasser le quota est refusée sans gel ni journal. Même refus que le
+  quota de fichiers (23514, 429 vide, message existant « trop de téléchargements ») : ni le
+  plafond atteint, ni le reste, ni le volume ne sont dits (règle 5). Les refus d'accès n'ajoutent
+  aucun octet. Ajout sous verrou consultatif propre au compte : deux livraisons simultanées ne
+  peuvent pas dépasser le quota ensemble. Limites : le quota borne les **autorisations**, pas les
+  octets réellement servis (N1, voir [Limites assumées](#limites-assumées)) ; plusieurs comptes
+  ensemble ne sont pas bloqués, seulement signalés par l'alerte `egress`.
 - **Pas de SSRF** : le serveur web ne suit jamais un hôte reçu. Le chemin signé est vérifié par
   une expression exacte (préfixe `/storage/v1/object/sign/item-media/`, segments UUID, révision,
   rôle, jeton), puis préfixé par l'adresse de Supabase de **sa** configuration. Dans la fonction,
@@ -1747,8 +1768,10 @@ l'ordre : journal de sécurité de plus d'un an, compteurs de tentatives oubliab
   par passage ;
 - puis, depuis 8c-1 et l'ADR 0047, les tranches de compteurs de signaux de plus de 7 jours et les
   transferts entre appareils expirés ou relevés ;
-- **sessions Supabase Auth échues** (ADR 0050), en dernier et **isolées** : voir
-  [Durée des sessions](#durée-des-sessions-adr-0050).
+- **sessions Supabase Auth échues** (ADR 0050), **isolées** : voir
+  [Durée des sessions](#durée-des-sessions-adr-0050) ;
+- **tranches de volume livré** sorties de la fenêtre de 24 h du quota (ADR 0051), en dernier :
+  rien n'est gardé plus de 25 heures.
 
 Un verrou consultatif empêche deux passages simultanés (le second ne fait rien).
 
@@ -1785,8 +1808,9 @@ Décisions : [ADR 0040](docs/adr/0040-alertes-comportements-anormaux.md) ; fonct
 
 **Ce qui est surveillé** (specs § 7 : pics de téléchargements, d'échecs de connexion, de refus
 d'accès avant date). À chaque passage de la maintenance horaire, après les purges, le serveur lit
-`public.read_security_signals()` (`service_role` seulement) : **une ligne d'entiers** sur la
-dernière heure, jamais un compte, une adresse ou une empreinte (D1) :
+`public.read_security_signals()` (`service_role` seulement) : **une ligne de nombres**, sur la
+dernière heure sauf le volume livré (24 h glissantes, ADR 0051), jamais un compte, une adresse ou
+une empreinte (D1) :
 
 - échecs et blocages de connexion (journal de sécurité, `sign_in_failed`, `sign_in_throttled`) et
   compteurs de connexion verrouillés ;
@@ -1796,15 +1820,25 @@ dernière heure, jamais un compte, une adresse ou une empreinte (D1) :
   compte, item inconnu), comptés **anonymement** par tranche de 5 minutes, tranches purgées après
   7 jours (D2). Tous les refus sont comptés, pas seulement « avant la date » : les distinguer
   exigerait une seconde règle d'accès à côté de `can_access_item`, et l'interface ne demande
-  jamais le fichier d'une case fermée.
+  jamais le fichier d'une case fermée ;
+- depuis le lot C ([ADR 0051](docs/adr/0051-quota-de-volume.md), D2), sur les **24 dernières
+  heures** (fenêtre du quota de volume, 24 à 25 h) : le volume total livré à tous les comptes
+  (`delivered_bytes_24h`) et le plus gros volume livré à un seul compte
+  (`max_account_delivered_bytes_24h`), en octets, sans jamais dire quel compte. C'est un
+  indicateur d'anomalie, pas un compteur de facturation : il compte les autorisations, pas les
+  réponses de l'API ni les URL signées réutilisées (N1).
 
 **Seuils** (D3, dans le code : `features/maintenance/application/security-alerts.ts`, testés) :
 
-| Catégorie        | Déclenchée si, sur la dernière heure                                                  |
+| Catégorie        | Déclenchée si, sur la dernière heure (24 h pour `egress`)                             |
 | ---------------- | ------------------------------------------------------------------------------------- |
 | `sign_in`        | au moins 50 échecs, ou 20 blocages, ou 5 compteurs de connexion verrouillés           |
 | `downloads`      | au moins 1 compte à 1 000 téléchargements, ou 1 compteur de téléchargement verrouillé |
 | `access_refused` | au moins 20 refus de livraison                                                        |
+| `egress`         | au moins 1 Gio livré au total, ou 512 Mio à un seul compte (moitié de son quota)      |
+
+Pourquoi ces seuils `egress` : le plan gratuit de Supabase Cloud permet environ 170 Mio de sortie
+par jour en moyenne (5 Go par mois) ; une journée à 1 Gio annonce un dépassement du mois.
 
 **Email sans donnée** (D4, règles 5 et 10) : un email groupé part à l'adresse d'exploitation
 `LUEUR_OPS_ALERT_EMAIL` (jamais celle d'un utilisateur), par le même transport SMTP que les emails
@@ -1819,10 +1853,14 @@ même si deux passages se chevauchent. Une catégorie réservée dont l'email é
 (trace `security_alert_mail_failed`) plutôt que de risquer un envoi par passage pendant une panne
 SMTP. Exception (relecture 8c-1, N3) : une catégorie dont un signal atteint **5 fois son seuil**
 part même dans le délai de 6 h, au plus une fois par heure, pour qu'un attaquant ne puisse pas
-occuper le créneau avec quelques refus avant de lancer la vraie attaque.
+occuper le créneau avec quelques refus avant de lancer la vraie attaque. Pour `egress`, les seuils
+forts sont fixés à la main (relecture de sécurité du lot C, N2 ;
+`STRONG_OVERSHOOT_THRESHOLDS`) : **2 Gio** au total ou **1 Gio** pour un compte (un compte au
+quota). « 5 fois le seuil » serait inatteignable pour un compte (borné à 1 Gio) et trop tardif au
+total (5 Gio, toute la sortie du mois).
 
 **Journal technique** (codes anonymes) : `security_alert_sign_in`, `security_alert_downloads`,
-`security_alert_access_refused` pour chaque catégorie déclenchée, qu'un email parte ou non ;
+`security_alert_access_refused`, `security_alert_egress` pour chaque catégorie déclenchée, qu'un email parte ou non ;
 `security_signals_unavailable` si la lecture ou la réservation échoue ; `security_alert_mail_failed`
 si l'email échoue. Le contrôle des alertes ne lève jamais et ne change pas la réponse de la
 maintenance ; il a lieu même si les purges ont échoué. La réponse de la route ne donne que le
@@ -1967,7 +2005,8 @@ annulations d'un transfert comptés par `device_transfer_poll` (600 par heure et
 l'action serveur, aucun compteur par compte, ADR 0047) ; réauthentifications des réglages des
 appareils comptées sur `sign_in` et, si MFA, `mfa_verify`, comme une connexion (3d) ;
 téléchargements des fichiers chiffrés comptés par `item_download`, refus compris (par compte en
-base, par IP dans la route web, étape 6) ; changements des préférences de notification comptés
+base, par IP dans la route web, étape 6), et bornés en volume depuis l'ADR 0051 (1 Gio par compte
+sur 24 h glissantes, livraisons accordées seulement, en base) ; changements des préférences de notification comptés
 par `notification_settings` (par IP dans l'action serveur, 50 par 24 h, étape 7b-1), comme, depuis
 7b-2, l'activation et la désactivation des notifications push d'un appareil ; dépôts de fichiers
 chiffrés comptés par `media_upload` (par compte, 800 par 24 h, après le compteur par IP
@@ -2500,6 +2539,26 @@ Supabase Cloud** (étape 9).
   menée depuis de nombreux comptes vérifiés, l'attente sur la ligne du compteur anonyme des refus
   pourrait dépasser un délai d'exécution et annuler la transaction du refus, avec sa consommation
   du compteur `item_download` (relecture 8c-1, N2) : ni fichier ni information obtenus.
+- **URL signée réutilisable par un appelant direct de `reveal-item`** (relecture de sécurité du
+  lot C, **N1, gravité élevée**, antérieure au lot C ; ADR 0051, Conséquences) : l'Edge Function
+  de révélation répond à tout compte qui l'appelle directement avec son jeton et lui renvoie le
+  chemin signé. Une URL signée de Supabase Storage vaut 60 s et n'est pas à usage unique (le
+  jeton est vérifié au début de chaque téléchargement) : pendant ces 60 s, un client scripté peut
+  lancer des **téléchargements parallèles illimités** du même fichier, pour une seule
+  autorisation comptée. Une vidéo de 50 Mio (la sienne suffit : l'aperçu de l'expéditeur est
+  autorisé) téléchargée cent fois représente toute la sortie d'un mois du plan gratuit. **Ni le
+  quota de volume ni l'alerte `egress` ne le voient** : ils bornent les autorisations, pas les
+  octets servis. Le site, lui, télécharge le fichier une seule fois et ne transmet jamais l'URL
+  (règle 11). Décision de Thibaut du 2026-12-21 : **réserver l'Edge Function au serveur
+  Next.js**, dans une PR séparée, avant la bêta (condition de mise en ligne ci-dessous) ; risque
+  accepté pendant l'alpha (deux personnes connues).
+- **Quota de volume contourné à plusieurs comptes** (ADR 0051) : le quota est par compte ;
+  plusieurs comptes ensemble ne sont pas bloqués, seulement signalés par l'alerte `egress` (seuil
+  total de 1 Gio). Un quota global qui refuserait les livraisons a été écarté : une attaque
+  bloquerait tous les destinataires. La limite par IP à la passerelle (lot D) complétera. Un
+  compte proche de son quota peut aussi demander sans limite si un item lui est ouvert (refus
+  23514 non compté, relecture du lot C, N3) : il n'apprend que ce qu'une livraison lui aurait
+  donné, et les sondes sur des items fermés ou inconnus restent comptées.
 - **Suppression du compte** (ADR 0049) :
   - **délai d'exécution** : la cascade s'exécute en une seule instruction, soumise au
     `statement_timeout` de 8 s du rôle `authenticated` ; un compte très fourni qui le dépasserait
@@ -2529,8 +2588,11 @@ Supabase Cloud** (étape 9).
   - revue de sécurité (8d-3) : grille ASVS 5.0 niveau 2 faite le 2026-12-21
     ([docs/securite/asvs.md](docs/securite/asvs.md)) ; son lot A, la suppression du compte depuis
     l'application (exigence 14.2.4), est traité par l'ADR 0049 et son lot B, la durée des sessions,
-    par l'ADR 0050 (2026-12-21) ; ses lots C à E (quota de sortie, hébergement de la bêta,
-    durcissements courts) sont à corriger avant la bêta ; la procédure d'incident est écrite (8c-2) ;
+    par l'ADR 0050 (2026-12-21) ; son lot C, le quota de sortie, est traité le 2026-12-21 par
+    l'ADR 0051 pour la partie volume et alerte (quota de 1 Gio par compte sur 24 h, alerte
+    `egress`), sa limite par IP à la passerelle étant reportée au lot D, avec la réserve N1
+    (ci-dessous) ; ses lots D et E (hébergement de la bêta, durcissements courts) sont à
+    corriger avant la bêta ; la procédure d'incident est écrite (8c-2) ;
     le scan ZAP tourne
     en CI depuis 8d-1 (ADR 0043) et les tests de charge depuis 8d-2 (ADR 0044), tous deux contre
     la copie de la CI et non contre la production ;
@@ -2545,8 +2607,15 @@ Supabase Cloud** (étape 9).
     peut épuiser la sortie de données du mois et couper le service pour tous. Avant la bêta :
     limite de débit sur les téléchargements (règle 13), en plus des compteurs quotidiens
     `item_download` actuels (2 000 par compte, 3 000 par IP, trop larges pour ce risque), et
-    alerte sur la consommation de sortie de données. Risque accepté pendant l'alpha (cercle
-    restreint de personnes connues).
+    alerte sur la consommation de sortie de données. **Traité en partie le 2026-12-21**
+    (ADR 0051) : quota de volume par compte et alerte `egress` en place ; restent la limite par
+    IP à la passerelle (lot D) et la condition suivante. Risque accepté pendant l'alpha (cercle
+    restreint de personnes connues) ;
+  - **Edge Function `reveal-item` réservée au serveur Next.js** (décision de Thibaut du
+    2026-12-21, relecture de sécurité du lot C, N1) : tant qu'un compte peut l'appeler
+    directement, il reçoit un chemin signé réutilisable 60 s et contourne le quota de volume
+    (voir « URL signée réutilisable » ci-dessus). PR séparée, avant la bêta ; l'accès du futur
+    client mobile sera décidé avec lui.
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
   accidents mais ne résiste pas à un contournement volontaire.
 

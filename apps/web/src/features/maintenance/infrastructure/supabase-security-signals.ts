@@ -2,7 +2,8 @@
  * Adaptateur Supabase des signaux de sécurité (étape 8c, ADR 0040).
  *
  * - Lecture : `public.read_security_signals()` (`service_role`), une ligne
- *   d'entiers sur la dernière heure, jamais un compte ni une empreinte (D1).
+ *   d'entiers sur la dernière heure, plus deux volumes en octets sur 24 h
+ *   glissantes (ADR 0051, D2), jamais un compte ni une empreinte (D1).
  * - Réservation : `public.claim_security_alerts(p_categories)`
  *   (`service_role`), qui ne renvoie que les catégories sans email depuis
  *   6 h et note l'envoi avant qu'il ait lieu (D4).
@@ -25,10 +26,18 @@ const SIGNAL_COLUMNS: Readonly<Record<keyof SecuritySignals, string>> = {
   downloadHeavy: 'download_heavy_count',
   downloadLocked: 'download_locked_count',
   accessRefused: 'access_refused_count',
+  deliveredBytes24h: 'delivered_bytes_24h',
+  maxAccountDeliveredBytes24h: 'max_account_delivered_bytes_24h',
 };
 
 /**
  * Dit si une valeur est un compteur valide (entier sûr, positif ou nul).
+ *
+ * Pourquoi `Number.isSafeInteger` suffit aussi pour les volumes (colonnes
+ * `bigint`, reçues en nombre JSON) : un entier sûr va jusqu'à 2^53 - 1 octets
+ * (8 Pio), très loin de tout volume livré en 24 h ; au-delà, la valeur
+ * perdrait sa précision et compterait pour une panne plutôt que d'être
+ * arrondie en silence.
  *
  * @param value - Valeur reçue de la base.
  * @returns `true` si c'est un compteur.

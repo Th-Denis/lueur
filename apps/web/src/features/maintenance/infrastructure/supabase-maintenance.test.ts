@@ -4,8 +4,9 @@
  *
  * Règles protégées :
  * - purges (`run_maintenance_purges`, sans paramètre) : aucune ligne (verrou
- *   tenu par un autre passage) → 0 ; sinon somme des 10 compteurs (dont
- *   `expired_sessions` depuis l'ADR 0050) ; un compteur absent, négatif, non
+ *   tenu par un autre passage) → 0 ; sinon somme des 11 compteurs (dont
+ *   `expired_sessions` depuis l'ADR 0050 et `download_volume_buckets`
+ *   depuis l'ADR 0051) ; un compteur absent, négatif, non
  *   entier, non numérique ou NULL → `null` (panne, jamais un total faux ;
  *   NULL est la réponse de la base quand la purge isolée des sessions
  *   échoue) ; erreur, réponse non tableau, exception → `null` ;
@@ -28,7 +29,7 @@ import {
   createSupabaseOrphanMediaRemover,
 } from './supabase-maintenance';
 
-/** Ligne de compteurs complète (total : 55). */
+/** Ligne de compteurs complète (total : 66). */
 const COUNTERS = {
   audit_events: 1,
   auth_attempts: 2,
@@ -40,6 +41,7 @@ const COUNTERS = {
   security_signal_counts: 8,
   device_transfers: 9,
   expired_sessions: 10,
+  download_volume_buckets: 11,
 };
 
 /** Chemin bien formé, de la forme écrite par la base. */
@@ -74,7 +76,7 @@ function storageClient(answer: { data: unknown; error: unknown } | Error) {
 }
 
 describe('createSupabaseMaintenanceStore : runPurges', () => {
-  it('appelle run_maintenance_purges sans paramètre et additionne les 10 compteurs', async () => {
+  it('appelle run_maintenance_purges sans paramètre et additionne les 11 compteurs', async () => {
     // Arrange
     const { client, rpc } = rpcClient({ data: [COUNTERS], error: null });
 
@@ -82,7 +84,7 @@ describe('createSupabaseMaintenanceStore : runPurges', () => {
     const total = await createSupabaseMaintenanceStore(client).runPurges();
 
     // Assert
-    expect(total).toBe(55);
+    expect(total).toBe(66);
     expect(rpc).toHaveBeenCalledExactlyOnceWith('run_maintenance_purges');
   });
 
@@ -117,6 +119,25 @@ describe('createSupabaseMaintenanceStore : runPurges', () => {
     // Act + Assert
     await expect(createSupabaseMaintenanceStore(client).runPurges()).resolves.toBeNull();
   });
+
+  it.each([
+    ['négatif', -1],
+    ['non entier', 2.5],
+    ['null', null],
+  ])(
+    'renvoie null si le compteur download_volume_buckets est %s (ADR 0051)',
+    async (_label, value) => {
+      // Arrange : la purge des tranches de volume n'est pas isolée en base ;
+      // une valeur inattendue reste une panne, jamais un total faux.
+      const { client } = rpcClient({
+        data: [{ ...COUNTERS, download_volume_buckets: value }],
+        error: null,
+      });
+
+      // Act + Assert
+      await expect(createSupabaseMaintenanceStore(client).runPurges()).resolves.toBeNull();
+    },
+  );
 
   it.each([
     ['une erreur de la base', { data: null, error: { message: 'boom', code: 'XX000' } }],
