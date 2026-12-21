@@ -1,7 +1,9 @@
 -- =============================================================================
 -- Tests de la règle « session liée à un appareil actif » (B1, pgTAP) :
 --   - private.current_session_is_active_device() : vraie seulement pour une
---     session existante, du bon compte, non échue (not_after), liée à un
+--     session existante, du bon compte, non échue (not_after, et durée de
+--     vie de Lueur : 90 jours au plus, 30 jours sans renouvellement au plus,
+--     ADR 0050 ; cas détaillés dans 055_session_lifetime), liée à un
 --     appareil non révoqué ET vérifié (N7) ;
 --   - une session sans appareil ne lit ni n'écrit aucune donnée sensible
 --     (sauvegarde, appareils, publication de clés), mais peut enregistrer son
@@ -27,7 +29,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(28);
+select plan(30);
 
 -- -----------------------------------------------------------------------------
 -- Arrange (propriétaire de la base)
@@ -257,6 +259,29 @@ select is(private.current_session_is_active_device(), false,
   'session arrivée à sa fin de vie (not_after) : la fonction renvoie faux');
 reset role;
 update auth.sessions set not_after = null where id = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1';
+
+-- ADR 0050 : durée maximale (90 jours) et inactivité (30 jours), même avec
+-- un appareil actif et vérifié.
+update auth.sessions
+set created_at = now() - interval '91 days', refreshed_at = (now() - interval '1 hour') at time zone 'UTC'
+where id = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1';
+set local role authenticated;
+select pg_temp.as_a('a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1');
+select is(private.current_session_is_active_device(), false,
+  'session ouverte il y a 91 jours, renouvelée il y a une heure : la fonction renvoie faux (durée maximale)');
+reset role;
+update auth.sessions
+set created_at = now() - interval '60 days', refreshed_at = (now() - interval '31 days') at time zone 'UTC'
+where id = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1';
+set local role authenticated;
+select pg_temp.as_a('a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1');
+select is(private.current_session_is_active_device(), false,
+  'session sans renouvellement depuis 31 jours : la fonction renvoie faux (inactivité)');
+reset role;
+-- Retour aux dates des fixtures (NULL : aucune échéance calculable, voir
+-- private.session_expires_at) pour que les tests suivants ne dépendent pas
+-- de la durée de vie.
+update auth.sessions set created_at = null, refreshed_at = null where id = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1';
 
 -- -----------------------------------------------------------------------------
 -- Session détachée par GoTrue

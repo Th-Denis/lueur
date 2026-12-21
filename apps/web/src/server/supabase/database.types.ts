@@ -1026,6 +1026,7 @@ export type Database = {
           contact_invitation_cooldowns: number;
           contact_invitations: number;
           device_transfers: number;
+          expired_sessions: number;
           pending_items: number;
           released_pseudos: number;
           security_signal_counts: number;

@@ -312,8 +312,9 @@ select is(
   pg_get_function_result('public.run_maintenance_purges()'::regprocedure),
   'TABLE(audit_events bigint, auth_attempts bigint, released_pseudos bigint, contact_invitations bigint, '
   'contact_invitation_cooldowns bigint, calendars bigint, pending_items bigint, security_signal_counts bigint, '
-  'device_transfers bigint)',
-  'run_maintenance_purges : colonne device_transfers ajoutée en dernier');
+  'device_transfers bigint, expired_sessions bigint)',
+  'run_maintenance_purges : colonne device_transfers ajoutée après security_signal_counts (expired_sessions, '
+  'ADR 0050, en dernier depuis la migration 20261221100000)');
 
 select results_eq(
   $$ select p.max_attempts, p.window_length, p.base_lockout, p.max_lockout

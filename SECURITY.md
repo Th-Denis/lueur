@@ -143,7 +143,9 @@ utilisateurs. Un test des jetons refuse toute URL externe dans le thème.
 **Authentification** (web en place, étapes 3b-1 et 3b-2 ; clés et vérification des appareils sur
 le web en place, étape 3c-1 ; restauration sur un nouvel appareil en place, étape 3c-2 ; gestion
 des appareils en place, étape 3d) — jetons
-d'accès de 15 minutes avec rotation des refresh tokens, mots de passe de 12 caractères minimum,
+d'accès de 15 minutes avec rotation des refresh tokens, sessions bornées à 30 jours d'inactivité
+et 90 jours au plus (ADR 0050, voir [Durée des sessions](#durée-des-sessions-adr-0050)), mots de
+passe de 12 caractères minimum,
 email confirmé, réponses identiques que le compte existe ou non, vérification Have I Been Pwned ;
 MFA TOTP proposée, avec codes de secours et emails d'alerte sans contenu. Détail : sections
 [Authentification web](#authentification-web),
@@ -1657,7 +1659,11 @@ l'ordre : journal de sécurité de plus d'un an, compteurs de tentatives oubliab
   une marge à une tâche en cours. **Aucune restauration** n'existe, ni avant ni après la purge ;
 - **items en attente depuis plus de 24 h** (`updated_at`, pour qu'un remplacement en cours d'un
   item ancien ne soit pas supprimé) : envoi abandonné, la ligne disparaît (cascade : clés), 1 000
-  par passage.
+  par passage ;
+- puis, depuis 8c-1 et l'ADR 0047, les tranches de compteurs de signaux de plus de 7 jours et les
+  transferts entre appareils expirés ou relevés ;
+- **sessions Supabase Auth échues** (ADR 0050), en dernier et **isolées** : voir
+  [Durée des sessions](#durée-des-sessions-adr-0050).
 
 Un verrou consultatif empêche deux passages simultanés (le second ne fait rien).
 
@@ -1741,6 +1747,61 @@ nombre d'emails envoyés (`alerts`, 0 ou 1).
 `maintenance_store_unavailable`, etc.) ne sont lus que dans les logs de l'hébergeur. Pas de
 Sentry ni d'autre service de supervision tiers pour l'instant (décision de Thibaut du
 2026-12-07).
+
+## Durée des sessions (ADR 0050)
+
+En place depuis le 2026-12-21 (lot B de la revue 8d-3, ASVS 7.1.1, 7.3.1 et 7.3.2). Décisions et
+raisons : [ADR 0050](docs/adr/0050-duree-des-sessions.md) ; fonctions :
+[DATA_MODEL.md](docs/DATA_MODEL.md#durée-de-vie-des-sessions-adr-0050-migration-20261221100000).
+
+**Deux durées** : une session Supabase Auth meurt après **30 jours sans renouvellement** du jeton
+(inactivité) et, quoi qu'il arrive, **90 jours après son ouverture**. Avant, le refresh token
+tournant la renouvelait indéfiniment : une session ouverte sur un appareil perdu, vendu ou
+partagé restait valable tant que personne ne la révoquait. Écart assumé avec NIST 800-63B (AAL2 :
+30 minutes et 12 heures) : les photos sont protégées par le chiffrement de bout en bout et
+l'appareil vérifié, pas par la session seule, et les opérations sensibles exigent déjà une
+authentification de moins de 10 minutes (ADR 0010, 0012, 0049).
+
+**Imposées en base, pas dans GoTrue** : le réglage `sessions` de GoTrue est une option payante de
+Supabase Cloud, et aucune fonctionnalité propre au cloud n'est admise (CLAUDE.md) ; la règle tient
+de la même façon sur l'instance auto-hébergée. Un critère unique, `private.session_expires_at`
+(durées écrites une seule fois, en heures pour ne pas dépendre du fuseau de la connexion), sert à
+deux mécanismes complémentaires :
+
+- **contrôle d'accès** : `private.current_session_is_active_device()` (RLS de toutes les données
+  sensibles) et `private.session_has_verified_device()` (actions serveur, dont la livraison des
+  fichiers par `authorize_item_delivery`) refusent une session échue, à la seconde près, même
+  sans purge. Changement d'une fonction utilisée par la RLS : signalé dans la PR (règle 6) ;
+- **purge horaire** : `private.purge_expired_sessions()`, appelée par la route de maintenance,
+  supprime de `auth.sessions` les sessions échues (1 000 par passage). Elle seule empêche GoTrue
+  de renouveler la session : sans elle, un renouvellement remettrait `refreshed_at` à l'heure
+  courante et « ressusciterait » une session inactive. La cascade de GoTrue supprime ses refresh
+  tokens ; l'appareil lié est détaché (comme après une déconnexion), et une reconnexion crée un
+  nouvel appareil, revérifié par le coffre local.
+
+**Marge de deux heures** : la purge supprime une session deux heures avant que le contrôle
+d'accès ne la refuse, pour que GoTrue la refuse d'abord (renvoi propre vers `/connexion` au lieu
+d'une erreur) et qu'un passage manqué ou retardé de la tâche ne laisse pas une session inactive
+être ressuscitée. Durées effectives : entre 30 jours moins deux heures et 30 jours d'inactivité,
+entre 90 jours moins deux heures et 90 jours au plus.
+
+**Purge isolée** : un échec de la purge des sessions (droit manquant, interblocage avec un
+renouvellement de GoTrue) ne défait que ses propres suppressions ; les autres purges de la tâche
+sont conservées, le compteur `expired_sessions` revient NULL et la route de maintenance signale
+la panne (`maintenance_store_unavailable`, 503). Aucun détail d'erreur n'est journalisé ni
+renvoyé (règle 5), et aucun événement d'audit n'est écrit par session purgée : une expiration
+n'est pas un événement de sécurité.
+
+**Effet visible** : au premier chargement de page qui suit la purge, la garde constate que la
+session a disparu et renvoie vers la connexion ; le journal technique note un avertissement
+`auth_provider_error` (`session_not_found`), comme après une déconnexion à distance, qui
+n'indique pas une panne de GoTrue. Sur un poste partagé, la déconnexion « appareil partagé »
+reste le bon geste : un onglet resté ouvert garde la session vivante (voir les limites assumées).
+
+**Tests** : pgTAP `055_session_lifetime` (critère, frontières, replis de dates, marge, purge,
+isolement de son échec) et `056_session_lifetime_actions` (livraison et actions serveur refusées
+pour une session échue, maintenance), e2e `session-lifetime.spec.ts` (purge par la route de
+maintenance puis renvoi vers la connexion et revérification de l'appareil).
 
 ## Comptes, appareils et journal de sécurité
 
@@ -2213,6 +2274,38 @@ Supabase Cloud** (étape 9).
   prévenu par email et la remise est journalisée.
 - **Jeton d'accès d'un appareil révoqué** : il reste valable jusqu'à son expiration (15 min), mais
   ne donne plus accès aux données sensibles.
+- **Durée des sessions : ce qu'elle ne couvre pas** (ADR 0050, Conséquences ; relecture de
+  sécurité, N1 à N4 et N7) :
+  - **fonctions annexes** : les transferts entre appareils (ADR 0047), `mark_device_verified`,
+    `record_session_reauthentication` et l'amorçage des clés ne lisent que `not_after` ; une
+    session échue n'y est arrêtée que par la purge (avec sa marge) et par la durée du JWT
+    (15 minutes). Aucune n'ouvre de donnée en clair sans la RLS ou les actions serveur, qui
+    refusent la session ; le pire cas (purge en panne et refresh token volé d'une session de plus
+    de 90 jours) est d'obtenir une sauvegarde de clés chiffrée, comme avant l'ADR 0050. Suite
+    prévue : un prédicat unique de session vivante pour ces fonctions ;
+  - **abonnements push rattachés au compte** : un navigateur dont la session est purgée continue
+    de recevoir les notifications du compte, sans contenu (règle 10), comme après une révocation
+    (voir « Révoquer un appareil ne coupe pas ses notifications push » ci-dessous) ; il ne
+    révèle que l'activité du compte et ne se retire qu'en se reconnectant. Suite prévue :
+    rattacher l'abonnement à l'appareil ;
+  - **onglet ouvert = activité** : l'activité est le renouvellement du jeton, pas un geste de
+    l'utilisateur. Un onglet resté ouvert qui interroge le serveur (pastille des calendriers
+    reçus) garde la session vivante : un poste partagé laissé ouvert n'expire qu'au bout de
+    90 jours. La déconnexion « appareil partagé » reste le bon geste ;
+  - **arrêt de la tâche de maintenance non alerté** : si la tâche horaire s'arrête, la durée
+    maximale reste imposée par le contrôle d'accès, mais plus l'inactivité (un renouvellement
+    ressuscite la session), et les fonctions annexes ne sont plus bornées que par le JWT. Aucune
+    alerte automatique ne signale cet arrêt (`journalctl -u 'lueur-internal@*'`,
+    [docs/securite/incident.md](docs/securite/incident.md)), comme pour les autres purges de
+    l'ADR 0022 ;
+  - **hypothèses sur Supabase Cloud, à vérifier en lecture seule avant le déploiement** :
+    `postgres` a le droit `DELETE` sur `auth.sessions`
+    (`select has_table_privilege('postgres', 'auth.sessions', 'delete')` ; sans lui, la purge
+    échoue et la tâche le signale, le contrôle d'accès refuse toujours les sessions échues) ;
+    aucune session n'a `created_at` à NULL (ancre de la durée maximale ; à défaut, l'ouverture
+    est repliée sur `updated_at` puis `refreshed_at`, et une session sans aucune date n'a pas
+    d'échéance calculable : elle ne serait ni refusée ni purgée) ; GoTrue écrit `refreshed_at`, colonne sans
+    fuseau, en **UTC** (sinon l'inactivité serait décalée du fuseau du processus GoTrue).
 - **Compte sans MFA et déconnexion d'un autre appareil** (3d, accepté en autonomie le
   2026-11-30, ADR 0012) : une session vérifiée volée et le mot de passe suffisent à déconnecter
   un autre appareil. Ce n'est pas un pouvoir nouveau : depuis 3b-2, toute session (étape MFA
@@ -2331,7 +2424,8 @@ Supabase Cloud** (étape 9).
   - revue de sécurité (8d-3) : grille ASVS 5.0 niveau 2 faite le 2026-12-21
     ([docs/securite/asvs.md](docs/securite/asvs.md)) ; ses lots A à E (suppression du compte,
     durée des sessions, quota de sortie, hébergement de la bêta, durcissements courts) sont à
-    corriger avant la bêta ; la procédure d'incident est écrite (8c-2) ; le scan ZAP tourne
+    corriger avant la bêta : lot B (durée des sessions) traité par l'ADR 0050 ; lots A, C, D et E
+    à corriger ; la procédure d'incident est écrite (8c-2) ; le scan ZAP tourne
     en CI depuis 8d-1 (ADR 0043) et les tests de charge depuis 8d-2 (ADR 0044), tous deux contre
     la copie de la CI et non contre la production ;
   - **capacité au-delà du plan gratuit de Supabase Cloud** (8d-2,

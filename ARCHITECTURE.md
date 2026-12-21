@@ -42,7 +42,8 @@ sécurité dans [SECURITY.md](SECURITY.md).
 > par le planificateur ; voir [ADR 0023](docs/adr/0023-emails-plafond-et-invitations-differees.md)
 > et [Contacts et invitations](#contacts-et-invitations-étapes-4b-et-4c)), après l'étape 8a
 > (hygiène des données : route interne de maintenance appelée
-> chaque heure, purges des lignes échues, des calendriers supprimés et des envois abandonnés,
+> chaque heure, purges des lignes échues, des calendriers supprimés et des envois abandonnés
+> (et, depuis l'ADR 0050, des sessions échues),
 > nettoyage des fichiers orphelins, compteur par compte des dépôts ; voir
 > [Hygiène des données](#hygiène-des-données-étape-8a) ; depuis 8c-1, alertes sur comportements
 > anormaux contrôlées par la même route, voir [ADR 0040](docs/adr/0040-alertes-comportements-anormaux.md)
@@ -1894,7 +1895,7 @@ sequenceDiagram
   R->>R: isAuthorizedInternalRequest (temps constant)
   Note over R: sinon : 404 vide identique, code internal_route_refused
   R->>DB: run_maintenance_purges()
-  DB->>DB: verrou consultatif ; purges existantes ; calendriers supprimés depuis 24 h (50) ; items pending depuis 24 h (1 000)
+  DB->>DB: verrou consultatif ; purges existantes ; calendriers supprimés depuis 24 h (50) ; items pending depuis 24 h (1 000) ; signaux, transferts ; sessions échues (1 000, isolée, ADR 0050)
   DB-->>R: compteurs (aucune ligne si le verrou est tenu)
   loop au plus 10 lots, 4 minutes
     R->>DB: list_orphan_media(500)
@@ -1919,7 +1920,13 @@ sequenceDiagram
 2. **Purges de lignes** (D2, `features/maintenance/application/maintenance.ts`, `runPurges`) : la
    base exécute, sous un verrou consultatif, les purges déjà écrites (journal, compteurs, pseudos
    gelés, invitations), puis supprime les calendriers supprimés logiquement depuis plus de 24 h
-   et les items restés `pending` depuis plus de 24 h (`updated_at`), avec leurs cascades.
+   et les items restés `pending` depuis plus de 24 h (`updated_at`), avec leurs cascades, les
+   tranches de signaux de plus de 7 jours (8c-1), les transferts entre appareils expirés ou
+   relevés (ADR 0047) et, en dernier, les sessions Supabase Auth échues (30 jours d'inactivité
+   ou 90 jours, marge de 2 heures, ADR 0050, voir
+   [Durée des sessions](SECURITY.md#durée-des-sessions-adr-0050)). Cette dernière purge est
+   isolée : son échec ne défait pas les autres, mais son compteur revient NULL et le passage est
+   signalé comme une panne.
 3. **Fichiers orphelins** (D3, `removeOrphans`) : la base désigne, l'API de stockage supprime.
    Un orphelin est un objet de `item-media` créé depuis plus d'une heure qui n'est pas un fichier
    de la révision actuelle d'un item existant. Le passage s'arrête au premier lot incomplet (les
@@ -1981,7 +1988,14 @@ limites : [SECURITY.md](SECURITY.md#supervision-et-alertes-étape-8c-1).
   ou toutes renseignées). Compteurs par IP `contact_invitation` (envoi) et, depuis 4b,
   `contact_change` (acceptation, refus, retrait, vérification).
 - Une session n'accède aux données sensibles que si elle est liée à un appareil actif et vérifié
-  (`private.current_session_is_active_device()`, exigée par la RLS).
+  et n'a pas dépassé sa durée de vie (`private.current_session_is_active_device()`, exigée par
+  la RLS ; durée de vie depuis l'ADR 0050).
+- Durée des sessions ([ADR 0050](docs/adr/0050-duree-des-sessions.md), migration
+  `20261221100000`) : critère unique `private.session_expires_at` (30 jours sans renouvellement,
+  90 jours au plus), lu par `current_session_is_active_device` et
+  `session_has_verified_device` ; purge `private.purge_expired_sessions` dans
+  `public.run_maintenance_purges` (nouvelle colonne `expired_sessions`, isolée). Aucune nouvelle
+  table.
 - Les écritures sensibles qui combinent plusieurs règles (pseudo, vérification d'un appareil,
   remise de la sauvegarde, inscription abandonnée, preuve de réauthentification) passent par des
   fonctions `public` réservées à `service_role`, appelées par les actions serveur Next.js (pseudo

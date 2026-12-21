@@ -22,7 +22,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(52);
+select plan(55);
 
 -- -----------------------------------------------------------------------------
 -- 1. Garde-fous (vues temporaires : évaluées à chaque lecture)
@@ -195,6 +195,16 @@ select col_type_is('auth', 'sessions', 'user_id', 'uuid',
   'GoTrue : auth.sessions.user_id est un uuid (propriétaire de la session)');
 select col_type_is('auth', 'sessions', 'not_after', 'timestamp with time zone',
   'GoTrue : auth.sessions.not_after existe (fin de vie, lue par current_session_is_active_device)');
+-- Durée de vie des sessions (ADR 0050, private.session_expires_at) : dates
+-- d'ouverture, de modification et de dernier renouvellement. refreshed_at
+-- est SANS fuseau (GoTrue y écrit de l'UTC, converti par at time zone 'UTC') :
+-- si GoTrue en changeait le type, la conversion serait à revoir.
+select col_type_is('auth', 'sessions', 'created_at', 'timestamp with time zone',
+  'GoTrue : auth.sessions.created_at est un timestamptz (durée maximale, session_expires_at)');
+select col_type_is('auth', 'sessions', 'updated_at', 'timestamp with time zone',
+  'GoTrue : auth.sessions.updated_at est un timestamptz (repli de l''inactivité, session_expires_at)');
+select col_type_is('auth', 'sessions', 'refreshed_at', 'timestamp without time zone',
+  'GoTrue : auth.sessions.refreshed_at est un timestamp sans fuseau écrit en UTC (inactivité, session_expires_at)');
 -- auth.sessions.aal : exigé à 'aal2' sur la session de preuve de
 -- public.record_session_reauthentication (compte avec MFA vérifiée, 3d).
 select col_type_is('auth', 'sessions', 'aal', 'auth.aal_level',
