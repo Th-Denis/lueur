@@ -4,9 +4,11 @@
  *
  * Règles protégées :
  * - purges (`run_maintenance_purges`, sans paramètre) : aucune ligne (verrou
- *   tenu par un autre passage) → 0 ; sinon somme des 8 compteurs ; un
- *   compteur absent, négatif, non entier ou non numérique → `null` (panne,
- *   jamais un total faux) ; erreur, réponse non tableau, exception → `null` ;
+ *   tenu par un autre passage) → 0 ; sinon somme des 10 compteurs (dont
+ *   `expired_sessions` depuis l'ADR 0050) ; un compteur absent, négatif, non
+ *   entier, non numérique ou NULL → `null` (panne, jamais un total faux ;
+ *   NULL est la réponse de la base quand la purge isolée des sessions
+ *   échoue) ; erreur, réponse non tableau, exception → `null` ;
  * - orphelins (`list_orphan_media`, `p_limit`) : seuls les noms bien formés
  *   sont rendus ; chemin absolu, `..`, caractère hors ASCII visible (espace,
  *   contrôle, non ASCII), nom vide ou de plus de 1 024 caractères, nom non
@@ -26,7 +28,7 @@ import {
   createSupabaseOrphanMediaRemover,
 } from './supabase-maintenance';
 
-/** Ligne de compteurs complète (total : 45). */
+/** Ligne de compteurs complète (total : 55). */
 const COUNTERS = {
   audit_events: 1,
   auth_attempts: 2,
@@ -37,6 +39,7 @@ const COUNTERS = {
   pending_items: 7,
   security_signal_counts: 8,
   device_transfers: 9,
+  expired_sessions: 10,
 };
 
 /** Chemin bien formé, de la forme écrite par la base. */
@@ -71,7 +74,7 @@ function storageClient(answer: { data: unknown; error: unknown } | Error) {
 }
 
 describe('createSupabaseMaintenanceStore : runPurges', () => {
-  it('appelle run_maintenance_purges sans paramètre et additionne les 8 compteurs', async () => {
+  it('appelle run_maintenance_purges sans paramètre et additionne les 10 compteurs', async () => {
     // Arrange
     const { client, rpc } = rpcClient({ data: [COUNTERS], error: null });
 
@@ -79,7 +82,7 @@ describe('createSupabaseMaintenanceStore : runPurges', () => {
     const total = await createSupabaseMaintenanceStore(client).runPurges();
 
     // Assert
-    expect(total).toBe(45);
+    expect(total).toBe(55);
     expect(rpc).toHaveBeenCalledExactlyOnceWith('run_maintenance_purges');
   });
 

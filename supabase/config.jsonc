@@ -409,6 +409,11 @@
     },
 
     // Configure logged in session timeouts.
+    // Lueur : laissé commenté. La durée des sessions (30 jours d'inactivité,
+    // 90 jours au plus) est imposée en base, contrôle d'accès et purge horaire
+    // (ADR 0050, migration 20261221100000) : ce réglage est une option payante
+    // de Supabase Cloud. En auto-hébergement, il peut être activé EN PLUS, avec
+    // des durées cohérentes avec l'ADR (pas les valeurs d'exemple ci-dessous).
     // "sessions": {
     //   // Force log out after the specified duration.
     //   "timebox": "24h",

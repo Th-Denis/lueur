@@ -69,16 +69,13 @@ requête doit être liée à un appareil actif **et vérifié**. La règle est �
 `private.current_session_is_active_device()`, vraie si la session du JWT (claim `session_id`) :
 
 1. existe dans `auth.sessions` et appartient à `auth.uid()` ;
-2. n'a pas dépassé sa fin de vie (`auth.sessions.not_after`) ;
+2. n'a pas dépassé sa fin de vie : `auth.sessions.not_after` (posé par GoTrue) et la durée de vie
+   de Lueur, `private.session_expires_at` (90 jours au plus depuis l'ouverture, 30 jours au plus
+   sans renouvellement ; [ADR 0050](adr/0050-duree-des-sessions.md), voir ci-dessous) ;
 3. est liée à une ligne de `public.devices` non révoquée du même compte ;
 4. dont `verified_at` est renseigné : l'appareil a prouvé détenir la clé de signature active du
    compte (signature Ed25519 d'un défi serveur, vérifiée par l'action serveur avec
    `packages/crypto`, puis `public.mark_device_verified`).
-
-Limite (N4) : en GoTrue v2.198, `not_after` ne reflète que les sessions SSO ; la durée maximale
-(timebox) et l'inactivité des sessions, évaluées par GoTrue au renouvellement, ne sont pas
-reproduites. L'accès est de toute façon coupé à l'expiration du JWT (15 min) ; à revoir si Lueur
-active ces réglages.
 
 Conséquences : un appareil révoqué perd l'accès **immédiatement**, même si son jeton d'accès n'a
 pas expiré (sa session est supprimée) ; une session ouverte mais non enregistrée comme appareil
@@ -152,6 +149,85 @@ L'insertion d'un appareil n'exige que la session de la requête (sinon le premie
 pourrait jamais être enregistré). Un appareil non vérifié ne voit que sa propre ligne et ne peut
 que se révoquer lui-même (`private.request_device_id()` sert la politique de lecture pour cette
 révocation).
+
+### Durée de vie des sessions (ADR 0050, migration `20261221100000`)
+
+La limite N4 (aucune durée maximale ni délai d'inactivité : un refresh token tournant ne mourait
+jamais) est levée **en base**, pas dans GoTrue : le réglage `sessions` de GoTrue (timebox,
+inactivity_timeout) est une option payante de Supabase Cloud, et CLAUDE.md interdit toute
+fonctionnalité propre au cloud. Le bloc `sessions` de `supabase/config.jsonc` reste commenté.
+
+- **Critère unique** : `private.session_expires_at(created_at, updated_at, refreshed_at)` renvoie
+  la plus proche de :
+  - ouverture + `private.session_max_lifetime()` (2 160 h, soit 90 jours de 24 h ; ASVS 7.3.2) ;
+  - dernière activité + `private.session_inactivity_timeout()` (720 h, soit 30 jours ; ASVS 7.3.1).
+
+  Ouverture : `created_at`, à défaut `updated_at`, à défaut `refreshed_at`. Dernière activité :
+  `refreshed_at` (posé par GoTrue à chaque renouvellement), à défaut `updated_at`, à défaut
+  `created_at`. Aucune date : `infinity` (jamais le cas d'une session écrite par GoTrue, qui
+  renseigne toujours ces colonnes ; seulement des lignes écrites à la main, comme les fixtures
+  pgTAP). Durées en heures et non en jours : `timestamptz + '90 days'` dépend du réglage TimeZone
+  (jours de 23 ou 25 h au changement d'heure).
+
+- **`refreshed_at` est un `timestamp` sans fuseau** (les autres dates de `auth.sessions` sont des
+  `timestamptz`) : GoTrue y écrit l'heure UTC (constat sur GoTrue v2.199 local : même instant
+  que `updated_at`). Lu par `refreshed_at at time zone 'UTC'`, indépendant du TimeZone de la
+  connexion. Hypothèse : le processus GoTrue tourne en UTC (image officielle). Les types des
+  trois colonnes sont vérifiés par `000_schema_guards`.
+- **Contrôle d'accès** : `current_session_is_active_device()` (RLS) et
+  `session_has_verified_device(uuid, uuid)` (actions serveur, Edge Function de révélation)
+  refusent la session dès que `now()` atteint cette échéance (une session de 90 jours exactement
+  est refusée).
+- **Purge** : `private.purge_expired_sessions()` (tâche horaire, colonne `expired_sessions` de
+  `run_maintenance_purges`) supprime de `auth.sessions` les sessions dont l'échéance tombe avant
+  `now() + private.session_purge_margin()` (2 heures), 1 000 par appel au plus. Le contrôle seul
+  ne suffit pas : GoTrue ignore la règle et renouvellerait les jetons (ce qui remettrait
+  `refreshed_at` à maintenant) ; seule la suppression de la session l'en empêche (cascade GoTrue
+  vers `refresh_tokens` et `mfa_amr_claims` : le prochain renouvellement échoue, l'utilisateur est
+  déconnecté). La purge seule ne suffit pas non plus (une fois par heure, peut être en panne).
+- **Pourquoi une marge, et de 2 heures** : le site ne renvoie vers la connexion que si GoTrue
+  refuse la session (appel `/user`). Purger avant le seuil de la RLS garantit que GoTrue refuse la
+  session avant que la RLS ne la refuse : renvoi propre vers la connexion au lieu d'une erreur, et
+  aucune session inactive « ressuscitée » par un renouvellement avant sa purge. 2 heures et non
+  l'intervalle nominal d'1 heure : deux passages peuvent être espacés de plus d'une heure
+  (minuteur systemd `OnCalendar=*:17`, `AccuracySec` 1 min, durée des purges précédentes, arriéré
+  de plus de 1 000 sessions). Une session perd ainsi au plus deux heures de vie.
+- **Échec isolé** : dans `run_maintenance_purges`, la purge des sessions est dans un bloc
+  `BEGIN … EXCEPTION WHEN OTHERS` (sous-transaction). Un échec (droit `DELETE` absent sur Supabase
+  Cloud, interblocage avec un renouvellement GoTrue, délai de verrou) ne défait que ses propres
+  suppressions : les autres purges sont conservées et `expired_sessions` vaut NULL, que la route de
+  maintenance traite comme une panne. Aucun détail d'erreur n'est journalisé ni renvoyé (règle 5).
+- **Cascades de la purge** : `private.device_challenges` et `private.session_reauthentications`
+  (supprimés), `public.devices.session_id` à NULL (appareil détaché comme après une déconnexion,
+  admis par le trigger `devices_apply_rules` ; la ligne reste, non révoquée, hors plafond des
+  actifs). Les abonnements web push (`private.push_subscriptions`) sont rattachés au **compte**,
+  pas à l'appareil ni à la session : la purge n'y touche pas (voir l'ADR 0050).
+- **Concurrence avec GoTrue** : la condition est répétée sur la ligne supprimée ; si GoTrue
+  renouvelle la session au même instant, le `DELETE` attend son verrou puis réévalue la condition
+  sur la nouvelle version (une session redevenue active n'est pas supprimée).
+- **Journal** : aucun événement par session (une expiration n'est pas un événement de sécurité) ;
+  seul le nombre est renvoyé.
+- **Fonctions qui ne lisent que `not_after`** (limite assumée, ADR 0050) : les fonctions des
+  transferts entre appareils (ADR 0047), `mark_device_verified`,
+  `record_session_reauthentication` et l'amorçage des clés n'appellent pas
+  `private.session_expires_at` ; une session échue n'y est arrêtée que par la purge et par la
+  durée du JWT. Suite prévue : un prédicat unique de session vivante.
+- **Hypothèses à vérifier en lecture seule sur Supabase Cloud avant le déploiement** : droit
+  `DELETE` de `postgres` sur `auth.sessions`, aucune session sans `created_at`, `refreshed_at`
+  écrit en UTC (voir [SECURITY.md](../SECURITY.md#limites-assumées)).
+- **Droits** : la purge (`SECURITY DEFINER`, propriétaire `postgres`) exige `DELETE` sur
+  `auth.sessions` (et, par les cascades, sur `refresh_tokens` et `mfa_amr_claims`) : accordé par
+  l'image Supabase en local, vérifié par le test 055. Hypothèse pour Supabase Cloud : mêmes droits,
+  déjà utilisés en production par la révocation d'un appareil
+  (`private.devices_revoke_session`) ; à revérifier en lecture seule avant le déploiement
+  (`select has_table_privilege('postgres', 'auth.sessions', 'delete')`).
+- **Index** : aucun (l'expression porte sur trois colonnes de `auth.sessions`, schéma de GoTrue
+  que ce dépôt ne modifie pas) ; parcours séquentiel horaire d'une table d'une ligne par session
+  vivante.
+- **Limites restantes** : les fonctions qui acceptent aussi un appareil **non vérifié**
+  (`current_session_may_bootstrap_keys`, fonctions des transferts entre appareils,
+  `record_session_reauthentication`, `mark_device_verified`) ne lisent que `not_after` ; une session
+  expirée y reste couverte par la purge (avec marge) et par la durée du JWT (15 min).
 
 ## Tables
 
@@ -411,7 +487,8 @@ Appareils d'un compte, chacun lié à vie à la session Supabase Auth qui l'a en
 - **Reconnexion** : une nouvelle session enregistre un nouvel appareil (la session d'un appareil ne
   change jamais). Un appareil détaché (déconnecté) ne peut plus servir et ne compte pas dans le
   plafond des 20 actifs : sinon, après 20 déconnexions, l'utilisateur ne pourrait plus enregistrer
-  d'appareil, ni (faute d'appareil actif) révoquer les anciens.
+  d'appareil, ni (faute d'appareil actif) révoquer les anciens. Une session expirée (90 jours, ou
+  30 jours sans renouvellement) et purgée détache son appareil de la même façon (ADR 0050).
 - **Limite** : le jeton d'accès déjà émis pour une session supprimée reste valable jusqu'à son
   expiration (`jwt_expiry`), mais ne donne plus accès aux données sensibles (B1).
 
@@ -1620,7 +1697,7 @@ Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUT
 | `private.effective_timezone(text, text, timestamptz)`                                                                 | Fuseau effectif à `now()` : la règle des 24 h, à un seul endroit                                                                                                                                                                                                                                                                                                                       | `authenticated`, `service_role`           |
 | `private.profiles_apply_timezone_rules()`                                                                             | Trigger de `profiles` (`SECURITY DEFINER` : écrit le journal) ; délai de 24 h, 1 demande/heure                                                                                                                                                                                                                                                                                         | Aucun (trigger)                           |
 | `private.request_session_id()`                                                                                        | Session du JWT (claim `session_id`), ou NULL si absente ou mal formée                                                                                                                                                                                                                                                                                                                  | Aucun (interne)                           |
-| `private.current_session_is_active_device()`                                                                          | B1 : session existante, du compte, non échue, liée à un appareil actif et vérifié (`SECURITY DEFINER`)                                                                                                                                                                                                                                                                                 | `authenticated` (RLS)                     |
+| `private.current_session_is_active_device()`                                                                          | B1 : session existante, du compte, non échue (`not_after` et `session_expires_at`, ADR 0050), liée à un appareil actif et vérifié (`SECURITY DEFINER`)                                                                                                                                                                                                                                 | `authenticated` (RLS)                     |
 | `private.request_device_id()`                                                                                         | Appareil de la session de la requête (vérifié ou non), pour la révocation de soi (`SECURITY DEFINER`)                                                                                                                                                                                                                                                                                  | `authenticated` (RLS)                     |
 | `private.current_session_may_bootstrap_keys(integer)`                                                                 | Amorçage : premier jeu de clés et sa sauvegarde depuis un appareil non vérifié (`SECURITY DEFINER`)                                                                                                                                                                                                                                                                                    | `authenticated` (RLS)                     |
 | `public.deliver_key_backup(uuid, uuid)`                                                                               | Remise de la sauvegarde à l'appareil de la session `p_session_id` (3c) ; 5 par 24 h, budget commun avec `deliver_passkey_backup` ; journalisée (`SECURITY DEFINER`)                                                                                                                                                                                                                    | `service_role`                            |
@@ -1687,7 +1764,7 @@ Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUT
 | `private.contact_invitations_apply_rules()`                                                                           | Trigger de `contact_invitations` : statut et dates imposés, réponse unique                                                                                                                                                                                                                                                                                                             | Aucun (trigger)                           |
 | `private.visible_contact_profiles()`                                                                                  | 4a : `(user_id, pseudo)` des contacts et des invitants invitables d'invitations reçues en attente, appareil vérifié (`SECURITY DEFINER`, `STABLE`)                                                                                                                                                                                                                                     | `authenticated` (vue)                     |
 | `private.received_invitation_inviter_is_invitable(uuid)`                                                              | 4a (N1) : pour la RLS des invitations reçues, vrai si ce compte a une invitation en attente vers `auth.uid()` et est invitable (`SECURITY DEFINER`, `STABLE`)                                                                                                                                                                                                                          | `authenticated` (RLS)                     |
-| `private.session_has_verified_device(uuid, uuid)`                                                                     | 4a : session du compte, non échue, liée à un appareil actif et vérifié                                                                                                                                                                                                                                                                                                                 | Aucun (interne)                           |
+| `private.session_has_verified_device(uuid, uuid)`                                                                     | 4a : session du compte, non échue (`not_after` et `session_expires_at`, ADR 0050), liée à un appareil actif et vérifié                                                                                                                                                                                                                                                                 | Aucun (interne)                           |
 | `private.lock_contact_pair(uuid, uuid)`                                                                               | 4a : verrou consultatif de transaction de la paire non orientée, puis les deux profils `FOR KEY SHARE` dans l'ordre des `user_id`                                                                                                                                                                                                                                                      | Aucun (interne)                           |
 | `private.account_is_invitable(uuid)`                                                                                  | 4a (N3, N1) : email confirmé, non supprimé, non anonyme, hors SSO, non banni ; appliquée à l'invité (deux voies) et à l'invitant                                                                                                                                                                                                                                                       | Aucun (interne)                           |
 | `public.send_contact_invitation(uuid, uuid, text, text)`                                                              | 4a : invitation par email ou pseudo ; réciproque = acceptation par la voie pseudo seulement ; depuis 8b-1, renvoie toujours NULL et ne consomme aucun compteur d'email (`SECURITY DEFINER`)                                                                                                                                                                                            | `service_role`                            |
@@ -1739,7 +1816,7 @@ Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUT
 | `public.set_notification_preferences(uuid, uuid, boolean)`                                                            | 7b-1 : écrit `profiles.notify_by_email` depuis une session liée à un appareil vérifié ; idempotente (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                                   | `service_role`                            |
 | `public.claim_due_invitation_emails(integer)`                                                                         | 8b-1 : réserve et renvoie (`recipient_id`, `email`) des invités à prévenir (invitation en attente et visible créée après le dernier email, aucun email depuis 24 h, adresse confirmée) ; purge les états de plus de 30 jours ; verrou consultatif (`SECURITY DEFINER`, `VOLATILE`)                                                                                                     | `service_role`                            |
 | `public.authorize_item_delivery(uuid, uuid, uuid, text)`                                                              | 6 : décision de livraison d'un fichier (`photo` ou `thumbnail`) : appareil vérifié, étape MFA (`aal2` si facteur vérifié), compteur `item_download`, `can_access_item` (NULL pour tout refus, compté), gel définitif et `item_first_delivered` à la première livraison à un destinataire ; renvoie le chemin de la révision actuelle (`SECURITY DEFINER`, `VOLATILE`)                  | `service_role`                            |
-| `public.run_maintenance_purges()`                                                                                     | 8a : purges de lignes de la tâche horaire (cinq purges existantes, calendriers supprimés depuis plus de 24 h, items en attente depuis plus de 24 h ; 8c-1 : tranches de signaux de sécurité de plus de 7 jours) ; une ligne de comptes par catégorie ; verrou consultatif (`SECURITY DEFINER`, `VOLATILE`)                                                                             | `service_role`                            |
+| `public.run_maintenance_purges()`                                                                                     | 8a : purges de lignes de la tâche horaire (cinq purges existantes, calendriers supprimés depuis plus de 24 h, items en attente depuis plus de 24 h ; 8c-1 : tranches de signaux de sécurité de plus de 7 jours ; ADR 0047 : transferts ; ADR 0050 : sessions expirées) ; une ligne de comptes par catégorie ; verrou consultatif (`SECURITY DEFINER`, `VOLATILE`)                      | `service_role`                            |
 | `public.list_orphan_media(integer)`                                                                                   | 8a : noms des fichiers orphelins du bucket `item-media` (1 à 500) ; `SECURITY DEFINER`, `STABLE`                                                                                                                                                                                                                                                                                       | `service_role`                            |
 | `private.purge_deleted_calendars()`                                                                                   | 8a : suppression définitive de 50 calendriers au plus, supprimés depuis plus de 24 h, en cascade (`SECURITY DEFINER`)                                                                                                                                                                                                                                                                  | Aucun (interne)                           |
 | `private.purge_abandoned_items()`                                                                                     | 8a : suppression de 1 000 items au plus, en attente depuis plus de 24 h (`updated_at`), avec leurs clés (`SECURITY DEFINER`)                                                                                                                                                                                                                                                           | Aucun (interne)                           |
@@ -1749,6 +1826,11 @@ Toutes ont `search_path = ''`, des noms entièrement qualifiés et aucun `EXECUT
 | `private.count_security_signal(private.security_signal)`                                                              | 8c-1 : ajoute 1 au compteur anonyme d'un signal pour la tranche de 5 minutes en cours (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                                                 | Aucun (par `authorize_item_delivery`)     |
 | `private.purge_security_signal_counts()`                                                                              | 8c-1 : supprime les tranches de plus de 7 jours, renvoie leur nombre (`SECURITY DEFINER`, `VOLATILE`)                                                                                                                                                                                                                                                                                  | Aucun (par `run_maintenance_purges`)      |
 | `private.purge_device_transfers()`                                                                                    | ADR 0047 : supprime les transferts expirés ou relevés, renvoie leur nombre (`SECURITY DEFINER`)                                                                                                                                                                                                                                                                                        | Aucun (par `run_maintenance_purges`)      |
+| `private.session_max_lifetime()`                                                                                      | ADR 0050 : durée maximale d'une session, 2 160 h (90 jours) (`IMMUTABLE`)                                                                                                                                                                                                                                                                                                              | Aucun (interne)                           |
+| `private.session_inactivity_timeout()`                                                                                | ADR 0050 : délai d'inactivité d'une session, 720 h (30 jours) (`IMMUTABLE`)                                                                                                                                                                                                                                                                                                            | Aucun (interne)                           |
+| `private.session_purge_margin()`                                                                                      | ADR 0050 : avance de la purge sur l'échéance, 2 h (intervalle de la tâche + 1 h d'écarts) (`IMMUTABLE`)                                                                                                                                                                                                                                                                                | Aucun (interne)                           |
+| `private.session_expires_at(timestamptz, timestamptz, timestamp)`                                                     | ADR 0050 : échéance d'une session (plus proche de ouverture + 90 j et dernière activité + 30 j), critère unique du contrôle d'accès et de la purge (`STABLE`)                                                                                                                                                                                                                          | Aucun (interne)                           |
+| `private.purge_expired_sessions()`                                                                                    | ADR 0050 : supprime de `auth.sessions` 1 000 sessions au plus dont l'échéance tombe avant `now()` + 2 h, renvoie leur nombre (`SECURITY DEFINER`)                                                                                                                                                                                                                                      | Aucun (par `run_maintenance_purges`)      |
 
 ### Enveloppes des actions serveur (étape 3b)
 
@@ -2414,22 +2496,25 @@ renvoyés par l'API de stockage. Elle ne journalise ni nom ni identifiant : comp
 
 **Purges de lignes** (`run_maintenance_purges`), dans l'ordre :
 
-| Colonne renvoyée               | Purge                                        | Règle                                                                                   |
-| ------------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `audit_events`                 | `private.purge_audit_log`                    | événements de plus d'un an                                                              |
-| `auth_attempts`                | `private.purge_auth_attempts`                | compteurs oubliables (24 h sans tentative ni verrou)                                    |
-| `released_pseudos`             | `private.purge_released_pseudos`             | réservations de pseudo échues (30 jours)                                                |
-| `contact_invitations`          | `private.purge_contact_invitations`          | invitations en attente expirées et invitations closes                                   |
-| `contact_invitation_cooldowns` | `private.purge_contact_invitation_cooldowns` | délais de réinvitation échus (30 jours)                                                 |
-| `calendars`                    | `private.purge_deleted_calendars`            | supprimés logiquement depuis plus de 24 h ; 50 par appel ; cascade                      |
-| `pending_items`                | `private.purge_abandoned_items`              | en attente depuis plus de 24 h (`updated_at`) ; 1 000 par appel ; cascade vers les clés |
-| `security_signal_counts`       | `private.purge_security_signal_counts`       | tranches de compteurs de signaux de plus de 7 jours (8c-1, ADR 0040)                    |
-| `device_transfers`             | `private.purge_device_transfers`             | transferts entre appareils expirés ou relevés (ADR 0047)                                |
+| Colonne renvoyée               | Purge                                        | Règle                                                                                                         |
+| ------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `audit_events`                 | `private.purge_audit_log`                    | événements de plus d'un an                                                                                    |
+| `auth_attempts`                | `private.purge_auth_attempts`                | compteurs oubliables (24 h sans tentative ni verrou)                                                          |
+| `released_pseudos`             | `private.purge_released_pseudos`             | réservations de pseudo échues (30 jours)                                                                      |
+| `contact_invitations`          | `private.purge_contact_invitations`          | invitations en attente expirées et invitations closes                                                         |
+| `contact_invitation_cooldowns` | `private.purge_contact_invitation_cooldowns` | délais de réinvitation échus (30 jours)                                                                       |
+| `calendars`                    | `private.purge_deleted_calendars`            | supprimés logiquement depuis plus de 24 h ; 50 par appel ; cascade                                            |
+| `pending_items`                | `private.purge_abandoned_items`              | en attente depuis plus de 24 h (`updated_at`) ; 1 000 par appel ; cascade vers les clés                       |
+| `security_signal_counts`       | `private.purge_security_signal_counts`       | tranches de compteurs de signaux de plus de 7 jours (8c-1, ADR 0040)                                          |
+| `device_transfers`             | `private.purge_device_transfers`             | transferts entre appareils expirés ou relevés (ADR 0047)                                                      |
+| `expired_sessions`             | `private.purge_expired_sessions`             | sessions à moins de 2 h de 90 jours ou de 30 jours sans renouvellement ; 1 000 par appel ; échec isolé (NULL) |
 
-- **Réponse** : une ligne de neuf `bigint` (sept depuis 8a, `security_signal_counts` ajoutée en
-  8c-1, puis `device_transfers` en dernier par la migration `20261218090000`, chaque fois par
-  `DROP` puis `CREATE`) (lignes supprimées par catégorie, cascades non
-  comptées), aucune ligne si un autre appel tient le verrou ; la route n'en garde que la somme.
+- **Réponse** : une ligne de dix `bigint` (sept depuis 8a, `security_signal_counts` ajoutée en
+  8c-1, `device_transfers` par la migration `20261218090000`, puis `expired_sessions` en dernier
+  par la migration `20261221100000`, chaque fois par `DROP` puis `CREATE`) (lignes supprimées par
+  catégorie, cascades non comptées), aucune ligne si un autre appel tient le verrou ; la route
+  n'en garde que la somme.
+  `expired_sessions` est NULL si la purge des sessions a échoué (seule purge isolée).
 - **Gel définitif et cascade** : la suppression d'un calendrier entraîne celle de ses items, même
   livrés (`first_delivered_at`). Le trigger `items_apply_rules` ne bloque pas : la règle du gel
   exige un calendrier existant et non supprimé (ADR 0015, N7 ; ADR 0018, D1). Un item en attente
@@ -2896,6 +2981,7 @@ dans le dépôt, et non plus seulement par l'image Supabase, pour que l'auto-hé
 | `20261218090000` | `device_transfers`                | Table `public.device_transfers` (transferts des clés entre appareils par QR code, ADR 0047 : clés publiques éphémères, enveloppe effacée à la relève, 5 minutes, clés étrangères composites, RLS sans politique ni droit), clé candidate `devices_user_id_id_key`, six fonctions `service_role` (`start`, `join`, `poll`, `seal`, `deliver`, `cancel_device_transfer`), valeurs `device_transfer_delivered` de `audit.audit_action` et `device_transfer` de `private.auth_attempt_action` (10 par heure et par compte, 30 par heure et par IP), relève comptée sur `key_backup_delivery`, `private.purge_device_transfers` et colonne `device_transfers` de `run_maintenance_purges`                                                                                                   |
 | `20261219090000` | `device_transfer_poll_counter`    | Valeur `device_transfer_poll` de `private.auth_attempt_action` (interrogations et annulations d'un transfert entre appareils : 600 par heure et par IP, verrou de 15 min doublé, plafond 1 h ; règle par compte déclarée, non atteinte), couple `('device_transfer_poll', 'ip')` de la liste fermée en comptage seulement, commentaires de `poll_device_transfer` et `cancel_device_transfer` ; retour arrière avec reconstruction de l'enum, refusé s'il reste un compteur `device_transfer_poll` (ADR 0047, PR B)                                                                                                                                                                                                                                                                    |
 | `20261221090000` | `account_deletion`                | Valeur `account_deleted` de `audit.audit_action` ; fonction `public.delete_own_account()` (`SECURITY DEFINER`, `EXECUTE` pour `authenticated` seulement : appareil vérifié, authentification récente, verrou par compte, journal, effacement des lignes du compte dans `auth.audit_log_entries` et `auth.flow_state`, puis `DELETE` de `auth.users` et cascades), aucune table ni politique modifiée ; retour arrière avec reconstruction de l'enum, refusé s'il reste un événement `account_deleted` (ADR 0049)                                                                                                                                                                                                                                                                       |
+| `20261221100000` | `session_lifetime`                | Lot B ASVS (7.1.1, 7.3.1, 7.3.2), ADR 0050 : constantes `session_max_lifetime` (2 160 h), `session_inactivity_timeout` (720 h), `session_purge_margin` (2 h), critère unique `session_expires_at` ; `current_session_is_active_device` et `session_has_verified_device` refusent une session de plus de 90 jours ou sans renouvellement depuis 30 jours (corps inchangé par ailleurs, droits inchangés : politique RLS concernée) ; `private.purge_expired_sessions` (1 000 par appel, marge de 2 h) et colonne `expired_sessions` de `run_maintenance_purges` (`DROP` puis `CREATE`, purge isolée : NULL en cas d'échec) ; retour arrière sans garde (sessions purgées perdues)                                                                                                       |
 
 ## Contraintes du format cryptographique
 

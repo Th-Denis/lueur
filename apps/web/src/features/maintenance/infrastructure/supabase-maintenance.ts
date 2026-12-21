@@ -10,8 +10,9 @@
  *   seule l'API de stockage efface aussi le fichier sur le disque.
  *
  * Toute réponse de la base est revalidée : un compteur qui n'est pas un
- * entier positif compte pour une panne, un nom mal formé est écarté (jamais
- * transmis au stockage). Aucun nom n'est journalisé (règle 5).
+ * entier positif compte pour une panne (dont `expired_sessions` à NULL quand
+ * la purge isolée des sessions a échoué, ADR 0050), un nom mal formé est
+ * écarté (jamais transmis au stockage). Aucun nom n'est journalisé (règle 5).
  */
 // Fait échouer le build si ce module est importé côté client (relecture 3b, N5).
 import 'server-only';
@@ -33,6 +34,12 @@ const PURGE_COUNTERS = [
   'security_signal_counts',
   // Transferts entre appareils expirés ou relevés (ADR 0047).
   'device_transfers',
+  // Sessions échues (30 jours d'inactivité, 90 jours au plus), supprimées
+  // jusqu'à deux heures avant que la RLS ne les refuse (ADR 0050, D3). Seul
+  // compteur que la base peut renvoyer à NULL : la purge des sessions y est
+  // isolée, et son échec (droit DELETE absent, interblocage avec GoTrue)
+  // doit être signalé comme une panne, ce que fait `isCount` ci-dessous.
+  'expired_sessions',
 ] as const;
 
 /**

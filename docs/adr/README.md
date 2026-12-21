@@ -54,6 +54,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0047](0047-ajout-appareil-par-qr-code.md)                  | Ajout d'un appareil par QR code depuis un appareil vérifié                      | Accepté                                                       |
 | [0048](0048-pastilles-coherentes.md)                        | Pastilles cohérentes : la forme dit ce que c'est, la couleur de quel calendrier | Accepté                                                       |
 | [0049](0049-suppression-du-compte.md)                       | Suppression du compte depuis l'application                                      | Accepté                                                       |
+| [0050](0050-duree-des-sessions.md)                          | Durée des sessions : 30 jours d'inactivité, 90 jours au plus, imposés en base   | Accepté                                                       |
 
 ## Modèle
 
