@@ -2328,7 +2328,10 @@ Supabase Cloud** (étape 9).
   - **sauvegardes quotidiennes chiffrées** de la base et **restauration testée** (specs,
     « Infrastructure ») : reportées « avant la bêta » par Thibaut le 2026-12-07 ; l'alpha n'a
     donc ni sauvegarde organisée par Lueur ni restauration éprouvée ;
-  - revue de sécurité (8d-3) ; la procédure d'incident est écrite (8c-2) ; le scan ZAP tourne
+  - revue de sécurité (8d-3) : grille ASVS 5.0 niveau 2 faite le 2026-12-21
+    ([docs/securite/asvs.md](docs/securite/asvs.md)) ; ses lots A à E (suppression du compte,
+    durée des sessions, quota de sortie, hébergement de la bêta, durcissements courts) sont à
+    corriger avant la bêta ; la procédure d'incident est écrite (8c-2) ; le scan ZAP tourne
     en CI depuis 8d-1 (ADR 0043) et les tests de charge depuis 8d-2 (ADR 0044), tous deux contre
     la copie de la CI et non contre la production ;
   - **capacité au-delà du plan gratuit de Supabase Cloud** (8d-2,
