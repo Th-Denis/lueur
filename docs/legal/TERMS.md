@@ -31,7 +31,7 @@ Il est interdit de tenter de contourner les mécanismes de sécurité ou de verr
 
 ## 6. Suspension et suppression
 
-Nous pouvons suspendre ou supprimer un compte en cas de violation de ces conditions ou sur demande d'une autorité. Vous pouvez supprimer votre compte à tout moment depuis l'application.
+Nous pouvons suspendre ou supprimer un compte en cas de violation de ces conditions ou sur demande d'une autorité. Vous pouvez supprimer votre compte à tout moment depuis l'application (Réglages, Sécurité du compte) ; la suppression est définitive et emporte aussi les calendriers que vous avez envoyés.
 
 ## 7. Responsabilité
 

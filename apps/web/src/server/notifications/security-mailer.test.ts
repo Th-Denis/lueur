@@ -107,6 +107,7 @@ const NOTICES: readonly SecurityNotice[] = [
   'passkey_removed',
   'device_transfer_delivered',
   'device_revoked',
+  'account_deleted',
   'contact_invitation_received',
   'item_opened_today',
 ];
@@ -273,6 +274,7 @@ describe('composeSecurityEmail', () => {
     ['passkey_added', 'Lueur : passkey ajoutée'],
     ['passkey_removed', 'Lueur : passkey retirée'],
     ['device_transfer_delivered', 'Lueur : appareil ajouté par QR code'],
+    ['account_deleted', 'Lueur : compte supprimé'],
   ] as const)('donne à %s le sujet fixe %j (attendu par les tests e2e)', (notice, subject) => {
     expect(composeSecurityEmail(notice).subject).toBe(subject);
   });
@@ -285,6 +287,7 @@ describe('composeSecurityEmail', () => {
     'passkey_added',
     'passkey_removed',
     'device_transfer_delivered',
+    'account_deleted',
   ] as const)(
     'ne révèle pour %s ni phrase, ni clé, ni sauvegarde, ni code, ni identifiant de passkey (règle 10)',
     (notice) => {
@@ -322,6 +325,21 @@ describe('composeSecurityEmail', () => {
       );
       expect(part).not.toMatch(/\bà\s+[A-Z][a-zé]+/);
     }
+  });
+
+  it('ne révèle pour account_deleted ni pseudo, ni nombre de photos, ni lien de reconnexion (règle 10, ADR 0049, D3)', () => {
+    // Act
+    const { subject, text, html } = composeSecurityEmail('account_deleted');
+
+    // Assert : texte fixe, aucune donnée du compte supprimé ni invitation à
+    // se reconnecter (un faux email de suppression ne doit pas servir
+    // d'hameçon).
+    for (const part of [subject, text, visibleText(html)]) {
+      expect(part).not.toMatch(/\d/);
+      expect(part).not.toMatch(/@|https?:|www\./i);
+      expect(part).not.toMatch(/reconnect|connectez-vous|cliquez/i);
+    }
+    expect(text).toContain('Le compte Lueur associé à cette adresse vient d’être supprimé');
   });
 
   it('donne à contact_invitation_received le sujet fixe attendu par les tests e2e', () => {

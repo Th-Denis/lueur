@@ -793,6 +793,91 @@ il fallait se reconnecter : nouvelle session, donc nouvel appareil (une place su
   message de la base ni de Supabase Auth n'est relayé. Le mot de passe n'est jamais conservé ni
   renvoyé, et le composant l'efface dès la réponse.
 
+## Suppression du compte (ADR 0049)
+
+En place depuis la branche `feat/suppression-compte` (section « Supprimer mon compte » de
+`/reglages/securite`). Décisions et raisons :
+[ADR 0049](docs/adr/0049-suppression-du-compte.md) ; fonction et cascades :
+[DATA_MODEL.md](docs/DATA_MODEL.md#suppression-du-compte-adr-0049) ; procédure manuelle :
+[docs/securite/demandes-rgpd.md](docs/securite/demandes-rgpd.md). Exigence ASVS 5.0 14.2.4 et
+promesse de la politique de confidentialité (« supprimer votre compte, directement dans
+l'application »).
+
+**Contrôles**, dans l'ordre :
+
+- **entrée** validée par Zod côté client et serveur (règle 13) : `SUPPRIMER` tapé (casse exacte,
+  espaces de bord retirés), mot de passe actuel, code TOTP borné ; objet strict ;
+- **session et étape MFA** revérifiées par l'action serveur (identité tirée du JWT, jamais du
+  corps de la requête) ;
+- **appareil vérifié lu avant le mot de passe** (relecture N4) : l'appareil de la session est lu
+  sous RLS ; un appareil sans clés reçoit `device_not_verified` sans tester le mot de passe ni
+  consommer de tentative. Pourquoi l'appareil vérifié : un mot de passe volé ouvre une session sur
+  un nouvel appareil, jamais vérifié faute de clés, qui ne doit pas pouvoir détruire le compte ;
+- **réauthentification** par session de preuve (`reauthenticateWithPassword`, même mécanisme que
+  la déconnexion d'un autre appareil, voir ci-dessus) : compteurs `sign_in` et `mfa_verify`,
+  anti-rejeu TOTP, preuve vérifiée et attachée à la session par la base. Le mot de passe est
+  redemandé même juste après une connexion : une action irréversible mérite une saisie explicite ;
+- **la base décide** : `public.delete_own_account()`, appelée avec le **jeton de l'utilisateur**
+  (client utilisateur, jamais `service_role`), sans aucun paramètre (compte et session lus dans le
+  JWT : aucune référence d'objet à falsifier). Elle **revérifie l'appareil actif et vérifié**
+  (`42501` sinon), exige une **authentification de moins de 10 minutes** (premier facteur par
+  `amr` ou preuve de réauthentification de **cette** session) et **`aal2`** si le compte a un
+  facteur MFA vérifié ; sinon elle renvoie `reauthentication_required` sans rien changer ;
+- **verrou consultatif** de transaction par compte, pris avant ces contrôles : deux demandes
+  simultanées se sérialisent, la seconde trouve sa session supprimée et reçoit `42501` sans écrire
+  de second événement ;
+- dans la même transaction : **journal `account_deleted`** (auteur et cible : le compte),
+  **conservé** après la suppression (journal sans clé étrangère, sans email, pseudo ni contenu,
+  purgé à 1 an) ; **effacement des entrées du compte dans les tables de GoTrue sans clé
+  étrangère** (`auth.audit_log_entries`, qui porte l'email et l'IP, et `auth.flow_state`) ; puis
+  `DELETE FROM auth.users` du seul compte de la requête (exactement une ligne, sinon `42501` et
+  tout est annulé) ;
+- **cascades** existantes : clés et sauvegardes, appareils et sessions, contacts et invitations
+  dans les deux sens, calendriers et items (livrés et gelés compris), clés, réactions et vues,
+  lignes de destinataire chez les autres, abonnements push, MFA ; le pseudo est gelé 30 jours.
+  Les données des autres comptes restent intactes, hors leurs liens avec le compte supprimé
+  (vérifié en pgTAP, test `054`) ;
+- **fichiers chiffrés** : désignés par `list_orphan_media` et supprimés par la **maintenance
+  horaire** (Supabase interdit leur suppression SQL), bien en deçà des 30 jours promis ;
+- **cookies expirés sans `signOut`** : après `deleted`, l'action serveur expire les cookies de
+  session (morceaux compris) et d'appareil avec les attributs de leur pose ; aucun appel de
+  déconnexion à Supabase Auth, la session n'existant plus en base ;
+- **effacement local** : ensuite seulement (rien n'est effacé avant la réponse de la base), le
+  navigateur efface le coffre local des clés et les traces du compte (liste commune avec la
+  déconnexion « appareil partagé », `local-account-wipe.ts`) et se désabonne du web push, puis
+  quitte vers la page publique fixe `/compte-supprime` (aucune donnée du compte affichée) ;
+- **email sans contenu** (règle 10) : alerte `account_deleted` à texte fixe, envoyée **après** la
+  suppression à l'adresse lue **avant**, hors plafond des alertes (un seul envoi possible) ; ni
+  pseudo, ni nombre de photos, ni lien. Une adresse illisible avant la suppression : refus fermé,
+  rien n'est supprimé.
+
+Réponses à codes fermés (`rejected` indistinct pour mot de passe ou code faux, `throttled`,
+`device_not_verified`, `unavailable`) ; aucun message de la base ni de Supabase Auth n'est relayé.
+Après une panne ou une réponse illisible, le formulaire n'affirme pas que le compte est intact
+(relecture N5) : recharger la page tranche.
+
+**Surface nouvelle** : `delete_own_account` est la **première fonction `SECURITY DEFINER` de
+`public` exécutable par `authenticated`** (les autres sont réservées à `service_role`). Gardée
+telle quelle (relecture N3) : aucun paramètre, `search_path` vide, `EXECUTE` à `authenticated`
+seul (ni `anon`, ni `service_role`, ni `PUBLIC`), et la **liste blanche du test pgTAP `008`** la
+désigne comme la seule fonction de ce genre : toute nouvelle fonction exposée de la même façon
+fait échouer la CI.
+
+**Hypothèse à vérifier avant le déploiement** : la fonction suppose que son propriétaire
+(`postgres`) a `SELECT` et `DELETE` sur `auth.users`, `auth.audit_log_entries` et
+`auth.flow_state`. C'est le cas en local (image Supabase, comme l'auto-hébergement ; vérifié par
+le test `054`) ; sur Supabase Cloud, à contrôler en lecture seule sur le projet
+(`has_table_privilege('postgres', …, 'delete')`). Un droit manquant rendrait la suppression
+impossible (`42501`, tout annulé), jamais partielle ni muette.
+
+**Procédure manuelle** (toutes les clés perdues, ou demande par email) : confirmation envoyée
+**à notre initiative** à l'adresse lue dans Supabase Auth (l'expéditeur d'un email se falsifie),
+**aucun appareil vérifié actif**, délai de **7 jours** pendant lequel la personne peut annuler,
+puis un bloc SQL qui journalise `account_deleted` (acteur NULL) et s'annule s'il ne supprime pas
+exactement un compte (relecture B1).
+
+Limites : voir « Suppression du compte » dans les limites assumées.
+
 ## Contacts et invitations
 
 Schéma en place à l'étape 4a, page `/contacts` en 4b, vérification signée des clés en 4c. Décisions
@@ -2322,6 +2407,26 @@ Supabase Cloud** (étape 9).
   menée depuis de nombreux comptes vérifiés, l'attente sur la ligne du compteur anonyme des refus
   pourrait dépasser un délai d'exécution et annuler la transaction du refus, avec sa consommation
   du compteur `item_download` (relecture 8c-1, N2) : ni fichier ni information obtenus.
+- **Suppression du compte** (ADR 0049) :
+  - **délai d'exécution** : la cascade s'exécute en une seule instruction, soumise au
+    `statement_timeout` de 8 s du rôle `authenticated` ; un compte très fourni qui le dépasserait
+    verrait sa suppression annulée sans dommage (tout ou rien), avec la procédure manuelle en
+    repli. À mesurer sur un compte de l'alpha bien rempli ;
+  - **autres appareils non effacés** : seul le navigateur où la suppression a lieu efface son
+    coffre et ses traces ; sur les autres, le coffre local reste, inutilisable (le compte et les
+    fichiers n'existent plus). La page `/compte-supprime` conseille d'y effacer les données du
+    site ;
+  - **journal de GoTrue non purgé** : `auth.audit_log_entries` garde, pour les comptes **actifs**,
+    l'email et l'IP en clair sans durée de conservation, ce que la politique de confidentialité ne
+    dit pas ; seules les entrées d'un compte supprimé sont effacées. Son parcours complet à chaque
+    suppression s'allongera avec lui. Purge par la maintenance planifiée, durée alignée sur la
+    politique : **PR à venir**. Le repérage par email peut effacer des entrées de ce journal d'un
+    autre compte qui aurait porté la même adresse avant d'en changer (relecture N7, accepté) ;
+  - **suppression immédiate, sans délai de grâce** : qui tient à la fois une session sur un
+    appareil vérifié, le mot de passe et, si MFA, le code TOTP peut supprimer le compte sans
+    retour possible. À reconsidérer pour l'ouverture publique ;
+  - **proches non prévenus** : les destinataires perdent les calendriers du compte supprimé, même
+    les cases déjà ouvertes, sans avis (il révélerait une information sur un tiers par email).
 - **Conditions de mise en ligne de la bêta** (décisions de Thibaut des 2026-12-06 et 2026-12-07) :
   l'alpha tourne sans elles, la bêta ne s'ouvre pas avant qu'elles soient en place :
   - limite de débit par IP à la passerelle Scaleway devant le site (ADR 0039, D3) ;
@@ -2329,9 +2434,10 @@ Supabase Cloud** (étape 9).
     « Infrastructure ») : reportées « avant la bêta » par Thibaut le 2026-12-07 ; l'alpha n'a
     donc ni sauvegarde organisée par Lueur ni restauration éprouvée ;
   - revue de sécurité (8d-3) : grille ASVS 5.0 niveau 2 faite le 2026-12-21
-    ([docs/securite/asvs.md](docs/securite/asvs.md)) ; ses lots A à E (suppression du compte,
-    durée des sessions, quota de sortie, hébergement de la bêta, durcissements courts) sont à
-    corriger avant la bêta ; la procédure d'incident est écrite (8c-2) ; le scan ZAP tourne
+    ([docs/securite/asvs.md](docs/securite/asvs.md)) ; son lot A, la suppression du compte depuis
+    l'application (exigence 14.2.4), est traité par l'ADR 0049 (2026-12-21) ; ses lots B à E (durée
+    des sessions, quota de sortie, hébergement de la bêta, durcissements courts) sont à corriger
+    avant la bêta ; la procédure d'incident est écrite (8c-2) ; le scan ZAP tourne
     en CI depuis 8d-1 (ADR 0043) et les tests de charge depuis 8d-2 (ADR 0044), tous deux contre
     la copie de la CI et non contre la production ;
   - **capacité au-delà du plan gratuit de Supabase Cloud** (8d-2,

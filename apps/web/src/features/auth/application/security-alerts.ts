@@ -9,7 +9,8 @@
  * 5 par 24 h, verrou de 24 h au-delà (seuils tenus par la base). Exceptions :
  * les alertes de `UNCAPPED_ALERTS` (`key_backup_delivered`, `passkey_added`,
  * `passkey_removed`, `device_transfer_delivered`), dont chaque événement est
- * déjà borné en base (relecture 8b-1, N1).
+ * déjà borné en base (relecture 8b-1, N1), et `account_deleted`, qui ne peut
+ * partir qu'une fois par compte (ADR 0049, D3).
  *
  * - Plafond atteint : l'email ne part pas, l'action continue (une alerte ne
  *   bloque jamais une action de sécurité), signalé `security_mail_capped`.
@@ -60,6 +61,9 @@ const UNCAPPED_ALERTS: ReadonlySet<SecurityAlert> = new Set([
   // Remise des clés par QR code (ADR 0047) : comme key_backup_delivered,
   // chaque remise est déjà bornée en base (budget commun de 5 par 24 h).
   'device_transfer_delivered',
+  // Suppression du compte (ADR 0049, D3) : un seul envoi possible par compte,
+  // et le compteur (clé du compte) n'aurait de toute façon plus de titulaire.
+  'account_deleted',
 ]);
 
 /**

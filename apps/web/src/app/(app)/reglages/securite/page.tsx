@@ -2,7 +2,7 @@
  * Page « Sécurité du compte » (réglages, étape 3b-2) : mot de passe,
  * validation en deux étapes, déconnexion de tous les appareils, et lien vers
  * « /reglages/appareils » pour déconnecter un seul appareil (étape 3d, ADR
- * 0012).
+ * 0012), et suppression du compte (ADR 0049).
  *
  * Toutes les décisions sont prises par les actions serveur (fraîcheur de
  * l'authentification, `aal2`, limites) ; la page n'affiche que l'état.
@@ -13,6 +13,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
+import { AccountDeletionForm } from '../../../../features/account/interface/components/account-deletion-form';
 import { ActionButton } from '../../../../features/auth/interface/components/action-button';
 import { AuthForm } from '../../../../features/auth/interface/components/auth-form';
 import { MfaEnrollment } from '../../../../features/auth/interface/components/mfa-enrollment';
@@ -136,6 +137,13 @@ export default async function SecuritySettingsPage({
         label="Déconnecter tous mes appareils"
         variant="danger"
       />
+
+      <h2>Supprimer mon compte</h2>
+      <p>
+        Efface définitivement votre compte, vos calendriers, vos photos et vos contacts. Un email
+        vous confirmera la suppression.
+      </p>
+      <AccountDeletionForm userId={session.userId} mfaEnabled={mfa.knownFactorId !== null} />
     </main>
   );
 }

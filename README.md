@@ -80,7 +80,10 @@ l'appareil, ou restauration par la passkey, le kit ou la phrase sur un nouvel ap
 `/bienvenue/reprise` (reprise d'une inscription abandonnée, par le lien reçu par email),
 `/espace`, `/espace/phrase` (phrase de récupération gardée « plus tard » par un compte créé
 avant l'ADR 0046, ADR 0027), `/reglages/securite` (validation en deux étapes, codes de
-secours, mot de passe, déconnexion de tous les appareils), `/reglages/notifications` (activer
+secours, mot de passe, déconnexion de tous les appareils et, depuis l'ADR 0049, suppression du
+compte : taper `SUPPRIMER`, mot de passe et code TOTP si la validation en deux étapes est active,
+depuis un appareil vérifié ; email « compte supprimé » dans Mailpit, puis page publique
+`/compte-supprime`), `/reglages/notifications` (activer
 les notifications web push de cet appareil, en premier depuis l'ADR 0030, puis recevoir ou non
 l'email de secours du jour où une case s'ouvre, depuis un appareil vérifié) et `/reglages/appareils` (appareils
 connectés au compte, déconnexion d'un autre appareil, suivie d'un email « appareil déconnecté »
@@ -460,7 +463,10 @@ authentification en couches dans
 `features/auth/{application,infrastructure,interface}`, clés et vérification de l'appareil dans
 `features/keys/{application,infrastructure,interface}` (dont le Web Worker de génération),
 gestion des appareils et réauthentification dans
-`features/devices/{application,infrastructure,interface}`, contacts et invitations dans
+`features/devices/{application,infrastructure,interface}`, suppression du compte dans
+`features/account/{application,infrastructure,interface}` (ADR 0049 ; page d'arrivée publique
+`app/compte-supprime/`, effacement local commun avec la déconnexion « appareil partagé » dans
+`features/keys/interface/local-account-wipe.ts`), contacts et invitations dans
 `features/contacts/{application,infrastructure,interface}` (dont la vérification des clés d'un
 contact, calculée dans le navigateur, et l'épinglage local de ses clés), calendriers et
 destinataires dans `features/calendars/{application,infrastructure,interface}` (titres scellés
@@ -491,7 +497,8 @@ Points d'entrée de `packages/crypto` : `@lueur/crypto` (partout), `@lueur/crypt
 (serveur seulement ; dont le jeton VAPID du web push depuis 7b-2), `@lueur/crypto/web` (navigateur seulement : coffre local des clés),
 `@lueur/crypto/csp-nonce` et `@lueur/crypto/conformance`. Dans `packages/core` : schémas Zod de
 l'authentification (`auth/schemas.ts`), des échanges de clés (`keys/schemas.ts`), de la
-gestion des appareils (`devices/schemas.ts`), des contacts (`contacts/schemas.ts`) et des
+gestion des appareils (`devices/schemas.ts`), de la suppression du compte
+(`account/schemas.ts`, confirmation tapée, ADR 0049), des contacts (`contacts/schemas.ts`) et des
 calendriers (`calendars/schemas.ts`, dont la validation du titre) et des photos
 (`items/schemas.ts`, dont la date d'ouverture et les tailles par type de média), des réactions
 (`reactions/schemas.ts`, dont la palette d'emojis, ADR 0036), des notifications

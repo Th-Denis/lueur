@@ -14,7 +14,8 @@
  * - `key_backup_delivered` n'est jamais plafonné (N1) : aucun compteur, envoi
  *   même si le sujet est verrouillé ; de même pour `passkey_added`,
  *   `passkey_removed` (ADR 0032) et `device_transfer_delivered` (ADR 0047),
- *   déjà bornés en base ;
+ *   déjà bornés en base, et pour `account_deleted` (ADR 0049, D3 : un seul
+ *   envoi possible par compte, adresse lue avant la suppression) ;
  * - compteur en panne (`AttemptLimiterError`) : l'alerte part quand même
  *   (échec ouvert), `attempt_limiter_unavailable` ; toute autre erreur du
  *   compteur est propagée, sans envoi ;
@@ -364,19 +365,37 @@ describe('sendSecurityAlert : adresse introuvable (relecture 8b-1, N2)', () => {
   });
 });
 
-describe('sendSecurityAlert : alertes passkey et QR code jamais plafonnées (relecture 0032, B1 ; ADR 0047)', () => {
-  it.each(['passkey_added', 'passkey_removed', 'device_transfer_delivered'] as const)(
-    '%s part sans compteur, même sujet verrouillé',
-    async (alert) => {
-      // Arrange
-      capAlert(doubles, alert);
+describe('sendSecurityAlert : alertes passkey, QR code et suppression du compte jamais plafonnées (relecture 0032, B1 ; ADR 0047 ; ADR 0049)', () => {
+  it.each([
+    'passkey_added',
+    'passkey_removed',
+    'device_transfer_delivered',
+    'account_deleted',
+  ] as const)('%s part sans compteur, même sujet verrouillé', async (alert) => {
+    // Arrange
+    capAlert(doubles, alert);
 
-      // Act
-      await sendSecurityAlert(doubles.dependencies, USER_ID, alert);
+    // Act
+    await sendSecurityAlert(doubles.dependencies, USER_ID, alert);
 
-      // Assert
-      expect(doubles.calls).toEqual(['admin.getEmail', `mail ${alert}`]);
-      expect(doubles.sentMails).toEqual([{ to: TEST_EMAIL, notice: alert }]);
-    },
-  );
+    // Assert
+    expect(doubles.calls).toEqual(['admin.getEmail', `mail ${alert}`]);
+    expect(doubles.sentMails).toEqual([{ to: TEST_EMAIL, notice: alert }]);
+  });
+});
+
+describe('sendSecurityAlert : account_deleted (ADR 0049, D3)', () => {
+  it('part à l’adresse lue avant la suppression, sans relire l’API admin ni compter', async () => {
+    // Arrange : le compte n'existe plus, l'API admin ne le connaît plus.
+    doubles.settings.email = null;
+    capAlert(doubles, 'account_deleted');
+
+    // Act
+    await sendSecurityAlert(doubles.dependencies, USER_ID, 'account_deleted', TEST_EMAIL);
+
+    // Assert
+    expect(doubles.calls).toEqual(['mail account_deleted']);
+    expect(doubles.sentMails).toEqual([{ to: TEST_EMAIL, notice: 'account_deleted' }]);
+    expect(technicalEvents()).toEqual([]);
+  });
 });

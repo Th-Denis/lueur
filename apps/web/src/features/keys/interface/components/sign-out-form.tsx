@@ -21,23 +21,20 @@
  * depuis 5c-2, des photos), qui révéleraient l'identifiant du compte et de
  * ses contacts. Contrepartie assumée : les planchers de révision des photos,
  * y compris ceux des photos retirées, sont perdus pour cet appareil (ADR
- * 0017, relecture 5c-2, N3).
+ * 0017, relecture 5c-2, N3). Depuis l'ADR 0049, la liste des traces est
+ * commune avec la suppression du compte (`local-account-wipe.ts`) et couvre
+ * aussi les cases vues et les révisions de réaction.
  */
 import { openBrowserKeyVault } from '@lueur/crypto/web';
 import Link from 'next/link';
 import { useId, useState, type ReactNode } from 'react';
 
-import {
-  ITEM_REVISION_PREFIX,
-  TITLE_REVISION_PREFIX,
-} from '../../../calendars/interface/title-copies';
-import { ITEM_SEEN_PREFIX } from '../../../calendars/interface/seen-items';
-import { clearAccountTraces, KEY_PIN_PREFIX } from '../../../contacts/interface/key-pins';
 import { removePushSubscriptionAction } from '../../../notifications/interface/actions';
 import {
   currentPushEndpoint,
   unsubscribeThisDevice,
 } from '../../../notifications/interface/push-browser';
+import { wipeAccountFromThisBrowser } from '../local-account-wipe';
 
 /** Propriétés du formulaire. */
 export interface SignOutFormProps {
@@ -96,25 +93,16 @@ export function SignOutForm({ userId, signOut }: SignOutFormProps): ReactNode {
         setPhraseWarning(true);
         return;
       }
-      try {
-        await (await openBrowserKeyVault()).remove(userId);
-      } catch {
-        // Pas de déconnexion silencieuse avec des clés restées sur l'appareil.
+      // Coffre puis traces locales (liste commune avec la suppression du
+      // compte, ADR 0049) ; pas de déconnexion silencieuse si l'un échoue.
+      const wipe = await wipeAccountFromThisBrowser(userId);
+      if (wipe === 'keys_not_wiped') {
         setError(
           'Vos clés n’ont pas pu être effacées de cet appareil. Réessayez, ou effacez les données du site dans votre navigateur.',
         );
         return;
       }
-      try {
-        clearAccountTraces(window.localStorage, userId, [
-          KEY_PIN_PREFIX,
-          TITLE_REVISION_PREFIX,
-          ITEM_REVISION_PREFIX,
-          // Cases découvertes (étape 7a) : ce que l'utilisateur a déjà vu.
-          ITEM_SEEN_PREFIX,
-        ]);
-      } catch {
-        // Clés effacées, mais traces locales restées : même refus, message exact.
+      if (wipe === 'traces_not_wiped') {
         setError(
           'Vos clés ont été effacées, mais pas les autres données de Lueur sur cet appareil. Réessayez, ou effacez les données du site dans votre navigateur.',
         );
