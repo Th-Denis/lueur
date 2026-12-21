@@ -15,7 +15,7 @@ catalog:
   # Polices de la piste A (ADR 0014), auto-hébergées : fichiers WOFF2 et une
   # feuille @font-face, aucun code exécuté, licence OFL. Évite toute requête
   # vers Google Fonts (vie privée, CSP font-src 'self').
-  '@fontsource-variable/fraunces': 5.3.1
+  '@fontsource-variable/fraunces': 5.3.2
   '@fontsource-variable/nunito': 5.3.1
   # Tests uniquement : implémentation indépendante (auditée) servant d'oracle
   # pour vérifier BLAKE2b et Argon2id de libsodium (packages/crypto), et HMAC
@@ -29,8 +29,8 @@ catalog:
   # (actions serveur) : la clé service_role et les jetons ne quittent jamais le serveur.
   '@supabase/ssr': 0.12.7
   '@supabase/supabase-js': 2.120.0
-  '@playwright/test': 1.65.2
-  '@types/node': 26.6.11
+  '@playwright/test': 1.66.0
+  '@types/node': 26.6.12
   '@types/react': 19.3.3
   '@types/react-dom': 19.3.0
   '@vitest/browser': 5.1.2
@@ -40,7 +40,7 @@ catalog:
   # import, jsx-a11y) ne le déclarent pas encore, mais leurs règles ont été
   # vérifiées actives sous ESLint 10 (fichier sonde : react-hooks, jsx-a11y,
   # react/jsx-key, next) ; revenir à 9 si l'un d'eux casse.
-  eslint: 10.16.0
+  eslint: 10.17.0
   eslint-config-next: 16.5.1
   globals: 17.15.0
   # libsodium (ADR 0007) : version « sumo » pour le web, seule à fournir
@@ -54,11 +54,11 @@ catalog:
   # Envoi des emails de sécurité du serveur web (SMTP : Mailpit en local,
   # Scaleway TEM à l'étape 9), décision de Thibaut du 2026-11-29 (étape 3b-2).
   # Aucune dépendance, types inclus ; uniquement côté serveur (server-only).
-  nodemailer: 10.6.6
+  nodemailer: 10.6.7
   # Même version que @playwright/test : pilote Chromium pour les tests de
   # packages/crypto en mode navigateur (Vitest).
-  playwright: 1.65.2
-  prettier: 3.10.2
+  playwright: 1.66.0
+  prettier: 3.10.3
   # React est aligné sur la version imposée par Expo SDK 58 (bundledNativeModules),
   # pour n'avoir qu'une seule copie de React dans le monorepo.
   react: 19.3.1
@@ -76,10 +76,10 @@ catalog:
   # supabase/functions/_shared/vendor/zod.js, copie en un fichier de zod tel
   # qu'installé par pnpm (empreinte du lockfile), servie à l'Edge Function sans
   # aucune résolution npm par Deno. Déjà présent dans le lockfile (Vite), même version.
-  rolldown: 1.4.0
+  rolldown: 1.5.0
   # CLI Supabase : base locale (Docker), migrations, tests pgTAP. Version figée
   # pour que tous les postes et la CI utilisent les mêmes images Postgres.
-  supabase: 3.5.0
+  supabase: 3.6.0
   # Tailwind 4 (ADR 0014) : outil de BUILD seulement (compilation de la
   # feuille de style statique, compatible avec la CSP sans style en ligne) ;
   # rien n'est livré au navigateur en dehors du CSS produit.
