@@ -15,7 +15,7 @@
   "dependencies": {
     "@lueur/core": "workspace:*",
     "@lueur/crypto": "workspace:*",
-    "expo": "58.1.0",
+    "expo": "59.0.1",
     "expo-constants": "58.0.16",
     "expo-linking": "58.0.17",
     "expo-router": "58.0.33",
