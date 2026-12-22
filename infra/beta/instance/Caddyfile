@@ -38,8 +38,10 @@
 	# ADR 0037). Ailleurs, Next.js garde le corps en mémoire : des envois
 	# simultanés de plusieurs Mo suffiraient à l'épuiser. Les actions serveur se
 	# limitent déjà à 1 Mo.
-	@media path /api/item-media/*
-	@other not path /api/item-media/*
+	# Adresse BRUTE et casse respectée : `path` décode et ignore la casse, donc
+	# « /API/item-media/x » passerait ici sans être reconnu par Next.js.
+	@media expression `{http.request.uri}.matches("^/api/item-media/[0-9a-f-]+/[0-9]+/[a-z]+$")`
+	@other expression `!{http.request.uri}.matches("^/api/item-media/[0-9a-f-]+/[0-9]+/[a-z]+$")`
 	request_body @media {
 		max_size 55MB
 	}

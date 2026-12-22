@@ -53,14 +53,17 @@ pouvoir la modifier.
 
 ## Avant d'ouvrir la bêta
 
-- [ ] Script de déploiement et lecture des secrets dans `/run/lueur/runtime.conf`
+- [ ] Script de déploiement et lecture des secrets dans `/run/lueur/runtime.conf`. `/run` est vidé à
+      chaque redémarrage : une unité systemd doit écrire le fichier **avant** Docker (mode 400, uid
+      1000), sinon le site reste arrêté après le redémarrage de 4 h. À vérifier en redémarrant
 - [ ] Limite de débit vérifiée **sur l'instance**, depuis deux connexions différentes : une adresse
       bloquée ne doit pas bloquer l'autre
 - [ ] Plafond de connexions actif : `systemctl is-active lueur-connlimit`, puis plus de 100 connexions
       ouvertes depuis un poste (non testable en local)
 - [ ] Clé de lecture des secrets : droit suffisant pour lire par nom, expiration, adresse limitée
 - [ ] Sauvegardes chiffrées et restauration testée
-- [ ] Export du journal d'audit, puis verrou `COMPLIANCE`
+- [ ] Export du journal d'audit ; vérifier en `GOVERNANCE` que l'expiration automatique n'efface pas
+      une version encore verrouillée ; puis verrou `COMPLIANCE`
 - [ ] Journaux et alertes dans Cockpit
 - [ ] Supabase Pro et bascule du nom principal
 - [ ] Alpha arrêtée, configuration effacée, secrets renouvelés (ADR 0054, D7)

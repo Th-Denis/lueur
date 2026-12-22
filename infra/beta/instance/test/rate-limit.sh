@@ -51,6 +51,8 @@ check 'statiques : 400 requêtes passent' '200=400' "$(burst 400 "$SITE/_next/st
 check 'adresse forgée remplacée par Caddy' no "$(curl -s -H 'X-Forwarded-For: 198.51.100.9' "$SITE/" | grep -q 198.51.100.9 && echo yes || echo no)"
 # Déjà 1 requête comptée ci-dessus : il en reste 299.
 check 'corps de 3 Mo refusé hors envoi de fichiers' 413 "$(head -c 3000000 /dev/zero | code --data-binary @- "$SITE/api/x")"
+check 'corps de 3 Mo refusé : casse détournée' 413 "$(head -c 3000000 /dev/zero | code --data-binary @- "$SITE/API/item-media/a/1/photo")"
+check 'corps de 3 Mo refusé : adresse encodée' 413 "$(head -c 3000000 /dev/zero | code --data-binary @- "$SITE/api/item%2dmedia/a/1/photo")"
 check 'corps de 3 Mo accepté pour un fichier' 200 "$(head -c 3000000 /dev/zero | code --data-binary @- "$SITE/api/item-media/a/1/photo")"
 "${COMPOSE[@]}" restart haproxy >/dev/null 2>&1
 "${COMPOSE[@]}" up -d --wait >/dev/null 2>&1
