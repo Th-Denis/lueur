@@ -1556,11 +1556,9 @@ compris ; RLS activée sans politique. Écrite par `private.consume_download_vol
   donc ne fait sortir aucun octet), expéditeur compris (son aperçu sort les mêmes octets). Taille
   annoncée à la création et vérifiée contre le stockage par `mark_item_uploaded` avant `ready`.
 - **Limite (relecture de sécurité du lot C, N1)** : une URL signée de 60 s n'est pas à usage
-  unique ; le serveur web ne l'utilise qu'une fois, mais un appelant direct de l'Edge Function
-  peut lancer autant de téléchargements parallèles qu'il veut pendant 60 s. Le quota borne les
-  **autorisations** et **ne protège pas contre un client scripté** (ADR 0051, conséquences).
-  Décision de Thibaut du 2026-12-21 : réserver l'Edge Function au serveur Next.js, dans une PR
-  séparée, avant la bêta.
+  unique ; le quota borne donc les **autorisations**, pas les octets servis (ADR 0051,
+  conséquences). Il ne tient que parce que l'Edge Function est réservée au serveur du site, qui
+  n'utilise l'URL qu'une fois (ADR 0052, déployé en production le 2026-12-22).
 - **Clé primaire naturelle** `(user_id, bucket_start)` plutôt qu'un UUID v7 (écart assumé, comme
   `private.security_signal_counts`) : la ligne **est** le compteur d'une tranche ; la clé porte
   l'invariant (une ligne par compte et par heure, ajout par `on conflict`).
