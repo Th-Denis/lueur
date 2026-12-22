@@ -1250,10 +1250,7 @@ parcours : [ARCHITECTURE.md](ARCHITECTURE.md#révélation-des-fichiers-chiffrés
   vendorisé dans la fonction comme zod) : sans le bon secret, réponse 403 sans corps, sans
   vérifier le jeton ni appeler la base (aucun compteur consommé), rien de journalisé. Variable
   absente ou trop courte : la fonction ne démarre pas (échec fermé). Un compte qui appelle la
-  fonction avec son propre jeton n'obtient donc plus de chemin signé réutilisable. **Implémenté,
-  pas encore déployé en production** : tant que le secret n'est pas posé côté site et côté
-  fonction et la fonction redéployée (ordre : ADR 0052, D3), la limite N1 reste ouverte en
-  production (voir [Limites assumées](#limites-assumées)).
+  fonction avec son propre jeton n'obtient donc plus de chemin signé réutilisable. **Déployé en production le 2026-12-22** : la limite N1 est fermée.
 - **Aucun oracle** : item inconnu, d'un autre calendrier, pas encore ouvert, destinataire retiré
   donnent tous la même réponse (NULL en base, 404 pour la fonction et la route). Réponses sans
   corps ni détail (règle 5), `Cache-Control: no-store`, aucun en-tête CORS sur la fonction.
@@ -2552,8 +2549,8 @@ Supabase Cloud** (étape 9).
   du compteur `item_download` (relecture 8c-1, N2) : ni fichier ni information obtenus.
 - **URL signée réutilisable par un appelant direct de `reveal-item`** (relecture de sécurité du
   lot C, **N1, gravité élevée**, antérieure au lot C ; ADR 0051, Conséquences) : l'Edge Function
-  de révélation répond à tout compte qui l'appelle directement avec son jeton et lui renvoie le
-  chemin signé. Une URL signée de Supabase Storage vaut 60 s et n'est pas à usage unique (le
+  de révélation répondait à tout compte qui l'appelait directement avec son jeton et lui renvoyait le
+  chemin signé (**fermé en production le 2026-12-22**, voir la fin de ce point). Une URL signée de Supabase Storage vaut 60 s et n'est pas à usage unique (le
   jeton est vérifié au début de chaque téléchargement) : pendant ces 60 s, un client scripté peut
   lancer des **téléchargements parallèles illimités** du même fichier, pour une seule
   autorisation comptée. Une vidéo de 50 Mio (la sienne suffit : l'aperçu de l'expéditeur est
@@ -2561,10 +2558,9 @@ Supabase Cloud** (étape 9).
   quota de volume ni l'alerte `egress` ne le voient** : ils bornent les autorisations, pas les
   octets servis. Le site, lui, télécharge le fichier une seule fois et ne transmet jamais l'URL
   (règle 11). Décision de Thibaut du 2026-12-21 : **réserver l'Edge Function au serveur
-  Next.js** (ADR 0052). **Implémenté (secret partagé `LUEUR_REVEAL_CALLER_SECRET`, contrôlé en
-  premier, 403 sinon), mais PAS ENCORE DÉPLOYÉ en production** : la limite reste ouverte en
-  production jusqu'au déploiement (condition de mise en ligne ci-dessous) ; risque accepté
-  pendant l'alpha (deux personnes connues).
+  Next.js** (ADR 0052). **Déployé en production le 2026-12-22** : secret
+  partagé `LUEUR_REVEAL_CALLER_SECRET`, contrôlé en premier, 403 sinon (vérifié sur la fonction de
+  production). Le risque ne reviendrait que si ce secret fuyait (rotation : `incident.md`, § 4.4).
 - **Quota de volume contourné à plusieurs comptes** (ADR 0051) : le quota est par compte ;
   plusieurs comptes ensemble ne sont pas bloqués, seulement signalés par l'alerte `egress` (seuil
   total de 1 Gio). Un quota global qui refuserait les livraisons a été écarté : une attaque
@@ -2625,12 +2621,8 @@ Supabase Cloud** (étape 9).
     IP à la passerelle (lot D) et la condition suivante. Risque accepté pendant l'alpha (cercle
     restreint de personnes connues) ;
   - **Edge Function `reveal-item` réservée au serveur Next.js** (décision de Thibaut du
-    2026-12-21, relecture de sécurité du lot C, N1 ; ADR 0052) : tant qu'un compte peut l'appeler
-    directement, il reçoit un chemin signé réutilisable 60 s et contourne le quota de volume
-    (voir « URL signée réutilisable » ci-dessus). **Implémenté, pas encore déployé en
-    production** : reste à poser le secret côté site (`runtime.conf`, `infra/alpha/deploy.sh`),
-    puis dans les secrets de la fonction (`supabase secrets set LUEUR_REVEAL_CALLER_SECRET`), puis
-    à redéployer la fonction (ADR 0052, D3) ; l'accès du futur client mobile sera décidé avec
+    2026-12-21, relecture de sécurité du lot C, N1 ; ADR 0052) : un compte qui l'appelait directement recevait un chemin signé réutilisable 60 s et contournait le
+    quota de volume. **Condition remplie : déployé en production le 2026-12-22** ; l'accès du futur client mobile sera décidé avec
     lui.
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
   accidents mais ne résiste pas à un contournement volontaire.

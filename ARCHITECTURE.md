@@ -1425,9 +1425,7 @@ seulement) ; la fonction le compare en temps constant **avant** de vérifier le 
 la base (`matchesSharedSecret`, `@lueur/crypto/shared-secret`, vendorisé dans
 `supabase/functions/_shared/vendor/shared-secret.js`) et répond 403 sans corps sinon. Un compte
 qui appelle la fonction avec son propre jeton ne reçoit donc plus de chemin signé réutilisable.
-**Implémenté, pas encore déployé en production** : jusqu'au déploiement (secret côté site, puis
-`supabase secrets set`, puis fonction, ADR 0052 D3), la limite N1 reste ouverte en production
-([SECURITY.md](SECURITY.md#limites-assumées)).
+**Déployé en production le 2026-12-22** (ordre de déploiement : ADR 0052, D3).
 
 Le navigateur vérifie signature, révision et empreinte avant de déchiffrer (`openItemMedia`,
 depuis l'étape 7a : voir

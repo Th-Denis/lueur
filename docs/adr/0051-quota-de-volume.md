@@ -78,7 +78,7 @@ seuil » serait inatteignable pour un compte (borné par son quota de 1 Gio) et 
   plutôt que son chemin. Décision de Thibaut du 2026-12-21 : **réserver l'Edge Function au serveur
   Next.js**, dans une PR séparée, avant la bêta (ajoutée aux conditions de mise en ligne de la
   bêta dans SECURITY.md). Traité par l'[ADR 0052](0052-revelation-reservee-au-serveur.md) (secret
-  partagé contrôlé en premier) : implémenté, pas encore déployé en production.
+  partagé contrôlé en premier), déployé en production le 2026-12-22.
 - `delivered_bytes_24h` ne mesure pas toute la sortie de Supabase (réponses de l'API, URL
   réutilisées) : c'est un indicateur d'anomalie, pas un compteur de facturation.
 - Les seuils se règlent par une simple PR (base pour le quota, code pour l'alerte).
