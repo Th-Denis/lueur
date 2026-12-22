@@ -36,7 +36,8 @@ pnpm lint:hooks   # ESLint sur .claude/hooks
 Commandes soumises à confirmation (décision `ask`) : `rm -rf` et équivalents, `git push` sur
 `main` ou forcé, `git reset --hard`, `git clean -f`, `supabase db reset` hors local,
 `supabase db push`, `supabase link`, `supabase functions deploy`, `DROP` et `TRUNCATE`,
-`terraform apply` ou `destroy`, et les commandes Scaleway autres que la lecture.
+`tofu` ou `terraform` avec `apply`, `destroy`, `import` ou `state rm`, `mv`, `push` (y compris
+après `-chdir=…`), et les commandes Scaleway autres que la lecture.
 
 **Limite assumée** : l'analyse des commandes est heuristique. Elle évite les accidents ; elle ne
 résiste pas à un contournement volontaire. La protection de fond reste l'absence de tout secret de
