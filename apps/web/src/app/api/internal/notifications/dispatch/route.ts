@@ -3,7 +3,7 @@
  * `POST /api/internal/notifications/dispatch` (étape 7b-1, ADR 0020, D1).
  *
  * Appelée toutes les 10 minutes par le déclencheur cron de l'hébergeur
- * (Scaleway Serverless Containers, Terraform à l'étape 9), avec
+ * (Scaleway Serverless Containers, OpenTofu à l'étape 9), avec
  * `Authorization: Bearer <LUEUR_NOTIFICATION_DISPATCH_SECRET>`. Aucune session :
  * ce n'est pas une route d'utilisateur.
  *

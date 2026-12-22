@@ -159,6 +159,6 @@ nouvelle version se déploie de la même façon.
   centaine de destinataires actifs en décembre, bien moins avec des vidéos ; un quota atteint
   dégrade ou coupe le service (calcul dans
   [docs/securite/capacite.md](../securite/capacite.md)).
-- Infrastructure hors Terraform.
+- Infrastructure hors OpenTofu.
 - Sauvegardes : celles de ton plan Supabase (le plan gratuit n'en garantit pas) : n'utilise que
   des photos que tu peux perdre.

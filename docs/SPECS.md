@@ -65,7 +65,7 @@ Estimations à confirmer avec les calculateurs officiels. Comptes développeur A
 
 - Tout le schéma, les politiques RLS et les fonctions en migrations versionnées ; aucune modification manuelle dans le tableau de bord.
 - Aucune fonctionnalité propre à Supabase Cloud indisponible en auto-hébergement.
-- Infrastructure Scaleway décrite en Terraform dès la bêta.
+- Infrastructure Scaleway décrite en OpenTofu dès la bêta (ADR 0053).
 - Accès au stockage uniquement via une couche d'abstraction (`packages/core`), pour changer de fournisseur S3 sans toucher au reste.
 - Procédure de migration écrite et répétée sur un environnement de test : dump et restauration Postgres, copie des fichiers chiffrés, bascule DNS. Les utilisateurs devront se reconnecter une fois.
 
