@@ -202,13 +202,14 @@ flowchart TD
 
 Points d'entrée du paquet, chacun réservé à son environnement :
 
-| Import                      | Environnement          | Contenu                                                                                                                                                                                                                                                                                   |
-| --------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@lueur/crypto`             | Partout                | API `LueurCrypto` (dont `pickRecoveryPhraseCheck` et `signDeviceChallenge`, 3c-1 ; `randomBytes`, 5c-1 ; `extendItemGrant`, 5c-2), types, `CryptoError`                                                                                                                                   |
-| `@lueur/crypto/server`      | Serveur Node seulement | Pseudonymisation, cookie d'appareil, HIBP, codes de secours, anti-rejeu TOTP, tirage et vérification des défis d'appareil (3c-1), secret d'appel interne comparé à temps constant (`matchesBearerSecret`, 7b-1), jeton VAPID du web push (`createVapidSigner`, `generateVapidKeys`, 7b-2) |
-| `@lueur/crypto/web`         | Navigateur seulement   | Coffre local des clés privées (`openBrowserKeyVault` : IndexedDB, AES-GCM de WebCrypto à clé non extractable, ADR 0011), 3c-1 ; phrase à noter « plus tard » (ADR 0027 ; plus écrite depuis l'ADR 0046, relue et effacée seulement)                                                       |
-| `@lueur/crypto/csp-nonce`   | Proxy Next.js          | Nonce CSP (ADR 0004)                                                                                                                                                                                                                                                                      |
-| `@lueur/crypto/conformance` | Tests                  | Suite de conformité                                                                                                                                                                                                                                                                       |
+| Import                        | Environnement          | Contenu                                                                                                                                                                                                                                                                                   |
+| ----------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@lueur/crypto`               | Partout                | API `LueurCrypto` (dont `pickRecoveryPhraseCheck` et `signDeviceChallenge`, 3c-1 ; `randomBytes`, 5c-1 ; `extendItemGrant`, 5c-2), types, `CryptoError`                                                                                                                                   |
+| `@lueur/crypto/server`        | Serveur Node seulement | Pseudonymisation, cookie d'appareil, HIBP, codes de secours, anti-rejeu TOTP, tirage et vérification des défis d'appareil (3c-1), secret d'appel interne comparé à temps constant (`matchesBearerSecret`, 7b-1), jeton VAPID du web push (`createVapidSigner`, `generateVapidKeys`, 7b-2) |
+| `@lueur/crypto/web`           | Navigateur seulement   | Coffre local des clés privées (`openBrowserKeyVault` : IndexedDB, AES-GCM de WebCrypto à clé non extractable, ADR 0011), 3c-1 ; phrase à noter « plus tard » (ADR 0027 ; plus écrite depuis l'ADR 0046, relue et effacée seulement)                                                       |
+| `@lueur/crypto/csp-nonce`     | Proxy Next.js          | Nonce CSP (ADR 0004)                                                                                                                                                                                                                                                                      |
+| `@lueur/crypto/shared-secret` | Edge Functions (Deno)  | Comparaison en temps constant du secret d'appel de `reveal-item` (`matchesSharedSecret`, HMAC-SHA-256 de WebCrypto, ADR 0052)                                                                                                                                                             |
+| `@lueur/crypto/conformance`   | Tests                  | Suite de conformité                                                                                                                                                                                                                                                                       |
 
 - `calendar-title.ts` (5b) remplit le titre d'un calendrier à 256 octets, le scelle
   (`crypto_box_seal`) pour chaque membre et signe chaque copie (`lueur/calendar-title/v1`,
@@ -261,7 +262,9 @@ Points d'entrée du paquet, chacun réservé à son environnement :
   AES-GCM de WebCrypto pour le coffre local (`web/key-vault.ts`, ADR 0011), seul WebCrypto
   sachant créer une clé non extractable, et, depuis 7b-2, signature ES256 (ECDSA P-256) du jeton
   VAPID par `node:crypto` (`server/vapid.ts`, ADR 0021, D1, validée par Thibaut le 2026-11-30),
-  libsodium n'ayant pas P-256 ; elle ne protège aucune donnée d'utilisateur. `web/indexeddb-storage.ts` n'est testé que dans Chromium
+  libsodium n'ayant pas P-256 ; elle ne protège aucune donnée d'utilisateur ; enfin HMAC-SHA-256
+  de WebCrypto pour comparer le secret d'appel de `reveal-item` (`shared-secret.ts`, ADR 0052, D2,
+  validée par Thibaut le 2026-12-21), le runtime Deno n'embarquant pas libsodium. `web/indexeddb-storage.ts` n'est testé que dans Chromium
   et exclu de la couverture Node, comme `backend.native.ts`.
 
 ## Design system (étape 5a)
@@ -1416,9 +1419,14 @@ sequenceDiagram
    applique ensuite la borne du type signé) ; le fichier est relayé tel quel. L'URL signée ne quitte jamais le
    serveur.
 
-Limite connue (relecture du lot C, N1, ADR 0051) : la fonction répond aussi à un compte qui
-l'appelle directement avec son jeton, qui reçoit alors le chemin signé et peut le réutiliser
-pendant 60 s sans être recompté. La réserver au serveur Next.js est une condition de la bêta
+Fonction réservée au serveur du site (relecture du lot C, N1 ; ADR 0052) : le serveur Next.js
+envoie l'en-tête `X-Lueur-Reveal-Secret` (variable `LUEUR_REVEAL_CALLER_SECRET`, côté serveur
+seulement) ; la fonction le compare en temps constant **avant** de vérifier le jeton ou d'appeler
+la base (`matchesSharedSecret`, `@lueur/crypto/shared-secret`, vendorisé dans
+`supabase/functions/_shared/vendor/shared-secret.js`) et répond 403 sans corps sinon. Un compte
+qui appelle la fonction avec son propre jeton ne reçoit donc plus de chemin signé réutilisable.
+**Implémenté, pas encore déployé en production** : jusqu'au déploiement (secret côté site, puis
+`supabase secrets set`, puis fonction, ADR 0052 D3), la limite N1 reste ouverte en production
 ([SECURITY.md](SECURITY.md#limites-assumées)).
 
 Le navigateur vérifie signature, révision et empreinte avant de déchiffrer (`openItemMedia`,
@@ -1427,16 +1435,18 @@ depuis l'étape 7a : voir
 
 **Paquet des Edge Functions** (`supabase/functions/`, ADR 0018, D5) :
 
-| Fichier                         | Rôle                                                                                           |
-| ------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `reveal-item/index.ts`          | Point d'entrée Deno, un seul appel à `serveRevealItem`                                         |
-| `reveal-item/deno.json`         | Seule table d'imports : `zod` pointe vers `../_shared/vendor/zod.js`                           |
-| `_shared/src/reveal-item.ts`    | Traitement de la requête (`handleRevealRequest`), à dépendances injectées, testé par Vitest    |
-| `_shared/src/main.ts`           | Dépendances réelles : trois appels `fetch` (Auth, RPC PostgREST, signature), puis `Deno.serve` |
-| `_shared/src/vendor-bundle.ts`  | Construction de `vendor/zod.js` par Rolldown, en ASCII seulement                               |
-| `_shared/scripts/vendor-zod.ts` | Script `vendor:zod` qui régénère `vendor/zod.js`                                               |
-| `_shared/vendor/zod.js`         | Copie produite de `zod`, versionnée, jamais modifiée à la main                                 |
-| `_shared/deno-globals.d.ts`     | Déclarations minimales de `Deno.env` et `Deno.serve` pour le typecheck sans Deno               |
+| Fichier                                   | Rôle                                                                                           |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `reveal-item/index.ts`                    | Point d'entrée Deno, un seul appel à `serveRevealItem`                                         |
+| `reveal-item/deno.json`                   | Seule table d'imports : `zod` et `@lueur/crypto/shared-secret`, vers `../_shared/vendor/`      |
+| `_shared/src/reveal-item.ts`              | Traitement de la requête (`handleRevealRequest`), à dépendances injectées, testé par Vitest    |
+| `_shared/src/main.ts`                     | Dépendances réelles : trois appels `fetch` (Auth, RPC PostgREST, signature), puis `Deno.serve` |
+| `_shared/src/vendor-bundle.ts`            | Construction des copies de `vendor/` par Rolldown, en ASCII seulement                          |
+| `_shared/scripts/vendor-zod.ts`           | Script `vendor:zod` qui régénère `vendor/zod.js`                                               |
+| `_shared/scripts/vendor-shared-secret.ts` | Script `vendor:shared-secret` qui régénère `vendor/shared-secret.js`                           |
+| `_shared/vendor/shared-secret.js`         | Copie produite de `packages/crypto/src/shared-secret.ts` (ADR 0052), jamais modifiée à la main |
+| `_shared/vendor/zod.js`                   | Copie produite de `zod`, versionnée, jamais modifiée à la main                                 |
+| `_shared/deno-globals.d.ts`               | Déclarations minimales de `Deno.env` et `Deno.serve` pour le typecheck sans Deno               |
 
 Le préfixe `_` empêche Supabase de servir `_shared` comme une fonction. Ce paquet de l'espace de
 travail (`@lueur/edge-functions`) est linté, typé et testé avec le monorepo ; Deno n'est pas

@@ -11,12 +11,17 @@
  * - origine du faux service de push (7b-2) : `http://127.0.0.1[:port]`
  *   seulement, jamais `localhost`, `https`, un hôte public ou un chemin ;
  * - adresse d'exploitation (8c) : facultative, refusée si ce n'est pas UNE
- *   adresse email simple.
+ *   adresse email simple ;
+ * - secret d'appel de l'Edge Function de révélation (ADR 0052) : 32 à 1024
+ *   caractères ASCII visibles, obligatoire en production, facultatif
+ *   ailleurs ; jamais cité dans l'erreur.
  *
  * Les valeurs ci-dessous sont factices (aucun secret réel).
  */
 import { generateVapidKeys } from '@lueur/crypto/server';
 import { describe, expect, it } from 'vitest';
+
+import { LOCAL_REVEAL_CALLER_SECRET } from '../../../scripts/local-supabase-config.mjs';
 
 import { parseServerEnvironment, ServerConfigurationError } from './environment';
 
@@ -31,6 +36,9 @@ const VALID = {
   LUEUR_SMTP_PORT: '587',
   LUEUR_MAIL_FROM: 'securite@lueur.example',
 } as const;
+
+/** Secret d'appel de la révélation, factice et répétitif (pas de faux positif gitleaks). */
+const REVEAL_CALLER_SECRET = 'appel-revelation-factice-'.repeat(2);
 
 /**
  * Lit l'erreur levée par la validation.
@@ -197,7 +205,12 @@ describe('LUEUR_NOTIFICATION_DISPATCH_SECRET (étape 7b-1, ADR 0020, D1)', () =>
 
 describe('parseServerEnvironment en production', () => {
   /** Configuration de production complète. */
-  const PRODUCTION = { ...VALID, NODE_ENV: 'production', LUEUR_TRUST_PROXY: 'true' };
+  const PRODUCTION = {
+    ...VALID,
+    NODE_ENV: 'production',
+    LUEUR_TRUST_PROXY: 'true',
+    LUEUR_REVEAL_CALLER_SECRET: REVEAL_CALLER_SECRET,
+  };
 
   it('accepte une configuration de production complète', () => {
     expect(parseServerEnvironment(PRODUCTION).LUEUR_TRUST_PROXY).toBe(true);
@@ -299,6 +312,7 @@ describe('LUEUR_VAPID_* (étape 7b-2, ADR 0021, D5)', () => {
       ...VAPID,
       NODE_ENV: 'production',
       LUEUR_TRUST_PROXY: 'true',
+      LUEUR_REVEAL_CALLER_SECRET: REVEAL_CALLER_SECRET,
     });
 
     // Assert
@@ -454,6 +468,71 @@ describe('LUEUR_OPS_ALERT_EMAIL (adresse d’exploitation, étape 8c, ADR 0040, 
     expect(error.variableNames).toEqual(['LUEUR_OPS_ALERT_EMAIL']);
     if (value !== '') {
       expect(`${error.message} ${String(error.stack)}`).not.toContain(value);
+    }
+  });
+});
+
+describe('LUEUR_REVEAL_CALLER_SECRET (ADR 0052)', () => {
+  /** Configuration de production complète, sans le secret. */
+  const PRODUCTION_WITHOUT = { ...VALID, NODE_ENV: 'production', LUEUR_TRUST_PROXY: 'true' };
+
+  it('est facultatif hors production', () => {
+    expect(parseServerEnvironment(VALID).LUEUR_REVEAL_CALLER_SECRET).toBeUndefined();
+  });
+
+  it('refuse la valeur de développement en production, sauf avec la pile locale', () => {
+    const development = {
+      ...PRODUCTION_WITHOUT,
+      LUEUR_REVEAL_CALLER_SECRET: LOCAL_REVEAL_CALLER_SECRET,
+    };
+    const error = configurationError({
+      ...development,
+      SUPABASE_URL: 'https://projet-factice.supabase.co',
+    });
+    expect(error.variableNames).toEqual(['LUEUR_REVEAL_CALLER_SECRET']);
+    expect(error.message).not.toContain(LOCAL_REVEAL_CALLER_SECRET);
+    expect(
+      parseServerEnvironment({ ...development, SUPABASE_URL: 'http://127.0.0.1:54321' })
+        .LUEUR_REVEAL_CALLER_SECRET,
+    ).toBe(LOCAL_REVEAL_CALLER_SECRET);
+  });
+
+  it('est obligatoire en production', () => {
+    expect(configurationError(PRODUCTION_WITHOUT).variableNames).toEqual([
+      'LUEUR_REVEAL_CALLER_SECRET',
+    ]);
+    expect(
+      parseServerEnvironment({
+        ...PRODUCTION_WITHOUT,
+        LUEUR_REVEAL_CALLER_SECRET: REVEAL_CALLER_SECRET,
+      }).LUEUR_REVEAL_CALLER_SECRET,
+    ).toBe(REVEAL_CALLER_SECRET);
+  });
+
+  it.each([
+    ['32 caractères', 'a'.repeat(32)],
+    ['1024 caractères', 'b'.repeat(1024)],
+    ['base64url', 'A1-_'.repeat(11)],
+  ])('accepte %s', (_label, secret) => {
+    expect(
+      parseServerEnvironment({ ...VALID, LUEUR_REVEAL_CALLER_SECRET: secret })
+        .LUEUR_REVEAL_CALLER_SECRET,
+    ).toBe(secret);
+  });
+
+  it.each([
+    ['vide', ''],
+    ['trop court (31 caractères)', 'c'.repeat(31)],
+    ['trop long (1025 caractères)', 'd'.repeat(1025)],
+    ['avec une espace', `${'e'.repeat(20)} ${'e'.repeat(20)}`],
+    ['en base64 standard', `${'A1+/'.repeat(10)}==`],
+    ['avec un retour à la ligne', `${'f'.repeat(40)}\n`],
+    ['non ASCII', `${'g'.repeat(40)}é`],
+  ])('refuse un secret %s, sans le citer', (_label, secret) => {
+    const error = configurationError({ ...VALID, LUEUR_REVEAL_CALLER_SECRET: secret });
+    expect(error.variableNames).toEqual(['LUEUR_REVEAL_CALLER_SECRET']);
+    if (secret !== '') {
+      expect(error.message).not.toContain(secret);
     }
   });
 });

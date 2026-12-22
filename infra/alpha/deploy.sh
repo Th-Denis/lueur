@@ -8,8 +8,20 @@
 # 1. Construit l'image du site et la transfère par SSH (aucun registre).
 # 2. Installe dans /opt/lueur le compose, les unités systemd et le bloc Caddy.
 # 3. Au premier passage, crée /opt/lueur/runtime.conf depuis le modèle et y
-#    génère SUR LE SERVEUR les deux secrets du site (ils ne transitent jamais
-#    par ce poste ni par la sortie du script).
+#    génère SUR LE SERVEUR les secrets du site (ils ne transitent jamais
+#    par ce poste ni par la sortie du script). Le secret d'appel de l'Edge
+#    Function de révélation (ADR 0052) est AJOUTÉ à un runtime.conf existant
+#    s'il y manque, sans toucher aux autres lignes.
+#
+# Ordre de déploiement du secret de révélation (ADR 0052, D3) :
+#   1) ce script (le site envoie l'en-tête ; sans effet tant que la fonction
+#      ne l'exige pas) ;
+#   2) même valeur dans les secrets de la fonction :
+#      `supabase secrets set LUEUR_REVEAL_CALLER_SECRET` sur le projet
+#      (consigne affichée par le script, SANS la valeur) ;
+#   3) déploiement de la nouvelle version de la fonction reveal-item.
+#   Dans un autre ordre : révélation en panne pour tous (secret refusé, ou
+#   fonction qui ne démarre pas) jusqu'à l'étape manquante, jamais de fuite.
 # 4. Démarre le site et les minuteries seulement si runtime.conf est complet
 #    (plus aucune valeur REMPLACER) ; sinon s'arrête en le disant.
 #
@@ -58,6 +70,36 @@ if [[ ! -f runtime.conf ]]; then
   echo "runtime.conf créé (secrets du site générés sur le serveur)."
 fi
 chmod 600 runtime.conf internal-header
+
+# Secret d'appel de l'Edge Function de révélation (ADR 0052) : runtime.conf
+# n'est créé qu'une fois, la ligne est donc ajoutée (ou complétée si elle
+# vaut encore GENERE_PAR_DEPLOY) dans un fichier existant, sans réécrire les
+# autres valeurs. base64url de 43 caractères (256 bits), sans caractère que
+# l'en-tête HTTP ou `supabase secrets set` interpréterait.
+if ! grep -Eq '^LUEUR_REVEAL_CALLER_SECRET=[A-Za-z0-9_-]{32,}$' runtime.conf; then
+  reveal_secret="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+  # Ligne supprimée puis réécrite par printf (commande interne de bash) : la
+  # valeur n'apparaît jamais dans les arguments d'un processus.
+  sed -i '/^LUEUR_REVEAL_CALLER_SECRET=/d' runtime.conf
+  printf '\nLUEUR_REVEAL_CALLER_SECRET=%s\n' "$reveal_secret" >> runtime.conf
+  unset reveal_secret
+  # Consigne SANS la valeur (règle 5) : elle reste sur le serveur.
+  cat <<'CONSIGNE'
+ACTION REQUISE (ADR 0052) : LUEUR_REVEAL_CALLER_SECRET vient d'être généré
+(toute valeur précédente est remplacée) dans /opt/lueur/runtime.conf. Copie la MÊME valeur dans les secrets de
+l'Edge Function, sans l'afficher, depuis ton poste :
+  f="$(mktemp)"
+  ssh -i <clé> <instance> "grep '^LUEUR_REVEAL_CALLER_SECRET=' /opt/lueur/runtime.conf" > "$f"
+  grep -Eq '^LUEUR_REVEAL_CALLER_SECRET=[A-Za-z0-9_-]{32,}$' "$f" && pnpm exec supabase secrets set --env-file "$f" --remote=<ref> || echo 'ÉCHEC : rien de valable à envoyer, ou envoi refusé'
+  rm -f "$f"
+(ne lance jamais `secrets set` sans ce contrôle : la CLI enverrait la valeur
+de développement de supabase/config.jsonc, que la fonction refuse)
+puis déploie la fonction : pnpm exec supabase functions deploy reveal-item --remote=<ref>
+Tant que ces deux étapes ne sont pas faites, l'ancienne fonction ignore
+l'en-tête (aucun changement) ; une nouvelle fonction sans le secret ne
+démarre pas.
+CONSIGNE
+fi
 
 # Unités systemd des tâches planifiées.
 install -m 644 lueur-internal@.service lueur-dispatch.timer lueur-maintenance.timer /etc/systemd/system/

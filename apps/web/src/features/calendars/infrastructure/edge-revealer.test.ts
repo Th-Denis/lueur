@@ -19,7 +19,11 @@
  *   200, `content-length` absent, nul, non entier ou au-delà du plafond, avec
  *   corps abandonné ; flux coupé s'il dépasse la taille annoncée ;
  * - aucun événement technique ne contient l'URL signée, son jeton ni le jeton
- *   de session (règles 5 et 11).
+ *   de session (règles 5 et 11) ;
+ * - secret de l'appelant (ADR 0052) : envoyé dans `X-Lueur-Reveal-Secret` à
+ *   l'Edge Function SEULEMENT (jamais au stockage), jamais journalisé ni
+ *   renvoyé ; non configuré → `failed` signalé `reveal_caller_secret_missing`,
+ *   sans aucun appel.
  */
 import {
   afterEach,
@@ -52,6 +56,8 @@ const ACCESS_TOKEN =
 const SUPABASE_URL = 'http://supabase.internal:8000/';
 /** Clé publique. */
 const ANON_KEY = 'cle-publique-anon';
+/** Secret de l'appelant (factice, assemblé pour ne pas ressembler à un secret). */
+const CALLER_SECRET = ['secret-appelant-', 'site-factice-0123456789'].join('');
 /** Plafond de test. */
 const MAX_BYTES = 1_000;
 
@@ -75,12 +81,14 @@ afterEach(() => {
 /**
  * Adaptateur sous test.
  *
+ * @param options - `withoutCallerSecret` : secret de l'appelant non configuré.
  * @returns Le port.
  */
-function revealer() {
+function revealer({ withoutCallerSecret = false } = {}) {
   return createEdgeRevealer({
     supabaseUrl: SUPABASE_URL,
     anonKey: ANON_KEY,
+    callerSecret: withoutCallerSecret ? undefined : CALLER_SECRET,
     userClient: { auth: { getSession } } as unknown as LueurSupabaseClient,
     fetch: fetchMock,
   });
@@ -111,7 +119,14 @@ function technicalText(): string {
  */
 function expectNoSecretLogged(): void {
   const text = technicalText();
-  for (const secret of [SIGNED_TOKEN, ACCESS_TOKEN, 'token=', '/object/sign/', ITEM_ID]) {
+  for (const secret of [
+    SIGNED_TOKEN,
+    ACCESS_TOKEN,
+    CALLER_SECRET,
+    'token=',
+    '/object/sign/',
+    ITEM_ID,
+  ]) {
     expect(text).not.toContain(secret);
   }
 }
@@ -204,12 +219,54 @@ describe('requestSignedPath', () => {
         Authorization: `Bearer ${ACCESS_TOKEN}`,
         apikey: ANON_KEY,
         'Content-Type': 'application/json',
+        'X-Lueur-Reveal-Secret': CALLER_SECRET,
       },
       redirect: 'error',
       cache: 'no-store',
     });
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     expect(JSON.parse(init?.body as string)).toEqual({ itemId: ITEM_ID, part: 'thumbnail' });
+  });
+
+  it('n’envoie le secret que dans l’en-tête : ni dans l’URL, ni dans le corps', async () => {
+    fetchMock.mockResolvedValue(Response.json({ path: SIGNED_PATH, expiresIn: 60 }));
+
+    await revealer().requestSignedPath(ITEM_ID, 'photo');
+
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe('http://supabase.internal:8000/functions/v1/reveal-item');
+    expect(init?.body).toBe(JSON.stringify({ itemId: ITEM_ID, part: 'photo' }));
+    expectNoSecretLogged();
+  });
+
+  it('rend failed signalé, sans appel, si le secret de l’appelant n’est pas configuré', async () => {
+    const grant = await revealer({ withoutCallerSecret: true }).requestSignedPath(ITEM_ID, 'photo');
+
+    expect(grant).toEqual({ outcome: 'failed' });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getSession).not.toHaveBeenCalled();
+    expect(technicalEvents()).toEqual(['reveal_caller_secret_missing']);
+  });
+
+  it('signale un secret refusé par la fonction, distinct d’un refus d’accès', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(null, { status: 403, headers: { 'X-Lueur-Caller-Rejected': '1' } }),
+    );
+
+    const grant = await revealer().requestSignedPath(ITEM_ID, 'photo');
+
+    expect(grant).toEqual({ outcome: 'failed' });
+    expect(technicalEvents()).toEqual(['reveal_caller_rejected']);
+    expectNoSecretLogged();
+  });
+
+  it('ne journalise jamais le secret, même quand l’Edge Function est en panne', async () => {
+    fetchMock.mockRejectedValue(new TypeError(`fetch failed ${CALLER_SECRET}`));
+
+    await revealer().requestSignedPath(ITEM_ID, 'photo');
+
+    expect(technicalEvents()).toEqual(['reveal_function_unavailable']);
+    expectNoSecretLogged();
   });
 
   it('rend unauthorized sans appeler l’Edge Function si la session n’a pas de jeton', async () => {
@@ -297,6 +354,8 @@ describe('download', () => {
     expect(new URL(url as string).host).toBe('supabase.internal:8000');
     expect(init).toMatchObject({ method: 'GET', redirect: 'error', cache: 'no-store' });
     expect(init?.signal).toBeInstanceOf(AbortSignal);
+    // Le secret de l'appelant ne part jamais vers le stockage (ADR 0052).
+    expect(JSON.stringify(init?.headers ?? {})).not.toContain(CALLER_SECRET);
     expect(envelope?.size).toBe(5);
     expect(await readAll(envelope?.body ?? new ReadableStream())).toEqual(bytes);
     expect(technicalEvents()).toEqual([]);

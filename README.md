@@ -343,6 +343,19 @@ bêta et en production, l'hébergeur les fournit. Les variables SMTP des emails 
 jour de révélation (7b-1) et aux emails d'invitation (envoyés par la route des notifications
 depuis 8b-1 ; aucune nouvelle variable).
 
+`LUEUR_REVEAL_CALLER_SECRET` (ADR 0052) : secret partagé entre le serveur du site et l'Edge
+Function de révélation `reveal-item`, envoyé par le site dans l'en-tête `X-Lueur-Reveal-Secret` ;
+la fonction refuse tout autre appelant (403, avant même de vérifier le jeton). En local, aucune
+action : `pnpm dev` et les tests e2e reçoivent la valeur de développement fixe et publique de
+`local-supabase-config.mjs`, et la fonction locale reçoit la même par le bloc
+`edge_runtime.secrets` de `supabase/config.jsonc` (après un changement de ce bloc :
+`pnpm exec supabase stop` puis `pnpm db:start`). Si le site est lancé autrement, sans la variable,
+les photos ne s'ouvrent pas (événement technique `reveal_caller_secret_missing`). Forme :
+base64url, 32 à 1024 caractères ; **obligatoire en production** (sans elle, la configuration est
+refusée dès la première requête qui la lit), où la valeur de développement est interdite. En production : générée sur le serveur par `infra/alpha/deploy.sh`, puis
+copiée, sans être affichée, dans les secrets de la fonction (`supabase secrets set
+LUEUR_REVEAL_CALLER_SECRET`), avant de déployer la fonction (ordre : ADR 0052, D3).
+
 `LUEUR_NOTIFICATION_DISPATCH_SECRET` (7b-1, facultative) : secret que le planificateur présente
 aux **deux** routes internes, celle des notifications et, depuis 8a, celle de la maintenance
 (le nom date de 7b-1). Absente, les deux routes sont désactivées. Forme imposée : base64url
@@ -413,12 +426,13 @@ Edge Functions (paquet `@lueur/edge-functions`, dans `supabase/functions/_shared
 [ADR 0018](docs/adr/0018-revelation-et-urls-signees.md), D5) : leur code est testé par
 `pnpm test`, linté et typé avec le reste du monorepo, sans Deno ; la fonction réelle est exercée
 par les tests e2e, la pile locale la servant. Aucun paquet distant n'est résolu par Deno : `zod`
-est servi depuis une copie versionnée, `supabase/functions/_shared/vendor/zod.js`, à ne jamais
-modifier à la main.
+et `@lueur/crypto/shared-secret` sont servis depuis des copies versionnées, dans
+`supabase/functions/_shared/vendor/`, à ne jamais modifier à la main.
 
-| Commande                                         | Rôle                                                                                                 |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| `pnpm --filter @lueur/edge-functions vendor:zod` | Régénère `vendor/zod.js` après une mise à jour de `zod` dans le catalogue (sinon `pnpm test` échoue) |
+| Commande                                                   | Rôle                                                                                                 |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `pnpm --filter @lueur/edge-functions vendor:zod`           | Régénère `vendor/zod.js` après une mise à jour de `zod` dans le catalogue (sinon `pnpm test` échoue) |
+| `pnpm --filter @lueur/edge-functions vendor:shared-secret` | Régénère `vendor/shared-secret.js` après une modification de `packages/crypto/src/shared-secret.ts`  |
 
 Emails ([ADR 0041](docs/adr/0041-emails-mis-en-forme.md)) : tous les emails, ceux du serveur web
 comme ceux de Supabase Auth, sortent du même gabarit

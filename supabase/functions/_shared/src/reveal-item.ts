@@ -14,8 +14,15 @@
  *
  * Réponses sans détail (règle 5), jamais mises en cache ; aucune URL signée
  * ni aucun jeton n'est journalisé (règle 11). Aucun en-tête CORS : un
- * navigateur ne peut pas appeler cette fonction depuis une autre origine ;
- * le web passe par sa route serveur, le mobile l'appelle directement.
+ * navigateur ne peut pas appeler cette fonction depuis une autre origine.
+ *
+ * Réservée au serveur du site (ADR 0052, D1) : chaque requête doit porter
+ * l'en-tête `X-Lueur-Reveal-Secret`, comparé en temps constant au secret de
+ * la fonction AVANT tout autre traitement. Pourquoi : une URL signée n'est
+ * pas à usage unique ; remise à un client scripté, elle permettrait pendant
+ * 60 s un nombre illimité de téléchargements pour une seule autorisation
+ * comptée, hors du quota de volume (ADR 0051). Le serveur du site, seul
+ * détenteur du secret, télécharge une fois sans jamais exposer le chemin.
  */
 import { z } from 'zod';
 
@@ -27,6 +34,21 @@ export const SIGNED_URL_TTL_SECONDS = 60;
  * `item-media`, lu par l'API de stockage. Tout autre chemin est une panne.
  */
 export const SIGNED_PATH_PREFIX = '/storage/v1/object/sign/item-media/';
+
+/**
+ * En-tête qui porte le secret de l'appelant (ADR 0052, D1). Les noms
+ * d'en-têtes HTTP sont insensibles à la casse : `Headers.get` le retrouve
+ * quelle que soit l'écriture de l'appelant.
+ */
+export const CALLER_SECRET_HEADER = 'x-lueur-reveal-secret';
+
+/**
+ * En-tête de réponse posé sur le SEUL refus de l'appelant (secret absent ou
+ * faux). Il permet au serveur du site de distinguer un secret désaccordé, qui
+ * coupe toutes les photos, d'un 403 ordinaire (appareil non vérifié). Il
+ * n'apprend à un tiers que ce qu'il sait déjà : il n'a pas le secret.
+ */
+export const CALLER_REJECTED_HEADER = 'x-lueur-caller-rejected';
 
 /** Taille maximale du corps de la requête (un identifiant et un rôle). */
 export const MAX_BODY_BYTES = 1024;
@@ -67,6 +89,18 @@ export type DeliveryDecision =
 
 /** Dépendances du traitement. */
 export interface RevealDependencies {
+  /**
+   * Dit si l'appelant présente le secret du serveur du site (ADR 0052),
+   * par une comparaison en temps constant. Aucun appel réseau.
+   *
+   * @param presentedSecret - Valeur de l'en-tête `X-Lueur-Reveal-Secret`,
+   *   ou `null` s'il est absent.
+   * @returns `true` seulement pour le secret exact d'une configuration
+   *   valide.
+   * @throws {Error} si la plateforme ne fournit pas Web Crypto (traduit en
+   *   refus 403 par le traitement).
+   */
+  isTrustedCaller(presentedSecret: string | null): Promise<boolean>;
   /**
    * Vérifie un jeton d'accès auprès de Supabase Auth.
    *
@@ -115,6 +149,25 @@ function jsonResponse(status: number, body: Record<string, unknown> | null): Res
       'X-Content-Type-Options': 'nosniff',
     },
   });
+}
+
+/**
+ * Dit si la requête vient du serveur du site, sans jamais lever.
+ *
+ * @param request - Requête.
+ * @param dependencies - Dépendances (comparaison du secret).
+ * @returns `true` si le secret présenté est le bon ; `false` sinon, y compris
+ *   en cas d'exception (échec fermé).
+ */
+async function isTrustedCaller(
+  request: Request,
+  dependencies: RevealDependencies,
+): Promise<boolean> {
+  try {
+    return await dependencies.isTrustedCaller(request.headers.get(CALLER_SECRET_HEADER));
+  } catch {
+    return false;
+  }
 }
 
 /** Statut HTTP de chaque refus de la base. */
@@ -212,11 +265,13 @@ export function toRelativeSignedPath(signedUrl: string): string | null {
 /**
  * Traite une demande de révélation.
  *
- * @param request - Requête `POST`, corps `{ itemId, part }`, jeton de
+ * @param request - Requête `POST` du serveur du site, en-tête
+ *   `X-Lueur-Reveal-Secret`, corps `{ itemId, part }`, jeton de
  *   l'utilisateur dans `Authorization`.
  * @param dependencies - Dépendances.
  * @returns 200 `{ path, expiresIn }` ; 400, 401, 403, 404, 405, 415, 429 ou
- *   503 sans corps.
+ *   503 sans corps (403 sans corps, avant tout autre contrôle, si le secret
+ *   de l'appelant manque ou est faux).
  * @example
  * ```ts
  * Deno.serve((request) => handleRevealRequest(request, dependencies));
@@ -226,6 +281,23 @@ export async function handleRevealRequest(
   request: Request,
   dependencies: RevealDependencies,
 ): Promise<Response> {
+  // Secret de l'appelant contrôlé EN PREMIER (ADR 0052, D1) : sans lui, ni
+  // jeton vérifié auprès de Supabase Auth, ni appel à la base, ni compteur
+  // consommé, ni même indication sur la forme attendue de la requête.
+  //
+  // Pourquoi 403 : c'est le sens HTTP exact (l'appelant n'a pas
+  // le droit d'utiliser cette fonction, quel que soit le jeton) ; 401 ferait
+  // croire au site que la session de l'utilisateur est fermée. L'en-tête
+  // CALLER_REJECTED_HEADER le distingue d'un 403 ordinaire : le site signale
+  // alors un secret désaccordé, qui coupe la révélation pour tous sans rien
+  // laisser fuir (ADR 0052, D3). Corps vide, comme tous les refus.
+  // Rien n'est signalé ici : un appel sans secret est le fait d'un tiers,
+  // pas une panne, et le journaliser offrirait un moyen de le remplir.
+  if (!(await isTrustedCaller(request, dependencies))) {
+    const refusal = jsonResponse(403, null);
+    refusal.headers.set(CALLER_REJECTED_HEADER, '1');
+    return refusal;
+  }
   if (request.method !== 'POST') {
     return jsonResponse(405, null);
   }

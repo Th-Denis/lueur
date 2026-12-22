@@ -153,7 +153,9 @@ export async function createItemDependencies(): Promise<ItemDependencies> {
  * Pourquoi la clé publique et non la clé service_role : l'Edge Function est
  * appelée AU NOM de l'utilisateur, avec le jeton de sa session ; c'est elle
  * qui détient la clé service_role pour la décision en base et la signature.
- * La passerelle exige la clé publique dans `apikey`.
+ * La passerelle exige la clé publique dans `apikey`. Le secret de l'appelant
+ * (`LUEUR_REVEAL_CALLER_SECRET`, ADR 0052) prouve à la fonction que l'appel
+ * vient du serveur du site.
  *
  * @returns Les dépendances.
  * @throws {ServerConfigurationError} si la configuration du serveur est invalide.
@@ -169,6 +171,7 @@ export async function createRevealDependencies(): Promise<RevealDependencies> {
     revealer: createEdgeRevealer({
       supabaseUrl: environment.SUPABASE_URL,
       anonKey: environment.SUPABASE_ANON_KEY,
+      callerSecret: environment.LUEUR_REVEAL_CALLER_SECRET,
       userClient: await createUserSupabaseClient(),
       fetch,
     }),

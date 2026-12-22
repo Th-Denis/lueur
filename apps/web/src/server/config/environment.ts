@@ -5,7 +5,8 @@
  * Rôle : centraliser les secrets et adresses dont ont besoin les actions
  * serveur et les routes internes (Supabase, secret du serveur, Have I Been
  * Pwned, SMTP, secret du planificateur des notifications, adresse
- * d'exploitation des alertes), et refuser de
+ * d'exploitation des alertes, secret d'appel de l'Edge Function de
+ * révélation), et refuser de
  * démarrer une action si l'un d'eux manque ou est mal formé, plutôt que de
  * fonctionner en mode dégradé silencieux.
  *
@@ -33,6 +34,13 @@ const booleanFlag = z
 
 /** Hôtes locaux : seuls autorisés en http (bouchon des tests e2e). */
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/**
+ * Préfixe des secrets d'appel de développement, fixes et publics
+ * (`scripts/local-supabase-config.mjs`) ; même valeur que
+ * `LOCAL_SECRET_PREFIX` de `@lueur/edge-functions`.
+ */
+const LOCAL_REVEAL_SECRET_PREFIX = 'lueur-local-dev-';
 
 /**
  * Forme de l'origine du faux service de push des tests e2e (étape 7b-2) :
@@ -166,6 +174,24 @@ const environmentSchema = z
      * technique signale les catégories déclenchées.
      */
     LUEUR_OPS_ALERT_EMAIL: z.email().optional(),
+    /**
+     * Secret partagé avec l'Edge Function de révélation (ADR 0052, D1),
+     * envoyé dans l'en-tête `X-Lueur-Reveal-Secret` : la fonction refuse
+     * tout appelant qui ne le présente pas, pour qu'aucun chemin signé ne
+     * sorte du serveur. Même valeur que le secret de la fonction
+     * (`supabase secrets set LUEUR_REVEAL_CALLER_SECRET`). Jamais journalisé,
+     * jamais envoyé au navigateur (pas de préfixe `NEXT_PUBLIC_`).
+     *
+     * Forme : base64url, 32 à 1024 caractères (bornes de
+     * `matchesSharedSecret`, `@lueur/crypto/shared-secret`) ; même alphabet
+     * que `infra/alpha/deploy.sh`, qui régénérerait toute autre valeur.
+     * Obligatoire en production, où une valeur de développement est refusée ;
+     * facultatif ailleurs (absent : révélation en panne signalée).
+     */
+    LUEUR_REVEAL_CALLER_SECRET: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{32,1024}$/)
+      .optional(),
     /** Mode d'exécution de Node.js (`production` pour un build servi). */
     NODE_ENV: z.string().optional(),
   })
@@ -205,6 +231,30 @@ const environmentSchema = z
     }
     if (environment.NODE_ENV !== 'production') {
       return;
+    }
+    // Secret de l'appelant de l'Edge Function : sans lui, toute révélation
+    // échouerait en production ; mieux vaut refuser de démarrer (ADR 0052).
+    if (environment.LUEUR_REVEAL_CALLER_SECRET === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['LUEUR_REVEAL_CALLER_SECRET'],
+        message: 'requise en production',
+      });
+    } else if (
+      // Valeur de développement, publique : refusée, sauf avec la pile locale
+      // (les tests e2e servent un build de production). L'Edge Function
+      // applique la même règle (relecture ADR 0052, B1).
+      environment.LUEUR_REVEAL_CALLER_SECRET.startsWith(LOCAL_REVEAL_SECRET_PREFIX) &&
+      !(
+        URL.canParse(environment.SUPABASE_URL) &&
+        LOOPBACK_HOSTS.has(new URL(environment.SUPABASE_URL).hostname)
+      )
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['LUEUR_REVEAL_CALLER_SECRET'],
+        message: 'valeur de développement interdite en production',
+      });
     }
     // Have I Been Pwned : https, sauf bouchon local des tests e2e. Une valeur
     // invalide est déjà signalée par `z.url()` : elle n'est pas analysée ici,

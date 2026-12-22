@@ -548,6 +548,9 @@ importers:
 
   supabase/functions/_shared:
     dependencies:
+      '@lueur/crypto':
+        specifier: workspace:*
+        version: link:../../../packages/crypto
       zod:
         specifier: 'catalog:'
         version: 4.6.7

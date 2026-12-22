@@ -1,7 +1,7 @@
 # Modèle de /opt/lueur/runtime.conf (ADR 0025). Le vrai fichier vit sur
 # l'instance seulement (root, mode 600) ; il n'est jamais versionné ni copié
 # ailleurs. deploy.sh le crée à partir de ce modèle s'il n'existe pas, et
-# génère sur le serveur les deux secrets du site.
+# génère sur le serveur les secrets du site (valeurs GENERE_PAR_DEPLOY).
 
 NODE_ENV=production
 
@@ -19,6 +19,11 @@ LUEUR_TRUSTED_PROXY_HOPS=1
 # Générés sur le serveur par deploy.sh (openssl) au premier déploiement.
 LUEUR_SERVER_SECRET=GENERE_PAR_DEPLOY
 LUEUR_NOTIFICATION_DISPATCH_SECRET=GENERE_PAR_DEPLOY
+# Secret d'appel de l'Edge Function de révélation (ADR 0052) : ajouté par
+# deploy.sh s'il manque, même dans un runtime.conf existant. La MÊME valeur
+# doit être copiée dans les secrets de la fonction Supabase
+# (`supabase secrets set LUEUR_REVEAL_CALLER_SECRET`), sans jamais l'afficher.
+LUEUR_REVEAL_CALLER_SECRET=GENERE_PAR_DEPLOY
 
 # --- Emails (Scaleway TEM) : à remplir quand le domaine est vérifié ---------
 # Ports 25, 465 et 587 sortants bloqués sur l'instance : TEM accepte aussi
