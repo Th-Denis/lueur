@@ -2172,8 +2172,8 @@ fichier, puis seulement déchiffrement sur l'appareil.
 | ------------- | ----------------------------------- | ---------------------------------- |
 | Local         | Supabase local (Docker), `pnpm dev` | `next dev` (http://127.0.0.1:3000) |
 | Alpha         | Supabase Cloud, région UE           | Instance Scaleway existante        |
-| Bêta          | Supabase Cloud, région UE           | Scaleway Serverless Containers     |
-| Après la bêta | Supabase auto-hébergé sur Scaleway  | Scaleway Serverless Containers     |
+| Bêta          | Supabase Cloud (Pro), région UE     | Instance Scaleway dédiée           |
+| Après la bêta | Supabase auto-hébergé sur Scaleway  | Instance dédiée, à réévaluer       |
 
 Aucune fonctionnalité propre au cloud Supabase. Alpha ([ADR 0025](docs/adr/0025-hebergement-alpha.md),
 pas-à-pas [docs/deploiement/alpha.md](docs/deploiement/alpha.md)) : image du site
@@ -2181,11 +2181,15 @@ pas-à-pas [docs/deploiement/alpha.md](docs/deploiement/alpha.md)) : image du si
 l'image), installée par `infra/alpha/deploy.sh` sur l'instance Scaleway existante, derrière son
 Caddy (HTTPS, routes internes non publiées), avec deux minuteries systemd pour les tâches
 planifiées ; Supabase Cloud mis en place par la CLI (`db push`, `functions deploy`,
-`config push`) et la console. La bêta reviendra à Serverless Containers et OpenTofu.
+`config push`) et la console.
+
+Bêta ([ADR 0054](docs/adr/0054-hebergement-beta.md)) : décrite dans `infra/beta/`, **pas encore
+créée**. OpenTofu décrit l'instance, le pare-feu, les droits, les secrets (sans leurs valeurs) et
+les buckets ; sur l'instance, Caddy (HTTPS) → HAProxy (limite de débit par IP) → le site.
 
 **Limite de débit** : le navigateur n'atteint jamais Supabase directement, toutes les lectures
-passent par le site. Pas de limite de débit par IP en alpha ; une limite à la passerelle Scaleway
-devant le site est obligatoire avant la mise en ligne de la bêta
+passent par le site. Pas de limite de débit par IP en alpha ; celle de la bêta est posée par HAProxy,
+devant le site (ADR 0054, D2), et doit être vérifiée sur l'instance avant la mise en ligne
 ([ADR 0039](docs/adr/0039-anti-automatisation-lectures.md), D3, décision de Thibaut du
 2026-12-06).
 

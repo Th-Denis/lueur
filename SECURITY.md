@@ -33,7 +33,7 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > capacité au-delà des quotas du plan gratuit de Supabase Cloud, déploiement en production de
 > l'Edge Function de révélation réservée au serveur du site (N1, ADR 0052 : implémentée, pas
 > encore déployée),
-> limite de débit à la passerelle (ADR 0039, D3), sauvegardes quotidiennes
+> limite de débit par IP (ADR 0054, D2 : configurée, pas encore déployée), sauvegardes quotidiennes
 > chiffrées et restauration testée (voir « Conditions de mise en ligne de la bêta » dans les
 > limites assumées). Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
@@ -2148,8 +2148,8 @@ Supabase Cloud** (étape 9).
   les délais d'exécution des rôles d'API sont fixés dans le dépôt (`anon` 3 s, `authenticated`
   8 s, migration `20261216090000`), et le coût d'une lecture est borné (environ 180 ms dans le
   pire cas alpha). Pas de limite de débit par IP en alpha, risque accepté par Thibaut le
-  2026-12-06 (ADR 0039, D3) ; la limite à la passerelle Scaleway est une condition de mise en
-  ligne de la bêta (voir ci-dessous).
+  2026-12-06 (ADR 0039, D3) ; la limite par IP posée par HAProxy (ADR 0054, D2) est une condition
+  de mise en ligne de la bêta (voir ci-dessous).
 - **Photo lisible tant que la clé de l'expéditeur ne change pas** (7a) : après un changement de
   clé (`changed`), le destinataire ne peut plus rien ouvrir, y compris les photos déjà vues,
   jusqu'à une nouvelle vérification en personne. Voulu : une clé substituée ne doit faire
@@ -2590,7 +2590,8 @@ Supabase Cloud** (étape 9).
     les cases déjà ouvertes, sans avis (il révélerait une information sur un tiers par email).
 - **Conditions de mise en ligne de la bêta** (décisions de Thibaut des 2026-12-06 et 2026-12-07) :
   l'alpha tourne sans elles, la bêta ne s'ouvre pas avant qu'elles soient en place :
-  - limite de débit par IP à la passerelle Scaleway devant le site (ADR 0039, D3) ;
+  - limite de débit par IP devant le site (ADR 0039, D3), par HAProxy sur l'instance dédiée
+    (ADR 0054, D2) : écrite et testée dans `infra/beta/`, **à vérifier sur l'instance réelle** ;
   - **sauvegardes quotidiennes chiffrées** de la base et **restauration testée** (specs,
     « Infrastructure ») : reportées « avant la bêta » par Thibaut le 2026-12-07 ; l'alpha n'a
     donc ni sauvegarde organisée par Lueur ni restauration éprouvée ;

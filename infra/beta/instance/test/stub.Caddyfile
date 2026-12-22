@@ -1,0 +1,12 @@
+# Faux site pour test/rate-limit.sh : répond 200 avec l'adresse transmise.
+{
+	admin off
+}
+:8080 {
+	# Lit le corps en entier, comme le vrai site : c'est ce qui révèle un corps
+	# trop grand ou qui n'arrive jamais.
+	handle /api/* {
+		respond "corps={http.request.body}" 200
+	}
+	respond "xff={http.request.header.X-Forwarded-For}" 200
+}

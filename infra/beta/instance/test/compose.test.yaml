@@ -1,0 +1,16 @@
+# Surcharge de test : mêmes proxys, site remplacé par un bouchon, HTTP en clair
+# sur un port local. Utilisée par test/rate-limit.sh seulement.
+services:
+  caddy:
+    ports: !override
+      - '127.0.0.1:18080:80'
+  web:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    ports: !reset []
+    # Renvoie l'adresse reçue et la taille du corps, pour vérifier le trajet.
+    command: ['caddy', 'run', '--config', '/stub/Caddyfile', '--adapter', 'caddyfile']
+    volumes: !override
+      - ./test/stub.Caddyfile:/stub/Caddyfile:ro
+    tmpfs: !override [/tmp, /data, /config]
+    # Le binaire de Caddy porte cette capacité : sans elle, il ne démarre pas.
+    cap_add: [NET_BIND_SERVICE]

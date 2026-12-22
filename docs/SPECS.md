@@ -38,7 +38,7 @@ Choix guidés par trois critères : très bien supporté par Claude Code, très 
 - **Sécurité des données** : Row Level Security Postgres activée sur toutes les tables.
 - **Notifications** : Expo Push Notifications + emails via Scaleway Transactional Email.
 - **Tests** : Vitest (unitaires), Playwright (web end-to-end), Maestro (mobile end-to-end).
-- **CI/CD** : GitHub Actions ; builds mobiles via EAS ; web sur Scaleway Serverless Containers.
+- **CI/CD** : GitHub Actions ; builds mobiles via EAS ; web sur une instance Scaleway dédiée (ADR 0054).
 - **Observabilité** : Sentry (sans jamais envoyer de contenu ni de clé).
 
 ### Design system partagé
@@ -56,8 +56,8 @@ Tout est hébergé dans l'Union européenne, avec Scaleway comme cible finale.
 
 | Phase | Backend | Site web | Coût estimé |
 | --- | --- | --- | --- |
-| Bêta entre amis | Supabase Cloud, région UE | Scaleway Serverless Containers | Quelques euros par mois |
-| Après la bêta | Supabase auto-hébergé sur Scaleway (Postgres managé, Object Storage, instance pour les services Supabase) | Scaleway Serverless Containers | Environ 30 à 40 € par mois, 60 à 100 € avec haute disponibilité |
+| Bêta entre amis | Supabase Cloud (plan Pro), région UE | Instance Scaleway dédiée, derrière Caddy et HAProxy (ADR 0054) | Environ 14 € et 25 $ par mois |
+| Après la bêta | Supabase auto-hébergé sur Scaleway (Postgres managé, Object Storage, instance pour les services Supabase) | Instance Scaleway dédiée, à réévaluer selon la charge | Environ 30 à 40 € par mois, 60 à 100 € avec haute disponibilité |
 
 Estimations à confirmer avec les calculateurs officiels. Comptes développeur Apple et Google en plus pour la phase mobile.
 
