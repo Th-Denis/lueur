@@ -1,0 +1,5 @@
+# Modèle : copier en terraform.tfvars (ignoré par git) et compléter.
+# La phrase de passe de l'état se donne par TF_VAR_state_passphrase, pas ici.
+project_id           = "00000000-0000-0000-0000-000000000000"
+admin_ssh_public_key = "ssh-ed25519 AAAA... lueur-beta"
+admin_ip_ranges      = ["203.0.113.7/32"]

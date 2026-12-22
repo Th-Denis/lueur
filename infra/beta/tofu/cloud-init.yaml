@@ -1,0 +1,56 @@
+#cloud-config
+# Premier démarrage de l'instance de la bêta (ADR 0054). AUCUN SECRET ICI : ces
+# données restent lisibles depuis l'instance pendant toute sa vie.
+package_update: true
+package_upgrade: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - unattended-upgrades
+
+write_files:
+  # Correctifs de sécurité automatiques. Redémarrage à 4 h (UTC) si un correctif
+  # l'exige : une courte coupure nocturne vaut mieux qu'un noyau périmé.
+  - path: /etc/apt/apt.conf.d/52lueur-unattended
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "04:00";
+  # SSH par clé seulement. Préfixe 00 : sshd garde la PREMIÈRE valeur lue, donc
+  # avant les fichiers posés par l'image.
+  - path: /etc/ssh/sshd_config.d/00-lueur.conf
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+      X11Forwarding no
+  # Journaux des conteneurs bornés, pour ne jamais remplir le disque.
+  - path: /etc/docker/daemon.json
+    content: |
+      { "log-driver": "json-file", "log-opts": { "max-size": "10m", "max-file": "3" } }
+  # Plafond de connexions ouvertes par adresse, avant même Caddy (ADR 0054, D2).
+  # Chaîne DOCKER-USER : INPUT ne voit pas les ports publiés par Docker. `DNAT`
+  # ne retient que les connexions entrantes, pas celles du site vers Supabase.
+  - path: /etc/systemd/system/lueur-connlimit.service
+    content: |
+      [Unit]
+      Description=Lueur : 100 connexions ouvertes au plus par adresse
+      After=docker.service
+      Requires=docker.service
+      PartOf=docker.service
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      Environment="RULE=-p tcp --syn -m multiport --dports 80,443 -m conntrack --ctstate DNAT -m connlimit --connlimit-above 100 --connlimit-mask 32 -j REJECT --reject-with tcp-reset"
+      ExecStart=/bin/sh -c 'iptables -C DOCKER-USER $RULE 2>/dev/null || iptables -I DOCKER-USER $RULE'
+      ExecStop=/bin/sh -c 'iptables -D DOCKER-USER $RULE'
+      [Install]
+      WantedBy=docker.service
+
+runcmd:
+  - install -d -m 700 /opt/lueur
+  - systemctl restart ssh docker
+  - systemctl enable docker unattended-upgrades
+  - systemctl daemon-reload
+  - systemctl enable --now lueur-connlimit

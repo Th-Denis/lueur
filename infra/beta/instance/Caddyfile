@@ -1,0 +1,60 @@
+# Entrée HTTPS du site de la bêta (ADR 0054, D2). Caddy obtient et renouvelle
+# les certificats, puis passe tout à HAProxy, qui limite le débit.
+{
+	# Pas d'interface d'administration : la configuration change par déploiement.
+	admin off
+	# HTTP/3 demanderait le port 443 en UDP, que le pare-feu n'ouvre pas.
+	servers {
+		protocols h1 h2
+		# Client volontairement lent : c'est Caddy qui le retient, HAProxy ne
+		# reçoit que des en-têtes complets. Corps : une vidéo de 50 Mio peut
+		# demander près de 4 minutes sur une connexion modeste.
+		timeouts {
+			read_header 10s
+			read_body 5m
+			idle 2m
+		}
+	}
+	# Même sans journal d'accès, Caddy écrit ses erreurs avec l'adresse demandée
+	# (qui peut porter un code de connexion) et l'IP du client : on les retire
+	# (règle 5). Le code d'erreur et l'heure restent.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+			}
+		}
+	}
+}
+
+{$LUEUR_SITE_HOST} {
+	encode zstd gzip
+	# Grands corps pour l'envoi des fichiers chiffrés seulement (50 Mio au plus,
+	# ADR 0037). Ailleurs, Next.js garde le corps en mémoire : des envois
+	# simultanés de plusieurs Mo suffiraient à l'épuiser. Les actions serveur se
+	# limitent déjà à 1 Mo.
+	# Adresse BRUTE et casse respectée : `path` décode et ignore la casse, donc
+	# « /API/item-media/x » passerait ici sans être reconnu par Next.js.
+	@media expression `{http.request.uri}.matches("^/api/item-media/[0-9a-f-]+/[0-9]+/[a-z]+$")`
+	@other expression `!{http.request.uri}.matches("^/api/item-media/[0-9a-f-]+/[0-9]+/[a-z]+$")`
+	request_body @media {
+		max_size 55MB
+	}
+	request_body @other {
+		max_size 2MB
+	}
+	# Routes internes : appelées par la boucle locale seulement.
+	@internal path /api/internal /api/internal/*
+	respond @internal 404
+	# Méthodes de diagnostic, inutiles au site (ASVS 13.4.4).
+	@trace method TRACE TRACK
+	respond @trace 405
+	# AUCUN `trusted_proxies` : Caddy remplace alors X-Forwarded-For par
+	# l'adresse vue sur la connexion. Le client ne peut pas choisir la sienne.
+	reverse_proxy haproxy:8081
+}

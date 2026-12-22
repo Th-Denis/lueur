@@ -51,6 +51,9 @@ Cloud aujourd'hui. Une requête qui s'emballe est annulée au lieu d'occuper une
 
 ### D3. Limite de débit à la passerelle, condition de mise en ligne de la bêta
 
+> Révisé le 2026-12-22 par l'[ADR 0054](0054-hebergement-beta.md) : la limite est posée par HAProxy
+> sur une instance dédiée, faute d'offre gérée de Scaleway. La condition et les seuils restent.
+
 Une vraie limite de débit se place devant le site, là où toutes les requêtes passent. Décision de
 Thibaut du 2026-12-06 (« Oui, en bêta ») :
 
