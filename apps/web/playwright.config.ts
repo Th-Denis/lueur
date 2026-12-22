@@ -39,7 +39,9 @@ const isCi = process.env['CI'] === 'true';
 const VAPID_KEYS = e2eVapidKeys();
 
 /**
- * Variables du serveur testé. Sans pile Supabase locale, seuls les tests qui
+ * Variables du serveur testé, dont le secret d'appel de l'Edge Function de
+ * révélation (`LUEUR_REVEAL_CALLER_SECRET`, ADR 0052), fourni par
+ * `localSupabaseEnvironment`. Sans pile Supabase locale, seuls les tests qui
  * n'en ont pas besoin (en-têtes de sécurité) peuvent passer : les tests
  * d'authentification échoueront alors explicitement.
  */

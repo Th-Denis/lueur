@@ -23,6 +23,9 @@ Exceptions étroites et documentées, toutes dans ce paquet :
 
 - le nonce CSP du site (`@lueur/crypto/csp-nonce`) utilise `crypto.getRandomValues`
   ([ADR 0004](../../docs/adr/0004-nonce-csp-web-crypto.md)) ;
+- le secret d'appel de l'Edge Function `reveal-item` (`@lueur/crypto/shared-secret`) est comparé en
+  temps constant par HMAC-SHA-256 de WebCrypto, le runtime Deno n'embarquant pas libsodium
+  ([ADR 0052](../../docs/adr/0052-revelation-reservee-au-serveur.md)) ;
 - le SHA-1 de la requête Have I Been Pwned est calculé par `node:crypto`
   (`src/server/hibp.ts`, [ADR 0009](../../docs/adr/0009-authentification-web-serveur.md)) ;
 - le coffre local du navigateur chiffre les clés privées par AES-GCM de WebCrypto, seul capable

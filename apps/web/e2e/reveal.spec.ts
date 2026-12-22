@@ -22,9 +22,15 @@
  *   la montre « figée » ; contrôle : une photo du même calendrier ouverte mais jamais
  *   livrée (seul l'expéditeur l'a téléchargée) redevient retirable ; le
  *   destinataire retiré reçoit 404 ;
- * - Edge Function appelée directement : 401 sans jeton (passerelle), 405 en
- *   GET avec un jeton valide, 404 pour l'item d'un autre, 200 avec un chemin
- *   relatif qui, préfixé par l'adresse de Supabase, livre le même fichier ;
+ * - Edge Function réservée au serveur du site (ADR 0052, relecture du lot C,
+ *   N1) : la destinataire AUTORISÉE, avec son vrai jeton, qui appelle la
+ *   fonction sans l'en-tête `X-Lueur-Reveal-Secret`, avec un mauvais secret
+ *   ou avec son propre jeton à la place → 403 sans corps ni chemin signé,
+ *   aucun gel posé, alors que la même photo s'ouvre par le site ;
+ * - Edge Function appelée avec le secret du site (comme le serveur Next.js) :
+ *   401 sans jeton (passerelle), 405 en GET avec un jeton valide, 404 pour
+ *   l'item d'un autre, 200 avec un chemin relatif qui, préfixé par l'adresse
+ *   de Supabase, livre le même fichier ;
  * - droits par colonne : `select=first_delivered_at` et `select=*` sur
  *   `items` refusés à l'expéditeur comme au destinataire ; les sélections
  *   nommées passent ;
@@ -51,7 +57,10 @@ import {
   type Page,
 } from '@playwright/test';
 
-import { localSupabaseEnvironment } from '../scripts/local-supabase-config.mjs';
+import {
+  LOCAL_REVEAL_CALLER_SECRET,
+  localSupabaseEnvironment,
+} from '../scripts/local-supabase-config.mjs';
 import { assignUniqueIp, nextTestIp, openOtherDevice, readAccessToken } from './support/auth-flows';
 import { SUPABASE_URL } from './support/local-stack';
 import {
@@ -244,17 +253,26 @@ async function sendPhoto(page: Page, hue: number, when: string): Promise<void> {
 }
 
 /**
- * Appelle l'Edge Function directement (comme le fera l'application mobile).
+ * Appelle l'Edge Function directement. Par défaut avec le secret du serveur
+ * du site (valeur de développement de la pile locale, ADR 0052), comme le
+ * fait le serveur Next.js ; `callerSecret: null` simule un client scripté
+ * qui n'a que son jeton.
  *
- * @param options - Méthode, jeton et corps.
+ * @param options - Méthode, jeton, secret de l'appelant et corps.
  * @returns La réponse.
  */
 async function callFunction(options: {
   method?: 'GET' | 'POST';
   token?: string | null;
+  callerSecret?: string | null;
   body?: unknown;
 }): Promise<Response> {
   const headers: Record<string, string> = { apikey: ANON_KEY };
+  const callerSecret =
+    options.callerSecret === undefined ? LOCAL_REVEAL_CALLER_SECRET : options.callerSecret;
+  if (callerSecret !== null) {
+    headers['X-Lueur-Reveal-Secret'] = callerSecret;
+  }
   if (options.token !== null && options.token !== undefined) {
     headers['Authorization'] = `Bearer ${options.token}`;
   }
@@ -428,7 +446,49 @@ test.describe('révélation d’une photo', () => {
       expect(deliveryState(itemId)).toEqual({ delivered: false, events: 0 });
     }
 
-    // Act + Assert (h) : Edge Function appelée directement.
+    // Act + Assert (h0) : Edge Function réservée au serveur du site
+    // (ADR 0052). B est destinataire, les deux photos lui sont ouvertes (la
+    // première déjà livrée par le site en (b), le contrôle jamais livré) et
+    // son jeton est valide ; elle appelle la fonction comme le ferait un
+    // client scripté : sans l'en-tête, avec un mauvais secret, ou avec son
+    // jeton en guise de secret → 403, corps vide, aucun chemin signé, et
+    // aucune livraison enregistrée (le contrôle reste non gelé).
+    const scriptedAttempts = [
+      { label: 'sans en-tête', callerSecret: null },
+      { label: 'mauvais secret', callerSecret: `${LOCAL_REVEAL_CALLER_SECRET}-faux` },
+      { label: 'secret tronqué', callerSecret: LOCAL_REVEAL_CALLER_SECRET.slice(0, -1) },
+      { label: 'jeton à la place du secret', callerSecret: beaToken },
+    ];
+    for (const attempt of scriptedAttempts) {
+      for (const [itemId, part] of [
+        [openedId, 'photo'],
+        [openedId, 'thumbnail'],
+        [controlId, 'photo'],
+      ] as const) {
+        const refused = await callFunction({
+          token: beaToken,
+          callerSecret: attempt.callerSecret,
+          body: { itemId, part },
+        });
+        expect(refused.status, `${attempt.label} (${part})`).toBe(403);
+        expect(refused.headers.get('cache-control')).toBe('no-store');
+        // Marque du refus de l'appelant, distincte d'un refus d'accès.
+        expect(refused.headers.get('x-lueur-caller-rejected')).toBe('1');
+        const text = await refused.text();
+        expect(text, attempt.label).toBe('');
+        expect(text).not.toContain('token=');
+      }
+    }
+    expect(deliveryState(controlId)).toEqual({ delivered: false, events: 0 });
+    expect(deliveryState(openedId)).toEqual({ delivered: true, events: 1 });
+    // La même destinataire ouvre la même photo par le site (le serveur
+    // présente le secret) : 200, fichier identique.
+    const viaSite = await reveal(beaApi, openedId, 'photo');
+    expect(viaSite.status).toBe(200);
+    expect(blake2bHex(viaSite.body)).toBe(hashes.photo);
+    expectNoSignedUrl(viaSite);
+
+    // Act + Assert (h) : Edge Function appelée avec le secret du site.
     // Sans jeton : refusé par la passerelle (verify_jwt) → 401.
     const noToken = await callFunction({ token: null, body: { itemId: openedId, part: 'photo' } });
     expect(noToken.status).toBe(401);
@@ -575,8 +635,9 @@ test.describe('révélation d’une photo', () => {
     expect(itemIds(calendarId)).not.toContain(controlId);
 
     // Assert (règle 11) : aucune réponse de la route ne porte d'URL signée.
-    // 18 réponses relevées (a à k), plus les 4 livraisons simultanées.
-    expect(seen).toHaveLength(18);
+    // 19 réponses relevées (a à k, dont celle de h0), plus les 4 livraisons
+    // simultanées.
+    expect(seen).toHaveLength(19);
     for (const response of seen) {
       expectNoSignedUrl(response);
     }

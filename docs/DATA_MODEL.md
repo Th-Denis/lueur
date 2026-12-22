@@ -2279,7 +2279,8 @@ Ordre : paramètres (22023 ; `p_part` ∈ `photo`, `thumbnail`) ; session liée 
 vérifié (42501) ; **étape MFA** (relecture de sécurité 6, N3 : `private.session_satisfies_mfa`,
 `auth.sessions.aal = 'aal2'` exigé si le compte a un facteur vérifié dans `auth.mfa_factors` ;
 même 42501, avant le compteur : rien n'est compté). Pourquoi en base : la route web l'exige déjà
-(`requireCalendarSession`), mais le mobile appellera l'Edge Function directement. Tout facteur
+(`requireCalendarSession`), mais tout autre appelant de l'Edge Function (le futur client mobile,
+dont l'accès sera décidé à l'étape mobile : ADR 0052) doit y être soumis aussi. Tout facteur
 vérifié compte (comme `request_is_recently_authenticated`), un peu plus strict que le web qui ne
 compte que les facteurs connus du registre et retire les autres à la connexion ; un facteur non
 vérifié ne compte pas ; compteur `item_download` par compte (23514), **avant** le contrôle d'accès pour

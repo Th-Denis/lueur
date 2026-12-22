@@ -37,6 +37,16 @@ const LOCAL_DEVELOPMENT_SERVER_SECRET = Buffer.from('lueur-local-dev-secret-not-
   'base64',
 );
 
+/**
+ * Secret d'appel de l'Edge Function de révélation (ADR 0052) pour la pile
+ * LOCALE : même valeur que `edge_runtime.secrets.LUEUR_REVEAL_CALLER_SECRET`
+ * de supabase/config.jsonc, lu par la fonction locale. Fixe et public, comme
+ * les clés de la pile locale : il ne protège que des données de test. La
+ * production reçoit le sien, tiré au hasard, de l'hébergeur
+ * (infra/alpha/deploy.sh) et de `supabase secrets set`.
+ */
+export const LOCAL_REVEAL_CALLER_SECRET = 'lueur-local-dev-reveal-caller-not-a-secret';
+
 /** Port SMTP de Mailpit, exposé par `local_smtp.smtp_port` de supabase/config.jsonc. */
 const LOCAL_MAILPIT_SMTP_PORT = 54325;
 
@@ -80,6 +90,8 @@ export function localSupabaseEnvironment({ siteUrl, hibpApiUrl, trustProxy = fal
     LUEUR_SMTP_PORT: String(LOCAL_MAILPIT_SMTP_PORT),
     LUEUR_SMTP_TLS: 'none',
     LUEUR_MAIL_FROM: 'securite@lueur.localhost',
+    // Secret présenté à l'Edge Function de révélation locale (ADR 0052).
+    LUEUR_REVEAL_CALLER_SECRET: LOCAL_REVEAL_CALLER_SECRET,
   };
 }
 

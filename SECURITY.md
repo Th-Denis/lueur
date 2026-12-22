@@ -30,8 +30,9 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > dynamique OWASP ZAP tourne en CI (8d-1, ADR 0043), les tests de charge k6 aussi (8d-2,
 > ADR 0044, capacité dans `docs/securite/capacite.md`) ; restent à mettre en place avant la bêta :
 > revue de sécurité (8d-3 : lots A à C traités, ADR 0049 à 0051 ; lots D et E à faire),
-> capacité au-delà des quotas du plan gratuit de Supabase Cloud, Edge Function de révélation
-> réservée au serveur du site (N1, ADR 0051),
+> capacité au-delà des quotas du plan gratuit de Supabase Cloud, déploiement en production de
+> l'Edge Function de révélation réservée au serveur du site (N1, ADR 0052 : implémentée, pas
+> encore déployée),
 > limite de débit à la passerelle (ADR 0039, D3), sauvegardes quotidiennes
 > chiffrées et restauration testée (voir « Conditions de mise en ligne de la bêta » dans les
 > limites assumées). Ce modèle de menace décrit la cible ; chaque
@@ -1239,11 +1240,20 @@ parcours : [ARCHITECTURE.md](ARCHITECTURE.md#révélation-des-fichiers-chiffrés
   seulement), qui applique `private.can_access_item` : item prêt, calendrier non supprimé,
   expéditeur ou destinataire actuel avec sa clé, et heure **du serveur** au moins égale à
   l'instant `reveal_local` lu dans son fuseau **effectif**. L'URL signée vaut **60 s** et ne vise
-  que l'objet de la révision actuelle. Le web passe par sa route `GET /api/item-reveal/…`, le
-  mobile appellera la fonction directement : une seule porte pour tous les clients. Aujourd'hui,
-  tout compte peut aussi appeler la fonction directement avec son jeton et recevoir le chemin
-  signé (limite élevée N1 du lot C) : la réserver au serveur du site est une condition de mise
-  en ligne de la bêta (voir [Limites assumées](#limites-assumées)).
+  que l'objet de la révision actuelle. Le web passe par sa route `GET /api/item-reveal/…` ;
+  l'accès du futur client mobile sera décidé à l'étape mobile (ADR 0052, Conséquences).
+- **Fonction réservée au serveur du site** (ADR 0052, relecture du lot C, N1) : chaque appel doit
+  porter l'en-tête `X-Lueur-Reveal-Secret`, égal à `LUEUR_REVEAL_CALLER_SECRET` (au moins 32
+  caractères, partagé entre le serveur Next.js et la fonction, jamais envoyé au navigateur). La
+  fonction le compare **avant tout autre traitement**, en temps constant (`matchesSharedSecret`
+  de `@lueur/crypto/shared-secret` : HMAC-SHA-256 à clé éphémère et `crypto.subtle.verify`,
+  vendorisé dans la fonction comme zod) : sans le bon secret, réponse 403 sans corps, sans
+  vérifier le jeton ni appeler la base (aucun compteur consommé), rien de journalisé. Variable
+  absente ou trop courte : la fonction ne démarre pas (échec fermé). Un compte qui appelle la
+  fonction avec son propre jeton n'obtient donc plus de chemin signé réutilisable. **Implémenté,
+  pas encore déployé en production** : tant que le secret n'est pas posé côté site et côté
+  fonction et la fonction redéployée (ordre : ADR 0052, D3), la limite N1 reste ouverte en
+  production (voir [Limites assumées](#limites-assumées)).
 - **Aucun oracle** : item inconnu, d'un autre calendrier, pas encore ouvert, destinataire retiré
   donnent tous la même réponse (NULL en base, 404 pour la fonction et la route). Réponses sans
   corps ni détail (règle 5), `Cache-Control: no-store`, aucun en-tête CORS sur la fonction.
@@ -1252,13 +1262,14 @@ parcours : [ARCHITECTURE.md](ARCHITECTURE.md#révélation-des-fichiers-chiffrés
   session fermée ou un compte supprimé sont refusés), puis la base exige une session liée à un
   appareil actif et vérifié (403 sinon).
 - **MFA exigée en base** (relecture 6, N3) : `authorize_item_delivery` exige `aal2` pour un compte
-  ayant un facteur vérifié, comme la route web ; le mobile, qui appellera la fonction directement,
-  est soumis à la même règle. Ce refus ne consomme pas le compteur.
+  ayant un facteur vérifié, comme la route web ; tout futur client, quelle que soit sa porte
+  d'entrée, est soumis à la même règle. Ce refus ne consomme pas le compteur.
 - **Règle 11, l'URL signée ne sort pas du serveur** : la fonction ne renvoie qu'un chemin relatif
   au serveur web, qui télécharge le fichier lui-même et le relaie tel quel
   (`application/octet-stream`, `Content-Disposition: attachment`, `no-store`). Ni le navigateur ni
   aucun journal de Lueur ne voient l'URL signée ni le jeton ; seuls des codes techniques fixes
-  sont signalés (`reveal_function_unavailable`, `media_download_failed`, et côté fonction
+  sont signalés (`reveal_function_unavailable`, `reveal_caller_secret_missing`,
+  `media_download_failed`, et côté fonction
   `auth_unavailable`, `delivery_failed`, `signing_failed`). Le serveur ne voit qu'un fichier
   chiffré (règle 1).
 - **Gel définitif à la première livraison** (condition N1 de l'ADR 0015) : quand l'URL est
@@ -2550,8 +2561,10 @@ Supabase Cloud** (étape 9).
   quota de volume ni l'alerte `egress` ne le voient** : ils bornent les autorisations, pas les
   octets servis. Le site, lui, télécharge le fichier une seule fois et ne transmet jamais l'URL
   (règle 11). Décision de Thibaut du 2026-12-21 : **réserver l'Edge Function au serveur
-  Next.js**, dans une PR séparée, avant la bêta (condition de mise en ligne ci-dessous) ; risque
-  accepté pendant l'alpha (deux personnes connues).
+  Next.js** (ADR 0052). **Implémenté (secret partagé `LUEUR_REVEAL_CALLER_SECRET`, contrôlé en
+  premier, 403 sinon), mais PAS ENCORE DÉPLOYÉ en production** : la limite reste ouverte en
+  production jusqu'au déploiement (condition de mise en ligne ci-dessous) ; risque accepté
+  pendant l'alpha (deux personnes connues).
 - **Quota de volume contourné à plusieurs comptes** (ADR 0051) : le quota est par compte ;
   plusieurs comptes ensemble ne sont pas bloqués, seulement signalés par l'alerte `egress` (seuil
   total de 1 Gio). Un quota global qui refuserait les livraisons a été écarté : une attaque
@@ -2612,10 +2625,13 @@ Supabase Cloud** (étape 9).
     IP à la passerelle (lot D) et la condition suivante. Risque accepté pendant l'alpha (cercle
     restreint de personnes connues) ;
   - **Edge Function `reveal-item` réservée au serveur Next.js** (décision de Thibaut du
-    2026-12-21, relecture de sécurité du lot C, N1) : tant qu'un compte peut l'appeler
+    2026-12-21, relecture de sécurité du lot C, N1 ; ADR 0052) : tant qu'un compte peut l'appeler
     directement, il reçoit un chemin signé réutilisable 60 s et contourne le quota de volume
-    (voir « URL signée réutilisable » ci-dessus). PR séparée, avant la bêta ; l'accès du futur
-    client mobile sera décidé avec lui.
+    (voir « URL signée réutilisable » ci-dessus). **Implémenté, pas encore déployé en
+    production** : reste à poser le secret côté site (`runtime.conf`, `infra/alpha/deploy.sh`),
+    puis dans les secrets de la fonction (`supabase secrets set LUEUR_REVEAL_CALLER_SECRET`), puis
+    à redéployer la fonction (ADR 0052, D3) ; l'accès du futur client mobile sera décidé avec
+    lui.
 - **Garde-fous des agents heuristiques** : l'analyse des commandes par les hooks évite les
   accidents mais ne résiste pas à un contournement volontaire.
 

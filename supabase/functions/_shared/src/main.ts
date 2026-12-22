@@ -19,9 +19,19 @@
  * ne quitte jamais la fonction ; elle n'est envoyée qu'à l'API de la base
  * (`public.authorize_item_delivery`) et à l'API de stockage (signature).
  *
+ * Variable propre au projet : `LUEUR_REVEAL_CALLER_SECRET` (ADR 0052), secret
+ * partagé avec le serveur du site, au moins 32 caractères. Production :
+ * `supabase secrets set` ; local : bloc `edge_runtime.secrets` de
+ * `supabase/config.jsonc`. Absente, trop courte, ou valeur de développement
+ * hors de la pile locale : la fonction ne démarre pas (échec fermé). Comparée en temps constant par `matchesSharedSecret`
+ * (`@lueur/crypto/shared-secret`, servi depuis la copie locale
+ * `_shared/vendor/shared-secret.js`) ; jamais journalisée.
+ *
  * Aucun journal ici ne contient de jeton, d'URL signée, d'identifiant ni de
  * chemin (règles 5 et 11) : seuls des codes techniques fixes.
  */
+import { matchesSharedSecret } from '@lueur/crypto/shared-secret';
+
 import {
   handleRevealRequest,
   type DeliveryDecision,
@@ -46,6 +56,39 @@ const OBJECT_NAME_PATTERN =
 /** Délai maximal de chaque appel à Supabase. */
 const TIMEOUT_MS = 10_000;
 
+/**
+ * Longueur minimale du secret de l'appelant (ADR 0052, D1). Même valeur que
+ * `MIN_SHARED_SECRET_LENGTH` de `@lueur/crypto/shared-secret`, qui refuse
+ * aussi tout secret plus court (défense en profondeur) ; vérifiée dès le
+ * démarrage pour qu'une configuration invalide se voie immédiatement.
+ */
+export const MIN_CALLER_SECRET_LENGTH = 32;
+
+/**
+ * Préfixe réservé aux secrets de DÉVELOPPEMENT de l'appelant, fixes et
+ * publics (`supabase/config.jsonc`, `edge_runtime.secrets`). Pourquoi un
+ * contrôle : `supabase secrets set` envoie aussi au projet distant les valeurs
+ * de ce bloc ; la valeur publique pourrait donc remplacer sans bruit le secret
+ * de production (relecture de sécurité ADR 0052, B1).
+ */
+const LOCAL_SECRET_PREFIX = 'lueur-local-dev-';
+
+/**
+ * Hôtes de Supabase vus par la fonction dans la pile locale : `kong` (réseau
+ * Docker de la CLI) et les adresses de bouclage.
+ */
+const LOCAL_SUPABASE_HOSTS = new Set(['kong', '127.0.0.1', 'localhost', '[::1]']);
+
+/**
+ * Dit si l'adresse de Supabase est celle de la pile locale.
+ *
+ * @param supabaseUrl - Adresse de la configuration.
+ * @returns `false` pour toute autre adresse, y compris illisible.
+ */
+function isLocalSupabase(supabaseUrl: string): boolean {
+  return URL.canParse(supabaseUrl) && LOCAL_SUPABASE_HOSTS.has(new URL(supabaseUrl).hostname);
+}
+
 /** Configuration des dépendances réelles. */
 export interface RevealConfiguration {
   /** Adresse de Supabase vue depuis la fonction. */
@@ -54,24 +97,72 @@ export interface RevealConfiguration {
   readonly anonKey: string;
   /** Clé service_role (décision en base et signature). */
   readonly serviceRoleKey: string;
+  /** Secret partagé avec le serveur du site (ADR 0052) ; jamais journalisé. */
+  readonly callerSecret: string;
   /** `fetch` (injecté pour les tests). */
   readonly fetch: typeof fetch;
 }
 
+/** Lecture d'une variable d'environnement (`Deno.env.get`, injectée pour les tests). */
+export type EnvironmentReader = (name: string) => string | undefined;
+
 /**
  * Lit une variable d'environnement obligatoire.
  *
+ * @param readEnvironment - Lecture des variables.
  * @param name - Nom de la variable.
+ * @param minimumLength - Longueur minimale exigée (1 par défaut).
  * @returns Sa valeur.
- * @throws {Error} si elle est absente (configuration invalide : la fonction
- *   ne démarre pas, échec fermé).
+ * @throws {Error} si elle est absente ou trop courte (configuration
+ *   invalide : la fonction ne démarre pas, échec fermé). Le message ne cite
+ *   ni le nom ni la valeur (règle 5).
  */
-function requiredEnvironment(name: string): string {
-  const value = Deno.env.get(name);
-  if (value === undefined || value === '') {
+function requiredEnvironment(
+  readEnvironment: EnvironmentReader,
+  name: string,
+  minimumLength = 1,
+): string {
+  const value = readEnvironment(name);
+  if (value === undefined || value.length < minimumLength) {
     throw new Error('Configuration de la fonction incomplète.');
   }
   return value;
+}
+
+/**
+ * Lit et contrôle la configuration de la fonction.
+ *
+ * @param readEnvironment - Lecture des variables (`Deno.env.get` en réel).
+ * @returns Adresse, clés et secret de l'appelant (sans `fetch`).
+ * @throws {Error} si `SUPABASE_URL`, `SUPABASE_ANON_KEY` ou
+ *   `SUPABASE_SERVICE_ROLE_KEY` manque, ou si `LUEUR_REVEAL_CALLER_SECRET`
+ *   manque, compte moins de 32 caractères, ou est une valeur de
+ *   développement hors de la pile locale (échec fermé, message sans valeur).
+ * @example
+ * ```ts
+ * const configuration = readRevealConfiguration((name) => Deno.env.get(name));
+ * ```
+ */
+export function readRevealConfiguration(
+  readEnvironment: EnvironmentReader,
+): Omit<RevealConfiguration, 'fetch'> {
+  const supabaseUrl = requiredEnvironment(readEnvironment, 'SUPABASE_URL');
+  const callerSecret = requiredEnvironment(
+    readEnvironment,
+    'LUEUR_REVEAL_CALLER_SECRET',
+    MIN_CALLER_SECRET_LENGTH,
+  );
+  // Secret public hors de la pile locale : n'importe quel compte pourrait se
+  // faire passer pour le serveur du site. Refus de démarrer (échec fermé).
+  if (callerSecret.startsWith(LOCAL_SECRET_PREFIX) && !isLocalSupabase(supabaseUrl)) {
+    throw new Error('Configuration de la fonction incomplète.');
+  }
+  return {
+    supabaseUrl,
+    anonKey: requiredEnvironment(readEnvironment, 'SUPABASE_ANON_KEY'),
+    serviceRoleKey: requiredEnvironment(readEnvironment, 'SUPABASE_SERVICE_ROLE_KEY'),
+    callerSecret,
+  };
 }
 
 /**
@@ -147,11 +238,13 @@ async function readJson(response: Response): Promise<unknown> {
  * suivent jamais un hôte imprévu. Les pannes réseau lèvent ; le traitement
  * les transforme en 503 signalé.
  *
- * @param configuration - Adresse, clés et `fetch`.
+ * @param configuration - Adresse, clés, secret de l'appelant et `fetch`.
  * @returns Les dépendances.
  * @example
  * ```ts
- * const dependencies = createRevealDependencies({ supabaseUrl, anonKey, serviceRoleKey, fetch });
+ * const dependencies = createRevealDependencies({
+ *   supabaseUrl, anonKey, serviceRoleKey, callerSecret, fetch,
+ * });
  * ```
  */
 export function createRevealDependencies(configuration: RevealConfiguration): RevealDependencies {
@@ -163,6 +256,12 @@ export function createRevealDependencies(configuration: RevealConfiguration): Re
   };
 
   return {
+    isTrustedCaller(presentedSecret) {
+      // Comparaison en temps constant (packages/crypto, ADR 0052, D2) ; aucun
+      // appel réseau, aucune trace de l'une ou l'autre valeur.
+      return matchesSharedSecret(presentedSecret, configuration.callerSecret);
+    },
+
     async verifyAccessToken(accessToken) {
       // GET /auth/v1/user interroge Supabase Auth : un jeton d'une session
       // fermée ou d'un compte supprimé est refusé, pas seulement un jeton mal
@@ -264,8 +363,9 @@ export function createRevealDependencies(configuration: RevealConfiguration): Re
  * Démarre la fonction : lit la configuration et sert les requêtes.
  *
  * @throws {Error} si `SUPABASE_URL`, `SUPABASE_ANON_KEY` ou
- *   `SUPABASE_SERVICE_ROLE_KEY` manque (la fonction ne démarre pas : échec
- *   fermé, message sans valeur).
+ *   `SUPABASE_SERVICE_ROLE_KEY` manque, ou si `LUEUR_REVEAL_CALLER_SECRET`
+ *   manque ou est trop court (la fonction ne démarre pas et ne répond donc à
+ *   personne : échec fermé, message sans valeur).
  * @example
  * ```ts
  * // supabase/functions/reveal-item/index.ts
@@ -274,9 +374,7 @@ export function createRevealDependencies(configuration: RevealConfiguration): Re
  */
 export function serveRevealItem(): void {
   const dependencies = createRevealDependencies({
-    supabaseUrl: requiredEnvironment('SUPABASE_URL'),
-    anonKey: requiredEnvironment('SUPABASE_ANON_KEY'),
-    serviceRoleKey: requiredEnvironment('SUPABASE_SERVICE_ROLE_KEY'),
+    ...readRevealConfiguration((name) => Deno.env.get(name)),
     // Enveloppé : appelée détachée de `globalThis`, la fonction `fetch` de
     // certains environnements lève « Illegal invocation ».
     fetch: (input, init) => fetch(input, init),

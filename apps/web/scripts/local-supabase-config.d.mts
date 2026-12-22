@@ -23,3 +23,10 @@ export interface LocalSupabaseEnvironmentOptions {
 export function localSupabaseEnvironment(
   options: LocalSupabaseEnvironmentOptions,
 ): Record<string, string>;
+
+/**
+ * Secret d'appel de l'Edge Function de révélation pour la pile LOCALE
+ * (ADR 0052) : même valeur que `edge_runtime.secrets` de supabase/config.jsonc.
+ * Valeur de développement publique, jamais utilisée hors local.
+ */
+export const LOCAL_REVEAL_CALLER_SECRET: string;

@@ -552,6 +552,21 @@
     // "secrets": {
     //   "secret_key": "env(SECRET_VALUE)"
     // },
+    // Lueur (ADR 0052) : secret partagé entre le serveur du site et l'Edge
+    // Function `reveal-item`, qui refuse tout appelant qui ne le présente pas
+    // (en-tête `X-Lueur-Reveal-Secret`). Valeur de DÉVELOPPEMENT, fixe et
+    // publique comme les clés de la pile locale : jamais utilisée hors local.
+    // Même valeur que `LOCAL_REVEAL_CALLER_SECRET` de
+    // apps/web/scripts/local-supabase-config.mjs (pnpm dev, tests e2e).
+    // ATTENTION : `supabase secrets set` envoie AUSSI les valeurs de ce bloc au
+    // projet distant, sauf si la même variable est donnée par --env-file ou en
+    // argument. Définir un autre secret remplacerait donc celui de production
+    // par cette valeur publique. Garde-fou : la fonction et le site refusent
+    // toute valeur en `lueur-local-dev-` hors de la pile locale ; garder ce
+    // préfixe. Procédure : infra/alpha/deploy.sh.
+    "secrets": {
+      "LUEUR_REVEAL_CALLER_SECRET": "lueur-local-dev-reveal-caller-not-a-secret",
+    },
   },
 
   // Lueur, étape 6 (ADR 0018) : Edge Function de révélation. `verify_jwt` :

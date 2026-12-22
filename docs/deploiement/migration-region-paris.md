@@ -86,6 +86,10 @@ pnpm exec supabase db push
 pnpm exec supabase functions deploy reveal-item
 ```
 
+Depuis l'ADR 0052, le nouveau projet doit recevoir `LUEUR_REVEAL_CALLER_SECRET` (même valeur que
+`runtime.conf`) **avant** le déploiement de la fonction : voir
+[alpha.md, section 2](alpha.md#2-supabase-cloud).
+
 Puis la configuration Auth, **exactement comme à la mise en ligne de l'alpha**
 ([alpha.md, section 2](alpha.md#2-supabase-cloud)) :
 

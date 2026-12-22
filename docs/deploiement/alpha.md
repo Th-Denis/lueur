@@ -34,10 +34,28 @@ Depuis la racine du dépôt (le mot de passe de la base t'est demandé par `link
 pnpm exec supabase login
 pnpm exec supabase link --project-ref <ref-du-projet>
 pnpm exec supabase db push
+# LUEUR_REVEAL_CALLER_SECRET d'abord (voir ci-dessous), puis :
 pnpm exec supabase functions deploy reveal-item
 pnpm exec supabase config diff
 pnpm exec supabase config push
 ```
+
+**Secret de la fonction** ([ADR 0052](../adr/0052-revelation-reservee-au-serveur.md)) :
+`reveal-item` ne démarre pas sans `LUEUR_REVEAL_CALLER_SECRET`. `infra/alpha/deploy.sh` le génère
+sur l'instance s'il manque. Copie-le dans le projet avant de déployer la fonction, sans l'afficher
+(Git Bash, depuis la racine du dépôt) :
+
+```sh
+f="$(mktemp)"
+ssh -i <clé> <instance> "grep '^LUEUR_REVEAL_CALLER_SECRET=' /opt/lueur/runtime.conf" > "$f"
+grep -Eq '^LUEUR_REVEAL_CALLER_SECRET=[A-Za-z0-9_-]{32,}$' "$f" &&
+  pnpm exec supabase secrets set --env-file "$f" --remote=<ref> ||
+  echo 'ÉCHEC : rien de valable à envoyer, ou envoi refusé'
+rm -f "$f"
+```
+
+Le contrôle du fichier compte : `supabase secrets set` envoie aussi la valeur de développement de `supabase/config.jsonc`
+si la variable n'est pas fournie : la fonction refuse alors de démarrer.
 
 **Juste après `config push`**, dans la console Supabase :
 
@@ -90,7 +108,7 @@ nano /opt/lueur/runtime.conf
 
 Remplace chaque `REMPLACER` : URL et clés `anon` et `service_role` de Supabase
 (**Project Settings, API**), identifiant et mot de passe SMTP, `LUEUR_MAIL_FROM`. Ne touche pas aux
-deux secrets déjà générés. Web push facultatif (paire VAPID : commande du
+secrets déjà générés. Web push facultatif (paire VAPID : commande du
 [README](../../README.md)).
 
 Alertes d'exploitation ([ADR 0040](../adr/0040-alertes-comportements-anormaux.md)) : décommente

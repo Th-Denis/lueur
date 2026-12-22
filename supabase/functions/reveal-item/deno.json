@@ -1,5 +1,6 @@
 {
   "imports": {
-    "zod": "../_shared/vendor/zod.js"
+    "zod": "../_shared/vendor/zod.js",
+    "@lueur/crypto/shared-secret": "../_shared/vendor/shared-secret.js"
   }
 }

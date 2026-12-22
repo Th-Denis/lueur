@@ -29,7 +29,13 @@
  *   `{base}/storage/v1` ; toute autre réponse → `null` ;
  * - pannes réseau : l'exception remonte, le traitement répond 503 signalé ;
  * - journal (règles 5 et 11) : `reveal-item: <code>` seulement, sans clé,
- *   jeton, URL ni identifiant.
+ *   jeton, URL ni identifiant ;
+ * - secret de l'appelant (ADR 0052) : configuration lue par
+ *   `readRevealConfiguration` (variable absente, vide ou de moins de 32
+ *   caractères → erreur sans nom ni valeur, la fonction ne démarre pas) ;
+ *   comparaison réelle (`@lueur/crypto/shared-secret`) : sans en-tête ou
+ *   mauvais secret → 403 et AUCUN appel `fetch` (ni Auth, ni base, ni
+ *   stockage) ; bon secret → livraison ; secret jamais journalisé.
  */
 import {
   afterEach,
@@ -42,7 +48,12 @@ import {
   type MockInstance,
 } from 'vitest';
 
-import { createRevealDependencies } from './main.ts';
+import localConfig from '../../../config.jsonc?raw';
+import {
+  createRevealDependencies,
+  MIN_CALLER_SECRET_LENGTH,
+  readRevealConfiguration,
+} from './main.ts';
 import { handleRevealRequest, type RevealDependencies } from './reveal-item.ts';
 
 /** Adresse de Supabase vue par la fonction (barre finale volontaire). */
@@ -56,6 +67,10 @@ const ANON_KEY =
 const SERVICE_ROLE_KEY =
   // Valeur factice, assemblée pour ne pas ressembler à un secret (gitleaks).
   ['cle-service-role-', 'factice-9876543210'].join('');
+/** Secret du serveur du site, factice (≥ 32 caractères). */
+const CALLER_SECRET =
+  // Valeur factice, répétitive pour ne pas ressembler à un secret (gitleaks).
+  'appelant-factice-de-test-'.repeat(2);
 /** Compte renvoyé par Supabase Auth. */
 const USER_ID = '0190f0f0-0000-7000-8000-000000000001';
 /** Session du jeton. */
@@ -171,6 +186,7 @@ beforeEach(() => {
     supabaseUrl: SUPABASE_URL,
     anonKey: ANON_KEY,
     serviceRoleKey: SERVICE_ROLE_KEY,
+    callerSecret: CALLER_SECRET,
     fetch: fetchMock,
   });
 });
@@ -261,10 +277,17 @@ function expectServiceCall(call: RecordedCall): void {
  * @param token - Jeton porté.
  * @returns La requête.
  */
-function revealRequest(token: string = ACCESS_TOKEN): Request {
+function revealRequest(
+  token: string = ACCESS_TOKEN,
+  callerSecret: string | null = CALLER_SECRET,
+): Request {
   return new Request('http://functions.test/reveal-item', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...(callerSecret === null ? {} : { 'X-Lueur-Reveal-Secret': callerSecret }),
+    },
     body: JSON.stringify({ itemId: ITEM_ID, part: 'photo' }),
   });
 }
@@ -278,6 +301,7 @@ function expectNoSecretLogged(): void {
     SERVICE_ROLE_KEY,
     ANON_KEY,
     ACCESS_TOKEN,
+    CALLER_SECRET,
     SIGNED_TOKEN,
     'token=',
     'http',
@@ -644,4 +668,166 @@ describe('handleRevealRequest branché sur les vraies dépendances', () => {
       expectNoSecretLogged();
     },
   );
+});
+
+describe('readRevealConfiguration (ADR 0052)', () => {
+  /** Variables complètes et valides. */
+  const VALID: Readonly<Record<string, string>> = {
+    SUPABASE_URL,
+    SUPABASE_ANON_KEY: ANON_KEY,
+    SUPABASE_SERVICE_ROLE_KEY: SERVICE_ROLE_KEY,
+    LUEUR_REVEAL_CALLER_SECRET: CALLER_SECRET,
+  };
+
+  /**
+   * Lecteur d'environnement factice.
+   *
+   * @param overrides - Variables à remplacer (`undefined` : absente).
+   * @returns La fonction de lecture.
+   */
+  function reader(
+    overrides: Record<string, string | undefined> = {},
+  ): (name: string) => string | undefined {
+    const values: Record<string, string | undefined> = { ...VALID, ...overrides };
+    return (name) => values[name];
+  }
+
+  it('lit les quatre variables', () => {
+    expect(readRevealConfiguration(reader())).toEqual({
+      supabaseUrl: SUPABASE_URL,
+      anonKey: ANON_KEY,
+      serviceRoleKey: SERVICE_ROLE_KEY,
+      callerSecret: CALLER_SECRET,
+    });
+  });
+
+  /** Valeur de développement réelle de supabase/config.jsonc (publique). */
+  const DEVELOPMENT_SECRET = /"LUEUR_REVEAL_CALLER_SECRET":\s*"([^"]+)"/.exec(localConfig)?.[1];
+
+  it.each(['http://kong:8000', 'http://127.0.0.1:54321', 'http://localhost:54321'])(
+    'accepte la valeur de développement avec la pile locale (%s)',
+    (url) => {
+      expect(DEVELOPMENT_SECRET).toBeDefined();
+      expect(
+        readRevealConfiguration(
+          reader({ SUPABASE_URL: url, LUEUR_REVEAL_CALLER_SECRET: DEVELOPMENT_SECRET }),
+        ).callerSecret,
+      ).toBe(DEVELOPMENT_SECRET);
+    },
+  );
+
+  it.each([
+    'https://projet-factice.supabase.co',
+    'https://kong.attaquant.example',
+    'https://localhost.attaquant.example',
+    'pas une adresse',
+  ])('refuse la valeur de développement hors de la pile locale (%s)', (url) => {
+    expect(() =>
+      readRevealConfiguration(
+        reader({ SUPABASE_URL: url, LUEUR_REVEAL_CALLER_SECRET: DEVELOPMENT_SECRET }),
+      ),
+    ).toThrow(/^Configuration de la fonction incomplète\.$/);
+  });
+
+  it('exige au moins 32 caractères pour le secret de l’appelant', () => {
+    expect(MIN_CALLER_SECRET_LENGTH).toBe(32);
+    const minimal = CALLER_SECRET.slice(0, MIN_CALLER_SECRET_LENGTH);
+    expect(
+      readRevealConfiguration(reader({ LUEUR_REVEAL_CALLER_SECRET: minimal })).callerSecret,
+    ).toBe(minimal);
+  });
+
+  it.each([
+    ['absent', undefined],
+    ['vide', ''],
+    ['trop court (31 caractères)', CALLER_SECRET.slice(0, MIN_CALLER_SECRET_LENGTH - 1)],
+  ])(
+    'refuse de démarrer si le secret est %s, sans nom ni valeur dans l’erreur',
+    (_label, value) => {
+      let caught: unknown;
+      try {
+        readRevealConfiguration(reader({ LUEUR_REVEAL_CALLER_SECRET: value }));
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      const message = (caught as Error).message;
+      expect(message).toBe('Configuration de la fonction incomplète.');
+      expect(message).not.toContain('LUEUR_REVEAL_CALLER_SECRET');
+      if (value !== undefined && value !== '') {
+        expect(message).not.toContain(value);
+      }
+    },
+  );
+
+  it.each(['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY'])(
+    'refuse de démarrer sans %s',
+    (name) => {
+      expect(() => readRevealConfiguration(reader({ [name]: undefined }))).toThrow(
+        'Configuration de la fonction incomplète.',
+      );
+    },
+  );
+});
+
+describe('isTrustedCaller branché sur @lueur/crypto/shared-secret (ADR 0052)', () => {
+  it('accepte le secret exact et refuse tout autre valeur', async () => {
+    expect(await dependencies.isTrustedCaller(CALLER_SECRET)).toBe(true);
+    expect(await dependencies.isTrustedCaller(null)).toBe(false);
+    expect(await dependencies.isTrustedCaller('')).toBe(false);
+    expect(await dependencies.isTrustedCaller(`${CALLER_SECRET.slice(0, -1)}x`)).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('refuse tout si le secret configuré est trop court (défense en profondeur)', async () => {
+    const short = CALLER_SECRET.slice(0, MIN_CALLER_SECRET_LENGTH - 1);
+    const weak = createRevealDependencies({
+      supabaseUrl: SUPABASE_URL,
+      anonKey: ANON_KEY,
+      serviceRoleKey: SERVICE_ROLE_KEY,
+      callerSecret: short,
+      fetch: fetchMock,
+    });
+
+    expect(await weak.isTrustedCaller(short)).toBe(false);
+    const response = await handleRevealRequest(revealRequest(ACCESS_TOKEN, short), weak);
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleRevealRequest branché : secret de l’appelant (ADR 0052)', () => {
+  it('répond 403 sans en-tête, sans AUCUN appel fetch (ni Auth, ni base, ni stockage)', async () => {
+    const response = await handleRevealRequest(revealRequest(ACCESS_TOKEN, null), dependencies);
+
+    expect(response.status).toBe(403);
+    expect(await response.text()).toBe('');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('répond 403 pour un mauvais secret, sans AUCUN appel fetch', async () => {
+    const response = await handleRevealRequest(
+      revealRequest(ACCESS_TOKEN, `${CALLER_SECRET}-faux`),
+      dependencies,
+    );
+
+    expect(response.status).toBe(403);
+    expect(await response.text()).toBe('');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('livre avec le bon secret, qui ne part vers aucun service', async () => {
+    const response = await handleRevealRequest(revealRequest(), dependencies);
+
+    expect(response.status).toBe(200);
+    const calls = recordedCalls();
+    expect(calls).toHaveLength(3);
+    for (const call of calls) {
+      const everything = `${call.url}\n${JSON.stringify([...call.headers])}\n${bodyText(call)}`;
+      expect(everything).not.toContain(CALLER_SECRET);
+    }
+    expectNoSecretLogged();
+  });
 });

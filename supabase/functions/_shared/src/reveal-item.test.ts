@@ -4,6 +4,10 @@
  * aucun réseau, aucune base, aucun Deno.
  *
  * Règles protégées :
+ * - secret de l'appelant (ADR 0052, D1) : en-tête `X-Lueur-Reveal-Secret`
+ *   absent, faux, comparaison en panne → 403 sans corps, AVANT tout autre
+ *   contrôle (méthode, jeton, corps) et sans aucun appel à Supabase Auth ni à
+ *   la base ; jamais signalé ni journalisé ;
  * - méthode : tout autre verbe que `POST` → 405, sans aucun appel ;
  * - jeton : absent, d'un autre schéma que `Bearer`, ou mal formé → 401 AVANT
  *   toute lecture du corps ; jeton refusé par Supabase Auth → 401 ; Auth en
@@ -28,6 +32,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  CALLER_SECRET_HEADER,
   handleRevealRequest,
   MAX_BODY_BYTES,
   SIGNED_PATH_PREFIX,
@@ -58,6 +63,11 @@ const SIGNED_TOKEN =
   ['signed-url', 'test', 'token'].join('.');
 /** URL signée absolue, telle que vue depuis le réseau interne des conteneurs. */
 const SIGNED_URL = `http://kong:8000${SIGNED_PATH_PREFIX}${OBJECT_NAME}?token=${SIGNED_TOKEN}`;
+/**
+ * Secret du serveur du site, factice ; répétitif pour ne pas ressembler à
+ * un secret (gitleaks).
+ */
+const CALLER_SECRET = 'appelant-factice-de-test-'.repeat(2);
 /** Codes que `reportFailure` a le droit de recevoir. */
 const FAILURE_CODES = ['auth_unavailable', 'delivery_failed', 'signing_failed'];
 
@@ -66,10 +76,13 @@ interface FakeSettings {
   identity: VerifiedIdentity | null | 'throws';
   decision: DeliveryDecision;
   signedUrl: string | null;
+  /** Comparaison du secret de l'appelant : `'throws'` simule une panne. */
+  trustedCaller: 'compare' | 'throws';
 }
 
 let settings: FakeSettings;
 let dependencies: RevealDependencies;
+let isTrustedCaller: ReturnType<typeof vi.fn<RevealDependencies['isTrustedCaller']>>;
 let verifyAccessToken: ReturnType<typeof vi.fn<RevealDependencies['verifyAccessToken']>>;
 let authorizeDelivery: ReturnType<typeof vi.fn<RevealDependencies['authorizeDelivery']>>;
 let createSignedUrl: ReturnType<typeof vi.fn<RevealDependencies['createSignedUrl']>>;
@@ -81,7 +94,15 @@ beforeEach(() => {
     identity: IDENTITY,
     decision: { outcome: 'granted', objectName: OBJECT_NAME },
     signedUrl: SIGNED_URL,
+    trustedCaller: 'compare',
   };
+  // Comparaison factice : égalité simple suffit ici, la comparaison en temps
+  // constant est testée dans packages/crypto et branchée dans main.test.ts.
+  isTrustedCaller = vi.fn((presented: string | null) =>
+    settings.trustedCaller === 'throws'
+      ? Promise.reject(new Error('Web Crypto indisponible'))
+      : Promise.resolve(presented === CALLER_SECRET),
+  );
   verifyAccessToken = vi.fn(() =>
     settings.identity === 'throws'
       ? Promise.reject(new Error(`panne avec ${ACCESS_TOKEN}`))
@@ -90,18 +111,26 @@ beforeEach(() => {
   authorizeDelivery = vi.fn(() => Promise.resolve(settings.decision));
   createSignedUrl = vi.fn(() => Promise.resolve(settings.signedUrl));
   reportFailure = vi.fn();
-  dependencies = { verifyAccessToken, authorizeDelivery, createSignedUrl, reportFailure };
+  dependencies = {
+    isTrustedCaller,
+    verifyAccessToken,
+    authorizeDelivery,
+    createSignedUrl,
+    reportFailure,
+  };
 });
 
 /**
  * Requête de révélation, valide par défaut.
  *
- * @param overrides - Méthode, en-têtes ou corps à changer (`null` : retiré).
+ * @param overrides - Méthode, secret de l'appelant, en-têtes ou corps à
+ *   changer (`null` : retiré).
  * @returns La requête.
  */
 function revealRequest(
   overrides: {
     method?: string;
+    callerSecret?: string | null;
     authorization?: string | null;
     contentType?: string | null;
     body?: string | null;
@@ -109,6 +138,11 @@ function revealRequest(
   } = {},
 ): Request {
   const headers = new Headers(overrides.headers);
+  const callerSecret =
+    overrides.callerSecret === undefined ? CALLER_SECRET : overrides.callerSecret;
+  if (callerSecret !== null) {
+    headers.set('X-Lueur-Reveal-Secret', callerSecret);
+  }
   const authorization =
     overrides.authorization === undefined ? `Bearer ${ACCESS_TOKEN}` : overrides.authorization;
   if (authorization !== null) {
@@ -155,6 +189,105 @@ async function expectRefusal(response: Response, status: number): Promise<void> 
   expectSafeHeaders(response);
   expect(await response.text()).toBe('');
 }
+
+describe('handleRevealRequest : secret de l’appelant (ADR 0052, D1)', () => {
+  it('marque le refus de l’appelant, et lui seul, par un en-tête', async () => {
+    const rejected = await handleRevealRequest(
+      new Request('http://functions.test/reveal-item', { method: 'POST' }),
+      dependencies,
+    );
+    expect(rejected.status).toBe(403);
+    expect(rejected.headers.get('x-lueur-caller-rejected')).toBe('1');
+
+    // 403 ordinaire (appareil non vérifié, décidé en base) : pas d'en-tête.
+    authorizeDelivery.mockResolvedValue({ outcome: 'forbidden' });
+    const forbidden = await handleRevealRequest(revealRequest(), dependencies);
+    expect(forbidden.status).toBe(403);
+    expect(forbidden.headers.get('x-lueur-caller-rejected')).toBeNull();
+  });
+
+  /**
+   * Vérifie qu'aucun traitement n'a suivi le refus : ni Supabase Auth, ni
+   * base, ni signature, ni signalement.
+   */
+  function expectNothingElseCalled(): void {
+    expect(verifyAccessToken).not.toHaveBeenCalled();
+    expect(authorizeDelivery).not.toHaveBeenCalled();
+    expect(createSignedUrl).not.toHaveBeenCalled();
+    expect(reportFailure).not.toHaveBeenCalled();
+  }
+
+  it('lit l’en-tête X-Lueur-Reveal-Secret', () => {
+    expect(CALLER_SECRET_HEADER).toBe('x-lueur-reveal-secret');
+  });
+
+  it('accepte le bon secret et transmet la valeur exacte de l’en-tête', async () => {
+    const response = await handleRevealRequest(revealRequest(), dependencies);
+
+    expect(response.status).toBe(200);
+    expect(isTrustedCaller).toHaveBeenCalledExactlyOnceWith(CALLER_SECRET);
+  });
+
+  it('refuse 403 sans en-tête, sans vérifier le jeton ni appeler la base', async () => {
+    await expectRefusal(
+      await handleRevealRequest(revealRequest({ callerSecret: null }), dependencies),
+      403,
+    );
+    expect(isTrustedCaller).toHaveBeenCalledExactlyOnceWith(null);
+    expectNothingElseCalled();
+  });
+
+  it.each([
+    ['différent d’un caractère', `${CALLER_SECRET.slice(0, -1)}x`],
+    ['préfixe', CALLER_SECRET.slice(0, 20)],
+    ['allongé', `${CALLER_SECRET}0`],
+    ['jeton de l’utilisateur', ACCESS_TOKEN],
+  ])('refuse 403 un mauvais secret (%s), sans autre appel', async (_label, secret) => {
+    await expectRefusal(
+      await handleRevealRequest(revealRequest({ callerSecret: secret }), dependencies),
+      403,
+    );
+    expectNothingElseCalled();
+  });
+
+  it('refuse 403 (échec fermé) si la comparaison lève, sans signaler', async () => {
+    settings.trustedCaller = 'throws';
+
+    await expectRefusal(await handleRevealRequest(revealRequest(), dependencies), 403);
+    expectNothingElseCalled();
+  });
+
+  it('contrôle le secret AVANT la méthode, le jeton et le corps', async () => {
+    // Requête fausse sur tous les autres points : seul le 403 est renvoyé,
+    // rien n'indique au tiers ce que la fonction attend d'autre.
+    const response = await handleRevealRequest(
+      revealRequest({
+        method: 'PUT',
+        callerSecret: null,
+        authorization: null,
+        contentType: 'text/plain',
+        body: 'x',
+      }),
+      dependencies,
+    );
+
+    await expectRefusal(response, 403);
+    expectNothingElseCalled();
+  });
+
+  it('ne se laisse pas contourner par le secret glissé dans le corps', async () => {
+    const response = await handleRevealRequest(
+      revealRequest({
+        callerSecret: null,
+        body: JSON.stringify({ itemId: ITEM_ID, part: 'photo', secret: CALLER_SECRET }),
+      }),
+      dependencies,
+    );
+
+    await expectRefusal(response, 403);
+    expectNothingElseCalled();
+  });
+});
 
 describe('handleRevealRequest : méthode et jeton', () => {
   it.each(['GET', 'PUT', 'DELETE', 'PATCH', 'HEAD'])(
@@ -441,7 +574,11 @@ describe('handleRevealRequest : exceptions et corps bornés (relecture des tests
     });
     const request = new Request('http://functions.test/reveal-item', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, 'Content-Type': 'application/json' },
+      headers: {
+        Authorization: `Bearer ${ACCESS_TOKEN}`,
+        'Content-Type': 'application/json',
+        'X-Lueur-Reveal-Secret': CALLER_SECRET,
+      },
       body: stream,
       duplex: 'half',
     } as RequestInit);
@@ -452,7 +589,11 @@ describe('handleRevealRequest : exceptions et corps bornés (relecture des tests
   it('refuse un corps qui n’est pas de l’UTF-8 valide', async () => {
     const request = new Request('http://functions.test/reveal-item', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, 'Content-Type': 'application/json' },
+      headers: {
+        Authorization: `Bearer ${ACCESS_TOKEN}`,
+        'Content-Type': 'application/json',
+        'X-Lueur-Reveal-Secret': CALLER_SECRET,
+      },
       body: new Uint8Array([0x7b, 0xff, 0x7d]),
     });
     await expectRefusal(await handleRevealRequest(request, dependencies), 400);
