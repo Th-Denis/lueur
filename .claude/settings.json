@@ -27,6 +27,8 @@
       "Bash(supabase link *)",
       "Bash(terraform apply *)",
       "Bash(terraform destroy *)",
+      "Bash(tofu apply *)",
+      "Bash(tofu destroy *)",
       "Edit(CLAUDE.md)",
       "Edit(.claude/agents/**)",
       "Edit(.claude/settings.json)",

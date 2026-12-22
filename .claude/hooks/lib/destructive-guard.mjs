@@ -65,8 +65,13 @@ const DESTRUCTIVE_RULES = [
     reason: 'suppression de données ou d’objets en base (DROP, TRUNCATE)',
   },
   {
-    pattern: /\bterraform\s+(?:apply|destroy|import|state\s+(?:rm|mv|push))\b/i,
-    reason: 'modification d’une infrastructure (Terraform)',
+    // OpenTofu (ADR 0053) et Terraform : mêmes sous-commandes. Les options
+    // globales placées avant la sous-commande sont acceptées, valeur entre
+    // guillemets comprise : `tofu -chdir=infra apply` est la forme utilisée
+    // depuis la racine du dépôt et passait sinon sans confirmation.
+    pattern:
+      /\b(?:tofu|terraform)(?:\.exe)?\s+(?:-(?:"[^"]*"|'[^']*'|[^\s"'])+\s+)*(?:apply|destroy|import|state\s+(?:rm|mv|push))\b/i,
+    reason: 'modification d’une infrastructure (OpenTofu ou Terraform)',
   },
   {
     pattern: /\bscw\s+(?!.*\b(?:list|get|engine)\b)\S/i,
