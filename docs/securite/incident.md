@@ -221,13 +221,15 @@ qui coupe le service pour tous. Agir vite : les tranches de volume sont purgées
    `incident-evaluation.sql`) ; le quota par compte ne les bloque pas.
 3. **Sortie réelle** : comparer, dans le tableau de bord Supabase (Usage → Egress), la sortie du
    jour au volume de l'email. Une sortie **bien supérieure** au volume autorisé signale
-   l'exploitation de la limite N1, fermée une fois l'ADR 0052 déployé (URL signée réutilisée pendant 60 s par un appelant direct de
-   `reveal-item`, invisible du quota) : chercher dans les journaux Storage de Supabase des
+   des
+   téléchargements hors du quota. La limite N1 (URL signée réutilisée par un appelant direct de
+   `reveal-item`) est fermée depuis le 2026-12-22 (ADR 0052) : soupçonner une fuite de
+   `LUEUR_REVEAL_CALLER_SECRET`, et chercher dans les journaux Storage de Supabase des
    téléchargements répétés du même objet (§ 4.5 : exporter d'abord ; ne jamais copier l'URL ni son
    jeton, règle 11).
 
-Conduite : un compte abusif est déconnecté et bloqué (§ 4.3, blocs A et B) ; une exploitation de
-N1 en cours justifie de désactiver la fonction `reveal-item` le temps de la contenir (§ 4.1,
+Conduite : un compte abusif est déconnecté et bloqué (§ 4.3, blocs A et B) ; une fuite du secret d'appel justifie de le changer (§ 4.4) et, en attendant, de désactiver la
+fonction `reveal-item` (§ 4.1,
 « Couper le site ne coupe pas Supabase ») ; si la sortie du mois est presque épuisée sans abus,
 c'est une question de capacité (`capacite.md`), pas un incident.
 
