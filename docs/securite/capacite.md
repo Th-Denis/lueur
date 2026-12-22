@@ -96,10 +96,9 @@ Conséquences :
     relancée à chaque passage horaire au-delà de 2 Gio au total ou d'un compte au quota.
     Plusieurs comptes ensemble sont signalés, pas bloqués.
 
-  Restent : la limite par IP à la passerelle (lot D) et la réserve N1 : un compte qui appelle
-  directement l'Edge Function de révélation reçoit un chemin signé réutilisable pendant 60 s,
-  sans limite de téléchargements parallèles, et contourne le quota comme l'alerte. Réserver la
-  fonction au serveur du site est une condition de la bêta. Les volumes comptés sont ceux des
+  Reste la limite par IP à la passerelle (lot D). La réserve N1 (chemin signé réutilisable par
+  un appelant direct de l'Edge Function) est fermée depuis le 2026-12-22 : la fonction est réservée
+  au serveur du site (ADR 0052). Les volumes comptés sont ceux des
   autorisations (taille des fichiers), pas la sortie facturée par Supabase.
 
 - Le stockage suit : une trentaine de calendriers de photos, quelques-uns s'ils contiennent des
