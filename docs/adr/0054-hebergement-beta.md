@@ -124,9 +124,9 @@ la bêta). La vérification des offres, le 2026-12-22, contredit ces deux points
 
 - Une seule machine : une panne ou un redémarrage coupe le site. Accepté pour une bêta entre amis.
 - Le système est à notre charge : correctifs de sécurité installés automatiquement, avec un
-  redémarrage nocturne si nécessaire. Les images de Caddy et de HAProxy, épinglées, demandent une
-  PR à chaque version : les faire suivre par Dependabot touche à la CI, donc attend l'accord de
-  Thibaut, comme l'exécution automatique des tests de `infra/beta/`.
+  redémarrage nocturne si nécessaire. Les images de Caddy et de HAProxy, épinglées, sont suivies
+  par Dependabot, et la CI rejoue les tests de `infra/beta/` à chaque PR (accord de Thibaut du
+  2026-12-23).
 - **Adresse partagée** : derrière un même opérateur mobile ou Wi-Fi, une personne qui insiste peut
   faire bloquer les autres pendant une minute. Inhérent à une limite par IP.
 - **Le filtrage sortant (ASVS 13.2.5) reste ouvert** : le pare-feu de Scaleway filtre des
@@ -135,7 +135,6 @@ la bêta). La vérification des offres, le 2026-12-22, contredit ces deux points
   **Restent à faire avant l'ouverture** : script de déploiement et lecture des secrets,
   sauvegardes et restauration testée, export du journal d'audit, envoi des journaux vers Cockpit,
   essai de la limite sur l'instance réelle.
-- CLAUDE.md cite encore Serverless Containers : sa modification attend l'accord de Thibaut.
 
 ## Références (consultées le 2026-12-22)
 

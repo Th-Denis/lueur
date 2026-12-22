@@ -229,3 +229,43 @@ jobs:
 
       - name: Retours arrière des migrations
         run: pnpm db:check-rollbacks
+
+  # Infrastructure de la bêta (ADR 0054, validé par Thibaut le 2026-12-23).
+  # Aucun identifiant Scaleway : le fournisseur est simulé, l'état distant n'est
+  # pas joint, rien ne peut être créé. Les proxys tournent sur cette machine.
+  infra:
+    name: Infrastructure de la bêta (OpenTofu, limite de débit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Installer OpenTofu
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.9
+          tofu_wrapper: false
+
+      # -lockfile=readonly : échoue si le fournisseur ne correspond pas aux
+      # empreintes versionnées (règle 9).
+      - name: Configuration OpenTofu (format, validité, règles)
+        working-directory: infra/beta/tofu
+        env:
+          # Valeur de test publique : aucun état réel n'est chiffré avec elle.
+          TF_VAR_state_passphrase: phrase-de-passe-de-test-sans-valeur-0000
+        run: |
+          tofu fmt -check -recursive
+          tofu init -backend=false -lockfile=readonly
+          tofu validate
+          tofu test
+
+      - name: Limite de débit par IP (Caddy et HAProxy)
+        run: bash infra/beta/instance/test/rate-limit.sh
+
+      - name: Plafond de connexions par IP (pare-feu du système)
+        run: sudo bash infra/beta/instance/test/connlimit.sh

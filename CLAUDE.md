@@ -13,7 +13,8 @@ lis-les avant toute tâche. En cas de doute ou de contradiction, demande.
 - packages/core : types, schémas Zod, client API
 - Backend : Supabase (Postgres, Auth, Storage, Edge Functions)
 - Hébergement : Supabase Cloud UE pour la bêta, puis Supabase
-  auto-hébergé sur Scaleway ; site sur Scaleway Serverless Containers ;
+  auto-hébergé sur Scaleway ; site sur une instance
+  Scaleway dédiée (ADR 0054) ;
   infrastructure en OpenTofu. Aucune fonctionnalité propre au cloud Supabase.
 - Design system : packages/design-tokens + Tailwind (web) / NativeWind (mobile)
 
