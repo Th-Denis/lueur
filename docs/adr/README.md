@@ -57,6 +57,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0050](0050-duree-des-sessions.md)                          | Durée des sessions : 30 jours d'inactivité, 90 jours au plus, imposés en base   | Accepté                                                       |
 | [0051](0051-quota-de-volume.md)                             | Quota de volume livré par compte et alerte de sortie de données                 | Accepté                                                       |
 | [0052](0052-revelation-reservee-au-serveur.md)              | Edge Function de révélation réservée au serveur du site                         | Accepté                                                       |
+| [0053](0053-opentofu.md)                                    | OpenTofu pour décrire l'infrastructure, état chiffré                            | Accepté                                                       |
 
 ## Modèle
 

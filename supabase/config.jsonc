@@ -3,7 +3,7 @@
   // Configuration de l'environnement Supabase LOCAL de Lueur (généré par `supabase init`, CLI 3.4.0).
   // Chaque écart avec les valeurs par défaut est commenté « Lueur : … » avec sa raison. Les mêmes
   // réglages devront être appliqués au projet Supabase Cloud de bêta, puis à l'auto-hébergement
-  // (Terraform), sans fonctionnalité propre au cloud.
+  // (OpenTofu), sans fonctionnalité propre au cloud.
   // For detailed configuration reference documentation, visit:
   // https://supabase.com/docs/guides/local-development/cli/config
   // A string used to distinguish different Supabase projects on the same host. Defaults to the

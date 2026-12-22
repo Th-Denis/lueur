@@ -1753,7 +1753,7 @@ Décisions : [ADR 0022](docs/adr/0022-hygiene-des-donnees.md) ; fonctions et pur
 [ARCHITECTURE.md](ARCHITECTURE.md#hygiène-des-données-étape-8a).
 
 **Route interne de maintenance** (`POST /api/internal/maintenance`, D1) : appelée **une fois par
-heure** par le déclencheur cron de l'hébergeur (Terraform, étape 9). Même contrôle que la route
+heure** par le déclencheur cron de l'hébergeur (OpenTofu, étape 9). Même contrôle que la route
 des notifications (`server/http/internal-route.ts`) : `Authorization: Bearer` avec le secret
 `LUEUR_NOTIFICATION_DISPATCH_SECRET`, comparé à temps constant ; variable absente, secret absent
 ou faux, toute autre méthode que POST : le même 404 vide, chaque refus de secret signalé par
@@ -2084,7 +2084,7 @@ Supabase Cloud** (étape 9).
   téléchargement par le serveur web traverse la passerelle de Supabase, dont les journaux d'accès
   peuvent garder la requête complète (`?token=…`). Le code de Lueur ne journalise jamais l'URL
   (règle 11) ; le jeton vit 60 s et ne donne qu'un fichier chiffré, lisible de toute façon par
-  l'opérateur du stockage. **À faire** à l'auto-hébergement (Scaleway, Terraform) : configurer la
+  l'opérateur du stockage. **À faire** à l'auto-hébergement (Scaleway, OpenTofu) : configurer la
   passerelle pour ne pas journaliser la requête des chemins `/storage/v1/object/sign/`.
 - **`Sec-Fetch-Site` absent** (relecture 6, N4) : un navigateur ancien qui n'envoie pas cet
   en-tête passe le contrôle d'origine de `GET /api/item-reveal/…` ; les cookies `SameSite=Lax`
@@ -2106,7 +2106,7 @@ Supabase Cloud** (étape 9).
   `LUEUR_NOTIFICATION_DISPATCH_SECRET` protège la route des notifications **et** celle de la
   maintenance (même appelant, même niveau de confiance). Sa fuite ouvre les deux ; sa rotation
   exige de mettre à jour les deux déclencheurs cron. Le nom, hérité de 7b-1, pourra changer avec
-  le Terraform de l'étape 9.
+  la configuration OpenTofu de l'étape 9.
 - **Échecs permanents du nettoyage** (ADR 0022) : plus de 500 fichiers impossibles à supprimer
   occuperaient chaque lot et bloqueraient le reste du nettoyage ; chaque passage le signale alors
   par `media_cleanup_failed`, signal à surveiller dans les logs de l'hébergeur (il ne déclenche

@@ -2181,7 +2181,7 @@ pas-à-pas [docs/deploiement/alpha.md](docs/deploiement/alpha.md)) : image du si
 l'image), installée par `infra/alpha/deploy.sh` sur l'instance Scaleway existante, derrière son
 Caddy (HTTPS, routes internes non publiées), avec deux minuteries systemd pour les tâches
 planifiées ; Supabase Cloud mis en place par la CLI (`db push`, `functions deploy`,
-`config push`) et la console. La bêta reviendra à Serverless Containers et Terraform.
+`config push`) et la console. La bêta reviendra à Serverless Containers et OpenTofu.
 
 **Limite de débit** : le navigateur n'atteint jamais Supabase directement, toutes les lectures
 passent par le site. Pas de limite de débit par IP en alpha ; une limite à la passerelle Scaleway

@@ -58,9 +58,10 @@ Thumbs.db
 apps/mobile/android/
 apps/mobile/ios/
 
-# Terraform : état (contient les secrets en clair) et caches, jamais versionnés
+# OpenTofu : état et plans (peuvent contenir des secrets) et caches, jamais versionnés
 .terraform/
 *.tfstate
+*.tfplan
 *.tfstate.*
 *.tfvars
 crash.log

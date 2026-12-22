@@ -3,7 +3,7 @@
  * (étape 8a, ADR 0022, D1).
  *
  * Appelée une fois par heure par le déclencheur cron de l'hébergeur
- * (Scaleway Serverless Containers, Terraform à l'étape 9), avec
+ * (Scaleway Serverless Containers, OpenTofu à l'étape 9), avec
  * `Authorization: Bearer <LUEUR_NOTIFICATION_DISPATCH_SECRET>` : le même
  * secret que la route des notifications (même appelant, même niveau de
  * confiance). Aucune session : ce n'est pas une route d'utilisateur.
