@@ -32,7 +32,7 @@ cd ..
 bash cockpit/test/alerts.sh   # alertes sur un vrai Loki, moins d'une minute
 ```
 
-La CI lance ces vérifications à chaque PR (job « Infrastructure de la bêta »), sauf la dernière.
+La CI lance ces vérifications à chaque PR (job « Infrastructure de la bêta »).
 
 La sauvegarde et la restauration s'essaient avec la pile Supabase locale, seulement lue, en deux
 minutes environ. La CI le fait aussi, dans le job « Base de données », pour voir une migration qui
