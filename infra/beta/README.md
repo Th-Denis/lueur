@@ -30,8 +30,9 @@ bash test/deploy.sh       # déploiement complet sur une instance jetable, une �
 
 La CI lance ces vérifications à chaque PR (job « Infrastructure de la bêta »).
 
-La sauvegarde et la restauration s'essaient avec la pile Supabase locale, seulement lue, en une
-minute environ. **Pas encore dans la CI** : à relancer après chaque migration.
+La sauvegarde et la restauration s'essaient avec la pile Supabase locale, seulement lue, en deux
+minutes environ. La CI le fait aussi, dans le job « Base de données », pour voir une migration qui
+casserait la restauration.
 
 ```bash
 pnpm exec supabase start

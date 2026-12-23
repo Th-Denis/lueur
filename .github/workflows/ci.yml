@@ -227,6 +227,12 @@ jobs:
       - name: Tests pgTAP
         run: pnpm db:test
 
+      # Ici et non avec l'infrastructure : une migration peut casser la
+      # restauration (ADR 0055). Le schéma est lu avant que le test suivant ne
+      # retire des migrations. Conteneurs jetables, aucun secret réel.
+      - name: Sauvegarde et restauration de la bêta
+        run: bash infra/beta/backup/test/backup.sh
+
       - name: Retours arrière des migrations
         run: pnpm db:check-rollbacks
 
