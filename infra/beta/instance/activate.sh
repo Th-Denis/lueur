@@ -45,7 +45,7 @@ fi
 # (purges, alertes éventuelles), le même que chaque heure. La page d'accueil,
 # elle, passe par Caddy et HAProxy.
 healthy() {
-  local host deadline=$((SECONDS + 180))
+  local host left deadline=$((SECONDS + 180))
   host="$(sed -n 's/^LUEUR_SITE_HOST=//p' /run/lueur/site.conf)"
   while ((SECONDS < deadline)); do
     # Conteneurs tout juste recréés : un seul redémarrage signifie que le site
@@ -54,7 +54,10 @@ healthy() {
       echo 'Le site plante au démarrage.'
       return 1
     fi
-    if curl -fsS -o /dev/null --max-time "$((deadline - SECONDS))" -X POST \
+    # Jamais 0 : pour curl, ce serait « sans limite ».
+    left=$((deadline - SECONDS))
+    ((left > 0)) || return 1
+    if curl -fsS -o /dev/null --max-time "$left" -X POST \
       -H @/run/lueur/internal-header http://127.0.0.1:8080/api/internal/maintenance 2>/dev/null; then
       # -k : au tout premier déploiement, le certificat n'est pas encore obtenu.
       # L'appel ne quitte pas la machine et ne porte aucun secret.
@@ -90,7 +93,10 @@ fi
 
 # Copie enregistrée mise de côté : même version relancée avec de mauvais
 # réglages, on reviendra aux bons.
-rm -f "$RELEASE/settings.last"
+if [[ -f "$RELEASE/settings.last" ]]; then
+  # Activation précédente interrompue : cette copie est la dernière valable.
+  mv "$RELEASE/settings.last" "$RELEASE/settings.conf"
+fi
 if [[ -f "$RELEASE/settings.conf" ]]; then
   cp -p "$RELEASE/settings.conf" "$RELEASE/settings.last"
 elif [[ -n "$KEEP" ]]; then
