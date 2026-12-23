@@ -1,7 +1,7 @@
 # Infrastructure de la bêta
 
-Décision et raisons : [ADR 0054](../../docs/adr/0054-hebergement-beta.md). **Rien n'est encore
-créé chez Scaleway.**
+Décision et raisons : [ADR 0054](../../docs/adr/0054-hebergement-beta.md). **Seuls les deux
+projets, vides, sont créés chez Scaleway.**
 
 | Dossier     | Contenu                                                                                             |
 | ----------- | --------------------------------------------------------------------------------------------------- |
@@ -9,6 +9,7 @@ créé chez Scaleway.**
 | `instance/` | Caddy (HTTPS) → HAProxy (limite de débit par IP) → site, secrets, unités systemd                    |
 | `backup/`   | Sauvegarde chiffrée et restauration ([ADR 0055](../../docs/adr/0055-sauvegardes-chiffrees-beta.md)) |
 | `cockpit/`  | Alertes ([ADR 0057](../../docs/adr/0057-surveillance-cockpit.md))                                   |
+| `admin.sh`  | OpenTofu avec la clé d'administration temporaire                                                    |
 | `deploy.sh` | Construit une version de `main`, la transfère et l'active                                           |
 
 ## Vérifier sans compte Scaleway
@@ -45,23 +46,23 @@ bash infra/beta/backup/test/backup.sh
 
 ## Amorçage (une seule fois, après accord de Thibaut)
 
-1. Créer un **projet Scaleway réservé à la bêta**, un **second pour les copies** (sauvegardes et
-   journal d'audit, `storage_project_id`), puis une clé d'API d'administration,
-   portée par une application dédiée, limitée aux droits nécessaires, avec une expiration courte.
-   La supprimer après usage.
-2. Créer à la main le bucket `lueur-beta-tofu-state` (Paris, privé) et activer ses versions.
-3. Générer la phrase de passe de l'état (32 caractères au moins), la ranger dans le gestionnaire
-   de mots de passe **et** dans une copie hors ligne. Perdue, l'état devient illisible.
-4. Copier `terraform.tfvars.example` en `terraform.tfvars` et le compléter.
-5. Donner par l'environnement, jamais dans un fichier : `TF_VAR_state_passphrase`,
-   `SCW_ACCESS_KEY`, `SCW_SECRET_KEY`, `AWS_ACCESS_KEY_ID` et `AWS_SECRET_ACCESS_KEY` (les mêmes
-   clés Scaleway, pour le bucket de l'état).
-6. `tofu init`, puis vérifier le verrou : pendant qu'un `tofu plan` tourne, un second doit être
-   refusé.
-7. `tofu plan -out=beta.tfplan`, relire, puis `tofu apply beta.tfplan`.
-
-La zone DNS `lueur.photo` se trouve dans le projet de l'alpha : la clé d'administration doit aussi
-pouvoir la modifier.
+1. Deux projets Scaleway : `lueur-beta`, et `lueur-beta-copies` pour les sauvegardes et le journal
+   d'audit (`storage_project_id`). **Créés le 2026-12-23.**
+2. Une application IAM d'administration, limitée à ces droits, à supprimer après usage :
+   - `lueur-beta` : Instances, Block Storage, Object Storage, Secret Manager, Observability et clés
+     SSH, en accès complet ;
+   - `lueur-beta-copies` : Object Storage, accès complet ;
+   - `dev`, où se trouve la zone `lueur.photo` : domaines et DNS, accès complet ;
+   - organisation : gestion des applications et des politiques IAM.
+3. Pour elle, une clé d'API à expiration courte. **Projet par défaut d'Object Storage :
+   `lueur-beta`**, sinon l'espace d'état naît ailleurs (`admin.sh` le refuse).
+4. Une phrase de passe pour l'état (32 caractères au moins), dans le gestionnaire de mots de passe
+   **et** dans une copie hors ligne. Perdue, l'état devient illisible.
+5. Copier `terraform.tfvars.example` en `terraform.tfvars` et le compléter (aucun secret).
+6. `bash infra/beta/admin.sh plan` : demande les secrets sans les afficher, crée le bucket
+   `lueur-beta-tofu-state` et enregistre l'aperçu. Vérifier le verrou : pendant qu'il tourne, un
+   second doit être refusé.
+7. Relire l'aperçu, puis `bash infra/beta/admin.sh apply`.
 
 ## Premier déploiement
 
