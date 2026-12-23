@@ -125,6 +125,10 @@ if [[ "$1" == before ]]; then
   check 'le site ne reçoit rien des sauvegardes' 0 "$(grep -cE 'BACKUP|SCW_' /run/lueur/runtime.conf)"
   check 'la sauvegarde ne reçoit pas la clé des secrets' 0 "$(grep -cF "$(cat "$F/token")" /run/lueur/backup.json)"
   check 'minuterie des sauvegardes active' active "$(systemctl is-active lueur-backup.timer)"
+  systemctl start lueur-audit
+  check 'copie du journal lancée' 'success oui' \
+    "$(systemctl show -P Result lueur-audit) $(journalctl -u lueur-audit -o cat --no-pager | grep -q journal-copie && echo oui || echo non)"
+  check 'minuterie du journal active' active "$(systemctl is-active lueur-audit.timer)"
 
   # Pannes de lecture : le site en place ne doit pas bouger.
   echo 403 >"$F/mode"

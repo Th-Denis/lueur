@@ -137,8 +137,9 @@ la bêta). La vérification des offres, le 2026-12-22, contredit ces deux points
   adresses, pas des noms, et celles de Supabase ou des services push changent.
 - Livré ici : description de l'infrastructure et chaîne de proxys, testées sans rien créer.
   Ajoutés le 2026-12-23 : déploiement depuis `main` seulement, avec retour automatique à la version
-  précédente, lecture des secrets, puis sauvegardes chiffrées (ADR 0055). **Restent à faire avant l'ouverture** : première
-  sauvegarde et restauration réelles, export du journal d'audit, envoi des journaux vers Cockpit,
+  précédente, lecture des secrets, puis sauvegardes chiffrées (ADR 0055) et copie du
+  journal d'audit (ADR 0056). **Restent à faire avant l'ouverture** : première
+  sauvegarde et restauration réelles, première copie du journal, envoi des journaux vers Cockpit,
   essai de la limite sur l'instance réelle.
 
 ## Références (consultées le 2026-12-22)

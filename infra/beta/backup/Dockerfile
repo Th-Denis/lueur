@@ -1,4 +1,4 @@
-# Sauvegarde et restauration de la bêta (ADR 0055). La même image sauvegarde
+# Sauvegarde et restauration de la bêta (ADR 0055), copie du journal (ADR 0056). La même image sauvegarde
 # depuis l'instance et restaure depuis un poste d'administration : ce qui sert le
 # jour d'un sinistre est ce qui tourne chaque nuit.
 #
@@ -22,7 +22,7 @@ RUN apk add --no-cache python3
 # Le volume de travail hérite de ce propriétaire.
 RUN install -d -o postgres -g postgres -m 700 /work
 WORKDIR /opt/backup
-COPY common.py backup.py restore.py ./
+COPY common.py backup.py restore.py audit_export.py audit_check.py ./
 COPY sql ./sql
 USER postgres
 ENTRYPOINT ["python3", "-B"]

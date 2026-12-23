@@ -1,0 +1,10 @@
+# Toutes les 15 minutes : ce qu'un attaquant pourrait effacer avant la copie.
+[Unit]
+Description=Lueur bêta : copie du journal de sécurité
+
+[Timer]
+OnCalendar=*:07/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target
