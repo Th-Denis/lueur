@@ -22,7 +22,10 @@ tofu test            # fournisseur simulé
 
 cd ../instance
 bash test/rate-limit.sh   # Docker requis, environ une minute
+sudo bash test/connlimit.sh   # Linux seulement (module absent de Docker Desktop)
 ```
+
+La CI lance toutes ces vérifications à chaque PR (job « Infrastructure de la bêta »).
 
 ## Amorçage (une seule fois, après accord de Thibaut)
 
@@ -59,7 +62,7 @@ pouvoir la modifier.
 - [ ] Limite de débit vérifiée **sur l'instance**, depuis deux connexions différentes : une adresse
       bloquée ne doit pas bloquer l'autre
 - [ ] Plafond de connexions actif : `systemctl is-active lueur-connlimit`, puis plus de 100 connexions
-      ouvertes depuis un poste (non testable en local)
+      ouvertes depuis un poste (déjà testé en CI, sur un réseau simulé)
 - [ ] Clé de lecture des secrets : droit suffisant pour lire par nom, expiration, adresse limitée
 - [ ] Sauvegardes chiffrées et restauration testée
 - [ ] Export du journal d'audit ; vérifier en `GOVERNANCE` que l'expiration automatique n'efface pas

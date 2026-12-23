@@ -41,6 +41,38 @@ updates:
     commit-message:
       prefix: 'chore(deps)'
 
+  # Infrastructure de la bêta (ADR 0054 ; accord de Thibaut du 2026-12-23).
+  # Caddy et HAProxy font face à Internet : sans suivi, leurs correctifs
+  # passeraient inaperçus. Le second dossier garde le test aligné.
+  - package-ecosystem: docker-compose
+    directories:
+      - /infra/beta/instance
+      - /infra/beta/instance/test
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      # Une seule PR : l'image de Caddy sert au site ET au bouchon du test.
+      infra-beta-images:
+        patterns: ['*']
+    # Construite par nous, absente de tout registre.
+    ignore:
+      - dependency-name: 'lueur-web'
+    commit-message:
+      prefix: 'chore(deps)'
+
+  - package-ecosystem: opentofu
+    directory: /infra/beta/tofu
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: 'chore(deps)'
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
