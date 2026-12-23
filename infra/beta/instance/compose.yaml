@@ -52,6 +52,8 @@ services:
 
   web:
     image: lueur-web:${LUEUR_IMAGE_TAG:?LUEUR_IMAGE_TAG manquant}
+    # Transférée par deploy.sh : jamais cherchée dans un registre public.
+    pull_policy: never
     restart: unless-stopped
     # Secrets lus par Node dans un fichier en mémoire (/run), écrit depuis Secret
     # Manager avant le démarrage. PAS `env_file` ni `environment` : Docker

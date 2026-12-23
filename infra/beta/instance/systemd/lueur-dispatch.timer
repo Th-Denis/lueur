@@ -1,0 +1,11 @@
+# Planificateur des notifications (ADR 0020, 0021, 0023) : toutes les 10 minutes.
+[Unit]
+Description=Lueur bêta : notifications toutes les 10 minutes
+
+[Timer]
+OnCalendar=*:0/10
+Unit=lueur-internal@notifications-dispatch.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

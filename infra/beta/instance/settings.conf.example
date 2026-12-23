@@ -1,0 +1,27 @@
+# Réglages NON SECRETS du site de la bêta (ADR 0054, D3), à copier sur
+# l'instance dans /opt/lueur/settings.conf. AUCUN SECRET ICI : ils sont dans
+# Secret Manager ; fetch-secrets.py refuse tout nom qu'il ne connaît pas.
+# Pas de guillemets autour des valeurs.
+
+# Projet Scaleway réservé à la bêta (celui de terraform.tfvars).
+SCW_REGION=fr-par
+SCW_PROJECT_ID=REMPLACER
+
+# Pendant l'essai : le projet Supabase DISTINCT, comptes fictifs (ADR 0054, D7).
+SUPABASE_URL=https://REMPLACER.supabase.co
+LUEUR_SITE_URL=https://beta.lueur.photo
+
+# Scaleway TEM. Port 2465 : 25, 465 et 587 sont bloqués en sortie.
+LUEUR_SMTP_HOST=smtp.tem.scaleway.com
+LUEUR_SMTP_PORT=2465
+LUEUR_SMTP_TLS=implicit
+LUEUR_SMTP_USER=REMPLACER
+LUEUR_MAIL_FROM=noreply@lueur.photo
+
+# Facultatif : alertes d'exploitation (ADR 0040).
+# LUEUR_OPS_ALERT_EMAIL=
+
+# Facultatif : web push. Les deux ensemble, avec le secret
+# LUEUR_VAPID_PRIVATE_KEY dans Secret Manager.
+# LUEUR_VAPID_PUBLIC_KEY=
+# LUEUR_VAPID_SUBJECT=mailto:
