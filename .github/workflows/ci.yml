@@ -276,6 +276,10 @@ jobs:
       - name: Plafond de connexions par IP (pare-feu du système)
         run: sudo bash infra/beta/instance/test/connlimit.sh
 
+      # Vrai Loki, le moteur de Cockpit : aucun compte, rien ne sort de la machine.
+      - name: Alertes de surveillance
+        run: bash infra/beta/cockpit/test/alerts.sh
+
       # Instance jetable (Docker dans Docker), faux Secret Manager : aucun
       # secret réel. Seul test du retour arrière et du redémarrage.
       - name: Déploiement, retour arrière et lecture des secrets
