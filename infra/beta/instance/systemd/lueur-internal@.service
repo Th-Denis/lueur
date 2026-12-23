@@ -1,0 +1,17 @@
+# Appel d'une route interne du site, lancé par les minuteries (ADR 0020, 0022).
+#
+# Instance : chemin sans /api/internal/, « - » à la place de « / » ; %I le
+# rétablit. Le secret est lu par curl dans un fichier en mémoire : il n'apparaît
+# ni dans la ligne de commande, ni dans les journaux.
+[Unit]
+Description=Lueur bêta : route interne %I
+After=lueur-site.service
+
+[Service]
+Type=oneshot
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 300 -X POST -H @/run/lueur/internal-header -o /dev/null -w "%%{http_code}\n" http://127.0.0.1:8080/api/internal/%I

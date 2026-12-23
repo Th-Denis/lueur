@@ -64,6 +64,10 @@ la bêta). La vérification des offres, le 2026-12-22, contredit ces deux points
   passent pas par les variables d'environnement de Docker, qui les recopierait sur le disque.
 - Limite assumée : la clé de lecture reste sur le disque de l'instance (root, mode 600). Une
   compromission root donne accès aux secrets, comme sur tout serveur qui doit les utiliser.
+- **Mise en œuvre (2026-12-23)** : `infra/beta/instance/fetch-secrets.py`, lancé avant Docker à
+  chaque démarrage. Il vérifie la forme de chaque valeur, refuse deux clés Supabase inversées (les
+  requêtes des utilisateurs échapperaient à la RLS), et n'écrit rien si une seule manque. Si Secret
+  Manager ne répond pas, il réessaie sans limite : le site revient seul après la panne.
 - Cette clé aura une date d'expiration, et sera limitée à l'adresse de l'instance si Scaleway le
   permet (à vérifier).
 
@@ -132,8 +136,9 @@ la bêta). La vérification des offres, le 2026-12-22, contredit ces deux points
 - **Le filtrage sortant (ASVS 13.2.5) reste ouvert** : le pare-feu de Scaleway filtre des
   adresses, pas des noms, et celles de Supabase ou des services push changent.
 - Livré ici : description de l'infrastructure et chaîne de proxys, testées sans rien créer.
-  **Restent à faire avant l'ouverture** : script de déploiement et lecture des secrets,
-  sauvegardes et restauration testée, export du journal d'audit, envoi des journaux vers Cockpit,
+  Ajoutés le 2026-12-23 : déploiement depuis `main` seulement, avec retour automatique à la version
+  précédente, et lecture des secrets. **Restent à faire avant l'ouverture** : sauvegardes et
+  restauration testée, export du journal d'audit, envoi des journaux vers Cockpit,
   essai de la limite sur l'instance réelle.
 
 ## Références (consultées le 2026-12-22)

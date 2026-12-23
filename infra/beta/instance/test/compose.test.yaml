@@ -5,6 +5,7 @@ services:
     ports: !override # 0.0.0.0 pour connlimit.sh seulement, dans la CI.
       - '${LUEUR_TEST_BIND:-127.0.0.1}:18080:80'
   web:
+    pull_policy: missing
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     ports: !reset []
     # Renvoie l'adresse reçue et la taille du corps, pour vérifier le trajet.

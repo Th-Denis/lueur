@@ -1,0 +1,24 @@
+# Démarre Caddy, HAProxy et le site, une fois la configuration écrite.
+[Unit]
+Description=Lueur bêta : site
+Requires=docker.service lueur-secrets.service
+After=docker.service lueur-secrets.service
+# Pas de limite de relances : après plusieurs échecs rapprochés, systemd
+# refuserait aussi le retour à la version précédente. Aucune boucle possible,
+# l'unité ne se relance pas d'elle-même.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Nom public (site.conf) et version de l'image (image.conf) : aucun secret.
+EnvironmentFile=/run/lueur/site.conf
+EnvironmentFile=/opt/lueur/current/image.conf
+WorkingDirectory=/opt/lueur/current
+# --force-recreate : un conteneur garde sinon l'ancien runtime.conf, l'ancien
+# Caddyfile et l'ancienne adresse du site, que HAProxy lit au démarrage.
+ExecStart=/usr/bin/docker compose -f compose.yaml up -d --wait --wait-timeout 90 --force-recreate --remove-orphans
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=multi-user.target

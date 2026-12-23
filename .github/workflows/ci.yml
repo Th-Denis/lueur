@@ -269,3 +269,8 @@ jobs:
 
       - name: Plafond de connexions par IP (pare-feu du système)
         run: sudo bash infra/beta/instance/test/connlimit.sh
+
+      # Instance jetable (Docker dans Docker), faux Secret Manager : aucun
+      # secret réel. Seul test du retour arrière et du redémarrage.
+      - name: Déploiement, retour arrière et lecture des secrets
+        run: bash infra/beta/instance/test/deploy.sh
