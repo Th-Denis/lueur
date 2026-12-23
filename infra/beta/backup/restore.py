@@ -17,7 +17,6 @@ références, puis copie des fichiers.
 import argparse
 import getpass
 import hashlib
-import json
 import os
 import re
 import subprocess
@@ -239,24 +238,30 @@ def restore_media(tools, url, key):
 
 
 def available_dumps(tools):
-    """Sauvegardes de la base : nom et date de dépôt DONNÉE PAR LE SERVEUR.
-
-    Le nom est choisi par l'instance ; la date de dépôt, non.
-    """
-    listing = tools.rclone(
-        "lsjson", "--files-only", "--use-server-modtime", f"s3:{common.BUCKET}/db"
-    )
-    return {
-        entry["Name"]: datetime.fromisoformat(entry["ModTime"])
-        for entry in sorted(json.loads(listing), key=lambda entry: entry["Name"])
-        if DUMP_NAME.fullmatch(entry["Name"])
-    }
+    """Sauvegardes de la base, de la plus ancienne à la plus récente."""
+    return tools.deposits(f"{common.BUCKET}/db", DUMP_NAME)
 
 
 def replaced(dump, uploaded):
     """Un dépôt suit son nom de quelques minutes. Sinon : fichier fabriqué ou remplacé."""
-    named = datetime.strptime(DUMP_NAME.fullmatch(dump)[1], "%Y%m%dT%H%M%S%z")
-    return abs((uploaded - named).total_seconds()) > common.MAX_UPLOAD_DELAY
+    named = common.named_date(DUMP_NAME.fullmatch(dump)[1])
+    return named is None or abs((uploaded - named).total_seconds()) > common.MAX_UPLOAD_DELAY
+
+
+def suspicious_files(tools, dumps, now):
+    """Compte les anciennes versions et fichiers étrangers, hors expiration normale."""
+    count = 0
+    for entry in tools.listing(f"{common.BUCKET}/db", *common.ALL_VERSIONS):
+        name = entry["Path"]
+        original = common.VERSION.sub("", name)
+        match = DUMP_NAME.fullmatch(original)
+        named = common.named_date(match[1]) if match else None
+        # Effacée par le bucket à son terme, une sauvegarde reste 7 jours comme
+        # ancienne version, sans version courante.
+        expired = named and now - named >= common.BACKUP_LIFE and original not in dumps
+        if name not in dumps and not expired:
+            count += 1
+    return count
 
 
 def choose_dump(dumps, wanted, ignore_date=False):
@@ -358,6 +363,8 @@ def main():
     elif arguments.check:
         tools = Tools(SECRETS_DIR, {}, s3)
         dumps = available_dumps(tools)
+        # Cherché ici et non par l'instance, qui ne se dénoncerait pas elle-même.
+        strangers = suspicious_files(tools, dumps, datetime.now(timezone.utc))
         # Toutes, et pas seulement la dernière : un attaquant discret remplacerait
         # les anciennes, dont l'original n'est gardé que 7 jours.
         suspects = [name for name, date in dumps.items() if replaced(name, date)]
@@ -369,6 +376,12 @@ def main():
         dump = choose_dump(dumps, arguments.dump)
         fetch_and_inspect(tools, dump, ask("Clé privée des sauvegardes (AGE-SECRET-KEY-…)"))
         print("Sauvegarde lisible et complète.")
+        # Dit à la fin : un envoi répété ne doit pas empêcher de vérifier la dernière.
+        if strangers:
+            raise BackupError(
+                f"{strangers} fichier(s) remplacé(s) ou étranger(s) parmi les sauvegardes : piratage "
+                "possible, ou simple envoi répété après une erreur réseau, voir README"
+            )
     else:
         restore(arguments, s3)
 

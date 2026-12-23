@@ -1,6 +1,6 @@
 # Buckets de la bêta (ADR 0054, D5 ; sauvegardes : ADR 0055), dans leur propre
-# projet : le droit d'écrire de la sauvegarde porte sur un projet entier. L'export du
-# journal d'audit est l'objet d'une étape suivante.
+# projet : le droit d'écrire de la sauvegarde porte sur un projet entier. La copie
+# du journal d'audit y est déposée toutes les 15 minutes (ADR 0056).
 
 resource "scaleway_object_bucket" "backups" {
   name       = "lueur-beta-backups"

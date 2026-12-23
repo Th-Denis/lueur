@@ -4,13 +4,16 @@ Règle 5 : aucun nom de fichier d'utilisateur, aucune valeur de connexion ni
 réponse d'API dans les messages ; seulement des nombres et des codes.
 """
 
+import json
 import os
 import re
 import subprocess
 import urllib.request
+from datetime import datetime, timedelta
 from pathlib import Path
 
 BUCKET = "lueur-beta-backups"
+AUDIT_BUCKET = "lueur-beta-audit"
 MEDIA_BUCKET = "item-media"
 S3_ENDPOINT = "https://s3.{region}.scw.cloud"
 
@@ -19,6 +22,8 @@ S3_ENDPOINT = "https://s3.{region}.scw.cloud"
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 MEDIA_NAME = re.compile(rf"{UUID}/{UUID}/[1-9][0-9]{{0,9}}/(?:photo|thumbnail)")
 # Date de la sauvegarde, puis dernière migration de la base.
+# Expiration des sauvegardes (tofu/storage.tf).
+BACKUP_LIFE = timedelta(days=30)
 DUMP_NAME = re.compile(r"([0-9]{8}T[0-9]{6}Z)_([0-9]{14})\.sql\.gz\.age")
 
 
@@ -57,6 +62,24 @@ RESTORE_DATABASE = "postgres"
 MAX_UPLOAD_DELAY = 3 * 3600
 
 
+# Copies du journal de sécurité (ADR 0056) : une date, puis une ligne JSON par
+# événement. Toutes les colonnes, y compris celles d'une future migration.
+# rclone ajoute « -v<date> » au nom d'une ancienne version (ALL_VERSIONS).
+_VERSION = r"(-v[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}-[0-9]{3})?"
+VERSION = re.compile(_VERSION.removesuffix("?"))
+AUDIT_NAME = re.compile(
+    rf"([0-9]{{8}}T[0-9]{{6}}Z){_VERSION}\.jsonl{_VERSION}\.gz{_VERSION}\.age"
+)
+ALL_VERSIONS = ["--s3-versions"]
+AUDIT_ROWS = "select to_jsonb(a) from audit.audit_log as a"
+AUDIT_OVERLAP = timedelta(hours=1)
+# Âge maximal d'un événement copié. Sa dernière copie vit 91 jours de plus : il est
+# couvert toute l'année où la base le garde, et pas au-delà (politique de
+# confidentialité : 12 mois).
+AUDIT_COPIED = timedelta(days=365 - 92)
+AUDITED_DATABASE = "postgres"
+
+
 class BackupError(Exception):
     """Échec attendu, au message sans donnée sensible."""
 
@@ -69,6 +92,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 HTTP = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
+
+
+def named_date(text):
+    """Date d'un nom de fichier, ou None : « 20261399T000000Z » a la bonne forme."""
+    try:
+        return datetime.strptime(text, "%Y%m%dT%H%M%S%z")
+    except ValueError:
+        return None
 
 
 def write_private(path, content):
@@ -139,12 +170,63 @@ class Tools:
 
     def query(self, sql):
         """Lignes renvoyées par une requête, colonnes séparées par « | »."""
-        output = self.run("psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-c", sql)
-        return output.splitlines()
+        # Pas splitlines() : il coupe aussi sur des caractères permis dans du JSON.
+        output = self.run(*self.query_command(sql))
+        return output.removesuffix("\n").split("\n") if output else []
+
+    def query_command(self, sql):
+        """Commande psql d'une requête, lue par paquets pour borner la mémoire."""
+        # Écriture des dates et des octets fixée ici, quel que soit le compte.
+        return [
+            *("psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-v", "FETCH_COUNT=1000"),
+            *("-c", "set timezone = 'UTC'", "-c", "set bytea_output = 'hex'", "-c", sql),
+        ]
+
+    def encrypt(self, command, recipient, target):
+        """Compresse et chiffre la sortie d'une commande, sans rien écrire en clair."""
+        options = {"env": self.environment, "stderr": subprocess.DEVNULL}
+        with open(target, "wb") as output:
+            first = subprocess.Popen(command, stdout=subprocess.PIPE, **options)
+            second = subprocess.Popen(
+                ["gzip", "-6"], stdin=first.stdout, stdout=subprocess.PIPE, **options
+            )
+            third = subprocess.Popen(
+                ["age", "--encrypt", "--recipient", recipient],
+                stdin=second.stdout,
+                stdout=output,
+                **options,
+            )
+            # Sans cela, un maillon mort ne serait pas vu par le précédent.
+            first.stdout.close()
+            second.stdout.close()
+            codes = [process.wait() for process in (third, second, first)]
+        # Les TROIS codes : un export interrompu donnerait un fichier chiffré valide
+        # mais incomplet.
+        if codes != [0, 0, 0]:
+            raise BackupError("export de la base interrompu")
 
     def rclone(self, *arguments):
         """Commande rclone, avec quelques nouveaux essais en cas de panne."""
         return self.run("rclone", "--retries", "5", *arguments)
+
+    def listing(self, path, *options):
+        """Tous les fichiers d'un dossier du bucket, sous-dossiers compris."""
+        return json.loads(
+            self.rclone(
+                "lsjson", "-R", "--files-only", "--use-server-modtime", *options, f"s3:{path}"
+            )
+        )
+
+    def deposits(self, path, pattern):
+        """Fichiers d'un dossier du bucket : nom et date de dépôt DU SERVEUR.
+
+        Le nom est choisi par l'instance ; la date de dépôt, non.
+        """
+        return {
+            entry["Name"]: datetime.fromisoformat(entry["ModTime"])
+            for entry in sorted(self.listing(path), key=lambda entry: entry["Path"])
+            if pattern.fullmatch(entry["Path"])
+        }
 
     def migration(self):
         """Dernière migration appliquée à la base."""

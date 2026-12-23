@@ -13,7 +13,6 @@ Lancé chaque nuit par l'unité `lueur-backup`, dans un conteneur en lecture seu
 """
 
 import json
-import subprocess
 import sys
 import time
 import urllib.error
@@ -48,26 +47,7 @@ def dump_database(tools, recipient, target):
     dump = ["pg_dump", "--data-only", "--quote-all-identifiers", "--no-password"]
     dump += [f"--schema={name}" for name in common.SCHEMAS]
     dump += [f"--exclude-table={name}" for name in common.EXCLUDED_DATA]
-    options = {"env": tools.environment, "stderr": subprocess.DEVNULL}
-    with open(target, "wb") as output:
-        first = subprocess.Popen(dump, stdout=subprocess.PIPE, **options)
-        second = subprocess.Popen(
-            ["gzip", "-6"], stdin=first.stdout, stdout=subprocess.PIPE, **options
-        )
-        third = subprocess.Popen(
-            ["age", "--encrypt", "--recipient", recipient],
-            stdin=second.stdout,
-            stdout=output,
-            **options,
-        )
-        # Sans cela, un maillon mort ne serait pas vu par le précédent.
-        first.stdout.close()
-        second.stdout.close()
-        codes = [process.wait() for process in (third, second, first)]
-    # Les TROIS codes : un export interrompu donnerait un fichier chiffré valide
-    # mais incomplet.
-    if codes != [0, 0, 0]:
-        raise BackupError("export de la base interrompu")
+    tools.encrypt(dump, recipient, target)
 
 
 def saved_media(tools):

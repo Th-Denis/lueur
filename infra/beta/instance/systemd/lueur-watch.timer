@@ -1,0 +1,10 @@
+# Chaque minute : une alerte part au plus tard après une dizaine de passages.
+[Unit]
+Description=Lueur bêta : surveillance
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

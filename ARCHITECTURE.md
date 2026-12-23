@@ -2188,7 +2188,10 @@ créée**. OpenTofu décrit l'instance, le pare-feu, les droits, les secrets (sa
 les buckets ; sur l'instance, Caddy (HTTPS) → HAProxy (limite de débit par IP) → le site. Chaque
 nuit, un conteneur séparé (`infra/beta/backup/`) exporte la base, la chiffre avec une clé publique
 age et l'envoie avec les nouveaux fichiers dans un bucket verrouillé
-([ADR 0055](docs/adr/0055-sauvegardes-chiffrees-beta.md)).
+([ADR 0055](docs/adr/0055-sauvegardes-chiffrees-beta.md)). La même image copie le journal de
+sécurité toutes les 15 minutes ([ADR 0056](docs/adr/0056-copie-verrouillee-du-journal.md)). Chaque minute, un script
+envoie à Cockpit les journaux et l'état de l'instance ; Cockpit alerte par email
+([ADR 0057](docs/adr/0057-surveillance-cockpit.md)).
 
 **Limite de débit** : le navigateur n'atteint jamais Supabase directement, toutes les lectures
 passent par le site. Pas de limite de débit par IP en alpha ; celle de la bêta est posée par HAProxy,

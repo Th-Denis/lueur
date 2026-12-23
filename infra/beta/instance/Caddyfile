@@ -17,7 +17,8 @@
 	}
 	# Même sans journal d'accès, Caddy écrit ses erreurs avec l'adresse demandée
 	# (qui peut porter un code de connexion) et l'IP du client : on les retire
-	# (règle 5). Le code d'erreur et l'heure restent.
+	# (règle 5). Le code d'erreur et l'heure restent. Le texte d'une erreur réseau
+	# peut encore citer l'IP : watch.py la retire avant tout envoi hors de l'instance.
 	log {
 		format filter {
 			wrap json
@@ -27,6 +28,10 @@
 				request>remote_ip delete
 				request>remote_port delete
 				request>client_ip delete
+				remote_addr delete
+				remote delete
+				user_agent delete
+				uri delete
 			}
 		}
 	}

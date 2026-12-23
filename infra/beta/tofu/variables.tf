@@ -120,3 +120,13 @@ variable "audit_lock_mode" {
     error_message = "Mode attendu : GOVERNANCE ou COMPLIANCE."
   }
 }
+
+variable "alert_email" {
+  description = "Adresse d'exploitation qui reçoit les alertes de Cockpit (ADR 0057)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[^@\\s]+@[^@\\s]+$", var.alert_email))
+    error_message = "Une adresse email est attendue."
+  }
+}

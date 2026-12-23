@@ -1,0 +1,19 @@
+# Copie du journal de sécurité vers le bucket verrouillé (ADR 0056).
+[Unit]
+Description=Lueur bêta : copie du journal de sécurité
+Requires=docker.service
+After=lueur-site.service
+# Même configuration que les sauvegardes ; absente, rien n'est lancé.
+ConditionPathExists=/run/lueur/backup.json
+
+[Service]
+Type=oneshot
+# Exigés par compose.yaml, sans secret.
+EnvironmentFile=/run/lueur/site.conf
+EnvironmentFile=/opt/lueur/current/image.conf
+WorkingDirectory=/opt/lueur/current
+ExecStart=/usr/bin/docker compose -f compose.yaml run --rm -T audit
+# Après un succès seulement : date lue par la surveillance (ADR 0057).
+StateDirectory=lueur
+ExecStartPost=/usr/bin/touch /var/lib/lueur/audit
+TimeoutStartSec=10min

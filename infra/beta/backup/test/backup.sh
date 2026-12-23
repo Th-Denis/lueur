@@ -65,7 +65,7 @@ openssl req -newkey rsa:2048 -nodes -keyout db-private -out db.csr -subj /CN=db
 echo subjectAltName=DNS:db > ext
 openssl x509 -req -in db.csr -CA ca.crt -CAkey ca-private -CAcreateserial -extfile ext -out db.crt -days 2
 cp ca.crt supabase-ca.crt
-mkdir -p site new s3/lueur-beta-backups
+mkdir -p site new s3/lueur-beta-backups s3/lueur-beta-audit
 age-keygen -o identity
 age-keygen -o wrong
 chown -R 70:70 /files
@@ -75,7 +75,7 @@ RECIPIENT="$(tool 'age-keygen -y /files/identity')"
 
 # rclone s'adresse à Scaleway par sous-domaine : <bucket>.<hôte>. Sans cache : le
 # test modifie aussi le bucket directement.
-docker run -d --name $P-s3 --network $P --network-alias s3 --network-alias lueur-beta-backups.s3 \
+docker run -d --name $P-s3 --network $P --network-alias s3 --network-alias lueur-beta-backups.s3 --network-alias lueur-beta-audit.s3 \
   -v $P-files:/files --entrypoint rclone $IMAGE \
   serve s3 --force-path-style=false --dir-cache-time 1ms --addr :9000 --auth-key "$S3_USER,$S3_SECRET" /files/s3 >/dev/null 2>&1
 printf %s "$SITE_TOKEN" | tool 'cat > /files/site/token'
@@ -152,11 +152,11 @@ configure() { # configure <autorité> : la configuration écrite par fetch-secre
 JSON
 }
 all_output=''
-backup() { # code de sortie dans $code, sortie dans $output
+backup() { # backup [script] : code de sortie dans $code, sortie dans $output
   code=0
   output="$(docker run --rm --network $P --read-only --tmpfs /tmp:uid=70,mode=700 --cap-drop ALL \
     -v $P-work:/work -v $P-files:/run/lueur:ro -v $P-files:/files:ro \
-    -v "$TEST_DIR:/test:ro" $IMAGE /test/run.py backup.py 2>&1)" || code=$?
+    -v "$TEST_DIR:/test:ro" $IMAGE /test/run.py "${1:-backup.py}" 2>&1)" || code=$?
   all_output+="$output"
 }
 restore() { # restore <confirmation> <clé age> [arguments]
@@ -284,6 +284,19 @@ in_s3 "rm 'db/${now}_$migration'"
 
 run_restore "$(printf '%s\n' "$S3_SECRET" "$good")" --check
 check 'vérification sans restaurer' '0 oui 0' "$code $(said 'lisible et complète') $(accounts)"
+in_s3 'touch db/ancienne-version'
+run_restore "$(printf '%s\n' "$S3_SECRET" "$good")" --check
+check 'fichier étranger parmi les sauvegardes : signalé, la dernière vérifiée quand même' '1 oui oui' "$code $(said '1 fichier(s) remplacé(s)') $(said 'lisible et complète')"
+in_s3 'rm db/ancienne-version'
+# Ancienne version, telle que rclone la nomme : normale après l'expiration seulement.
+old_version() { echo "db/$(date -u -d "-$1" +%Y%m%dT%H%M%SZ)_$migration" | sed 's/\.age$/-v2026-01-01-000000-000.age/'; }
+in_s3 "touch '$(old_version '31 days')'"
+run_restore "$(printf '%s\n' "$S3_SECRET" "$good")" --check
+check 'ancienne version expirée : normale' '0 oui' "$code $(said 'lisible et complète')"
+in_s3 "touch '$(old_version '5 days')'"
+run_restore "$(printf '%s\n' "$S3_SECRET" "$good")" --check
+check 'ancienne version récente : signalée' '1 oui' "$code $(said '1 fichier(s) remplacé(s)')"
+in_s3 'rm db/*-v2026*'
 altered="$(in_s3 'f=$(find media -name photo | head -1); cp "$f" /files/intact; head -c "$(stat -c %s "$f")" /dev/zero > "$f"; echo "$f"')"
 # Remise en place à la main : son dépôt n'a plus la date de son nom.
 in_s3 "touch -d '@$(($(date +%s) + 86400))' 'db/$latest'"
@@ -320,6 +333,108 @@ check 'fichiers identiques octet pour octet' identiques \
 restore new "$good"
 check 'base déjà remplie : refus' '1 oui' "$code $(said 'contient déjà des comptes')"
 check 'aucune session restaurée' '0 0' "$(sql new <<<"select (select count(*) from auth.sessions) || ' ' || (select count(*) from public.devices where session_id is not null)")"
+
+echo '--- Journal de sécurité'
+in_log() { tool "cd /files/s3/lueur-beta-audit/log; $1"; }
+event() { # event <base> <ancienneté> : ajoute un événement antidaté, renvoie son id
+  sql site <<<"set session_replication_role = replica; insert into audit.audit_log (action, created_at)
+    values ('sign_in_failed', now() - interval '$1') returning id"
+}
+audit() { # audit [clé age] [arguments]
+  local identity="${1:-$good}"
+  shift || true
+  code=0
+  output="$(docker run --rm -i --network $P --read-only --tmpfs /tmp:uid=70,mode=700 -v /work \
+    -v "$TEST_DIR:/test:ro" -v $P-files:/restore:ro \
+    -e LUEUR_AUDIT_DB_HOST=db -e LUEUR_AUDIT_DB_USER=lueur_backup -e LUEUR_RESTORE_S3_ACCESS_KEY=$S3_USER \
+    $IMAGE /test/run.py audit_check.py "$@" 2>&1 <<<"$(printf '%s\n' "$S3_SECRET" "$DB_PASSWORD" "$identity")")" || code=$?
+  all_output+="$output"
+}
+# Nombre d'événements dans la dernière copie.
+copied() { in_log 'age -d -i /files/identity "$(ls -t | head -1)" | gzip -dc | wc -l'; }
+# Décale une copie dans le passé, nom et date : age_copy <fichier> <ancienneté>
+age_copy() { in_log "mv '$1' '$(date -u -d "-$2" +%Y%m%dT%H%M%SZ).jsonl.gz.age'; touch -d '@$(date -d "-$2" +%s)' '$(date -u -d "-$2" +%Y%m%dT%H%M%SZ).jsonl.gz.age'"; }
+old="$(event '100 days')"
+expired="$(event '300 days')"
+total="$(sql site <<<"select count(*) from audit.audit_log where id <> '$expired'")"
+backup audit_export.py
+check 'première copie : complète, sans les derniers mois' "0 oui $total" "$code $(said 'copie complète') $(copied)"
+[[ $code == 0 ]] || echo "$output"
+check 'copie chiffrée' 0 "$(in_log "cat * | grep -c 'sign_in' || true")"
+recent="$(event '5 minutes')"
+sleep 1
+backup audit_export.py
+check 'copie suivante : seulement le récent' "0 non $total" "$code $(said 'copie complète') $(copied)"
+audit
+check 'journal intact' '0 oui' "$code $(said 'Journal intact')"
+[[ $code == 0 ]] || echo "$output"
+audit "$(identity_of wrong)"
+check 'mauvaise clé : dit comme telle' '1 oui' "$code $(said 'mauvaise clé')"
+
+# Le lendemain, premières copies expirées : l'événement ancien reste couvert.
+in_log 'rm "$(ls | tail -1)"'
+age_copy "$(in_log ls)" '26 hours'
+backup audit_export.py
+check 'le lendemain : nouvelle copie complète' "0 oui $((total + 1))" "$code $(said 'copie complète') $(copied)"
+in_log 'rm "$(ls | head -1)"'
+sql site <<<"set session_replication_role = replica; delete from audit.audit_log where id = '$old';
+  update audit.audit_log set action = 'sign_out' where id = '$recent'"
+audit
+check 'événement ancien effacé : retrouvé' '1 1' "$code $(grep -c "EFFACÉ DE LA BASE : .*$old" <<<"$output")"
+check 'événement modifié : original retrouvé' 1 "$(grep "MODIFIÉ EN BASE : .*$recent" <<<"$output" | grep -c sign_in_failed)"
+
+# Copies fabriquées par une instance piratée : signalées, sans rien masquer.
+# Deux minutes d'avance : jamais le nom d'une vraie copie, qu'elles écraseraient.
+in_log "
+  forge() { gzip | age -r $RECIPIENT > \"\$1\"; }
+  n=$(date -u -d '+2 minutes' +%Y%m%dT%H%M)
+  echo rebut > \${n}01Z.jsonl.gz.age
+  echo pas-du-gzip | age -r $RECIPIENT > \${n}02Z.jsonl.gz.age
+  printf '{\"a\":1}\n[]\n{\"id\":[1]}\n' | forge \${n}03Z.jsonl.gz.age
+  yes | head -c 300000000 | forge \${n}04Z.jsonl.gz.age
+  head -c 300000000 /dev/zero | forge \${n}05Z.jsonl.gz.age
+  yes '[' | tr -d '\n' | head -c 9000 | { cat; echo; } | forge \${n}06Z.jsonl.gz.age
+  : | forge 20261399T000000Z.jsonl.gz.age
+  : | forge 20990101T000000Z.jsonl.gz.age
+  : | forge \${n}07Z.jsonl.gz-v$(date -u +%Y-%m-%d-%H%M%S)-000.age
+  printf '{\"id\":\"%s\",\"created_at\":\"%s\",\"action\":\"faux\",\"actor_id\":null,\"target_id\":null,\"ip_hash\":null}\n' $old $(date -u -d '-100 days' +%Y-%m-%dT%H:%M:%S+00:00) | forge \${n}08Z.jsonl.gz.age
+  printf '{\"id\":\"%s\",\"created_at\":\"2026-12-01T00:00:00+00:00\"}\n' $old | forge \${n}09Z.jsonl.gz.age
+  : | forge \${n}10Z.jsonl.gz.age; chmod 000 \${n}10Z.jsonl.gz.age
+  mkdir dossier; echo x > dossier/x; echo x > $(printf 'x%.0s' $(seq 200))"
+audit
+check 'copies fabriquées : effacement toujours affiché, tel que copié d’abord' 1 \
+  "$(grep "EFFACÉ DE LA BASE : .*$old" <<<"$output" | grep -c sign_in_failed)"
+for name in '01Z' '02Z' '03Z' '04Z' '05Z' '06Z' '20261399' '20990101' '07Z.jsonl.gz-v' \
+  '09Z' '10Z' 'dossier/x' 'xxxxxxxx'; do
+  check "copie suspecte nommée : $name" oui "$(grep -q "COPIE SUSPECTE : .*$name" <<<"$output" && echo oui || echo non)"
+done
+check 'copies contradictoires signalées' 1 "$(grep -c "COPIES CONTRADICTOIRES : $old" <<<"$output")"
+
+fake="$(in_log 'ls | grep 08Z.jsonl.gz.age')"
+audit "$good" --ignore "$fake" --ignore dossier/x
+check 'copies écartées : dites, et sans contradiction' 'oui oui 0' "$(said "Ignorée à la demande : $fake") $(said 'Ignorée à la demande : dossier/x') $(grep -c 'COPIES CONTRADICTOIRES : ' <<<"$output" || true)"
+sql site <<<'alter table audit.audit_log rename to renamed'
+audit
+sql site <<<'alter table audit.renamed rename to audit_log'
+check 'journal retiré de la base : contenu des copies affiché' 'oui 1' \
+  "$(said 'BASE ILLISIBLE') $(grep "EFFACÉ DE LA BASE : .*$old" <<<"$output" | grep -c sign_in_failed)"
+
+# Copie empêchée pendant cinq heures, et événement jamais copié.
+in_log 'rm -r *'
+event '10 days' >/dev/null
+backup audit_export.py
+age_copy "$(in_log ls)" '5 hours'
+missed="$(event '3 hours')"
+sleep 1
+backup audit_export.py
+in_log "f=\$(ls | tail -1); age -d -i /files/identity \$f | gzip -dc | grep -v $missed | gzip | age -r $RECIPIENT > /files/filtered; cat /files/filtered > \$f"
+audit
+check 'période sans copie : signalée' 1 "$(grep -c 'AUCUNE COPIE : du ' <<<"$output")"
+check 'événement jamais copié : signalé' 1 "$(grep -c "ABSENT DES COPIES : .*$missed" <<<"$output")"
+# Plus de copie complète depuis trois jours.
+in_log "f=\$(ls | head -1); mv \$f '$(date -u -d '-3 days' +%Y%m%dT%H%M%SZ).jsonl.gz.age'; touch -d '@$(date -d '-3 days' +%s)' '$(date -u -d '-3 days' +%Y%m%dT%H%M%SZ).jsonl.gz.age'"
+audit
+check 'copies complètes arrêtées : signalé' 1 "$(grep -c 'AUCUNE COPIE : complète récente' <<<"$output")"
 
 leaked=0
 for value in "$S3_SECRET" "$DB_PASSWORD" "$ADMIN_PASSWORD" "$SITE_TOKEN" "$NEW_TOKEN" "$good" "$email"; do

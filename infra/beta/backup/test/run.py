@@ -1,4 +1,4 @@
-"""Lance backup.py ou restore.py contre le faux bucket du test."""
+"""Lance un script de l'image contre le faux bucket du test."""
 
 import runpy
 import sys
@@ -8,6 +8,9 @@ import common  # noqa: E402
 
 common.S3_ENDPOINT = "http://s3:9000"
 common.PROJECT = "new"
+common.AUDITED_DATABASE = "site"
+# Le faux bucket ne garde pas les versions : le test en fabrique le nom.
+common.ALL_VERSIONS = []
 common.SUPABASE_URL = "http://{project}"
 common.RESTORE_USER = "postgres"
 common.RESTORE_DATABASE = "new"

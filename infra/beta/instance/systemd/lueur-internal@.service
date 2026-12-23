@@ -15,3 +15,6 @@ ProtectHome=yes
 PrivateTmp=yes
 CapabilityBoundingSet=
 ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 300 -X POST -H @/run/lueur/internal-header -o /dev/null -w "%%{http_code}\n" http://127.0.0.1:8080/api/internal/%I
+# Après un succès seulement : date lue par la surveillance (ADR 0057).
+StateDirectory=lueur
+ExecStartPost=/usr/bin/touch /var/lib/lueur/%i

@@ -4,8 +4,14 @@
 # Images épinglées par empreinte (règle 9) : une montée de version est une PR.
 name: lueur-beta
 
+# Journal du système : gardé après un redéploiement, et envoyé à Cockpit par
+# watch.py (ADR 0057).
+x-logging: &journal
+  driver: journald
+
 services:
   caddy:
+    logging: *journal
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
     environment:
@@ -32,6 +38,7 @@ services:
     mem_limit: 256m
 
   haproxy:
+    logging: *journal
     image: haproxy:3.4.10-alpine@sha256:eb760ad68bff4bef110822057c299adf13919dcf21bcd4883e16516e8c7f9388
     restart: unless-stopped
     volumes:
@@ -51,6 +58,7 @@ services:
     mem_limit: 128m
 
   web:
+    logging: *journal
     image: lueur-web:${LUEUR_IMAGE_TAG:?LUEUR_IMAGE_TAG manquant}
     # Transférée par deploy.sh : jamais cherchée dans un registre public.
     pull_policy: never
@@ -88,14 +96,16 @@ services:
     image: lueur-backup:${LUEUR_IMAGE_TAG:?LUEUR_IMAGE_TAG manquant}
     pull_policy: never
     volumes:
-      - type: bind
+      - &backup-config
+        type: bind
         source: /run/lueur/backup.json
         target: /run/lueur/backup.json
         read_only: true
         bind:
           create_host_path: false
       # Autorité (publique) de Supabase, pour authentifier la base.
-      - type: bind
+      - &database-ca
+        type: bind
         source: /opt/lueur/supabase-ca.crt
         target: /run/lueur/supabase-ca.crt
         read_only: true
@@ -111,6 +121,24 @@ services:
     security_opt: ['no-new-privileges:true']
     mem_limit: 512m
     cpus: 1
+
+  # Lancé toutes les 15 minutes par l'unité lueur-audit (ADR 0056).
+  audit:
+    profiles: [backup]
+    image: lueur-backup:${LUEUR_IMAGE_TAG:?LUEUR_IMAGE_TAG manquant}
+    pull_policy: never
+    command: [audit_export.py]
+    volumes:
+      - *backup-config
+      - *database-ca
+    networks: [backup]
+    read_only: true
+    tmpfs:
+      - /tmp:uid=70,gid=70,mode=700
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 256m
+    cpus: 0.5
 
 networks:
   # Ni le site ni les proxys ne joignent la sauvegarde.

@@ -124,7 +124,8 @@ if ! switch_to "$TAG"; then
   exit 1
 fi
 rm -f "$RELEASE/settings.last"
-systemctl enable --quiet --now lueur-dispatch.timer lueur-maintenance.timer lueur-backup.timer
+systemctl enable --quiet --now lueur-dispatch.timer lueur-maintenance.timer \
+  lueur-backup.timer lueur-audit.timer lueur-watch.timer
 
 # Version de secours : inchangée quand on relance la version déjà active.
 if [[ -n "$previous" && "$previous" != "$TAG" ]]; then

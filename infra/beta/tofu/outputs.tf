@@ -19,3 +19,8 @@ output "backup_application_id" {
   description = "Application IAM pour laquelle créer, à la main, la clé du bucket des sauvegardes."
   value       = scaleway_iam_application.backup.id
 }
+
+output "cockpit_logs_url" {
+  description = "Adresse des journaux : réglage LUEUR_COCKPIT_LOGS_URL et cockpit/apply.sh."
+  value       = scaleway_cockpit_source.logs.url
+}

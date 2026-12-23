@@ -29,6 +29,12 @@ write_files:
   - path: /etc/docker/daemon.json
     content: |
       { "log-driver": "json-file", "log-opts": { "max-size": "10m", "max-file": "3" } }
+  # Journal du système (site compris, ADR 0057) : gardé sur le disque, mais borné.
+  - path: /etc/systemd/journald.conf.d/lueur.conf
+    content: |
+      [Journal]
+      Storage=persistent
+      SystemMaxUse=500M
   # Plafond de connexions ouvertes par adresse, avant même Caddy (ADR 0054, D2).
   # Chaîne DOCKER-USER : INPUT ne voit pas les ports publiés par Docker. `DNAT`
   # ne retient que les connexions entrantes, pas celles du site vers Supabase.
@@ -50,7 +56,7 @@ write_files:
 
 runcmd:
   - install -d -m 700 /opt/lueur
-  - systemctl restart ssh docker
+  - systemctl restart systemd-journald ssh docker
   - systemctl enable docker unattended-upgrades
   - systemctl daemon-reload
   - systemctl enable --now lueur-connlimit

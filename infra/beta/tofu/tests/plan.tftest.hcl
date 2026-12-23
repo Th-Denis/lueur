@@ -16,6 +16,7 @@ variables {
   storage_project_id   = "33333333-3333-3333-3333-333333333333"
   admin_ssh_public_key = "ssh-ed25519 AAAATEST test"
   admin_ip_ranges      = ["203.0.113.7/32"]
+  alert_email          = "exploitation@example.org"
 }
 
 run "firewall_is_closed_by_default" {
@@ -86,6 +87,19 @@ run "backups_resist_a_stolen_key" {
   assert {
     condition     = scaleway_object_bucket.backups.object_lock_enabled && scaleway_object_bucket_lock_configuration.backups.rule[0].default_retention[0].days == 7
     error_message = "Les sauvegardes doivent être verrouillées 7 jours."
+  }
+}
+
+run "logs_are_kept_and_alerts_sent" {
+  command = plan
+
+  assert {
+    condition     = scaleway_cockpit_source.logs.retention_days == 30
+    error_message = "Les journaux doivent être gardés 30 jours."
+  }
+  assert {
+    condition     = scaleway_cockpit_alert_manager.main.contact_points[0].email == var.alert_email
+    error_message = "Les alertes doivent arriver à l'adresse d'exploitation."
   }
 }
 
