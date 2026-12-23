@@ -8,6 +8,7 @@ créé chez Scaleway.**
 | `tofu/`     | Instance, pare-feu, nom DNS, secrets (sans valeurs), droits, buckets                                |
 | `instance/` | Caddy (HTTPS) → HAProxy (limite de débit par IP) → site, secrets, unités systemd                    |
 | `backup/`   | Sauvegarde chiffrée et restauration ([ADR 0055](../../docs/adr/0055-sauvegardes-chiffrees-beta.md)) |
+| `cockpit/`  | Alertes ([ADR 0057](../../docs/adr/0057-surveillance-cockpit.md))                                   |
 | `deploy.sh` | Construit une version de `main`, la transfère et l'active                                           |
 
 ## Vérifier sans compte Scaleway
@@ -26,9 +27,12 @@ cd ../instance
 bash test/rate-limit.sh   # Docker requis, environ une minute
 sudo bash test/connlimit.sh   # Linux seulement (module absent de Docker Desktop)
 bash test/deploy.sh       # déploiement complet sur une instance jetable, une à trois minutes
+
+cd ..
+bash cockpit/test/alerts.sh   # alertes sur un vrai Loki, moins d'une minute
 ```
 
-La CI lance ces vérifications à chaque PR (job « Infrastructure de la bêta »).
+La CI lance ces vérifications à chaque PR (job « Infrastructure de la bêta »), sauf la dernière.
 
 La sauvegarde et la restauration s'essaient avec la pile Supabase locale, seulement lue, en deux
 minutes environ. La CI le fait aussi, dans le job « Base de données », pour voir une migration qui
@@ -125,6 +129,10 @@ docker run --rm -it --read-only --tmpfs /tmp:uid=70,mode=700 -v /work \
   -e LUEUR_RESTORE_S3_ACCESS_KEY=<SCW…> lueur-backup restore.py --check
 ```
 
+« Remplacé(s) ou étranger(s) » : regarder les versions du dossier `db/` dans la console Scaleway. Deux
+versions du même fichier, de même taille et à quelques secondes d'écart, viennent d'un envoi répété
+après une erreur réseau. Tout autre cas est à traiter comme un piratage.
+
 **Restaurer**, dans un projet Supabase vide où les migrations de la sauvegarde sont appliquées. Après
 un piratage, choisir une sauvegarde **antérieure** (`--list`) :
 
@@ -138,8 +146,8 @@ docker run --rm -it --read-only --tmpfs /tmp:uid=70,mode=700 -v /work \
 
 - **Avant de rouvrir** : ressaisir les secrets du coffre et des Edge Functions, refaire les
   suppressions de comptes demandées depuis la sauvegarde, puis brancher le site sur ce projet.
-- **Après un piratage de l'instance** : renouveler aussi la clé du bucket et le mot de passe de
-  `lueur_backup`. Une sauvegarde ou un fichier remplacés restent lisibles **7 jours** comme ancienne
+- **Après un piratage de l'instance** : renouveler aussi la clé du bucket, le jeton de Cockpit et
+  le mot de passe de `lueur_backup`. Une sauvegarde ou un fichier remplacés restent lisibles **7 jours** comme ancienne
   version. Avec le compte d'administration, supprimer la version hostile dans la console Scaleway :
   l'ancienne redevient la version courante. S'il faut la renvoyer à la main, sa date change, et
   `restore.py --ignore-date <nom>` l'accepte ; ne s'en servir que pour un fichier retrouvé soi-même.
@@ -174,6 +182,34 @@ docker run --rm -it --memory 2g --read-only --tmpfs /tmp:uid=70,mode=700 -v /wor
 - Après une restauration, les événements postérieurs à la sauvegarde ressortent comme effacés : c'est
   attendu.
 
+## Surveillance
+
+À régler avant l'ouverture ([ADR 0057](../../docs/adr/0057-surveillance-cockpit.md)). Tant que ce
+n'est pas fait, rien n'est envoyé.
+
+1. **Jeton d'envoi** : console Scaleway, Cockpit, Tokens, dans la région de la bêta. Cocher
+   **seulement « Push » pour les journaux**. Le ranger dans Secret Manager (`LUEUR_COCKPIT_TOKEN`).
+2. Compléter `LUEUR_COCKPIT_LOGS_URL` (sortie `cockpit_logs_url`) et `LUEUR_KEYS_EXPIRE_ON` dans
+   `/opt/lueur/settings.conf`, puis relancer le déploiement.
+3. **Alertes**, depuis le poste d'administration, avec une clé d'API temporaire
+   (`ObservabilityFullAccess` sur le projet de la bêta), à supprimer ensuite :
+
+   ```bash
+   LUEUR_COCKPIT_LOGS_URL=<sortie cockpit_logs_url> bash infra/beta/cockpit/apply.sh
+   ```
+
+Suivi : `journalctl -u lueur-watch`. À la réception d'une alerte :
+
+- **« aucun signe de vie »** : l'instance est-elle allumée et joignable ? Sinon, le jeton est-il
+  toujours valable ?
+- **un nom de tâche** (`backup`, `audit`, `maintenance`, `notifications-dispatch`) :
+  `journalctl -u lueur-backup`, `lueur-audit` ou `lueur-internal@<nom>`. Normal sur une instance
+  neuve, jusqu'au premier passage.
+- **`site`, `certificate`** : `docker ps`, puis les journaux de Caddy et du site.
+- **`disk`** : `df -h` et `docker system df`.
+- **`keys`** : renouveler les clés, puis changer `LUEUR_KEYS_EXPIRE_ON`.
+- **`logs`** : une partie des journaux n'est pas partie ; ils restent sur l'instance.
+
 ## Exploitation
 
 - **Déployer** : la même commande, depuis un commit de `main`. Les migrations et les Edge Functions
@@ -202,7 +238,6 @@ docker run --rm -it --memory 2g --read-only --tmpfs /tmp:uid=70,mode=700 -v /wor
       une instance jetable)
 - [ ] Aucun espace d'échange (`swapon --show` vide), sinon la mémoire de `/run` pourrait finir sur le
       disque
-- [ ] Alerte si le site ne répond plus, et rappel avant l'expiration de la clé de lecture
 - [ ] Limite de débit vérifiée **sur l'instance**, depuis deux connexions différentes : une adresse
       bloquée ne doit pas bloquer l'autre
 - [ ] Plafond de connexions actif : `systemctl is-active lueur-connlimit`, puis plus de 100 connexions
@@ -210,8 +245,6 @@ docker run --rm -it --memory 2g --read-only --tmpfs /tmp:uid=70,mode=700 -v /wor
 - [ ] Clé de lecture des secrets : droit suffisant pour lire par nom, expiration, adresse limitée
 - [ ] Sauvegardes : première sauvegarde réelle, essai d'effacement refusé avec la clé de l'instance,
       restauration dans un projet vide depuis le vrai bucket
-- [ ] Alerte si aucune sauvegarde n'a réussi depuis 26 heures (`last-success`, dans le volume de travail)
-- [ ] Alerte si un objet de `db/` a une ancienne version : cela ne doit jamais arriver
 - [ ] Avec la clé du bucket : effacer une version, raccourcir un verrou et agir depuis une autre adresse
       doivent être refusés ; vérifier aussi qu'un fichier remplacé, ou masqué par un marqueur de
       suppression, est signalé par `audit_check.py`, et qu'un nom de 300 caractères ou
@@ -222,6 +255,7 @@ docker run --rm -it --memory 2g --read-only --tmpfs /tmp:uid=70,mode=700 -v /wor
       (37 jours environ, et non 30)
 - [ ] Copie du journal d'audit : première copie réelle et `audit_check.py` ; vérifier en `GOVERNANCE` que l'expiration automatique n'efface pas
       une version encore verrouillée ; puis verrou `COMPLIANCE`
-- [ ] Journaux et alertes dans Cockpit
+- [ ] Surveillance : tarif vérifié, journaux visibles dans Cockpit, lecture refusée avec le jeton de
+      l'instance ; arrêter `lueur-watch.timer` 20 minutes, puis le site 10 minutes : deux emails
 - [ ] Supabase Pro et bascule du nom principal
 - [ ] Alpha arrêtée, configuration effacée, secrets renouvelés (ADR 0054, D7)

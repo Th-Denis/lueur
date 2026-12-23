@@ -1,0 +1,31 @@
+# Alertes de la bêta (ADR 0057), évaluées par Cockpit et non par l'instance.
+# Installées par apply.sh. Cockpit limite toute requête d'alerte à UNE HEURE en
+# arrière : les durées plus longues (sauvegarde) sont calculées par watch.py.
+#
+# L'email ne porte que le nom de l'alerte et du problème (règle 10).
+name: lueur-beta
+interval: 1m
+rules:
+  # Instance arrêtée, coupée du réseau, jeton expiré ou surveillance en panne.
+  - alert: LueurSilence
+    expr: absent_over_time({job="lueur", source="watch"}[15m])
+    labels:
+      severity: critical
+    annotations:
+      summary: 'Lueur bêta : aucun signe de vie depuis 15 minutes'
+  # Cinq passages sur dix : un déploiement ou un redémarrage n'alerte pas. Liste
+  # fermée : un jeton volé ne peut pas écrire son propre texte dans l'email.
+  - alert: LueurProbleme
+    expr: sum by (problem) (count_over_time({job="lueur", source="watch", problem=~"site|certificate|backup|audit|maintenance|notifications-dispatch|disk|keys|logs"}[10m])) >= 5
+    labels:
+      severity: critical
+    annotations:
+      summary: 'Lueur bêta : {{ $labels.problem }}'
+  # Codes du journal technique (technical-events.ts), ou « ⨯ » : la marque que
+  # Next.js met devant une erreur non rattrapée.
+  - alert: LueurErreurs
+    expr: sum(count_over_time({job="lueur", source="web"} |~ "\"level\":\"error\"|⨯" [15m])) > 10
+    labels:
+      severity: warning
+    annotations:
+      summary: 'Lueur bêta : erreurs répétées du site'

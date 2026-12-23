@@ -61,6 +61,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0054](0054-hebergement-beta.md)                            | Hébergement de la bêta : une instance Scaleway dédiée                           | Accepté                                                       |
 | [0055](0055-sauvegardes-chiffrees-beta.md)                  | Sauvegardes chiffrées de la bêta, avec age                                      | Accepté                                                       |
 | [0056](0056-copie-verrouillee-du-journal.md)                | Copie verrouillée du journal de sécurité                                        | Accepté                                                       |
+| [0057](0057-surveillance-cockpit.md)                        | Journaux et alertes de la bêta dans Cockpit                                     | Accepté                                                       |
 
 ## Modèle
 

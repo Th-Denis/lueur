@@ -22,6 +22,8 @@ S3_ENDPOINT = "https://s3.{region}.scw.cloud"
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 MEDIA_NAME = re.compile(rf"{UUID}/{UUID}/[1-9][0-9]{{0,9}}/(?:photo|thumbnail)")
 # Date de la sauvegarde, puis dernière migration de la base.
+# Expiration des sauvegardes (tofu/storage.tf).
+BACKUP_LIFE = timedelta(days=30)
 DUMP_NAME = re.compile(r"([0-9]{8}T[0-9]{6}Z)_([0-9]{14})\.sql\.gz\.age")
 
 
@@ -64,6 +66,7 @@ MAX_UPLOAD_DELAY = 3 * 3600
 # événement. Toutes les colonnes, y compris celles d'une future migration.
 # rclone ajoute « -v<date> » au nom d'une ancienne version (ALL_VERSIONS).
 _VERSION = r"(-v[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}-[0-9]{3})?"
+VERSION = re.compile(_VERSION.removesuffix("?"))
 AUDIT_NAME = re.compile(
     rf"([0-9]{{8}}T[0-9]{{6}}Z){_VERSION}\.jsonl{_VERSION}\.gz{_VERSION}\.age"
 )

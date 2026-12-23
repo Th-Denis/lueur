@@ -3,7 +3,7 @@
 FROM ubuntu:24.04
 RUN apt-get update -qq \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-    systemd systemd-sysv dbus docker.io docker-compose-v2 python3 curl openssl ca-certificates iptables \
+    systemd systemd-sysv dbus docker.io docker-compose-v2 python3 curl jq openssl ca-certificates iptables \
   && rm -rf /var/lib/apt/lists/* \
   # Sans réseau géré par systemd dans un conteneur, cette attente n'aboutirait pas.
   && systemctl mask systemd-networkd-wait-online.service systemd-resolved.service

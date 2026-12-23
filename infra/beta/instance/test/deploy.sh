@@ -21,6 +21,9 @@ docker rm -f -v "$NAME" >/dev/null 2>&1 || true
 # publié ni dossier du poste. /run en mémoire, comme sur l'instance.
 docker run -d --name "$NAME" --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp \
   -v /var/lib/docker -v /var/lib/containerd "$NAME" >/dev/null
+# systemd le fait au démarrage d'une vraie machine, pas dans un conteneur : sans
+# cela, un service ne voit pas les secrets que LoadCredential lui remet.
+docker exec "$NAME" mount --make-rshared /
 
 # Trois versions du faux site, sur la vraie image de base.
 for version in a broken c; do
@@ -51,6 +54,7 @@ for version in a broken c; do
     tar -C \$d --no-same-owner -xf -
     echo LUEUR_IMAGE_TAG=$version > \$d/image.conf
     sed -i 's|^API = .*|API = \"http://127.0.0.1:9999\"|' \$d/fetch-secrets.py
+    sed -i 's|^    \"LUEUR_COCKPIT_LOGS_URL\": .*|    \"LUEUR_COCKPIT_LOGS_URL\": r\"http://127.0.0.1:9999\",|' \$d/fetch-secrets.py
     sed -i '0,/^{\$/s//{\n\tlocal_certs/' \$d/Caddyfile
     [ $version != broken ] || sed -i 's/^OPTIONAL_SETTINGS = {/&\"LUEUR_NEW\": \"1\",/' \$d/fetch-secrets.py
     grep -q local_certs \$d/Caddyfile"

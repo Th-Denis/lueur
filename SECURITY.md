@@ -1995,7 +1995,9 @@ reste inutilisable sans la phrase de récupération (132 bits).
   migration, qui supprime le journal. **Prévu pour la bêta** (écrit et testé, pas encore déployé) :
   copie chiffrée toutes les 15 minutes, complète chaque jour, dans un bucket verrouillé 90 jours, et
   comparaison qui fait ressortir un événement effacé ou modifié après sa copie (limites :
-  [ADR 0056](docs/adr/0056-copie-verrouillee-du-journal.md)) ;
+  [ADR 0056](docs/adr/0056-copie-verrouillee-du-journal.md)). De même, journaux de l'instance envoyés
+  chaque minute à Cockpit avec un jeton qui ne peut ni les lire ni les effacer, et alerte si
+  l'instance se tait ([ADR 0057](docs/adr/0057-surveillance-cockpit.md)) ;
 - purges planifiées du journal, des compteurs de tentatives et des pseudos gelés : exécutées
   chaque heure par la route de maintenance depuis l'étape 8a (voir
   [Hygiène des données](#hygiène-des-données-et-maintenance-planifiée-étape-8a)).

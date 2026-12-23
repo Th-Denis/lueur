@@ -13,4 +13,7 @@ EnvironmentFile=/run/lueur/site.conf
 EnvironmentFile=/opt/lueur/current/image.conf
 WorkingDirectory=/opt/lueur/current
 ExecStart=/usr/bin/docker compose -f compose.yaml run --rm -T audit
+# Après un succès seulement : date lue par la surveillance (ADR 0057).
+StateDirectory=lueur
+ExecStartPost=/usr/bin/touch /var/lib/lueur/audit
 TimeoutStartSec=10min

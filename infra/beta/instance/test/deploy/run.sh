@@ -29,11 +29,18 @@ random() { openssl rand -base64 32 | tr '+/' '-_' | tr -d '='; }
 leaks() {
   local output n=0 name
   output="$("$@" 2>&1)"
-  for name in "${SECRETS[@]}" LUEUR_BACKUP_DB_PASSWORD LUEUR_BACKUP_S3_SECRET_KEY token; do
+  for name in "${SECRETS[@]}" LUEUR_BACKUP_DB_PASSWORD LUEUR_BACKUP_S3_SECRET_KEY LUEUR_COCKPIT_TOKEN token; do
     grep -qF -- "$(cat "$F/$name")" <<<"$output" && n=$((n + 1))
   done
   echo "$n"
 }
+# Un passage de la surveillance : problèmes signalés, triés, ou « muet ».
+watch() {
+  rm -f "$F/pushed.jsonl"
+  systemctl start lueur-watch 2>/dev/null
+  pushed 'jq -r ".streams[].stream | select(.source == \"watch\") | .problem // \"vivant\""' | sort | xargs
+}
+pushed() { [[ -s "$F/pushed.jsonl" ]] && sh -c "$1" <"$F/pushed.jsonl" || echo muet; }
 finish() { [[ $failures == 0 ]] && echo 'Contrôles passés.'; exit "$((failures > 0))"; }
 
 if [[ "$1" == before ]]; then
@@ -48,6 +55,8 @@ if [[ "$1" == before ]]; then
   printf '%s' "$(random)" >"$F/LUEUR_REVEAL_CALLER_SECRET"
   printf '%s' "$(random)" >"$F/LUEUR_BACKUP_DB_PASSWORD"
   printf '%s' "$(cat /proc/sys/kernel/random/uuid)" >"$F/LUEUR_BACKUP_S3_SECRET_KEY"
+  printf '%s' "$(random)" >"$F/LUEUR_COCKPIT_TOKEN"
+  echo 204 >"$F/push-mode"
   # Caractères que Node, Docker ou un shell pourraient interpréter.
   printf 'a#b"c\\n$HOME`d=%s' "$(random)" >"$F/LUEUR_SMTP_PASSWORD"
   api
@@ -129,6 +138,80 @@ if [[ "$1" == before ]]; then
   check 'copie du journal lancée' 'success oui' \
     "$(systemctl show -P Result lueur-audit) $(journalctl -u lueur-audit -o cat --no-pager | grep -q journal-copie && echo oui || echo non)"
   check 'minuterie du journal active' active "$(systemctl is-active lueur-audit.timer)"
+
+  # Surveillance : journaux et état envoyés à Cockpit (ADR 0057).
+  systemctl start lueur-watch
+  check 'surveillance non réglée : rien ne se lance' no "$(systemctl show -P ConditionResult lueur-watch)"
+  echo 'LUEUR_COCKPIT_LOGS_URL=http://127.0.0.1:9999' >>/opt/lueur/settings.conf
+  check 'surveillance réglée à moitié : refus' 1 "$(activate c)"
+  echo 'LUEUR_KEYS_EXPIRE_ON=2099-02-31' >>/opt/lueur/settings.conf
+  check 'date impossible : refus' 1 "$(activate c)"
+  sed -i '$s/31$/28/' /opt/lueur/settings.conf
+  check 'surveillance réglée' 0 "$(activate c)"
+  check 'le site ne reçoit rien de la surveillance' 0 "$(grep -cE 'COCKPIT|KEYS_EXPIRE' /run/lueur/runtime.conf)"
+  check 'minuterie de la surveillance active' active "$(systemctl is-active lueur-watch.timer)"
+  # Arrêtée : l'essai déclenche lui-même chaque passage.
+  systemctl stop lueur-watch.timer
+  systemctl start lueur-internal@maintenance lueur-internal@notifications-dispatch
+  # Autorité locale de Caddy inconnue du système : un mauvais certificat, donc.
+  check 'certificat non reconnu : signalé' 'certificate vivant' "$(watch)"
+  install -d /etc/systemd/system/lueur-watch.service.d
+  docker cp -q lueur-beta-caddy-1:/data/caddy/pki/authorities/local/root.crt /etc/ssl/caddy-test.crt
+  chmod 644 /etc/ssl/caddy-test.crt
+  # L'autorité locale émet pour 12 heures : durée minimale réduite pour l'essai.
+  sed 's/^MIN_CERTIFICATE = .*/MIN_CERTIFICATE = timedelta(0)/' /opt/lueur/current/watch.py >/srv/watch.py
+  printf '[Service]\nEnvironment=SSL_CERT_FILE=/etc/ssl/caddy-test.crt\nBindReadOnlyPaths=\nBindReadOnlyPaths=/srv/watch.py:/opt/lueur-watch/watch.py\n' \
+    >/etc/systemd/system/lueur-watch.service.d/test.conf
+  systemctl daemon-reload
+  check 'tout va bien : seulement un signe de vie' vivant "$(watch)"
+
+  systemd-cat -t sshd echo 'Accepted publickey for root (essai)'
+  systemd-cat -t autre echo ligne-hors-sujet
+  docker kill -s HUP lueur-beta-haproxy-1 >/dev/null
+  systemctl start lueur-audit
+  # Cockpit en panne : rien n'est perdu.
+  echo 503 >"$F/push-mode"
+  check 'Cockpit en panne : passage en échec' 'muet failed' "$(watch) $(systemctl is-failed lueur-watch)"
+  echo 204 >"$F/push-mode"
+  check 'Cockpit revenu' vivant "$(watch)"
+  lines="$(pushed 'jq -r ".streams[] | .stream.source as \$s | .values[][1] | \"\(\$s) \(.)\""')"
+  check 'connexion SSH envoyée après la panne' 1 "$(grep -c '^ssh Accepted publickey' <<<"$lines")"
+  check 'unités de Lueur envoyées' oui "$(grep -q '^system journal-copie' <<<"$lines" && echo oui || echo non)"
+  check 'autres programmes : rien' 0 "$(grep -c ligne-hors-sujet <<<"$lines")"
+  check 'secrets jamais envoyés' 0 "$(leaks echo "$lines")"
+  watch >/dev/null
+  check 'lignes envoyées une seule fois' 0 "$(grep -c 'Accepted publickey' "$F/pushed.jsonl")"
+
+  forget() { rm -f /var/lib/private/lueur-watch/lost; }
+  echo 400 >"$F/push-mode"
+  systemd-cat -t sshd echo refusee
+  watch >/dev/null
+  echo 204 >"$F/push-mode"
+  check 'lignes refusées pour toujours : signalé au passage suivant' 'logs vivant' "$(watch)"
+  forget
+  echo position-invalide >/var/lib/private/lueur-watch/cursor
+  check 'position invalide : signalée' 'logs vivant' "$(watch)"
+  forget
+  check 'position invalide : reprise seule' vivant "$(watch)"
+  check 'journaux de nouveau envoyés' oui "$(grep -q 'Accepted publickey' "$F/pushed.jsonl" && echo oui || echo non)"
+
+  touch -d '27 hours ago' /var/lib/lueur/backup
+  rm /var/lib/lueur/audit
+  docker stop -t 1 lueur-beta-web-1 >/dev/null
+  check 'site arrêté, sauvegarde et copie en retard' 'audit backup site vivant' "$(watch)"
+  docker start lueur-beta-web-1 >/dev/null
+  sleep 2
+  watch >/dev/null
+  lines="$(pushed 'jq -r ".streams[] | .stream.source as \$s | .values[][1] | \"\(\$s) \(.)\""')"
+  check 'IP, codes et adresses retirés, heure gardée' 'web 16:24:00 [ip]:443->[ip]:5555 [[ip]]:443 /auth/callback?[retiré] pour:[ip]: fin' \
+    "$(grep '^web 16:24' <<<"$lines" | sort -u)"
+  check 'ligne longue envoyée' oui "$(grep -qE '^web x{6000}$' <<<"$lines" && echo oui || echo non)"
+  check 'journal du site envoyé' oui "$(pushed 'jq -r ".streams[].stream.source"' | grep -qx web && echo oui || echo non)"
+  sed -i "s/^LUEUR_KEYS_EXPIRE_ON=.*/LUEUR_KEYS_EXPIRE_ON=$(date -d '+5 days' +%F)/" /opt/lueur/settings.conf
+  check 'nouvelle échéance' 0 "$(activate c)"
+  systemctl stop lueur-watch.timer
+  systemctl start lueur-backup lueur-audit
+  check 'clés bientôt expirées : rappel' 'keys vivant' "$(watch)"
 
   # Pannes de lecture : le site en place ne doit pas bouger.
   echo 403 >"$F/mode"
