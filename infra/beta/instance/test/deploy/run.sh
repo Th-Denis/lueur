@@ -74,6 +74,10 @@ if [[ "$1" == before ]]; then
 
   check 'déploiement' 0 "$(activate a)"
   check 'site servi par toute la chaîne' version=a "$(version)"
+  # Port 80 réel, à côté du bloc HTTPS du même nom (ASVS 4.1.2).
+  plain() { curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 5 --resolve beta.test:80:127.0.0.1 "http://beta.test$1"; }
+  check 'en clair : API refusée' '403 ' "$(plain /api/item-reveal/x/photo)"
+  check 'en clair : page renvoyée en HTTPS' '301 https://beta.test/espace' "$(plain /espace)"
   for name in "${SECRETS[@]}"; do
     check "Node lit $name à l'identique" "$(sha256sum <"$F/$name" | cut -d' ' -f1)" \
       "$(curl -s "http://127.0.0.1:8080/hash/$name")"

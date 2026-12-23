@@ -152,7 +152,12 @@ function record(response: RefinedResponse, trend: Trend, label: string, expected
  */
 function asRecipient(recipient: RecipientSession, step: string): Params {
   return {
-    headers: { Cookie: recipient.cookie, 'X-Forwarded-For': recipient.ip },
+    headers: {
+      Cookie: recipient.cookie,
+      'X-Forwarded-For': recipient.ip,
+      // Exigé par la route de révélation ; un navigateur le pose de lui-même.
+      'Sec-Fetch-Site': 'same-origin',
+    },
     responseType: 'none',
     tags: { step },
   };

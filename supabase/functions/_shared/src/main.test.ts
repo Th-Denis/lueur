@@ -107,12 +107,15 @@ function fakeJwt(payload: string): string {
   return `${base64Url('{"alg":"HS256","typ":"JWT"}')}.${base64Url(payload)}.c2lnbmF0dXJlLWZhY3RpY2U`;
 }
 
+/** Contexte d'un jeton de notre projet. */
+const CONTEXT = { iss: `${BASE}/auth/v1`, aud: 'authenticated', role: 'authenticated' };
+
 /** Jeton nominal : `sub` volontairement différent du compte renvoyé par Auth. */
 const ACCESS_TOKEN = fakeJwt(
   JSON.stringify({
     sub: '0190f0f0-0000-7000-8000-0000000000ff',
     session_id: SESSION_ID,
-    role: 'authenticated',
+    ...CONTEXT,
   }),
 );
 
@@ -365,14 +368,63 @@ describe('verifyAccessToken (GET /auth/v1/user)', () => {
   );
 
   it.each([
-    ['session_id absent', fakeJwt(JSON.stringify({ sub: USER_ID }))],
-    ['session_id non UUID', fakeJwt(JSON.stringify({ sub: USER_ID, session_id: 'session-1' }))],
-    ['session_id numérique', fakeJwt(JSON.stringify({ sub: USER_ID, session_id: 12 }))],
+    ['session_id absent', fakeJwt(JSON.stringify({ ...CONTEXT, sub: USER_ID }))],
+    [
+      'session_id non UUID',
+      fakeJwt(JSON.stringify({ ...CONTEXT, sub: USER_ID, session_id: 'session-1' })),
+    ],
+    ['session_id numérique', fakeJwt(JSON.stringify({ ...CONTEXT, sub: USER_ID, session_id: 12 }))],
     ['charge utile non JSON', fakeJwt('pas du json')],
     ['charge utile non base64', 'eyJhbGciOiJIUzI1NiJ9.!!!!.c2ln'],
     ['jeton sans point', 'eyJhbGciOiJIUzI1NiJ9eyJzdWIiOiJ4In0'],
   ])('rend null si le jeton vérifié a une session illisible (%s)', async (_label, token) => {
     await expect(dependencies.verifyAccessToken(token)).resolves.toBeNull();
+  });
+
+  it.each([
+    ['autre projet', { iss: 'https://autre.example/auth/v1' }],
+    ['émetteur absent', { iss: undefined }],
+    ['autre audience', { aud: 'autre' }],
+    ['audience absente', { aud: undefined }],
+    ['rôle service_role', { role: 'service_role' }],
+    ['rôle absent', { role: undefined }],
+  ])('rend null pour un jeton vérifié d’un autre contexte (%s)', async (_label, difference) => {
+    // Arrange : projet hébergé, où l'émetteur est comparé.
+    const url = 'https://projet.example';
+    const hosted = createRevealDependencies({
+      supabaseUrl: url,
+      anonKey: ANON_KEY,
+      serviceRoleKey: SERVICE_ROLE_KEY,
+      callerSecret: CALLER_SECRET,
+      fetch: () => Promise.resolve(Response.json({ id: USER_ID })),
+    });
+    const expected = { ...CONTEXT, iss: `${url}/auth/v1`, session_id: SESSION_ID };
+    const token = fakeJwt(JSON.stringify({ ...expected, ...difference }));
+
+    // Act + Assert : le même jeton sans la différence est accepté.
+    await expect(
+      hosted.verifyAccessToken(fakeJwt(JSON.stringify(expected))),
+    ).resolves.not.toBeNull();
+    await expect(hosted.verifyAccessToken(token)).resolves.toBeNull();
+  });
+
+  it('pile locale : l’émetteur n’est pas comparé, l’audience et le rôle le restent', async () => {
+    const local = createRevealDependencies({
+      supabaseUrl: 'http://kong:8000',
+      anonKey: ANON_KEY,
+      serviceRoleKey: SERVICE_ROLE_KEY,
+      callerSecret: CALLER_SECRET,
+      fetch: () => Promise.resolve(Response.json({ id: USER_ID })),
+    });
+    const claims = { ...CONTEXT, iss: 'http://127.0.0.1:54321/auth/v1', session_id: SESSION_ID };
+
+    await expect(local.verifyAccessToken(fakeJwt(JSON.stringify(claims)))).resolves.toEqual({
+      userId: USER_ID,
+      sessionId: SESSION_ID,
+    });
+    await expect(
+      local.verifyAccessToken(fakeJwt(JSON.stringify({ ...claims, role: 'anon' }))),
+    ).resolves.toBeNull();
   });
 
   it('laisse remonter une panne réseau', async () => {
@@ -618,7 +670,7 @@ describe('handleRevealRequest branché sur les vraies dépendances', () => {
   });
 
   it('répond 401 pour un jeton vérifié dont la session est illisible, sans appeler la base', async () => {
-    const token = fakeJwt(JSON.stringify({ sub: USER_ID, session_id: 'pas-un-uuid' }));
+    const token = fakeJwt(JSON.stringify({ ...CONTEXT, sub: USER_ID, session_id: 'pas-un-uuid' }));
 
     const response = await handleRevealRequest(revealRequest(token), dependencies);
 

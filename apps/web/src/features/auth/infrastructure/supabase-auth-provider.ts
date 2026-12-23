@@ -25,6 +25,7 @@ import { isAuthError, isAuthSessionMissingError, type AuthError } from '@supabas
 
 import { reportTechnicalEvent } from '../../../server/observability/technical-events';
 import type { LueurSupabaseClient } from '../../../server/supabase/clients';
+import { isExpectedSessionToken } from '../../../server/supabase/session-token';
 import type {
   AuthenticationMethod,
   AuthProvider,
@@ -138,9 +139,13 @@ export async function sessionWasRevoked(supabase: LueurSupabaseClient): Promise<
  * Crée l'adaptateur Supabase Auth.
  *
  * @param supabase - Client utilisateur (clé anon + cookies de la requête).
+ * @param issuer - Émetteur attendu des jetons (`sessionTokenIssuer`).
  * @returns Le port `AuthProvider`.
  */
-export function createSupabaseAuthProvider(supabase: LueurSupabaseClient): AuthProvider {
+export function createSupabaseAuthProvider(
+  supabase: LueurSupabaseClient,
+  issuer: string,
+): AuthProvider {
   /**
    * Session courante vérifiée, ou `null`.
    *
@@ -149,6 +154,12 @@ export function createSupabaseAuthProvider(supabase: LueurSupabaseClient): AuthP
   async function getVerifiedSession(): Promise<VerifiedSession | null> {
     const { data, error } = await supabase.auth.getClaims();
     if (error !== null || data === null) {
+      return null;
+    }
+    if (!isExpectedSessionToken(data.claims, issuer)) {
+      // Signature valide, contexte étranger : sans ce signal, une adresse mal
+      // réglée déconnecterait tout le monde sans explication.
+      reportTechnicalEvent('error', 'session_token_unexpected');
       return null;
     }
     const {

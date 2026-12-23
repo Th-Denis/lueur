@@ -26,6 +26,7 @@ import {
   createServiceSupabaseClient,
   createUserSupabaseClient,
 } from '../../../server/supabase/clients';
+import { sessionTokenIssuer } from '../../../server/supabase/session-token';
 import type { AuthDependencies, RequestContext } from '../application/ports';
 import { DEVICE_COOKIE_MAX_AGE_SECONDS } from '../application/sign-in';
 import { SYSTEM_TIMING } from '../application/timing';
@@ -67,7 +68,9 @@ export async function createAuthDependencies(): Promise<AuthDependencies> {
   const serverCrypto = await getServerCrypto();
   return {
     // Session et facteurs lus une fois par rendu de page (ADR 0034).
-    authProvider: renderScopedAuthProvider(createSupabaseAuthProvider(userClient)),
+    authProvider: renderScopedAuthProvider(
+      createSupabaseAuthProvider(userClient, sessionTokenIssuer(environment.SUPABASE_URL)),
+    ),
     accounts: createSupabaseAccountRepository(userClient),
     pseudos: createSupabasePseudoRegistry(serviceClient),
     limiter: createAttemptLimiter(serviceClient),

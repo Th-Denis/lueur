@@ -16,7 +16,7 @@
  *   site : aucun moyen de savoir quel plafond est atteint ;
  * - aucun refus ne télécharge le fichier ni ne laisse sortir le chemin signé
  *   (règle 11) ;
- * - `Sec-Fetch-Site` étranger → 403 vide, sans appel à l'Edge Function.
+ * - `Sec-Fetch-Site` étranger ou absent → 403 vide, sans appel à l'Edge Function.
  *
  * Non couvert ici : chaque issue du cas d'usage (item-reveal.test.ts), la
  * traduction 23514 → 429 de l'Edge Function (supabase/functions, main.test.ts)
@@ -156,9 +156,12 @@ describe('GET /api/item-reveal : refus « trop de téléchargements »', () => {
     expect(JSON.stringify(response)).not.toContain('/object/sign/');
   });
 
-  it('répond 403 vide à une requête d’une autre origine, sans appeler l’Edge Function', async () => {
+  it.each<[string, Record<string, string>]>([
+    ['d’une autre origine', { 'sec-fetch-site': 'cross-site' }],
+    ['sans Sec-Fetch-Site', {}],
+  ])('répond 403 vide à une requête %s, sans appeler l’Edge Function', async (_label, headers) => {
     // Act
-    const response = await snapshot(await callRoute({ 'sec-fetch-site': 'cross-site' }));
+    const response = await snapshot(await callRoute(headers));
 
     // Assert
     expect(response.status).toBe(403);

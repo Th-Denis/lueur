@@ -22,6 +22,7 @@ import { z } from 'zod';
 
 import { reportTechnicalEvent } from '../../../server/observability/technical-events';
 import type { LueurSupabaseClient } from '../../../server/supabase/clients';
+import { isExpectedSessionToken } from '../../../server/supabase/session-token';
 import type {
   DeviceRegistry,
   DeviceRevocationResult,
@@ -179,15 +180,17 @@ const proofClaimsSchema = z.object({ session_id: z.uuid() });
  * ce module, seul son identifiant en sort.
  *
  * @param createClient - Fabrique d'un client neuf et isolé, par ouverture.
+ * @param issuer - Émetteur attendu des jetons (`sessionTokenIssuer`).
  * @returns L'ouvreur de sessions de preuve.
  * @example
  * ```ts
- * const opener = createSupabaseProofSessionOpener(createEphemeralSupabaseClient);
+ * const opener = createSupabaseProofSessionOpener(createEphemeralSupabaseClient, issuer);
  * const proof = await opener.open(email, password, null);
  * ```
  */
 export function createSupabaseProofSessionOpener(
   createClient: () => LueurSupabaseClient,
+  issuer: string,
 ): ProofSessionOpener {
   return {
     async open(email, password, totp): Promise<ProofSessionResult> {
@@ -221,11 +224,15 @@ export function createSupabaseProofSessionOpener(
           return { outcome: 'rejected' };
         }
       }
-      // Jeton vérifié (signature, expiration) par supabase-js ; seul le
-      // claim `session_id` en est retenu.
+      // Jeton vérifié (signature, expiration) par supabase-js, puis son
+      // contexte (émetteur, audience, rôle) ici ; seul le claim `session_id` en est retenu.
       const { data, error: claimsError } = await client.auth.getClaims();
       const claims = proofClaimsSchema.safeParse(data?.claims);
-      if (claimsError !== null || !claims.success) {
+      if (
+        claimsError !== null ||
+        !claims.success ||
+        !isExpectedSessionToken(data?.claims ?? {}, issuer)
+      ) {
         await discard();
         reportTechnicalEvent('warn', 'auth_provider_error');
         return { outcome: 'unavailable' };

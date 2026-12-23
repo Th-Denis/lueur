@@ -64,3 +64,21 @@ export const SECURITY_HEADERS: readonly HttpHeader[] = [
   // Pas de résolution DNS anticipée des liens, qui révèle la navigation.
   { key: 'X-DNS-Prefetch-Control', value: 'off' },
 ];
+
+/**
+ * Adresses dont la réponse ne doit jamais être gardée : tout, sauf les
+ * fichiers publics du site et les routes `/api/`, qui posent leur propre
+ * `Cache-Control`. Une page ajoutée plus tard est donc couverte d'office.
+ *
+ * Pourquoi ici et pas dans `proxy.ts` : le proxy ne voit pas les
+ * préchargements de liens, dont les données sont tout aussi privées.
+ */
+export const PRIVATE_PAGES_SOURCE =
+  '/((?!_next/|api/|icons/|sw\\.js$|icon\\.svg$|apple-icon\\.png$|manifest\\.webmanifest$).*)';
+
+/**
+ * Jamais de copie dans le navigateur ni dans un intermédiaire (ASVS 14.3.2).
+ * Next.js le fait déjà pour un rendu dynamique ; posé ici, il ne dépend plus
+ * du mode de rendu.
+ */
+export const NO_STORE_HEADER: HttpHeader = { key: 'Cache-Control', value: 'private, no-store' };

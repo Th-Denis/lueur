@@ -131,7 +131,8 @@ async function reveal(
   headers: Record<string, string> = {},
 ): Promise<SeenResponse> {
   const response = await api.get(`/api/item-reveal/${itemId}/${part}`, {
-    headers,
+    // Posé par tout navigateur ; un contexte de requêtes ne l'envoie pas.
+    headers: { 'sec-fetch-site': 'same-origin', ...headers },
     failOnStatusCode: false,
     maxRedirects: 0,
   });
@@ -390,7 +391,7 @@ test.describe('révélation d’une photo', () => {
       expect(response.headers['content-type']).toBe('application/octet-stream');
       expect(response.headers['cache-control']).toBe('no-store, private');
       expect(response.headers['x-content-type-options']).toBe('nosniff');
-      expect(response.headers['content-disposition']).toBe('attachment');
+      expect(response.headers['content-disposition']).toBe('attachment; filename="lueur.bin"');
       // Next.js peut transmettre un flux en morceaux et retirer la longueur
       // posée par la route ; si elle est présente, elle doit être exacte.
       expect([undefined, String(response.body.length)]).toContain(
@@ -436,6 +437,9 @@ test.describe('révélation d’une photo', () => {
         403,
       );
     }
+    // En-tête absent (vieux navigateur, script) : refusé aussi (ASVS 3.5.3).
+    const withoutHeader = await beaApi.get(`/api/item-reveal/${controlId}/photo`);
+    expect(withoutHeader.status()).toBe(403);
     expect(deliveryState(controlId)).toEqual({ delivered: false, events: 0 });
 
     // Act + Assert (g) : l'expéditrice télécharge (aperçu) → 200 sans gel.
@@ -548,7 +552,13 @@ test.describe('révélation d’une photo', () => {
     // Act (j) : livraisons simultanées d'un item jamais livré, par la route
     // web et par l'Edge Function, mêlées.
     const [routeResponses, functionResponses] = await Promise.all([
-      Promise.all([0, 1, 2, 3].map(() => beaApi.get(`/api/item-reveal/${concurrentId}/photo`))),
+      Promise.all(
+        [0, 1, 2, 3].map(() =>
+          beaApi.get(`/api/item-reveal/${concurrentId}/photo`, {
+            headers: { 'sec-fetch-site': 'same-origin' },
+          }),
+        ),
+      ),
       Promise.all(
         [0, 1, 2, 3].map(() =>
           callFunction({ token: beaToken, body: { itemId: concurrentId, part: 'thumbnail' } }),

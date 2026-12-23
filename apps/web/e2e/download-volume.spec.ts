@@ -102,6 +102,7 @@ async function reveal(
   part: 'photo' | 'thumbnail',
 ): Promise<SeenResponse> {
   const response = await api.get(`/api/item-reveal/${itemId}/${part}`, {
+    headers: { 'sec-fetch-site': 'same-origin' },
     failOnStatusCode: false,
     maxRedirects: 0,
   });

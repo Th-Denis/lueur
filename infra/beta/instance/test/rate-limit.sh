@@ -6,7 +6,7 @@
 # le client ne change pas son compteur ; fichiers statiques comptés à part, sans
 # détournement par « .. » ; une autre adresse et une autre /64 ne sont pas
 # touchées, la même /64 oui ; requête sans adresse refusée ; routes internes et
-# TRACE bloqués ; requêtes lentes simultanées bornées par adresse ; grands corps
+# TRACE bloqués ; API refusée en clair ; requêtes lentes simultanées bornées par adresse ; grands corps
 # réservés à l'envoi de fichiers ; ni adresse demandée ni IP dans les journaux.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -47,6 +47,8 @@ for _ in $(seq 1 30); do [[ "$(code "$SITE/")" == 200 ]] && break; sleep 0.5; do
 
 check 'routes internes invisibles' 404 "$(code -X POST "$SITE/api/internal/maintenance")"
 check 'TRACE refusé' 405 "$(code -X TRACE "$SITE/")"
+check 'HTTP en clair : API refusée' 403 "$(code -H 'Host: clair.test' "$SITE/api/item-reveal/x/photo")"
+check 'HTTP en clair : page renvoyée en HTTPS' '301 https://clair.test/espace?a=1' "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: clair.test' "$SITE/espace?a=1")"
 check 'statiques : 400 requêtes passent' '200=400' "$(burst 400 "$SITE/_next/static/chunks/a.js")"
 check 'adresse forgée remplacée par Caddy' no "$(curl -s -H 'X-Forwarded-For: 198.51.100.9' "$SITE/" | grep -q 198.51.100.9 && echo yes || echo no)"
 # Déjà 1 requête comptée ci-dessus : il en reste 299.

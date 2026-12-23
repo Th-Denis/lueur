@@ -361,7 +361,11 @@ test('pic du matin de l’Avent et rafale de connexions, sans erreur serveur', a
   // copie mal faite échouerait ici, avant la charge, avec un message clair.
   for (const [index, recipient] of recipients.entries()) {
     const response = await fetch(`${target}/api/item-reveal/${recipient.openItemId}/thumbnail`, {
-      headers: { Cookie: recipient.cookie, 'X-Forwarded-For': recipient.ip },
+      headers: {
+        Cookie: recipient.cookie,
+        'X-Forwarded-For': recipient.ip,
+        'Sec-Fetch-Site': 'same-origin',
+      },
       redirect: 'manual',
     });
     await response.arrayBuffer();

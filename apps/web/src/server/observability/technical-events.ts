@@ -108,6 +108,10 @@ export type TechnicalEvent =
   | 'security_alert_egress'
   /** L'email d'une alerte réservée n'a pas pu partir (8c, ADR 0040, D4). */
   | 'security_alert_mail_failed'
+  /** Jeton bien signé, mais émis pour un autre projet, une autre audience ou un autre rôle. */
+  | 'session_token_unexpected'
+  /** Exception non interceptée d'une page, d'une action ou d'une route (`instrumentation.ts`). */
+  | 'unexpected_server_error'
   /** La configuration du serveur est invalide. */
   | 'server_configuration_invalid';
 

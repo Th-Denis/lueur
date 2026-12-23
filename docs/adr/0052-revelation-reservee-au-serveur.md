@@ -34,7 +34,9 @@ le quota de volume (ADR 0051) et l'alerte `egress` ne le voient pas.
   documenté) ; cette valeur publique pourrait remplacer sans bruit le secret de production. **Limite,
   condition de la migration vers Supabase auto-hébergé** : la fonction y verrait aussi l'hôte `kong`
   et accepterait la valeur publique ; la règle côté site ne protège pas de ce cas. Il faudra un
-  contrôle indépendant de l'hôte, par exemple une variable posée en local seulement.
+  contrôle indépendant de l'hôte, par exemple une variable posée en local seulement. **Même
+  condition pour l'émetteur des jetons** (`iss`, ASVS 9.2.3, ajouté le 2026-12-23) : la fonction ne le
+  compare pas quand elle voit l'hôte `kong`.
 - Le refus de l'appelant porte l'en-tête `X-Lueur-Caller-Rejected` : le site signale
   `reveal_caller_rejected` au lieu de le confondre avec un refus d'accès.
 - Le chemin signé ne quitte donc plus jamais le serveur : un client scripté ne peut plus obtenir

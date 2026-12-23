@@ -16,9 +16,25 @@ lueur.photo {
 	# systemd, boucle locale) : jamais publiées.
 	@internal path /api/internal/*
 	respond @internal 404
+	# Méthodes de diagnostic, inutiles au site (ASVS 13.4.4).
+	@trace method TRACE TRACK
+	respond @trace 405
 	# Sans trusted_proxies, Caddy remplace X-Forwarded-For par l'adresse du
 	# client : le site lit un seul saut (LUEUR_TRUSTED_PROXY_HOPS=1).
 	reverse_proxy 127.0.0.1:8080
+}
+
+# En clair : les pages sont renvoyées en HTTPS, l'API est refusée. Une
+# redirection cacherait qu'un appel vient de partir en clair (ASVS 4.1.2).
+http://lueur.photo {
+	# `handle` : sans lui, Caddy ferait passer la redirection avant le refus.
+	@api path /api /api/*
+	handle @api {
+		respond 403
+	}
+	handle {
+		redir https://lueur.photo{uri} permanent
+	}
 }
 
 # Ancienne adresse de l'alpha : renvoi permanent vers le domaine.

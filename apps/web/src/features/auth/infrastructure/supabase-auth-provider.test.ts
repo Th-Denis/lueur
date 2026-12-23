@@ -52,6 +52,10 @@ function apiError(status: number, code: string): AuthApiError {
   return new AuthApiError(INTERNAL, status, code);
 }
 
+/** Émetteur attendu, et contexte d'un jeton de notre projet. */
+const ISSUER = 'https://projet.example/auth/v1';
+const CONTEXT = { iss: ISSUER, aud: 'authenticated', role: 'authenticated' };
+
 /** Réponse de `getClaims()`. */
 type ClaimsResponse =
   { data: { claims: Record<string, unknown> }; error: null } | { data: null; error: AuthApiError };
@@ -60,6 +64,7 @@ type ClaimsResponse =
 const VALID_CLAIMS: ClaimsResponse = {
   data: {
     claims: {
+      ...CONTEXT,
       sub: USER_ID,
       session_id: SESSION_ID,
       amr: [{ method: 'password', timestamp: 1_764_579_600 }],
@@ -118,7 +123,7 @@ function fakeClient() {
       unenroll: succeeding(),
     },
   };
-  const provider = createSupabaseAuthProvider({ auth } as unknown as LueurSupabaseClient);
+  const provider = createSupabaseAuthProvider({ auth } as unknown as LueurSupabaseClient, ISSUER);
   return { auth, provider };
 }
 
@@ -167,6 +172,7 @@ describe('getVerifiedSession', () => {
     auth.getClaims.mockResolvedValue({
       data: {
         claims: {
+          ...CONTEXT,
           sub: USER_ID,
           session_id: SESSION_ID,
           amr: [
@@ -192,7 +198,7 @@ describe('getVerifiedSession', () => {
     // Arrange
     const { auth, provider } = fakeClient();
     auth.getClaims.mockResolvedValue({
-      data: { claims: { sub: USER_ID, session_id: SESSION_ID, amr: 'password' } },
+      data: { claims: { ...CONTEXT, sub: USER_ID, session_id: SESSION_ID, amr: 'password' } },
       error: null,
     });
 
@@ -208,10 +214,33 @@ describe('getVerifiedSession', () => {
   ])('refuse des claims incomplets (%o : %s)', async (claims) => {
     // Arrange
     const { auth, provider } = fakeClient();
-    auth.getClaims.mockResolvedValue({ data: { claims }, error: null });
+    auth.getClaims.mockResolvedValue({ data: { claims: { ...CONTEXT, ...claims } }, error: null });
 
     // Assert
     expect(await provider.getVerifiedSession()).toBeNull();
+  });
+
+  it.each<[Record<string, unknown>, string]>([
+    [{ iss: 'https://autre.example/auth/v1' }, 'autre projet'],
+    [{ iss: undefined }, 'émetteur absent'],
+    [{ aud: 'autre' }, 'autre audience'],
+    [{ aud: undefined }, 'audience absente'],
+    [{ role: 'service_role' }, 'autre rôle'],
+    [{ role: 'anon' }, 'visiteur'],
+    [{ role: undefined }, 'rôle absent'],
+  ])('refuse et signale un jeton d’un autre contexte (%o : %s)', async (difference) => {
+    // Arrange
+    const output = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { auth, provider } = fakeClient();
+    auth.getClaims.mockResolvedValue({
+      data: { claims: { ...CONTEXT, sub: USER_ID, session_id: SESSION_ID, ...difference } },
+      error: null,
+    });
+
+    // Act + Assert
+    expect(await provider.getVerifiedSession()).toBeNull();
+    expect(output.mock.calls.flat().join()).toContain('session_token_unexpected');
+    output.mockRestore();
   });
 
   it('renvoie null quand le jeton n’est pas vérifié', async () => {
@@ -437,7 +466,9 @@ describe('getSignUpTimezone', () => {
     // Arrange
     const { auth, provider } = fakeClient();
     auth.getClaims.mockResolvedValue({
-      data: { claims: { sub: USER_ID, session_id: SESSION_ID, user_metadata: userMetadata } },
+      data: {
+        claims: { ...CONTEXT, sub: USER_ID, session_id: SESSION_ID, user_metadata: userMetadata },
+      },
       error: null,
     });
 
@@ -526,7 +557,7 @@ describe('getVerifiedSession : niveau d’assurance (3b-2)', () => {
     // Arrange
     const { auth, provider } = fakeClient();
     auth.getClaims.mockResolvedValue({
-      data: { claims: { sub: USER_ID, session_id: SESSION_ID, aal: 'aal2' } },
+      data: { claims: { ...CONTEXT, sub: USER_ID, session_id: SESSION_ID, aal: 'aal2' } },
       error: null,
     });
 
@@ -540,7 +571,7 @@ describe('getVerifiedSession : niveau d’assurance (3b-2)', () => {
       // Arrange
       const { auth, provider } = fakeClient();
       auth.getClaims.mockResolvedValue({
-        data: { claims: { sub: USER_ID, session_id: SESSION_ID, aal } },
+        data: { claims: { ...CONTEXT, sub: USER_ID, session_id: SESSION_ID, aal } },
         error: null,
       });
 
@@ -805,7 +836,7 @@ describe('refreshSession', () => {
     // Arrange
     const { auth, provider } = fakeClient();
     auth.getClaims.mockResolvedValue({
-      data: { claims: { sub: USER_ID, session_id: SESSION_ID, aal: 'aal1' } },
+      data: { claims: { ...CONTEXT, sub: USER_ID, session_id: SESSION_ID, aal: 'aal1' } },
       error: null,
     });
 

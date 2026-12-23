@@ -16,7 +16,11 @@ import { fileURLToPath } from 'node:url';
 
 import type { NextConfig } from 'next';
 
-import { SECURITY_HEADERS } from './src/security/security-headers';
+import {
+  NO_STORE_HEADER,
+  PRIVATE_PAGES_SOURCE,
+  SECURITY_HEADERS,
+} from './src/security/security-headers';
 
 /** Construction de l'image de production (voir l'en-tête). */
 const standalone = process.env['LUEUR_STANDALONE_BUILD'] === '1';
@@ -41,6 +45,7 @@ const nextConfig: NextConfig = {
         source: '/:path*',
         headers: [...SECURITY_HEADERS],
       },
+      { source: PRIVATE_PAGES_SOURCE, headers: [NO_STORE_HEADER] },
       // Service worker (ADR 0029) : toujours revalidé, pour qu'une correction
       // de /sw.js atteigne vite chaque appareil.
       {
