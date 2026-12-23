@@ -27,8 +27,7 @@ sudo bash test/connlimit.sh   # Linux seulement (module absent de Docker Desktop
 bash test/deploy.sh       # déploiement complet sur une instance jetable, une à trois minutes
 ```
 
-La CI lance ces vérifications à chaque PR (job « Infrastructure de la bêta »), sauf
-`test/deploy.sh`, à lancer à la main avant de modifier le déploiement.
+La CI lance toutes ces vérifications à chaque PR (job « Infrastructure de la bêta »).
 
 ## Amorçage (une seule fois, après accord de Thibaut)
 
