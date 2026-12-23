@@ -1,0 +1,28 @@
+# Envoi des journaux et de l'état de l'instance à Cockpit (ADR 0057).
+[Unit]
+Description=Lueur bêta : surveillance
+After=network-online.target
+# Absent tant que Cockpit n'est pas réglé : rien n'est lancé.
+ConditionPathExists=/run/lueur/cockpit.json
+# Des échecs rapprochés ne doivent jamais arrêter la surveillance.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/lueur-watch/watch.py
+BindReadOnlyPaths=/opt/lueur/current/watch.py:/opt/lueur-watch/watch.py
+TimeoutStartSec=50s
+# Ni root, ni accès aux secrets du site : le jeton d'envoi et le journal, c'est tout.
+DynamicUser=yes
+SupplementaryGroups=systemd-journal
+LoadCredential=cockpit:/run/lueur/cockpit.json
+StateDirectory=lueur-watch
+UMask=0077
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=128M

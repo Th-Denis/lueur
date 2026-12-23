@@ -4,3 +4,4 @@ project_id           = "00000000-0000-0000-0000-000000000000"
 storage_project_id   = "00000000-0000-0000-0000-000000000001"
 admin_ssh_public_key = "ssh-ed25519 AAAA... lueur-beta"
 admin_ip_ranges      = ["203.0.113.7/32"]
+alert_email          = "exploitation@example.org"

@@ -8,7 +8,8 @@ secrets de la version active (copie de /opt/lueur/settings.conf), et produit dan
 - runtime.conf    : configuration lue par Node (uid 1000, mode 400) ;
 - internal-header : en-tête des routes internes, lu par curl (root, mode 400) ;
 - site.conf       : nom public, pour Caddy (aucun secret) ;
-- backup.json     : configuration des sauvegardes (ADR 0055), si elles sont réglées.
+- backup.json     : configuration des sauvegardes (ADR 0055), si elles sont réglées ;
+- cockpit.json    : envoi des journaux et de l'état (ADR 0057), s'il est réglé.
 
 /run est en mémoire : rien de secret n'est écrit sur le disque, sauf la clé de
 lecture elle-même (root, mode 600).
@@ -32,6 +33,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import date
 from pathlib import Path
 
 API = "https://api.scaleway.com"
@@ -67,6 +69,9 @@ BACKUP_SECRETS = {
     # Distincte de la clé qui lit les secrets : elle n'ouvre que le bucket.
     "LUEUR_BACKUP_S3_SECRET_KEY": r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}",
 }
+# Demandé seulement si Cockpit est réglé (ADR 0057). Jeton d'ENVOI seul : il ne
+# peut ni lire ni effacer les journaux déjà partis.
+COCKPIT_SECRET = {"LUEUR_COCKPIT_TOKEN": r"[A-Za-z0-9_-]{20,}"}
 
 # Réglages non secrets admis. Liste fermée : un secret rangé là par erreur, ou
 # un réglage de test (LUEUR_PUSH_TEST_ORIGIN), est refusé.
@@ -92,6 +97,12 @@ BACKUP_SETTINGS = {
     "LUEUR_BACKUP_RECIPIENT": r"age1[0-9a-z]{58}",
     "LUEUR_BACKUP_DB_HOST": r"[a-z0-9.-]+",
     "LUEUR_BACKUP_DB_USER": r"lueur_backup(\.[a-z0-9]+)?",
+}
+# Surveillance (ADR 0057) : les deux ensemble, ou aucun. Jamais transmis au site.
+COCKPIT_SETTINGS = {
+    "LUEUR_COCKPIT_LOGS_URL": rf"https://{UUID}\.logs\.cockpit\.[a-z]{{2}}-[a-z]{{3}}\.scw\.cloud",
+    # Première échéance parmi les clés de l'instance : rappel 14 jours avant.
+    "LUEUR_KEYS_EXPIRE_ON": r"20[0-9]{2}-[0-9]{2}-[0-9]{2}",
 }
 # Imposés par la chaîne de proxys (ADR 0054, D2), donc pas réglables : Caddy
 # remplace X-Forwarded-For, un seul saut de confiance.
@@ -120,7 +131,7 @@ _OPENER = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({
 def read_settings(path):
     """Lit et vérifie les réglages (lignes NOM=valeur, # pour un commentaire)."""
     settings = {}
-    known = REQUIRED_SETTINGS | OPTIONAL_SETTINGS | BACKUP_SETTINGS
+    known = REQUIRED_SETTINGS | OPTIONAL_SETTINGS | BACKUP_SETTINGS | COCKPIT_SETTINGS
     for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -141,6 +152,13 @@ def read_settings(path):
         raise ConfigurationError("LUEUR_VAPID_PUBLIC_KEY et LUEUR_VAPID_SUBJECT vont ensemble")
     if 0 < len(BACKUP_SETTINGS.keys() & settings.keys()) < len(BACKUP_SETTINGS):
         raise ConfigurationError("réglages des sauvegardes incomplets : " + ", ".join(BACKUP_SETTINGS))
+    if 0 < len(COCKPIT_SETTINGS.keys() & settings.keys()) < len(COCKPIT_SETTINGS):
+        raise ConfigurationError("réglages de Cockpit incomplets : " + ", ".join(COCKPIT_SETTINGS))
+    if "LUEUR_KEYS_EXPIRE_ON" in settings:
+        try:
+            date.fromisoformat(settings["LUEUR_KEYS_EXPIRE_ON"])
+        except ValueError:
+            raise ConfigurationError("LUEUR_KEYS_EXPIRE_ON : date impossible") from None
     return settings
 
 
@@ -215,7 +233,7 @@ def supabase_role(key):
 
 def check_secrets(secrets):
     """Vérifie la forme des secrets et l'absence d'inversion des clés Supabase."""
-    patterns = SECRETS | VAPID_SECRET | BACKUP_SECRETS
+    patterns = SECRETS | VAPID_SECRET | BACKUP_SECRETS | COCKPIT_SECRET
     for name, value in secrets.items():
         if value != value.strip():
             raise ConfigurationError(f"{name} : espace ou saut de ligne en trop")
@@ -284,11 +302,16 @@ def main():
         # Refusé maintenant plutôt que découvert la nuit, sans personne devant.
         if not DATABASE_CA.is_file():
             raise ConfigurationError(f"{DATABASE_CA} manquant")
+    cockpit = "LUEUR_COCKPIT_LOGS_URL" in settings
+    if cockpit:
+        names += COCKPIT_SECRET
     secrets = {name: fetch_secret(name, settings, token) for name in names}
     check_secrets(secrets)
 
-    # Le site ne reçoit ni les accès Scaleway, ni ceux des sauvegardes.
-    private = BACKUP_SETTINGS.keys() | BACKUP_SECRETS.keys() | {"SCW_REGION", "SCW_PROJECT_ID"}
+    # Le site ne reçoit que ce qui le concerne.
+    private = {"SCW_REGION", "SCW_PROJECT_ID"}.union(
+        BACKUP_SETTINGS, BACKUP_SECRETS, COCKPIT_SETTINGS, COCKPIT_SECRET
+    )
     site = {k: v for k, v in (FIXED | settings | secrets).items() if k not in private}
     host = settings["LUEUR_SITE_URL"].removeprefix("https://")
     dispatch = secrets["LUEUR_NOTIFICATION_DISPATCH_SECRET"]
@@ -303,6 +326,19 @@ def main():
         write_private(OUTPUT_DIR / "backup.json", content, BACKUP_UID)
     else:
         (OUTPUT_DIR / "backup.json").unlink(missing_ok=True)
+    if cockpit:
+        content = json.dumps(
+            {
+                "url": settings["LUEUR_COCKPIT_LOGS_URL"],
+                "token": secrets["LUEUR_COCKPIT_TOKEN"],
+                "host": host,
+                "keys_expire_on": settings["LUEUR_KEYS_EXPIRE_ON"],
+            }
+        )
+        # root : systemd le remet au service, qui tourne sans droits.
+        write_private(OUTPUT_DIR / "cockpit.json", content)
+    else:
+        (OUTPUT_DIR / "cockpit.json").unlink(missing_ok=True)
     print(f"Configuration écrite ({len(secrets)} secrets).")
 
 

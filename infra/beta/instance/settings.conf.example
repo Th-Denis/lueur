@@ -34,3 +34,9 @@ LUEUR_MAIL_FROM=noreply@lueur.photo
 # LUEUR_BACKUP_RECIPIENT=
 # LUEUR_BACKUP_DB_HOST=
 # LUEUR_BACKUP_DB_USER=lueur_backup.<ref du projet>
+
+# Surveillance (ADR 0057), obligatoire avant l'ouverture. Les deux ensemble, avec
+# le secret LUEUR_COCKPIT_TOKEN. Date : première échéance (AAAA-MM-JJ) parmi les
+# clés d'API de l'instance ; un rappel part 14 jours avant.
+# LUEUR_COCKPIT_LOGS_URL=
+# LUEUR_KEYS_EXPIRE_ON=

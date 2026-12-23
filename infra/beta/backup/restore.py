@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 import urllib.error
+from datetime import datetime, timezone
 from pathlib import Path
 
 import common
@@ -247,6 +248,22 @@ def replaced(dump, uploaded):
     return named is None or abs((uploaded - named).total_seconds()) > common.MAX_UPLOAD_DELAY
 
 
+def suspicious_files(tools, dumps, now):
+    """Compte les anciennes versions et fichiers étrangers, hors expiration normale."""
+    count = 0
+    for entry in tools.listing(f"{common.BUCKET}/db", *common.ALL_VERSIONS):
+        name = entry["Path"]
+        original = common.VERSION.sub("", name)
+        match = DUMP_NAME.fullmatch(original)
+        named = common.named_date(match[1]) if match else None
+        # Effacée par le bucket à son terme, une sauvegarde reste 7 jours comme
+        # ancienne version, sans version courante.
+        expired = named and now - named >= common.BACKUP_LIFE and original not in dumps
+        if name not in dumps and not expired:
+            count += 1
+    return count
+
+
 def choose_dump(dumps, wanted, ignore_date=False):
     """Sauvegarde demandée, ou la dernière ; refuse un nom et un dépôt discordants."""
     dump = wanted or (list(dumps)[-1] if dumps else "")
@@ -346,6 +363,8 @@ def main():
     elif arguments.check:
         tools = Tools(SECRETS_DIR, {}, s3)
         dumps = available_dumps(tools)
+        # Cherché ici et non par l'instance, qui ne se dénoncerait pas elle-même.
+        strangers = suspicious_files(tools, dumps, datetime.now(timezone.utc))
         # Toutes, et pas seulement la dernière : un attaquant discret remplacerait
         # les anciennes, dont l'original n'est gardé que 7 jours.
         suspects = [name for name, date in dumps.items() if replaced(name, date)]
@@ -357,6 +376,12 @@ def main():
         dump = choose_dump(dumps, arguments.dump)
         fetch_and_inspect(tools, dump, ask("Clé privée des sauvegardes (AGE-SECRET-KEY-…)"))
         print("Sauvegarde lisible et complète.")
+        # Dit à la fin : un envoi répété ne doit pas empêcher de vérifier la dernière.
+        if strangers:
+            raise BackupError(
+                f"{strangers} fichier(s) remplacé(s) ou étranger(s) parmi les sauvegardes : piratage "
+                "possible, ou simple envoi répété après une erreur réseau, voir README"
+            )
     else:
         restore(arguments, s3)
 

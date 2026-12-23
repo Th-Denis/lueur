@@ -1,10 +1,18 @@
 # Surcharge de test : mêmes proxys, site remplacé par un bouchon, HTTP en clair
 # sur un port local. Utilisée par test/rate-limit.sh seulement.
+# Docker Desktop n'a pas de journal système : pilote ordinaire.
+x-logging: &plain !override
+  driver: json-file
+
 services:
+  haproxy:
+    logging: *plain
   caddy:
+    logging: *plain
     ports: !override # 0.0.0.0 pour connlimit.sh seulement, dans la CI.
       - '${LUEUR_TEST_BIND:-127.0.0.1}:18080:80'
   web:
+    logging: *plain
     pull_policy: missing
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     ports: !reset []

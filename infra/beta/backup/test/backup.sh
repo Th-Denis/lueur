@@ -284,6 +284,19 @@ in_s3 "rm 'db/${now}_$migration'"
 
 run_restore "$(printf '%s\n' "$S3_SECRET" "$good")" --check
 check 'vérification sans restaurer' '0 oui 0' "$code $(said 'lisible et complète') $(accounts)"
+in_s3 'touch db/ancienne-version'
+run_restore "$(printf '%s\n' "$S3_SECRET" "$good")" --check
+check 'fichier étranger parmi les sauvegardes : signalé, la dernière vérifiée quand même' '1 oui oui' "$code $(said '1 fichier(s) remplacé(s)') $(said 'lisible et complète')"
+in_s3 'rm db/ancienne-version'
+# Ancienne version, telle que rclone la nomme : normale après l'expiration seulement.
+old_version() { echo "db/$(date -u -d "-$1" +%Y%m%dT%H%M%SZ)_$migration" | sed 's/\.age$/-v2026-01-01-000000-000.age/'; }
+in_s3 "touch '$(old_version '31 days')'"
+run_restore "$(printf '%s\n' "$S3_SECRET" "$good")" --check
+check 'ancienne version expirée : normale' '0 oui' "$code $(said 'lisible et complète')"
+in_s3 "touch '$(old_version '5 days')'"
+run_restore "$(printf '%s\n' "$S3_SECRET" "$good")" --check
+check 'ancienne version récente : signalée' '1 oui' "$code $(said '1 fichier(s) remplacé(s)')"
+in_s3 'rm db/*-v2026*'
 altered="$(in_s3 'f=$(find media -name photo | head -1); cp "$f" /files/intact; head -c "$(stat -c %s "$f")" /dev/zero > "$f"; echo "$f"')"
 # Remise en place à la main : son dépôt n'a plus la date de son nom.
 in_s3 "touch -d '@$(($(date +%s) + 86400))' 'db/$latest'"
@@ -371,9 +384,10 @@ check 'événement ancien effacé : retrouvé' '1 1' "$code $(grep -c "EFFACÉ D
 check 'événement modifié : original retrouvé' 1 "$(grep "MODIFIÉ EN BASE : .*$recent" <<<"$output" | grep -c sign_in_failed)"
 
 # Copies fabriquées par une instance piratée : signalées, sans rien masquer.
+# Deux minutes d'avance : jamais le nom d'une vraie copie, qu'elles écraseraient.
 in_log "
   forge() { gzip | age -r $RECIPIENT > \"\$1\"; }
-  n=\$(date -u +%Y%m%dT%H%M)
+  n=$(date -u -d '+2 minutes' +%Y%m%dT%H%M)
   echo rebut > \${n}01Z.jsonl.gz.age
   echo pas-du-gzip | age -r $RECIPIENT > \${n}02Z.jsonl.gz.age
   printf '{\"a\":1}\n[]\n{\"id\":[1]}\n' | forge \${n}03Z.jsonl.gz.age
