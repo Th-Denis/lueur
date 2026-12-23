@@ -19,7 +19,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type * as RenderMemo from '../../../server/supabase/render-memo';
-import type { AuthProvider, MfaRegistry, VerifiedSession } from '../application/ports';
+import type { AuthProvider, VerifiedSession } from '../application/ports';
 
 const mocks = vi.hoisted(() => ({
   /** Table du rendu simulé ; `null` : comportement réel (aucun rendu). */
@@ -222,7 +222,7 @@ describe('renderScopedMfaRegistry', () => {
 
     // Act et Assert
     await expect(
-      renderScopedMfaRegistry(spies as unknown as MfaRegistry).unknownVerifiedFactors('alice'),
+      renderScopedMfaRegistry(spies).unknownVerifiedFactors('alice'),
     ).resolves.toBeNull();
   });
 
