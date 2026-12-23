@@ -52,9 +52,11 @@ done
 status=0
 docker exec "$NAME" bash /srv/test/run.sh before || status=1
 docker restart "$NAME" >/dev/null
-# Démarrage terminé quand la lecture des secrets a fait un premier essai.
+# Attend l'état réel de l'unité : le journal ne distingue pas les démarrages d'un
+# conteneur. Si elle n'y arrive jamais, run.sh le signale.
 for _ in $(seq 1 60); do
-  docker exec "$NAME" journalctl -b -o cat --no-pager -u lueur-secrets 2>/dev/null | grep -q 'nouvel essai' && break
+  state="$(docker exec "$NAME" systemctl is-active lueur-secrets 2>/dev/null || true)"
+  [[ "$state" == activating ]] && break
   sleep 0.5
 done
 docker exec "$NAME" bash /srv/test/run.sh after || status=1
