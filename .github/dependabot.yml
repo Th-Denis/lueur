@@ -57,9 +57,26 @@ updates:
       # Une seule PR : l'image de Caddy sert au site ET au bouchon du test.
       infra-beta-images:
         patterns: ['*']
-    # Construite par nous, absente de tout registre.
+    # Construites par nous, absentes de tout registre.
     ignore:
       - dependency-name: 'lueur-web'
+      - dependency-name: 'lueur-backup'
+    commit-message:
+      prefix: 'chore(deps)'
+
+  # Image des sauvegardes (ADR 0055 ; accord de Thibaut du 2026-12-23). age,
+  # téléchargé par ADD, n'est PAS suivi : à mettre à jour à la main.
+  - package-ecosystem: docker
+    directory: /infra/beta/backup
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    ignore:
+      # Même version majeure que la base Supabase : montée décidée avec elle.
+      - dependency-name: 'postgres'
+        update-types: ['version-update:semver-major']
     commit-message:
       prefix: 'chore(deps)'
 
