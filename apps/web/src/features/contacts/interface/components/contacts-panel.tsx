@@ -112,8 +112,7 @@ interface VerificationInProgress {
  */
 function sameKeySet(a: ContactKeySet, b: ContactKeySet | null): boolean {
   return (
-    b !== null &&
-    a.keyId === b.keyId &&
+    a.keyId === b?.keyId &&
     a.encryptionPublicKey === b.encryptionPublicKey &&
     a.signingPublicKey === b.signingPublicKey
   );
@@ -387,8 +386,7 @@ export function ContactsPanel({ ownerId, contacts, invitations }: ContactsPanelP
               {/* Comparaison masquée si les clés du contact ont changé depuis
                   son ouverture (relecture 4c, N4). */}
               {verification.state === 'ready' &&
-              verifying !== null &&
-              verifying.userId === contact.userId &&
+              verifying?.userId === contact.userId &&
               sameKeySet(verifying.keys, contact.keys) ? (
                 <SafetyNumberCheck
                   pseudo={contact.pseudo}
@@ -406,11 +404,7 @@ export function ContactsPanel({ ownerId, contacts, invitations }: ContactsPanelP
               // Bouton visible dès que la comparaison n'est pas affichée,
               // y compris si elle a été masquée par un changement de clés
               // (relecture 4c, N5).
-              !(
-                verifying !== null &&
-                verifying.userId === contact.userId &&
-                sameKeySet(verifying.keys, contact.keys)
-              ) &&
+              !(verifying?.userId === contact.userId && sameKeySet(verifying.keys, contact.keys)) &&
               contact.keys !== null &&
               verification.statuses.get(contact.userId) !== 'verified' &&
               verification.statuses.get(contact.userId) !== 'unavailable' ? (
