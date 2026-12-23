@@ -76,7 +76,7 @@ catalog:
   # supabase/functions/_shared/vendor/zod.js, copie en un fichier de zod tel
   # qu'installé par pnpm (empreinte du lockfile), servie à l'Edge Function sans
   # aucune résolution npm par Deno. Déjà présent dans le lockfile (Vite), même version.
-  rolldown: 1.5.0
+  rolldown: 1.5.1
   # CLI Supabase : base locale (Docker), migrations, tests pgTAP. Version figée
   # pour que tous les postes et la CI utilisent les mêmes images Postgres.
   supabase: 3.6.0
@@ -85,7 +85,7 @@ catalog:
   # rien n'est livré au navigateur en dehors du CSS produit.
   '@tailwindcss/postcss': 4.3.5
   tailwindcss: 4.3.5
-  turbo: 2.11.15
+  turbo: 2.11.16
   # TypeScript 6 et non 7 : typescript-eslint 8 exige typescript < 6.1.
   typescript: 6.0.3
   typescript-eslint: 8.76.0
