@@ -2185,7 +2185,10 @@ planifiées ; Supabase Cloud mis en place par la CLI (`db push`, `functions depl
 
 Bêta ([ADR 0054](docs/adr/0054-hebergement-beta.md)) : décrite dans `infra/beta/`, **pas encore
 créée**. OpenTofu décrit l'instance, le pare-feu, les droits, les secrets (sans leurs valeurs) et
-les buckets ; sur l'instance, Caddy (HTTPS) → HAProxy (limite de débit par IP) → le site.
+les buckets ; sur l'instance, Caddy (HTTPS) → HAProxy (limite de débit par IP) → le site. Chaque
+nuit, un conteneur séparé (`infra/beta/backup/`) exporte la base, la chiffre avec une clé publique
+age et l'envoie avec les nouveaux fichiers dans un bucket verrouillé
+([ADR 0055](docs/adr/0055-sauvegardes-chiffrees-beta.md)).
 
 **Limite de débit** : le navigateur n'atteint jamais Supabase directement, toutes les lectures
 passent par le site. Pas de limite de débit par IP en alpha ; celle de la bêta est posée par HAProxy,

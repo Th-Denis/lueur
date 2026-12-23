@@ -13,6 +13,7 @@ mock_provider "scaleway" {
 variables {
   state_passphrase     = "phrase-de-passe-de-test-sans-valeur-0000"
   project_id           = "11111111-1111-1111-1111-111111111111"
+  storage_project_id   = "33333333-3333-3333-3333-333333333333"
   admin_ssh_public_key = "ssh-ed25519 AAAATEST test"
   admin_ip_ranges      = ["203.0.113.7/32"]
 }
@@ -43,6 +44,31 @@ run "instance_only_reads_secrets" {
     condition     = scaleway_iam_policy.instance_reads_secrets.rule[0].project_ids == tolist([var.project_id])
     error_message = "Les droits se limitent au projet de la bêta."
   }
+}
+
+run "backups_are_added_without_deleting" {
+  command = plan
+
+  assert {
+    condition     = scaleway_iam_policy.backup_writes_objects.rule[0].permission_set_names == toset(["ObjectStorageObjectsRead", "ObjectStorageObjectsWrite"])
+    error_message = "L'instance ne doit pas pouvoir effacer une sauvegarde."
+  }
+  assert {
+    condition     = scaleway_iam_policy.backup_writes_objects.rule[0].project_ids == tolist([var.storage_project_id])
+    error_message = "L'écriture se limite au projet de stockage."
+  }
+  assert {
+    condition     = scaleway_object_bucket.backups.project_id == var.storage_project_id && scaleway_object_bucket.audit.project_id == var.storage_project_id
+    error_message = "Les buckets vivent dans le projet de stockage."
+  }
+}
+
+run "refuses_storage_in_the_instance_project" {
+  command = plan
+  variables {
+    storage_project_id = "11111111-1111-1111-1111-111111111111"
+  }
+  expect_failures = [var.storage_project_id]
 }
 
 run "audit_copy_is_locked" {

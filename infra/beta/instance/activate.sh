@@ -124,7 +124,7 @@ if ! switch_to "$TAG"; then
   exit 1
 fi
 rm -f "$RELEASE/settings.last"
-systemctl enable --quiet --now lueur-dispatch.timer lueur-maintenance.timer
+systemctl enable --quiet --now lueur-dispatch.timer lueur-maintenance.timer lueur-backup.timer
 
 # Version de secours : inchangée quand on relance la version déjà active.
 if [[ -n "$previous" && "$previous" != "$TAG" ]]; then
@@ -136,7 +136,7 @@ backup="$(basename "$(readlink "$ROOT/previous" || true)")"
 for release in "$ROOT"/releases/*/; do
   name="$(basename "$release")"
   if [[ "$name" != "$TAG" && "$name" != "$backup" ]]; then
-    docker image rm "lueur-web:$name" >/dev/null 2>&1 || true
+    docker image rm "lueur-web:$name" "lueur-backup:$name" >/dev/null 2>&1 || true
     rm -rf -- "${ROOT:?}/releases/$name"
   fi
 done

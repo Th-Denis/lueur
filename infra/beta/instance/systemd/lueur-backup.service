@@ -1,0 +1,16 @@
+# Sauvegarde chiffrée de la base et des fichiers (ADR 0055).
+[Unit]
+Description=Lueur bêta : sauvegarde
+Requires=docker.service
+After=lueur-site.service
+# Absent tant que les sauvegardes ne sont pas réglées : rien n'est lancé.
+ConditionPathExists=/run/lueur/backup.json
+
+[Service]
+Type=oneshot
+# Exigés par compose.yaml, sans secret.
+EnvironmentFile=/run/lueur/site.conf
+EnvironmentFile=/opt/lueur/current/image.conf
+WorkingDirectory=/opt/lueur/current
+ExecStart=/usr/bin/docker compose -f compose.yaml run --rm -T backup
+TimeoutStartSec=3h

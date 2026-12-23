@@ -82,10 +82,43 @@ services:
     mem_limit: 768m
     cpus: 1.5
 
+  # Lancé chaque nuit par l'unité lueur-backup, jamais avec le site (ADR 0055).
+  backup:
+    profiles: [backup]
+    image: lueur-backup:${LUEUR_IMAGE_TAG:?LUEUR_IMAGE_TAG manquant}
+    pull_policy: never
+    volumes:
+      - type: bind
+        source: /run/lueur/backup.json
+        target: /run/lueur/backup.json
+        read_only: true
+        bind:
+          create_host_path: false
+      # Autorité (publique) de Supabase, pour authentifier la base.
+      - type: bind
+        source: /opt/lueur/supabase-ca.crt
+        target: /run/lueur/supabase-ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      # Contenus déjà chiffrés seulement.
+      - backup-work:/work
+    networks: [backup]
+    read_only: true
+    tmpfs:
+      - /tmp:uid=70,gid=70,mode=700
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 512m
+    cpus: 1
+
 networks:
+  # Ni le site ni les proxys ne joignent la sauvegarde.
+  backup:
   # Caddy ne joint jamais le site directement : pas de chemin sans limite.
   edge:
   app:
 
 volumes:
+  backup-work:
   caddy-data:

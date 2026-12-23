@@ -1,0 +1,10 @@
+# Chaque nuit à 2 h 30 (UTC), avant le redémarrage éventuel de 4 h.
+[Unit]
+Description=Lueur bêta : sauvegarde chaque nuit
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -29,7 +29,7 @@ random() { openssl rand -base64 32 | tr '+/' '-_' | tr -d '='; }
 leaks() {
   local output n=0 name
   output="$("$@" 2>&1)"
-  for name in "${SECRETS[@]}" token; do
+  for name in "${SECRETS[@]}" LUEUR_BACKUP_DB_PASSWORD LUEUR_BACKUP_S3_SECRET_KEY token; do
     grep -qF -- "$(cat "$F/$name")" <<<"$output" && n=$((n + 1))
   done
   echo "$n"
@@ -46,6 +46,8 @@ if [[ "$1" == before ]]; then
   printf '%s' "$(openssl rand -base64 32)" >"$F/LUEUR_SERVER_SECRET"
   printf '%s' "$(random)" >"$F/LUEUR_NOTIFICATION_DISPATCH_SECRET"
   printf '%s' "$(random)" >"$F/LUEUR_REVEAL_CALLER_SECRET"
+  printf '%s' "$(random)" >"$F/LUEUR_BACKUP_DB_PASSWORD"
+  printf '%s' "$(cat /proc/sys/kernel/random/uuid)" >"$F/LUEUR_BACKUP_S3_SECRET_KEY"
   # Caractères que Node, Docker ou un shell pourraient interpréter.
   printf 'a#b"c\\n$HOME`d=%s' "$(random)" >"$F/LUEUR_SMTP_PASSWORD"
   api
@@ -103,6 +105,26 @@ if [[ "$1" == before ]]; then
   check 'version suivante' 0 "$(activate c)"
   check 'version suivante servie' version=c "$(version)"
   check 'ménage : active et précédente gardées' 'a c' "$(ls /opt/lueur/releases | xargs)"
+
+  # Sauvegardes : sans réglage, rien ne se lance ; un réglage oublié est signalé.
+  systemctl start lueur-backup
+  check 'sauvegardes non réglées : rien ne se lance' no "$(systemctl show -P ConditionResult lueur-backup)"
+  echo 'LUEUR_BACKUP_S3_ACCESS_KEY=SCWAAAAAAAAAAAAAAAAA' >>/opt/lueur/settings.conf
+  check 'sauvegardes réglées à moitié : refus' 1 "$(activate c)"
+  {
+    echo "LUEUR_BACKUP_RECIPIENT=age1$(printf 'q%.0s' $(seq 1 58))"
+    echo LUEUR_BACKUP_DB_HOST=base.exemple.fr
+    echo LUEUR_BACKUP_DB_USER=lueur_backup.projet
+  } >>/opt/lueur/settings.conf
+  check 'certificat de la base oublié : refus' 1 "$(activate c)"
+  echo autorite >/opt/lueur/supabase-ca.crt
+  check 'sauvegardes réglées' 0 "$(activate c)"
+  systemctl start lueur-backup
+  check 'sauvegarde lancée avec sa configuration' 'success oui' \
+    "$(systemctl show -P Result lueur-backup) $(journalctl -u lueur-backup -o cat --no-pager | grep -q sauvegarde-lancee && echo oui || echo non)"
+  check 'le site ne reçoit rien des sauvegardes' 0 "$(grep -cE 'BACKUP|SCW_' /run/lueur/runtime.conf)"
+  check 'la sauvegarde ne reçoit pas la clé des secrets' 0 "$(grep -cF "$(cat "$F/token")" /run/lueur/backup.json)"
+  check 'minuterie des sauvegardes active' active "$(systemctl is-active lueur-backup.timer)"
 
   # Pannes de lecture : le site en place ne doit pas bouger.
   echo 403 >"$F/mode"

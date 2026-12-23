@@ -1,12 +1,14 @@
-# Buckets de la bêta (ADR 0054, D5). Leur remplissage (sauvegardes chiffrées,
-# export du journal d'audit) est l'objet d'une étape suivante.
+# Buckets de la bêta (ADR 0054, D5 ; sauvegardes : ADR 0055), dans leur propre
+# projet : le droit d'écrire de la sauvegarde porte sur un projet entier. L'export du
+# journal d'audit est l'objet d'une étape suivante.
 
 resource "scaleway_object_bucket" "backups" {
-  name = "lueur-beta-backups"
-  tags = local.bucket_tags
+  name       = "lueur-beta-backups"
+  project_id = var.storage_project_id
+  tags       = local.bucket_tags
 
-  # Ne peut être activé qu'à la création. Sans verrou, une clé volée sur
-  # l'instance pourrait effacer toutes les sauvegardes, versions comprises.
+  # Ne peut être activé qu'à la création. Sans verrou, une clé volée
+  # pourrait effacer toutes les sauvegardes, versions comprises.
   object_lock_enabled = true
 
   versioning {
@@ -34,7 +36,8 @@ resource "scaleway_object_bucket" "backups" {
 }
 
 resource "scaleway_object_bucket_lock_configuration" "backups" {
-  bucket = scaleway_object_bucket.backups.id
+  bucket     = scaleway_object_bucket.backups.id
+  project_id = var.storage_project_id
 
   rule {
     default_retention {
@@ -47,8 +50,9 @@ resource "scaleway_object_bucket_lock_configuration" "backups" {
 }
 
 resource "scaleway_object_bucket" "audit" {
-  name = "lueur-beta-audit"
-  tags = local.bucket_tags
+  name       = "lueur-beta-audit"
+  project_id = var.storage_project_id
+  tags       = local.bucket_tags
 
   # Ne peut être activé qu'à la création, et impose les versions.
   object_lock_enabled = true
@@ -75,7 +79,8 @@ resource "scaleway_object_bucket" "audit" {
 }
 
 resource "scaleway_object_bucket_lock_configuration" "audit" {
-  bucket = scaleway_object_bucket.audit.id
+  bucket     = scaleway_object_bucket.audit.id
+  project_id = var.storage_project_id
 
   rule {
     default_retention {

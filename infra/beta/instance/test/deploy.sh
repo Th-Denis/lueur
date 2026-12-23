@@ -32,10 +32,16 @@ ENV VERSION=${version} BROKEN=$([[ "$version" == broken ]] && echo 1 || echo 0)
 USER node
 DOCKER
 done
+docker build -q -t lueur-backup:c -f - test/deploy >/dev/null <<DOCKER &
+FROM ${NODE_IMAGE}
+RUN install -d -o 70 -g 70 /work
+USER 70
+CMD ["sh", "-c", "grep -q sslrootcert /run/lueur/backup.json && cat /run/lueur/supabase-ca.crt > /work/ca && touch /tmp/x && echo sauvegarde-lancee"]
+DOCKER
 wait
 for _ in $(seq 1 60); do docker exec "$NAME" docker info >/dev/null 2>&1 && break; sleep 1; done
-docker save lueur-web:a lueur-web:broken lueur-web:c | docker exec -i "$NAME" docker load >/dev/null
-docker image rm lueur-web:a lueur-web:broken lueur-web:c >/dev/null
+docker save lueur-web:a lueur-web:broken lueur-web:c lueur-backup:c | docker exec -i "$NAME" docker load >/dev/null
+docker image rm lueur-web:a lueur-web:broken lueur-web:c lueur-backup:c >/dev/null
 
 for version in a broken c; do
   tar --exclude=test -cf - . | docker exec -i "$NAME" sh -c "

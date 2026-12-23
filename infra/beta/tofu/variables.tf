@@ -23,6 +23,20 @@ variable "project_id" {
   }
 }
 
+variable "storage_project_id" {
+  description = "Projet Scaleway des sauvegardes et du journal d'audit, DISTINCT : l'instance y écrit, sans atteindre l'état d'OpenTofu (ADR 0055, D4)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", var.storage_project_id))
+    error_message = "L'identifiant de projet doit être un UUID."
+  }
+  validation {
+    condition     = var.storage_project_id != var.project_id
+    error_message = "Le projet de stockage doit être distinct de celui de l'instance."
+  }
+}
+
 variable "region" {
   description = "Région Scaleway (Union européenne, specs § 3)."
   type        = string
