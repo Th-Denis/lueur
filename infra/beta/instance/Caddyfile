@@ -63,3 +63,16 @@
 	# l'adresse vue sur la connexion. Le client ne peut pas choisir la sienne.
 	reverse_proxy haproxy:8081
 }
+
+# En clair : les pages sont renvoyées en HTTPS, l'API est refusée. Une
+# redirection cacherait qu'un appel vient de partir en clair (ASVS 4.1.2).
+{$LUEUR_PLAIN_ADDRESS} {
+	# `handle` : sans lui, Caddy ferait passer la redirection avant le refus.
+	@api path /api /api/*
+	handle @api {
+		respond 403
+	}
+	handle {
+		redir https://{host}{uri} permanent
+	}
+}

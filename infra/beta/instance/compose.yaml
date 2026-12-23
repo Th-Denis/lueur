@@ -16,6 +16,8 @@ services:
     restart: unless-stopped
     environment:
       LUEUR_SITE_HOST: ${LUEUR_SITE_HOST:?LUEUR_SITE_HOST manquant}
+      # Même site, port 80. Variable à part : le test sert le site en clair.
+      LUEUR_PLAIN_ADDRESS: http://${LUEUR_SITE_HOST}
     ports:
       # IPv4 seulement : l'adresse du client doit arriver intacte (ADR 0054, D1).
       - '0.0.0.0:80:80'

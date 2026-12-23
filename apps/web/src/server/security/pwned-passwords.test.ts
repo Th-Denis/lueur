@@ -73,6 +73,7 @@ describe('createPwnedPasswordChecker', () => {
     expect(init?.headers).toMatchObject({ 'Add-Padding': 'true' });
     expect(JSON.stringify(init?.headers)).not.toContain(PASSWORD);
     expect(init?.cache).toBe('no-store');
+    expect(init?.redirect).toBe('error');
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     expect(PWNED_PASSWORDS_TIMEOUT_MS).toBe(2000);
   });

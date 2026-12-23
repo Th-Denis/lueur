@@ -62,6 +62,17 @@ export const SESSION_COOKIE_OPTIONS: CookieOptionsWithName = {
   path: '/',
 };
 
+/**
+ * `fetch` des clients Supabase : une redirection est une erreur, les jetons
+ * et la clé service_role ne suivent jamais un hôte imprévu (ASVS 15.3.2).
+ *
+ * @param input - Adresse ou requête.
+ * @param init - Options de la requête.
+ * @returns La réponse.
+ */
+export const fetchWithoutRedirect: typeof fetch = (input, init) =>
+  fetch(input, { ...init, redirect: 'error' });
+
 /** Accès minimal aux cookies, commun aux actions, aux routes et au proxy. */
 export interface CookieAccess {
   /** Tous les cookies de la requête. */
@@ -84,6 +95,7 @@ export function createUserSupabaseClientWithCookies(
 ): LueurSupabaseClient {
   const environment = getServerEnvironment();
   return createServerClient<Database>(environment.SUPABASE_URL, environment.SUPABASE_ANON_KEY, {
+    global: { fetch: fetchWithoutRedirect },
     cookieOptions: SESSION_COOKIE_OPTIONS,
     cookies: {
       getAll: () => cookieAccess.getAll(),
@@ -155,6 +167,7 @@ export async function createUserSupabaseClient(): Promise<LueurSupabaseClient> {
 export function createEphemeralSupabaseClient(): LueurSupabaseClient {
   const environment = getServerEnvironment();
   return createClient<Database>(environment.SUPABASE_URL, environment.SUPABASE_ANON_KEY, {
+    global: { fetch: fetchWithoutRedirect },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 }
@@ -175,6 +188,7 @@ export function createEphemeralSupabaseClient(): LueurSupabaseClient {
 export function createServiceSupabaseClient(): LueurSupabaseClient {
   const environment = getServerEnvironment();
   return createClient<Database>(environment.SUPABASE_URL, environment.SUPABASE_SERVICE_ROLE_KEY, {
+    global: { fetch: fetchWithoutRedirect },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 }

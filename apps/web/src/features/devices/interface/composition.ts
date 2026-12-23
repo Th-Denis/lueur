@@ -10,11 +10,13 @@
 // Fait échouer le build si ce module est importé côté client (relecture 3b, N5).
 import 'server-only';
 
+import { getServerEnvironment } from '../../../server/config/environment';
 import {
   createEphemeralSupabaseClient,
   createServiceSupabaseClient,
   createUserSupabaseClient,
 } from '../../../server/supabase/clients';
+import { sessionTokenIssuer } from '../../../server/supabase/session-token';
 import { createAuthDependencies } from '../../auth/interface/composition';
 import type { DeviceDependencies } from '../application/ports';
 import {
@@ -33,7 +35,10 @@ export async function createDeviceDependencies(): Promise<DeviceDependencies> {
   return {
     auth: await createAuthDependencies(),
     devices: createSupabaseDeviceRegistry(await createUserSupabaseClient()),
-    proofSessions: createSupabaseProofSessionOpener(createEphemeralSupabaseClient),
+    proofSessions: createSupabaseProofSessionOpener(
+      createEphemeralSupabaseClient,
+      sessionTokenIssuer(getServerEnvironment().SUPABASE_URL),
+    ),
     reauthentications: createSupabaseReauthenticationRecorder(createServiceSupabaseClient()),
   };
 }

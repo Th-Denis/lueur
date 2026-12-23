@@ -52,11 +52,12 @@ interface RouteContext {
  * Pourquoi un contrôle d'origine sur une simple lecture : elle peut poser le
  * gel définitif (première livraison). Une page tierce qui forcerait cette
  * requête (balise `<img>`) ne lirait rien, et les cookies `SameSite=Lax` ne
- * suivent pas une telle requête ; `Sec-Fetch-Site`, quand le navigateur
- * l'envoie, doit en plus valoir `same-origin` (seconde barrière). Une adresse
- * saisie dans la barre d'adresse (`none`) est donc refusée aussi : seule
- * l'application lit cette route. Un navigateur ancien qui n'envoie pas
- * l'en-tête passe ce contrôle (limite connue N4 de l'ADR 0018).
+ * suivent pas une telle requête ; `Sec-Fetch-Site` doit en plus valoir
+ * `same-origin` (seconde barrière). Une adresse saisie dans la barre
+ * d'adresse (`none`) est donc refusée aussi : seule l'application lit cette
+ * route. En-tête absent : refusé (ASVS 3.5.3). Tous les navigateurs capables
+ * d'afficher le site l'envoient (Tailwind 4 demande déjà Safari 16.4,
+ * première version à le faire).
  *
  * Pourquoi pas `server/http/same-origin.ts` comme la route d'envoi : il exige
  * l'en-tête `Origin`, qu'un navigateur n'envoie pas sur un `GET` de même
@@ -69,7 +70,7 @@ interface RouteContext {
  */
 export async function GET(request: NextRequest, context: RouteContext): Promise<Response> {
   const fetchSite = request.headers.get('sec-fetch-site');
-  if (fetchSite !== null && fetchSite !== 'same-origin') {
+  if (fetchSite !== 'same-origin') {
     return new Response(null, { status: 403, headers: BASE_HEADERS });
   }
   const result = await revealItemMedia(
@@ -90,7 +91,8 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
       // lecture à maxPartEnvelopeBytes(part) ; il ne s'y fie jamais.
       'Content-Length': String(result.envelope.size),
       // Jamais affiché ni enregistré tel quel par le navigateur.
-      'Content-Disposition': 'attachment',
+      // Nom fixe : sans lui, le navigateur en tirerait un de l'adresse (ASVS 5.4.1).
+      'Content-Disposition': 'attachment; filename="lueur.bin"',
     },
   });
 }

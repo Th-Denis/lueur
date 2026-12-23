@@ -474,6 +474,13 @@ function fakeAnonClient(settings: AuthSettings) {
   return { client: { auth } as unknown as LueurSupabaseClient, auth, calls };
 }
 
+/** Contexte d'un jeton de notre projet. */
+const CONTEXT = {
+  iss: 'https://projet.example/auth/v1',
+  aud: 'authenticated',
+  role: 'authenticated',
+};
+
 describe('createSupabaseProofSessionOpener', () => {
   let settings: AuthSettings;
 
@@ -481,7 +488,7 @@ describe('createSupabaseProofSessionOpener', () => {
     settings = {
       signInError: null,
       totpError: null,
-      claims: { session_id: PROOF_SESSION_ID, sub: SESSION.userId },
+      claims: { ...CONTEXT, session_id: PROOF_SESSION_ID, sub: SESSION.userId },
       claimsError: null,
       signOutError: null,
     };
@@ -496,7 +503,11 @@ describe('createSupabaseProofSessionOpener', () => {
   async function open(totp: { factorId: string; code: string } | null = null) {
     const fake = fakeAnonClient(settings);
     const factory = vi.fn(() => fake.client);
-    const result = await createSupabaseProofSessionOpener(factory).open(EMAIL, PASSWORD, totp);
+    const result = await createSupabaseProofSessionOpener(factory, CONTEXT.iss).open(
+      EMAIL,
+      PASSWORD,
+      totp,
+    );
     return { result, fake, factory };
   }
 
@@ -527,7 +538,7 @@ describe('createSupabaseProofSessionOpener', () => {
   it('crée un client NEUF à chaque ouverture (aucun état partagé entre requêtes)', async () => {
     // Arrange
     const factory = vi.fn(() => fakeAnonClient(settings).client);
-    const opener = createSupabaseProofSessionOpener(factory);
+    const opener = createSupabaseProofSessionOpener(factory, CONTEXT.iss);
 
     // Act
     await opener.open(EMAIL, PASSWORD, null);
@@ -535,6 +546,22 @@ describe('createSupabaseProofSessionOpener', () => {
 
     // Assert
     expect(factory).toHaveBeenCalledTimes(2);
+  });
+
+  it('jeton d’un autre contexte : session fermée, unavailable', async () => {
+    // Arrange
+    settings.claims = {
+      ...CONTEXT,
+      iss: 'https://autre.example/auth/v1',
+      session_id: PROOF_SESSION_ID,
+    };
+
+    // Act
+    const { result, fake } = await open();
+
+    // Assert
+    expect(result).toEqual({ outcome: 'unavailable' });
+    expect(fake.calls).toContain('signOut {"scope":"local"}');
   });
 
   it('avec MFA : prouve le TOTP sur la même session avant de lire les claims', async () => {

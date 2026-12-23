@@ -326,6 +326,7 @@ test.describe('alerte sur des refus de livraison (ADR 0040)', () => {
     // Arrange : 20 vrais refus (seuil exact), par la route de révélation.
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const refused = await page.request.get(`/api/item-reveal/${UNKNOWN_ITEM_ID}/photo`, {
+        headers: { 'sec-fetch-site': 'same-origin' },
         failOnStatusCode: false,
         maxRedirects: 0,
       });

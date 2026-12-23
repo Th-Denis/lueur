@@ -148,7 +148,8 @@ par jour, reste loin du plafond ; au-delà, l'usage ressemble à une aspiration.
   vit 60 s et ne donne qu'un fichier chiffré, lisible de toute façon par l'opérateur du stockage.
   À l'auto-hébergement (Scaleway, Terraform), la passerelle sera configurée pour ne pas
   journaliser la requête des chemins `/storage/v1/object/sign/`.
-- **`Sec-Fetch-Site` absent (N4).** Un navigateur ancien qui n'envoie pas cet en-tête passe le
+- **`Sec-Fetch-Site` absent (N4).** _Levée le 2026-12-23 : l'absence de l'en-tête est refusée (403),
+  lot E de la grille ASVS._ À l'origine : un navigateur ancien qui n'envoie pas cet en-tête passe le
   contrôle d'origine ; les cookies `SameSite=Lax` restent la première barrière, et une telle
   requête ne peut poser un gel que sur une case déjà ouverte pour ce destinataire. Une URL saisie
   dans la barre d'adresse (`Sec-Fetch-Site: none`) est refusée : seule l'application lit cette

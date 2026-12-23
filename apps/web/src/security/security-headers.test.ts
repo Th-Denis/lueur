@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { SECURITY_HEADERS } from './security-headers';
+import { NO_STORE_HEADER, PRIVATE_PAGES_SOURCE, SECURITY_HEADERS } from './security-headers';
 
 /** Retrouve la valeur d'un en-tête, sans tenir compte de la casse. */
 function headerValue(name: string): string | undefined {
@@ -43,5 +43,37 @@ describe('SECURITY_HEADERS', () => {
     const names = SECURITY_HEADERS.map((header) => header.key.toLowerCase());
 
     expect(new Set(names).size).toBe(names.length);
+  });
+});
+
+describe('PRIVATE_PAGES_SOURCE (ASVS 14.3.2)', () => {
+  const pattern = new RegExp(`^${PRIVATE_PAGES_SOURCE}$`);
+
+  it('interdit toute copie', () => {
+    expect(NO_STORE_HEADER).toEqual({ key: 'Cache-Control', value: 'private, no-store' });
+  });
+
+  it.each([
+    '/',
+    '/espace',
+    '/calendriers/abc',
+    '/auth/callback',
+    '/icons',
+    '/page.future',
+    '/sw.jsx',
+  ])('couvre %s', (path) => {
+    expect(pattern.test(path)).toBe(true);
+  });
+
+  it.each([
+    '/_next/static/chunks/a.js',
+    '/api/item-reveal/x/photo',
+    '/icons/icon-192.png',
+    '/sw.js',
+    '/icon.svg',
+    '/apple-icon.png',
+    '/manifest.webmanifest',
+  ])('laisse %s poser le sien', (path) => {
+    expect(pattern.test(path)).toBe(false);
   });
 });

@@ -256,6 +256,14 @@ const environmentSchema = z
         message: 'valeur de développement interdite en production',
       });
     }
+    // Supabase : https, sauf pile locale des tests e2e. En clair, les jetons et
+    // la clé service_role seraient lisibles sur le réseau (ASVS 12.3.1).
+    if (URL.canParse(environment.SUPABASE_URL)) {
+      const supabase = new URL(environment.SUPABASE_URL);
+      if (supabase.protocol !== 'https:' && !LOOPBACK_HOSTS.has(supabase.hostname)) {
+        context.addIssue({ code: 'custom', path: ['SUPABASE_URL'], message: 'https requis' });
+      }
+    }
     // Have I Been Pwned : https, sauf bouchon local des tests e2e. Une valeur
     // invalide est déjà signalée par `z.url()` : elle n'est pas analysée ici,
     // pour ne jamais lever une erreur qui la contiendrait (bug 1, règle 5).

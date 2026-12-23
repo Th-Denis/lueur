@@ -9,6 +9,8 @@ services:
     logging: *plain
   caddy:
     logging: *plain
+    environment:
+      LUEUR_PLAIN_ADDRESS: http://clair.test
     ports: !override # 0.0.0.0 pour connlimit.sh seulement, dans la CI.
       - '${LUEUR_TEST_BIND:-127.0.0.1}:18080:80'
   web:

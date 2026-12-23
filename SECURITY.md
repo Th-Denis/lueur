@@ -1312,9 +1312,8 @@ parcours : [ARCHITECTURE.md](ARCHITECTURE.md#révélation-des-fichiers-chiffrés
   (50 Mio + 41 pour le fichier principal depuis les vidéos, ADR 0037) et coupe le flux s'il la
   dépasse.
 - **Contrôle d'origine de la route** : une simple lecture peut poser le gel, d'où
-  `Sec-Fetch-Site: same-origin` exigé quand l'en-tête est présent (une adresse saisie, `none`, est
-  refusée), en plus des cookies `SameSite=Lax`. Limite : voir N4 dans
-  [Limites assumées](#limites-assumées).
+  `Sec-Fetch-Site: same-origin` exigé (en-tête absent ou adresse saisie, `none` : refus), en plus des
+  cookies `SameSite=Lax`.
 - **Dépendances de la fonction** (relecture 6, B1 ; règle 9) : edge-runtime résout les
   spécificateurs `npm:` au démarrage, hors du lockfile pnpm, et ignore `deno.lock`, alors que la
   fonction détient la clé service_role. Elle n'importe donc **aucun paquet distant** : pas de
@@ -2091,11 +2090,13 @@ Supabase Cloud** (étape 9).
   (règle 11) ; le jeton vit 60 s et ne donne qu'un fichier chiffré, lisible de toute façon par
   l'opérateur du stockage. **À faire** à l'auto-hébergement (Scaleway, OpenTofu) : configurer la
   passerelle pour ne pas journaliser la requête des chemins `/storage/v1/object/sign/`.
-- **`Sec-Fetch-Site` absent** (relecture 6, N4) : un navigateur ancien qui n'envoie pas cet
-  en-tête passe le contrôle d'origine de `GET /api/item-reveal/…` ; les cookies `SameSite=Lax`
-  restent la première barrière, et une telle requête ne peut poser un gel que sur une case déjà
-  ouverte pour ce destinataire (elle ne lit rien : la réponse n'est pas lisible par une page
-  tierce).
+- **Exceptions imprévues** (ASVS 16.3.4) : `instrumentation.ts` n'émet qu'un code fixe, mais Next.js
+  écrit lui-même le message, la pile et les propriétés de l'erreur sur la sortie du serveur. Nos
+  erreurs typées ne doivent donc jamais porter de donnée (règle 5).
+- **Contexte des jetons** (ASVS 9.2.3) : le site et `reveal-item` exigent `iss`
+  (`SUPABASE_URL` + `/auth/v1`), `aud` et `role`. Un domaine propre à Supabase changerait l'émetteur :
+  `session_token_unexpected` signalerait alors que toutes les sessions sont refusées. PostgREST ne
+  vérifie pas `aud` sans `jwt-aud` : à régler à l'auto-hébergement.
 - **Items abandonnés et fichiers orphelins** (étape 8a, ADR 0022) : un item resté `pending` et un
   calendrier supprimé restent en base (chiffrés, inaccessibles) jusqu'à 25 h, puis leurs fichiers
   jusqu'à une heure de plus ; une purge après confirmation ou retrait qui échoue laisse ses

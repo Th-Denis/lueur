@@ -165,6 +165,9 @@ export function readRevealConfiguration(
   };
 }
 
+/** Audience et rôle des jetons d'un utilisateur connecté. */
+const AUTHENTICATED = 'authenticated';
+
 /**
  * Lit l'identifiant de session dans la charge utile d'un jeton DÉJÀ vérifié
  * par Supabase Auth (claim `session_id`).
@@ -175,10 +178,15 @@ export function readRevealConfiguration(
  * l'identifiant de session, nécessaire à `authorize_item_delivery` pour
  * exiger un appareil vérifié et l'étape MFA.
  *
+ * L'audience, le rôle et l'émetteur sont exigés aussi (ASVS 9.2.3) : un jeton
+ * émis pour un autre contexte est refusé même s'il est bien signé.
+ *
  * @param accessToken - Jeton JWT.
- * @returns L'identifiant, ou `null` si la charge utile est illisible.
+ * @param issuer - Émetteur attendu, ou `null` pour ne pas le comparer.
+ * @returns L'identifiant, ou `null` si la charge utile est illisible ou d'un
+ *   autre contexte.
  */
-function readSessionId(accessToken: string): string | null {
+function readSessionId(accessToken: string, issuer: string | null): string | null {
   const payload = accessToken.split('.')[1];
   if (payload === undefined) {
     return null;
@@ -188,7 +196,17 @@ function readSessionId(accessToken: string): string | null {
     const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
     const claims = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='))) as {
       readonly session_id?: unknown;
+      readonly iss?: unknown;
+      readonly aud?: unknown;
+      readonly role?: unknown;
     };
+    if (
+      claims.aud !== AUTHENTICATED ||
+      claims.role !== AUTHENTICATED ||
+      (issuer !== null && claims.iss !== issuer)
+    ) {
+      return null;
+    }
     return typeof claims.session_id === 'string' && UUID_PATTERN.test(claims.session_id)
       ? claims.session_id
       : null;
@@ -249,6 +267,9 @@ async function readJson(response: Response): Promise<unknown> {
  */
 export function createRevealDependencies(configuration: RevealConfiguration): RevealDependencies {
   const base = configuration.supabaseUrl.replace(/\/+$/, '');
+  // Pile locale : la fonction joint Supabase par `kong`, alors que les jetons
+  // citent l'adresse publique (127.0.0.1) ; l'émetteur n'y est pas comparé.
+  const issuer = isLocalSupabase(base) ? null : `${base}/auth/v1`;
   const serviceHeaders = {
     apikey: configuration.serviceRoleKey,
     Authorization: `Bearer ${configuration.serviceRoleKey}`,
@@ -289,7 +310,7 @@ export function createRevealDependencies(configuration: RevealConfiguration): Re
         // invalide (refus fermé dans les deux cas).
         throw new Error('Réponse d’authentification inattendue.');
       }
-      const sessionId = readSessionId(accessToken);
+      const sessionId = readSessionId(accessToken, issuer);
       if (sessionId === null) {
         return null;
       }

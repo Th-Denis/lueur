@@ -1394,8 +1394,8 @@ sequenceDiagram
 ```
 
 1. **Route de notre origine** (`app/api/item-reveal/[itemId]/[part]/route.ts`) : le navigateur ne
-   détient pas son jeton et ne parle pas à Supabase. La route refuse un `Sec-Fetch-Site` autre que
-   `same-origin`, puis `revealItemMedia` (`features/calendars/application/item-reveal.ts`) exige la
+   détient pas son jeton et ne parle pas à Supabase. La route refuse un `Sec-Fetch-Site` absent ou autre
+   que `same-origin`, puis `revealItemMedia` (`features/calendars/application/item-reveal.ts`) exige la
    session et l'étape MFA, revalide `{ itemId, part }` par Zod et consomme le compteur
    `item_download` par IP (`download-limit.ts`).
 2. **Edge Function** (`edge-revealer.ts` côté web) : `POST {SUPABASE_URL}/functions/v1/reveal-item`

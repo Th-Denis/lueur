@@ -253,6 +253,18 @@ describe('parseServerEnvironment en production', () => {
     },
   );
 
+  it('exige https pour Supabase, sans citer l’adresse', () => {
+    // Act
+    const error = configurationError({
+      ...PRODUCTION,
+      SUPABASE_URL: 'http://supabase-interne.example',
+    });
+
+    // Assert
+    expect(error.variableNames).toContain('SUPABASE_URL');
+    expect(error.message).not.toContain('supabase-interne');
+  });
+
   it('n’exige pas https hors production', () => {
     expect(
       parseServerEnvironment({ ...VALID, LUEUR_HIBP_API_URL: 'http://hibp.example' })

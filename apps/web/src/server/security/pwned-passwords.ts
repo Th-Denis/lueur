@@ -67,6 +67,8 @@ export function createPwnedPasswordChecker(
           signal: AbortSignal.timeout(PWNED_PASSWORDS_TIMEOUT_MS),
           // Jamais de cache partagé pour cette requête.
           cache: 'no-store',
+          // Le préfixe d'empreinte ne suit jamais un hôte imprévu (ASVS 15.3.2).
+          redirect: 'error',
         });
         if (!response.ok) {
           reportTechnicalEvent('warn', 'pwned_passwords_unavailable');
