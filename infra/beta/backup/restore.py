@@ -17,13 +17,11 @@ références, puis copie des fichiers.
 import argparse
 import getpass
 import hashlib
-import json
 import os
 import re
 import subprocess
 import sys
 import urllib.error
-from datetime import datetime, timezone
 from pathlib import Path
 
 import common
@@ -239,24 +237,14 @@ def restore_media(tools, url, key):
 
 
 def available_dumps(tools):
-    """Sauvegardes de la base : nom et date de dépôt DONNÉE PAR LE SERVEUR.
-
-    Le nom est choisi par l'instance ; la date de dépôt, non.
-    """
-    listing = tools.rclone(
-        "lsjson", "--files-only", "--use-server-modtime", f"s3:{common.BUCKET}/db"
-    )
-    return {
-        entry["Name"]: datetime.fromisoformat(entry["ModTime"])
-        for entry in sorted(json.loads(listing), key=lambda entry: entry["Name"])
-        if DUMP_NAME.fullmatch(entry["Name"])
-    }
+    """Sauvegardes de la base, de la plus ancienne à la plus récente."""
+    return tools.deposits(f"{common.BUCKET}/db", DUMP_NAME)
 
 
 def replaced(dump, uploaded):
     """Un dépôt suit son nom de quelques minutes. Sinon : fichier fabriqué ou remplacé."""
-    named = datetime.strptime(DUMP_NAME.fullmatch(dump)[1], "%Y%m%dT%H%M%S%z")
-    return abs((uploaded - named).total_seconds()) > common.MAX_UPLOAD_DELAY
+    named = common.named_date(DUMP_NAME.fullmatch(dump)[1])
+    return named is None or abs((uploaded - named).total_seconds()) > common.MAX_UPLOAD_DELAY
 
 
 def choose_dump(dumps, wanted, ignore_date=False):

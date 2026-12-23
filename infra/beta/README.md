@@ -145,6 +145,35 @@ docker run --rm -it --read-only --tmpfs /tmp:uid=70,mode=700 -v /work \
   `restore.py --ignore-date <nom>` l'accepte ; ne s'en servir que pour un fichier retrouvé soi-même.
 - **Après un simple essai** : supprimer le projet Supabase d'essai, il contient des données réelles.
 
+## Journal de sécurité
+
+Copié toutes les 15 minutes dans un bucket verrouillé
+([ADR 0056](../../docs/adr/0056-copie-verrouillee-du-journal.md)), dès que les sauvegardes sont
+réglées. Suivi : `journalctl -u lueur-audit`.
+
+**Vérifier chaque semaine**, en même temps que la sauvegarde, et après tout incident. Même clé
+Scaleway temporaire et même clé privée ; compte de base en lecture seule :
+
+```bash
+docker run --rm -it --memory 2g --read-only --tmpfs /tmp:uid=70,mode=700 -v /work \
+  -v "<dossier du certificat>:/restore:ro" \
+  -e LUEUR_AUDIT_DB_HOST=<pooler> -e LUEUR_AUDIT_DB_USER=lueur_backup.<ref> \
+  -e LUEUR_RESTORE_S3_ACCESS_KEY=<SCW…> lueur-backup audit_check.py
+```
+
+- « EFFACÉ » ou « MODIFIÉ » : quelqu'un a contourné la protection de la base. Traiter comme un
+  incident ([procédure](../../docs/securite/incident.md)) ; l'événement d'origine est affiché.
+- « BASE ILLISIBLE » : relancer avant de conclure. Une simple coupure fait ressortir tous les
+  événements copiés comme effacés.
+- « AUCUNE COPIE » : instance arrêtée, ou copie empêchée. Comparer avec `journalctl`. Une fois la
+  cause connue, `--since AAAA-MM-JJ` tait les périodes précédentes et leurs événements jamais copiés,
+  jamais un effacement.
+- « COPIE SUSPECTE » ou « COPIES CONTRADICTOIRES » : l'instance a pu être piratée. Un envoi
+  répété par erreur réseau peut aussi laisser une ancienne version, au contenu identique. Une fausse
+  copie examinée, que le verrou empêche de retirer, s'écarte par `--ignore <nom>`.
+- Après une restauration, les événements postérieurs à la sauvegarde ressortent comme effacés : c'est
+  attendu.
+
 ## Exploitation
 
 - **Déployer** : la même commande, depuis un commit de `main`. Les migrations et les Edge Functions
@@ -184,10 +213,14 @@ docker run --rm -it --read-only --tmpfs /tmp:uid=70,mode=700 -v /work \
 - [ ] Alerte si aucune sauvegarde n'a réussi depuis 26 heures (`last-success`, dans le volume de travail)
 - [ ] Alerte si un objet de `db/` a une ancienne version : cela ne doit jamais arriver
 - [ ] Avec la clé du bucket : effacer une version, raccourcir un verrou et agir depuis une autre adresse
-      doivent être refusés
+      doivent être refusés ; vérifier aussi qu'un fichier remplacé, ou masqué par un marqueur de
+      suppression, est signalé par `audit_check.py`, et qu'un nom de 300 caractères ou
+      `<nom d'une copie>/x` ne l'arrête pas ;
+      essayer aussi un nom contenant un caractère de contrôle (`\x01`), qui pourrait empêcher de lister
+      le bucket, donc de copier et de vérifier. **À régler avant `COMPLIANCE`** si c'est le cas
 - [ ] Politique de confidentialité : Scaleway comme hébergeur des sauvegardes, et la durée réelle
       (37 jours environ, et non 30)
-- [ ] Export du journal d'audit ; vérifier en `GOVERNANCE` que l'expiration automatique n'efface pas
+- [ ] Copie du journal d'audit : première copie réelle et `audit_check.py` ; vérifier en `GOVERNANCE` que l'expiration automatique n'efface pas
       une version encore verrouillée ; puis verrou `COMPLIANCE`
 - [ ] Journaux et alertes dans Cockpit
 - [ ] Supabase Pro et bascule du nom principal

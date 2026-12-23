@@ -35,6 +35,7 @@ done
 docker build -q -t lueur-backup:c -f - test/deploy >/dev/null <<DOCKER &
 FROM ${NODE_IMAGE}
 RUN install -d -o 70 -g 70 /work
+RUN printf '#!/bin/sh\ngrep -q sslrootcert /run/lueur/backup.json && echo journal-copie\n' > /usr/local/bin/audit_export.py && chmod 755 /usr/local/bin/audit_export.py
 USER 70
 CMD ["sh", "-c", "grep -q sslrootcert /run/lueur/backup.json && cat /run/lueur/supabase-ca.crt > /work/ca && touch /tmp/x && echo sauvegarde-lancee"]
 DOCKER

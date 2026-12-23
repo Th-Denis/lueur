@@ -88,14 +88,16 @@ services:
     image: lueur-backup:${LUEUR_IMAGE_TAG:?LUEUR_IMAGE_TAG manquant}
     pull_policy: never
     volumes:
-      - type: bind
+      - &backup-config
+        type: bind
         source: /run/lueur/backup.json
         target: /run/lueur/backup.json
         read_only: true
         bind:
           create_host_path: false
       # Autorité (publique) de Supabase, pour authentifier la base.
-      - type: bind
+      - &database-ca
+        type: bind
         source: /opt/lueur/supabase-ca.crt
         target: /run/lueur/supabase-ca.crt
         read_only: true
@@ -111,6 +113,24 @@ services:
     security_opt: ['no-new-privileges:true']
     mem_limit: 512m
     cpus: 1
+
+  # Lancé toutes les 15 minutes par l'unité lueur-audit (ADR 0056).
+  audit:
+    profiles: [backup]
+    image: lueur-backup:${LUEUR_IMAGE_TAG:?LUEUR_IMAGE_TAG manquant}
+    pull_policy: never
+    command: [audit_export.py]
+    volumes:
+      - *backup-config
+      - *database-ca
+    networks: [backup]
+    read_only: true
+    tmpfs:
+      - /tmp:uid=70,gid=70,mode=700
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 256m
+    cpus: 0.5
 
 networks:
   # Ni le site ni les proxys ne joignent la sauvegarde.
