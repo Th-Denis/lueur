@@ -34,7 +34,7 @@ de développement correspondantes sont dans [CLAUDE.md](CLAUDE.md) et dans la se
 > l'Edge Function de révélation réservée au serveur du site (N1, ADR 0052 : implémentée, pas
 > encore déployée),
 > limite de débit par IP (ADR 0054, D2 : configurée, pas encore déployée), sauvegardes quotidiennes
-> chiffrées et restauration testée (voir « Conditions de mise en ligne de la bêta » dans les
+> chiffrées (ADR 0055 : écrites, restauration essayée en local, pas encore déployées ; voir « Conditions de mise en ligne de la bêta » dans les
 > limites assumées). Ce modèle de menace décrit la cible ; chaque
 > protection est marquée comme **en place** ou **prévue** avec l'étape du plan de développement
 > qui la livre.
@@ -1797,8 +1797,8 @@ items et calendriers purgés et ceux des révisions remplacées.
 **Durées qui en découlent** (à citer dans la politique de confidentialité, étape 9) : un
 calendrier supprimé disparaît de la base **sous 25 heures**, et ses fichiers chiffrés dans
 **l'heure suivante** (plus longtemps en cas d'échec répété du stockage). Les **sauvegardes** de la
-base peuvent en garder des copies (chiffrées de bout en bout pour les photos et les titres) au-delà,
-selon leur durée de conservation, **à fixer à l'étape 9**. Les destinataires perdent
+base peuvent en garder des copies (chiffrées de bout en bout pour les photos et les titres) au-delà :
+**37 jours environ** pour celles de la bêta ([ADR 0055](docs/adr/0055-sauvegardes-chiffrees-beta.md)). Les destinataires perdent
 définitivement les photos d'un calendrier supprimé, même déjà vues (voir « Suppression d'un
 calendrier » dans les limites assumées).
 

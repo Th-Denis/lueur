@@ -25,3 +25,12 @@ LUEUR_MAIL_FROM=noreply@lueur.photo
 # LUEUR_VAPID_PRIVATE_KEY dans Secret Manager.
 # LUEUR_VAPID_PUBLIC_KEY=
 # LUEUR_VAPID_SUBJECT=mailto:
+
+# Sauvegardes (ADR 0055), obligatoires avant l'ouverture. Les quatre ensemble,
+# avec les deux secrets LUEUR_BACKUP_* et le fichier supabase-ca.crt.
+# LUEUR_BACKUP_S3_ACCESS_KEY : identifiant (non secret) de la clé du bucket.
+# LUEUR_BACKUP_RECIPIENT : clé PUBLIQUE age ; la privée ne vient jamais ici.
+# LUEUR_BACKUP_S3_ACCESS_KEY=
+# LUEUR_BACKUP_RECIPIENT=
+# LUEUR_BACKUP_DB_HOST=
+# LUEUR_BACKUP_DB_USER=lueur_backup.<ref du projet>

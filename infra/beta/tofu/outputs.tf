@@ -14,3 +14,8 @@ output "instance_application_id" {
   description = "Application IAM pour laquelle créer, à la main, la clé de lecture des secrets."
   value       = scaleway_iam_application.instance.id
 }
+
+output "backup_application_id" {
+  description = "Application IAM pour laquelle créer, à la main, la clé du bucket des sauvegardes."
+  value       = scaleway_iam_application.backup.id
+}

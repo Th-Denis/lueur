@@ -7,7 +7,8 @@ secrets de la version active (copie de /opt/lueur/settings.conf), et produit dan
 
 - runtime.conf    : configuration lue par Node (uid 1000, mode 400) ;
 - internal-header : en-tête des routes internes, lu par curl (root, mode 400) ;
-- site.conf       : nom public, pour Caddy (aucun secret).
+- site.conf       : nom public, pour Caddy (aucun secret) ;
+- backup.json     : configuration des sauvegardes (ADR 0055), si elles sont réglées.
 
 /run est en mémoire : rien de secret n'est écrit sur le disque, sauf la clé de
 lecture elle-même (root, mode 600).
@@ -36,9 +37,12 @@ from pathlib import Path
 API = "https://api.scaleway.com"
 KEY_FILE = Path("/etc/lueur/secret-manager-token")
 SETTINGS_FILE = Path("/opt/lueur/current/settings.conf")
+# Autorité (publique) qui authentifie la base Supabase pour les sauvegardes.
+DATABASE_CA = Path("/opt/lueur/supabase-ca.crt")
 OUTPUT_DIR = Path("/run/lueur")
-# Utilisateur `node` de l'image du site.
+# Utilisateur `node` de l'image du site, `postgres` de celle des sauvegardes.
 SITE_UID = 1000
+BACKUP_UID = 70
 # Attente entre deux essais, en secondes, quand l'API ne répond pas.
 RETRY_DELAYS = (2, 5, 10, 30)
 
@@ -57,6 +61,12 @@ SECRETS = {
 }
 # Demandée seulement si la clé publique figure dans les réglages.
 VAPID_SECRET = {"LUEUR_VAPID_PRIVATE_KEY": r"[A-Za-z0-9_-]{43}"}
+# Demandée seulement si les sauvegardes sont réglées (ADR 0055).
+BACKUP_SECRETS = {
+    "LUEUR_BACKUP_DB_PASSWORD": r"[A-Za-z0-9_-]{32,}",
+    # Distincte de la clé qui lit les secrets : elle n'ouvre que le bucket.
+    "LUEUR_BACKUP_S3_SECRET_KEY": r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+}
 
 # Réglages non secrets admis. Liste fermée : un secret rangé là par erreur, ou
 # un réglage de test (LUEUR_PUSH_TEST_ORIGIN), est refusé.
@@ -75,6 +85,13 @@ OPTIONAL_SETTINGS = {
     "LUEUR_OPS_ALERT_EMAIL": r"[^\s@'\"]+@[^\s@'\"]+",
     "LUEUR_VAPID_PUBLIC_KEY": r"[A-Za-z0-9_-]{87}",
     "LUEUR_VAPID_SUBJECT": r"mailto:[^\s@'\"]+@[^\s@'\"]+",
+}
+# Sauvegardes (ADR 0055) : tous ensemble, ou aucun. Jamais transmis au site.
+BACKUP_SETTINGS = {
+    "LUEUR_BACKUP_S3_ACCESS_KEY": r"SCW[A-Z0-9]{17}",
+    "LUEUR_BACKUP_RECIPIENT": r"age1[0-9a-z]{58}",
+    "LUEUR_BACKUP_DB_HOST": r"[a-z0-9.-]+",
+    "LUEUR_BACKUP_DB_USER": r"lueur_backup(\.[a-z0-9]+)?",
 }
 # Imposés par la chaîne de proxys (ADR 0054, D2), donc pas réglables : Caddy
 # remplace X-Forwarded-For, un seul saut de confiance.
@@ -103,7 +120,7 @@ _OPENER = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({
 def read_settings(path):
     """Lit et vérifie les réglages (lignes NOM=valeur, # pour un commentaire)."""
     settings = {}
-    known = REQUIRED_SETTINGS | OPTIONAL_SETTINGS
+    known = REQUIRED_SETTINGS | OPTIONAL_SETTINGS | BACKUP_SETTINGS
     for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -122,6 +139,8 @@ def read_settings(path):
         raise ConfigurationError("réglages manquants : " + ", ".join(missing))
     if ("LUEUR_VAPID_PUBLIC_KEY" in settings) != ("LUEUR_VAPID_SUBJECT" in settings):
         raise ConfigurationError("LUEUR_VAPID_PUBLIC_KEY et LUEUR_VAPID_SUBJECT vont ensemble")
+    if 0 < len(BACKUP_SETTINGS.keys() & settings.keys()) < len(BACKUP_SETTINGS):
+        raise ConfigurationError("réglages des sauvegardes incomplets : " + ", ".join(BACKUP_SETTINGS))
     return settings
 
 
@@ -196,7 +215,7 @@ def supabase_role(key):
 
 def check_secrets(secrets):
     """Vérifie la forme des secrets et l'absence d'inversion des clés Supabase."""
-    patterns = SECRETS | VAPID_SECRET
+    patterns = SECRETS | VAPID_SECRET | BACKUP_SECRETS
     for name, value in secrets.items():
         if value != value.strip():
             raise ConfigurationError(f"{name} : espace ou saut de ligne en trop")
@@ -228,6 +247,30 @@ def write_private(path, content, uid=0):
     os.replace(temporary, path)
 
 
+def backup_configuration(settings, secrets):
+    """Ce dont la sauvegarde a besoin, et rien d'autre (backup/backup.py)."""
+    return {
+        "recipient": settings["LUEUR_BACKUP_RECIPIENT"],
+        "supabase_url": settings["SUPABASE_URL"],
+        "storage_key": secrets["SUPABASE_SERVICE_ROLE_KEY"],
+        "database": {
+            "host": settings["LUEUR_BACKUP_DB_HOST"],
+            "port": "5432",
+            "dbname": "postgres",
+            "user": settings["LUEUR_BACKUP_DB_USER"],
+            "password": secrets["LUEUR_BACKUP_DB_PASSWORD"],
+            # Toute la base passe par là : le serveur doit prouver son identité.
+            "sslmode": "verify-full",
+            "sslrootcert": "/run/lueur/supabase-ca.crt",
+        },
+        "s3": {
+            "region": settings["SCW_REGION"],
+            "access_key": settings["LUEUR_BACKUP_S3_ACCESS_KEY"],
+            "secret_key": secrets["LUEUR_BACKUP_S3_SECRET_KEY"],
+        },
+    }
+
+
 def main():
     """Lit tout, vérifie tout, puis seulement écrit : jamais d'état à moitié neuf."""
     settings = read_settings(SETTINGS_FILE)
@@ -235,18 +278,31 @@ def main():
     names = list(SECRETS)
     if "LUEUR_VAPID_PUBLIC_KEY" in settings:
         names += VAPID_SECRET
+    backups = "LUEUR_BACKUP_RECIPIENT" in settings
+    if backups:
+        names += BACKUP_SECRETS
+        # Refusé maintenant plutôt que découvert la nuit, sans personne devant.
+        if not DATABASE_CA.is_file():
+            raise ConfigurationError(f"{DATABASE_CA} manquant")
     secrets = {name: fetch_secret(name, settings, token) for name in names}
     check_secrets(secrets)
 
-    site_settings = {k: v for k, v in settings.items() if not k.startswith("SCW_")}
+    # Le site ne reçoit ni les accès Scaleway, ni ceux des sauvegardes.
+    private = BACKUP_SETTINGS.keys() | BACKUP_SECRETS.keys() | {"SCW_REGION", "SCW_PROJECT_ID"}
+    site = {k: v for k, v in (FIXED | settings | secrets).items() if k not in private}
     host = settings["LUEUR_SITE_URL"].removeprefix("https://")
     dispatch = secrets["LUEUR_NOTIFICATION_DISPATCH_SECRET"]
 
     OUTPUT_DIR.mkdir(mode=0o700, exist_ok=True)
     OUTPUT_DIR.chmod(0o700)
-    write_private(OUTPUT_DIR / "runtime.conf", render(FIXED | site_settings | secrets), SITE_UID)
+    write_private(OUTPUT_DIR / "runtime.conf", render(site), SITE_UID)
     write_private(OUTPUT_DIR / "internal-header", f"Authorization: Bearer {dispatch}\n")
     write_private(OUTPUT_DIR / "site.conf", f"LUEUR_SITE_HOST={host}\n")
+    if backups:
+        content = json.dumps(backup_configuration(settings, secrets))
+        write_private(OUTPUT_DIR / "backup.json", content, BACKUP_UID)
+    else:
+        (OUTPUT_DIR / "backup.json").unlink(missing_ok=True)
     print(f"Configuration écrite ({len(secrets)} secrets).")
 
 

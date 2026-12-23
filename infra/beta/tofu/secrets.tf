@@ -8,6 +8,8 @@
 # déchiffrement des sauvegardes, ni aucun secret d'administration.
 
 locals {
+  from_the_instance = "request.ip == '${scaleway_instance_ip.site.address}'"
+
   # Une entrée par variable secrète du site (infra/alpha/runtime.conf.example).
   # Les réglages non secrets n'ont rien à faire ici : chaque version est payée.
   secret_names = toset([
@@ -18,6 +20,8 @@ locals {
     "LUEUR_REVEAL_CALLER_SECRET",
     "LUEUR_SMTP_PASSWORD",
     "LUEUR_VAPID_PRIVATE_KEY",
+    "LUEUR_BACKUP_DB_PASSWORD",
+    "LUEUR_BACKUP_S3_SECRET_KEY",
   ])
 }
 
@@ -48,5 +52,30 @@ resource "scaleway_iam_policy" "instance_reads_secrets" {
     project_ids = [var.project_id]
     # Accès aux valeurs, sans droit de modifier ou supprimer.
     permission_set_names = ["SecretManagerSecretAccess"]
+    # Une clé volée ne sert à rien depuis une autre machine.
+    condition = local.from_the_instance
+  }
+}
+
+# Application séparée : la sauvegarde ne reçoit pas la clé qui lit les secrets.
+resource "scaleway_iam_application" "backup" {
+  name        = "lueur-beta-backup"
+  description = "Écriture des sauvegardes de la bêta, rien d'autre"
+  tags        = local.tags
+}
+
+resource "scaleway_iam_policy" "backup_writes_objects" {
+  name           = "lueur-beta-backup-objects"
+  description    = "Ajout de sauvegardes, sans pouvoir en effacer"
+  application_id = scaleway_iam_application.backup.id
+  tags           = local.tags
+
+  rule {
+    project_ids = [var.storage_project_id]
+    # Lecture : comparer ce qui est déjà sauvegardé. Aucun droit d'effacer ni de
+    # changer les règles du bucket. Remplacer reste possible : l'ancienne version
+    # est gardée 7 jours (ADR 0055, D4).
+    permission_set_names = ["ObjectStorageObjectsRead", "ObjectStorageObjectsWrite"]
+    condition            = local.from_the_instance
   }
 }

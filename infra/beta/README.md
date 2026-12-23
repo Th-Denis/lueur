@@ -3,11 +3,12 @@
 Décision et raisons : [ADR 0054](../../docs/adr/0054-hebergement-beta.md). **Rien n'est encore
 créé chez Scaleway.**
 
-| Dossier     | Contenu                                                                          |
-| ----------- | -------------------------------------------------------------------------------- |
-| `tofu/`     | Instance, pare-feu, nom DNS, secrets (sans valeurs), droits, buckets             |
-| `instance/` | Caddy (HTTPS) → HAProxy (limite de débit par IP) → site, secrets, unités systemd |
-| `deploy.sh` | Construit une version de `main`, la transfère et l'active                        |
+| Dossier     | Contenu                                                                                             |
+| ----------- | --------------------------------------------------------------------------------------------------- |
+| `tofu/`     | Instance, pare-feu, nom DNS, secrets (sans valeurs), droits, buckets                                |
+| `instance/` | Caddy (HTTPS) → HAProxy (limite de débit par IP) → site, secrets, unités systemd                    |
+| `backup/`   | Sauvegarde chiffrée et restauration ([ADR 0055](../../docs/adr/0055-sauvegardes-chiffrees-beta.md)) |
+| `deploy.sh` | Construit une version de `main`, la transfère et l'active                                           |
 
 ## Vérifier sans compte Scaleway
 
@@ -27,11 +28,20 @@ sudo bash test/connlimit.sh   # Linux seulement (module absent de Docker Desktop
 bash test/deploy.sh       # déploiement complet sur une instance jetable, une à trois minutes
 ```
 
-La CI lance toutes ces vérifications à chaque PR (job « Infrastructure de la bêta »).
+La CI lance ces vérifications à chaque PR (job « Infrastructure de la bêta »).
+
+La sauvegarde et la restauration s'essaient avec la pile Supabase locale, seulement lue, en une
+minute environ. **Pas encore dans la CI** : à relancer après chaque migration.
+
+```bash
+pnpm exec supabase start
+bash infra/beta/backup/test/backup.sh
+```
 
 ## Amorçage (une seule fois, après accord de Thibaut)
 
-1. Créer un **projet Scaleway réservé à la bêta**, puis une clé d'API d'administration,
+1. Créer un **projet Scaleway réservé à la bêta**, un **second pour les copies** (sauvegardes et
+   journal d'audit, `storage_project_id`), puis une clé d'API d'administration,
    portée par une application dédiée, limitée aux droits nécessaires, avec une expiration courte.
    La supprimer après usage.
 2. Créer à la main le bucket `lueur-beta-tofu-state` (Paris, privé) et activer ses versions.
@@ -76,6 +86,64 @@ pouvoir la modifier.
 4. `LUEUR_BETA_HOST=root@<adresse> LUEUR_BETA_SSH_KEY=<clé> bash infra/beta/deploy.sh`. Au premier
    passage, le script s'arrête et demande de compléter `/opt/lueur/settings.conf`, puis se relance.
 
+## Sauvegardes
+
+À régler avant l'ouverture. Tant que ce n'est pas fait, rien n'est lancé.
+
+1. **Paire de clés**, sur le poste d'administration, dans une fenêtre que personne d'autre ne voit :
+
+   ```bash
+   docker build -t lueur-backup infra/beta/backup
+   docker run --rm --network none --entrypoint age-keygen lueur-backup
+   ```
+
+   Ranger la ligne `AGE-SECRET-KEY-…` dans le gestionnaire de mots de passe **et** dans une copie
+   hors ligne, jamais sur l'instance. Perdue, les sauvegardes sont illisibles. La ligne `age1…` est
+   publique.
+
+2. **Compte de base** : exécuter `infra/beta/backup/backup-role.sql` par `psql`, puis, dans la même
+   session, `\password lueur_backup` avec un mot de passe généré comme les autres secrets. Le ranger
+   dans Secret Manager (`LUEUR_BACKUP_DB_PASSWORD`).
+3. **Clé du bucket** : clé d'API pour l'application `lueur-beta-backup` (sortie
+   `backup_application_id`), avec une expiration et, comme projet par défaut d'Object Storage, celui
+   des copies. Partie secrète dans Secret Manager (`LUEUR_BACKUP_S3_SECRET_KEY`).
+4. **Certificat** : console Supabase, Database, SSL ; à déposer dans `/opt/lueur/supabase-ca.crt`
+   (mode 644).
+5. Compléter les quatre réglages des sauvegardes dans `/opt/lueur/settings.conf` (hôte : « Session
+   pooler », port 5432), puis relancer le déploiement.
+6. `systemctl start lueur-backup`, puis `journalctl -u lueur-backup`.
+
+**Vérifier chaque semaine**, depuis un poste d'administration, que la dernière sauvegarde s'ouvre et
+qu'elle date de la nuit. Il faut une clé Scaleway temporaire, limitée à la lecture du projet des
+copies. Le script demande les secrets sans les afficher et les garde en mémoire. Reconstruire
+l'image depuis `main` avant chaque usage, pour avoir les derniers correctifs :
+
+```bash
+docker build -t lueur-backup infra/beta/backup
+docker run --rm -it --read-only --tmpfs /tmp:uid=70,mode=700 -v /work \
+  -e LUEUR_RESTORE_S3_ACCESS_KEY=<SCW…> lueur-backup restore.py --check
+```
+
+**Restaurer**, dans un projet Supabase vide où les migrations de la sauvegarde sont appliquées. Après
+un piratage, choisir une sauvegarde **antérieure** (`--list`) :
+
+```bash
+docker run --rm -it --read-only --tmpfs /tmp:uid=70,mode=700 -v /work \
+  -v "<dossier du certificat>:/restore:ro" \
+  -e LUEUR_RESTORE_PROJECT=<ref du projet vide> -e LUEUR_RESTORE_DB_HOST=<son pooler> \
+  -e LUEUR_RESTORE_S3_ACCESS_KEY=<SCW…> \
+  lueur-backup restore.py            # --media-only pour reprendre les fichiers
+```
+
+- **Avant de rouvrir** : ressaisir les secrets du coffre et des Edge Functions, refaire les
+  suppressions de comptes demandées depuis la sauvegarde, puis brancher le site sur ce projet.
+- **Après un piratage de l'instance** : renouveler aussi la clé du bucket et le mot de passe de
+  `lueur_backup`. Une sauvegarde ou un fichier remplacés restent lisibles **7 jours** comme ancienne
+  version. Avec le compte d'administration, supprimer la version hostile dans la console Scaleway :
+  l'ancienne redevient la version courante. S'il faut la renvoyer à la main, sa date change, et
+  `restore.py --ignore-date <nom>` l'accepte ; ne s'en servir que pour un fichier retrouvé soi-même.
+- **Après un simple essai** : supprimer le projet Supabase d'essai, il contient des données réelles.
+
 ## Exploitation
 
 - **Déployer** : la même commande, depuis un commit de `main`. Les migrations et les Edge Functions
@@ -110,7 +178,14 @@ pouvoir la modifier.
 - [ ] Plafond de connexions actif : `systemctl is-active lueur-connlimit`, puis plus de 100 connexions
       ouvertes depuis un poste (déjà testé en CI, sur un réseau simulé)
 - [ ] Clé de lecture des secrets : droit suffisant pour lire par nom, expiration, adresse limitée
-- [ ] Sauvegardes chiffrées et restauration testée
+- [ ] Sauvegardes : première sauvegarde réelle, essai d'effacement refusé avec la clé de l'instance,
+      restauration dans un projet vide depuis le vrai bucket
+- [ ] Alerte si aucune sauvegarde n'a réussi depuis 26 heures (`last-success`, dans le volume de travail)
+- [ ] Alerte si un objet de `db/` a une ancienne version : cela ne doit jamais arriver
+- [ ] Avec la clé du bucket : effacer une version, raccourcir un verrou et agir depuis une autre adresse
+      doivent être refusés
+- [ ] Politique de confidentialité : Scaleway comme hébergeur des sauvegardes, et la durée réelle
+      (37 jours environ, et non 30)
 - [ ] Export du journal d'audit ; vérifier en `GOVERNANCE` que l'expiration automatique n'efface pas
       une version encore verrouillée ; puis verrou `COMPLIANCE`
 - [ ] Journaux et alertes dans Cockpit

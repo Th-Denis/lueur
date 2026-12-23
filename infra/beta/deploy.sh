@@ -33,9 +33,12 @@ fi
 
 echo "==> Image lueur-web:${TAG}"
 git archive "$COMMIT" | docker build --platform linux/amd64 -f apps/web/Dockerfile -t "lueur-web:${TAG}" -
+# --no-cache : les derniers correctifs d'Alpine pour Python.
+git archive "$COMMIT:infra/beta/backup" |
+  docker build --no-cache --platform linux/amd64 -t "lueur-backup:${TAG}" -
 
 echo '==> Transfert'
-docker save "lueur-web:${TAG}" | gzip -1 | "${SSH[@]}" 'gunzip | docker load'
+docker save "lueur-web:${TAG}" "lueur-backup:${TAG}" | gzip -1 | "${SSH[@]}" 'gunzip | docker load'
 # Déposé à côté puis renommé : une version présente dans releases/ est complète.
 # Déjà là : même commit, donc même contenu, on garde ses réglages enregistrés.
 git archive "$COMMIT:infra/beta/instance" |

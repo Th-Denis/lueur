@@ -59,6 +59,7 @@ Un ADR accepté ne se réécrit pas : une nouvelle décision crée un nouvel ADR
 | [0052](0052-revelation-reservee-au-serveur.md)              | Edge Function de révélation réservée au serveur du site                         | Accepté                                                       |
 | [0053](0053-opentofu.md)                                    | OpenTofu pour décrire l'infrastructure, état chiffré                            | Accepté                                                       |
 | [0054](0054-hebergement-beta.md)                            | Hébergement de la bêta : une instance Scaleway dédiée                           | Accepté                                                       |
+| [0055](0055-sauvegardes-chiffrees-beta.md)                  | Sauvegardes chiffrées de la bêta, avec age                                      | Accepté                                                       |
 
 ## Modèle
 
