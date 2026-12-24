@@ -1,7 +1,7 @@
 # Infrastructure de la bêta
 
-Décision et raisons : [ADR 0054](../../docs/adr/0054-hebergement-beta.md). **Seuls les deux
-projets, vides, sont créés chez Scaleway.**
+Décision et raisons : [ADR 0054](../../docs/adr/0054-hebergement-beta.md). **Infrastructure créée
+le 2026-12-24, site pas encore déployé.**
 
 | Dossier     | Contenu                                                                                             |
 | ----------- | --------------------------------------------------------------------------------------------------- |
@@ -48,7 +48,8 @@ bash infra/beta/backup/test/backup.sh
 
 1. Deux projets Scaleway : `lueur-beta`, et `lueur-beta-copies` pour les sauvegardes et le journal
    d'audit (`storage_project_id`). **Créés le 2026-12-23.**
-2. Une application IAM d'administration, limitée à ces droits, à supprimer après usage :
+2. Une application IAM d'administration, avec ces droits. **Aussi puissante qu'un compte
+   propriétaire** : gérer les politiques permet de s'accorder tout autre droit.
    - `lueur-beta` : Instances, Block Storage, Object Storage, Secret Manager, Observability et clés
      SSH, en accès complet ;
    - `lueur-beta-copies` : Object Storage, accès complet ;
@@ -62,7 +63,9 @@ bash infra/beta/backup/test/backup.sh
 6. `bash infra/beta/admin.sh plan` : demande les secrets sans les afficher, crée le bucket
    `lueur-beta-tofu-state` et enregistre l'aperçu. Vérifier le verrou : pendant qu'il tourne, un
    second doit être refusé.
+   Les secrets collés restent dans l'historique du presse-papiers : le vider (Windows + V).
 7. Relire l'aperçu, puis `bash infra/beta/admin.sh apply`.
+8. **Supprimer la clé, l'application et sa politique**, et vérifier dans la console.
 
 ## Premier déploiement
 
