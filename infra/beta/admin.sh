@@ -26,16 +26,18 @@ echo "  $SCW_ACCESS_KEY"
 read -rsp "Clé secrète (rien ne s'affiche) : " SCW_SECRET_KEY; echo
 read -rsp "Phrase de passe de l'état : " TF_VAR_state_passphrase; echo
 ((${#TF_VAR_state_passphrase} >= 32)) || { echo "Phrase de passe : 32 caractères au moins." >&2; exit 2; }
+# Une clé secrète Scaleway (UUID) dépasse 32 caractères : restée dans le
+# presse-papiers, elle chiffrerait l'état, puis serait supprimée.
+if [[ "$TF_VAR_state_passphrase" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]; then
+  echo "Cette phrase de passe a la forme d'une clé secrète Scaleway : refusée." >&2
+  exit 2
+fi
 # Le bucket de l'état se lit avec la même clé, sous les noms d'AWS.
 export SCW_ACCESS_KEY SCW_SECRET_KEY TF_VAR_state_passphrase
 export AWS_ACCESS_KEY_ID="$SCW_ACCESS_KEY" AWS_SECRET_ACCESS_KEY="$SCW_SECRET_KEY"
 
 if [[ "$action" == plan ]]; then
-  # Premier passage. Une faute de frappe rendrait l'état illisible : on confirme.
   if ! scw object bucket get "$BUCKET" region=fr-par >/dev/null 2>&1; then
-    read -rsp "Premier passage, phrase de passe une seconde fois : " again; echo
-    [[ "$again" == "$TF_VAR_state_passphrase" ]] || { echo "Les deux saisies diffèrent." >&2; exit 2; }
-    unset again
     scw object bucket create "$BUCKET" enable-versioning=true acl=private region=fr-par >/dev/null
   fi
   # L'espace naît dans le projet par défaut de la CLÉ : on refuse tout autre
@@ -47,11 +49,25 @@ if [[ "$action" == plan ]]; then
     exit 1
   fi
   tofu init -input=false -lockfile=readonly
+  # Tant qu'aucun état n'existe, rien ne contredit une faute de frappe : on
+  # confirme. Ensuite, une mauvaise phrase échoue ici, au déchiffrement.
+  state="$(tofu state pull)"
+  if [[ -z "$state" ]]; then
+    read -rsp "Aucun état encore, phrase de passe une seconde fois : " again; echo
+    [[ "$again" == "$TF_VAR_state_passphrase" ]] || { echo "Les deux saisies diffèrent." >&2; exit 2; }
+    unset again
+  fi
+  unset state
   tofu plan -input=false -out=beta.tfplan
   echo "Aperçu enregistré. Rien n'est créé, sauf l'espace d'état."
 else
   # Pas de question d'OpenTofu sur un plan enregistré : on la pose ici.
-  tofu show beta.tfplan | grep -E '^Plan:|will be|must be' || true
+  if ! preview="$(tofu show -no-color beta.tfplan 2>/dev/null)"; then
+    echo "Aperçu illisible : la phrase de passe n'est pas celle de l'aperçu. Rien n'est créé." >&2
+    echo "Recommence avec la bonne, ou refais un aperçu (admin.sh plan)." >&2
+    exit 1
+  fi
+  grep -E '^Plan:|will be|must be' <<<"$preview" || true
   read -rp "Créer ces ressources, dont certaines payantes ? Taper « oui » : " answer
   [[ "$answer" == oui ]] || { echo "Abandon, rien n'est créé."; exit 1; }
   tofu apply -input=false beta.tfplan
