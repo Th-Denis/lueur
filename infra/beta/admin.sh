@@ -18,10 +18,13 @@ if [[ "$action" == apply && ! -f beta.tfplan ]]; then echo "Aucun aperçu : lanc
 BUCKET=lueur-beta-tofu-state
 project="$(sed -n 's/^project_id *= *"\(.*\)"/\1/p' terraform.tfvars)"
 
-read -rp "Identifiant de la clé d'administration (SCW…) : " SCW_ACCESS_KEY
+# Saisie masquée elle aussi : la clé secrète collée ici par erreur resterait
+# affichée dans le terminal. L'identifiant n'est montré qu'une fois reconnu.
+read -rsp "Identifiant de la clé d'administration (SCW…, rien ne s'affiche) : " SCW_ACCESS_KEY; echo
+[[ "$SCW_ACCESS_KEY" =~ ^SCW[A-Z0-9]{17}$ ]] || { echo "Ce n'est pas un identifiant SCW… (clé secrète collée ici ?)." >&2; exit 2; }
+echo "  $SCW_ACCESS_KEY"
 read -rsp "Clé secrète (rien ne s'affiche) : " SCW_SECRET_KEY; echo
 read -rsp "Phrase de passe de l'état : " TF_VAR_state_passphrase; echo
-[[ "$SCW_ACCESS_KEY" =~ ^SCW[A-Z0-9]{17}$ ]] || { echo "Identifiant mal formé." >&2; exit 2; }
 ((${#TF_VAR_state_passphrase} >= 32)) || { echo "Phrase de passe : 32 caractères au moins." >&2; exit 2; }
 # Le bucket de l'état se lit avec la même clé, sous les noms d'AWS.
 export SCW_ACCESS_KEY SCW_SECRET_KEY TF_VAR_state_passphrase
