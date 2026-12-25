@@ -146,9 +146,10 @@
   "storage": {
     "enabled": true,
     // The maximum file size allowed (e.g. "5MB", "500KB").
-    // Lueur : 25 Mio, taille maximale d'une photo avant traitement (specs, section 5). Les fichiers
-    // stockés sont chiffrés et redimensionnés, donc plus petits. Limite par bucket à l'étape 5.
-    "file_size_limit": "25MiB",
+    // Lueur : 50 Mio, maximum de l'offre gratuite. À 41 octets près (chiffrement), la plus grande vidéo.
+    // Ce plafond l'emporte sur celui du bucket item-media : plus bas, il bloquerait des vidéos. La
+    // limite de 25 Mio des photos est imposée par la base (private.item_media_sizes_are_valid).
+    "file_size_limit": "50MiB",
 
     // Uncomment to configure local storage buckets
     // "buckets": {

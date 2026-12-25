@@ -421,13 +421,15 @@ check 'journal retiré de la base : contenu des copies affiché' 'oui 1' \
 
 # Copie empêchée pendant cinq heures, et événement jamais copié.
 in_log 'rm -r *'
-event '10 days' >/dev/null
+ancient="$(event '10 days')"
 backup audit_export.py
 age_copy "$(in_log ls)" '5 hours'
 missed="$(event '3 hours')"
 sleep 1
 backup audit_export.py
-in_log "f=\$(ls | tail -1); age -d -i /files/identity \$f | gzip -dc | grep -v $missed | gzip | age -r $RECIPIENT > /files/filtered; cat /files/filtered > \$f"
+# L'événement ancien est retiré aussi : entre 0 h et 5 h UTC, la copie d'il y a cinq
+# heures date de la veille, donc celle-ci est complète et le protégerait encore.
+in_log "f=\$(ls | tail -1); age -d -i /files/identity \$f | gzip -dc | grep -v -e $missed -e $ancient | gzip | age -r $RECIPIENT > /files/filtered; cat /files/filtered > \$f"
 audit
 check 'période sans copie : signalée' 1 "$(grep -c 'AUCUNE COPIE : du ' <<<"$output")"
 check 'événement jamais copié : signalé' 1 "$(grep -c "ABSENT DES COPIES : .*$missed" <<<"$output")"
