@@ -3,14 +3,15 @@
 Décision et raisons : [ADR 0054](../../docs/adr/0054-hebergement-beta.md). **Infrastructure créée
 le 2026-12-24, site pas encore déployé.**
 
-| Dossier     | Contenu                                                                                             |
-| ----------- | --------------------------------------------------------------------------------------------------- |
-| `tofu/`     | Instance, pare-feu, nom DNS, secrets (sans valeurs), droits, buckets                                |
-| `instance/` | Caddy (HTTPS) → HAProxy (limite de débit par IP) → site, secrets, unités systemd                    |
-| `backup/`   | Sauvegarde chiffrée et restauration ([ADR 0055](../../docs/adr/0055-sauvegardes-chiffrees-beta.md)) |
-| `cockpit/`  | Alertes ([ADR 0057](../../docs/adr/0057-surveillance-cockpit.md))                                   |
-| `admin.sh`  | OpenTofu avec la clé d'administration temporaire                                                    |
-| `deploy.sh` | Construit une version de `main`, la transfère et l'active                                           |
+| Dossier                | Contenu                                                                                             |
+| ---------------------- | --------------------------------------------------------------------------------------------------- |
+| `tofu/`                | Instance, pare-feu, nom DNS, secrets (sans valeurs), droits, buckets                                |
+| `instance/`            | Caddy (HTTPS) → HAProxy (limite de débit par IP) → site, secrets, unités systemd                    |
+| `backup/`              | Sauvegarde chiffrée et restauration ([ADR 0055](../../docs/adr/0055-sauvegardes-chiffrees-beta.md)) |
+| `cockpit/`             | Alertes ([ADR 0057](../../docs/adr/0057-surveillance-cockpit.md))                                   |
+| `admin.sh`             | OpenTofu avec la clé d'administration temporaire                                                    |
+| `provision-secrets.py` | Crée et range les secrets du premier déploiement                                                    |
+| `deploy.sh`            | Construit une version de `main`, la transfère et l'active                                           |
 
 ## Vérifier sans compte Scaleway
 
@@ -31,6 +32,7 @@ bash test/deploy.sh       # déploiement complet sur une instance jetable, une �
 
 cd ..
 bash cockpit/test/alerts.sh   # alertes sur un vrai Loki, moins d'une minute
+python test/provision_secrets_test.py   # secrets, avec de faux services (pas encore dans la CI)
 ```
 
 La CI lance ces vérifications à chaque PR (job « Infrastructure de la bêta »).
@@ -69,28 +71,25 @@ bash infra/beta/backup/test/backup.sh
 
 ## Premier déploiement
 
-1. **Valeurs des secrets** : les coller dans la console Scaleway (Secret Manager, dossier `/site`),
-   sans espace ni saut de ligne à la fin. Celles que le site génère passent par le presse-papiers,
-   sans s'afficher (Git Bash) ; vider ensuite l'historique du presse-papiers (Windows + V) :
+1. **Projet Supabase** `Lueur - Beta` (Paris, comptes fictifs) : créé dans la console, puis
+   migrations envoyées avec `--remote=<ref>`. Le dépôt reste lié à l'alpha : **toujours nommer la
+   cible**.
+2. **Empreinte SSH** : au premier `ssh root@<adresse>`, comparer l'empreinte affichée avec celle que
+   l'instance publie dans l'API
+   (`scw instance user-data get server-id=<id> key=ssh-host-fingerprints`). Le script suivant et
+   `deploy.sh` refusent une instance inconnue.
+3. **Secrets** : une commande, lancée par Thibaut. Elle n'affiche aucune valeur, ne remplace jamais un
+   secret déjà rempli, et se relance après un arrêt pour reprendre où elle en était.
 
    ```bash
-   openssl rand -base64 32 | tr -d '\n' | clip                 # LUEUR_SERVER_SECRET
-   openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' | clip # les deux suivantes, une valeur chacune
+   python infra/beta/provision-secrets.py --check   # ne fait que lire
+   python infra/beta/provision-secrets.py           # depuis main, à jour
    ```
 
-   `LUEUR_NOTIFICATION_DISPATCH_SECRET` et `LUEUR_REVEAL_CALLER_SECRET` : la seconde se colle aussi
-   dans les secrets des Edge Functions, dans la console Supabase (ADR 0052).
-
-2. **Empreinte SSH** : au premier `ssh root@<adresse>`, comparer l'empreinte affichée avec celle de la
-   console Scaleway (journal de démarrage de l'instance). `deploy.sh` refuse une instance inconnue.
-3. **Clé de lecture** : créer une clé d'API pour l'application `lueur-beta-instance` (sortie
-   `instance_application_id`), avec une expiration, puis déposer sa clé secrète sans qu'elle passe
-   dans l'historique du terminal :
-
-   ```bash
-   read -rs TOKEN && printf '%s' "$TOKEN" | ssh -i <clé> root@<adresse> \
-     'install -d -m 700 /etc/lueur && umask 077 && cat > /etc/lueur/secret-manager-token'; unset TOKEN
-   ```
+   Elle remplit les six secrets du site, donne à l'Edge Function son secret (ADR 0052), règle les
+   emails, envoie `supabase/config.jsonc` avec les adresses de la bêta, puis crée la clé de lecture
+   de l'instance. **Noter les échéances affichées** (`LUEUR_KEYS_EXPIRE_ON`). Déployer ensuite
+   `reveal-item`, qui ne démarre pas sans son secret.
 
 4. `LUEUR_BETA_HOST=root@<adresse> LUEUR_BETA_SSH_KEY=<clé> bash infra/beta/deploy.sh`. Au premier
    passage, le script s'arrête et demande de compléter `/opt/lueur/settings.conf`, puis se relance.
@@ -226,7 +225,11 @@ Suivi : `journalctl -u lueur-watch`. À la réception d'une alerte :
 - **Changer un secret** : nouvelle version dans Secret Manager, puis, sur l'instance,
   `systemctl restart lueur-secrets lueur-site`. Désactiver ensuite l'ancienne version.
 - **Clé de lecture expirée** : le site en marche continue, mais **ne reviendrait pas après un
-  redémarrage**. Noter l'échéance et remplacer la clé avant (étape 3 ci-dessus).
+  redémarrage**. Avant l'échéance : supprimer la clé de `lueur-beta-instance` dans la console
+  Scaleway et `/etc/lueur/secret-manager-token` sur l'instance, puis relancer `provision-secrets.py`.
+  **Pendant l'essai seulement** : ce script vise le projet Supabase d'essai et ne doit plus servir
+  après la bascule. Le renouvellement d'alors (clé de lecture et clé SMTP, elle aussi dans Supabase)
+  reste à écrire.
 
 ## Règles
 
@@ -261,5 +264,9 @@ Suivi : `journalctl -u lueur-watch`. À la réception d'une alerte :
       une version encore verrouillée ; puis verrou `COMPLIANCE`
 - [ ] Surveillance : tarif vérifié, journaux visibles dans Cockpit, lecture refusée avec le jeton de
       l'instance ; arrêter `lueur-watch.timer` 20 minutes, puis le site 10 minutes : deux emails
+- [ ] Réglages Supabase que le script ne contrôle pas : Realtime désactivé, « Enforce SSL » actif, accès
+      direct à la base restreint
+- [ ] Renouvellement des clés de lecture et SMTP écrit pour le projet réel (`provision-secrets.py` ne
+      sert que pour l'essai)
 - [ ] Supabase Pro et bascule du nom principal
 - [ ] Alpha arrêtée, configuration effacée, secrets renouvelés (ADR 0054, D7)
